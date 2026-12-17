@@ -1,0 +1,164 @@
+import React from 'react';
+import { SkillId, UserProgressState } from '../types/ielts';
+
+interface BandRadarProps {
+  user: UserProgressState;
+}
+
+const SKILLS: { id: SkillId; label: string; color: string }[] = [
+  { id: 'listening', label: 'Listening', color: '#1CB0F6' },
+  { id: 'reading', label: 'Reading', color: '#58CC02' },
+  { id: 'writing', label: 'Writing', color: '#CE82FF' },
+  { id: 'speaking', label: 'Speaking', color: '#FF5C8D' },
+];
+
+export function BandRadar({ user }: BandRadarProps) {
+  // 4-axis SVG Radar math (center 130, 130; radius 90)
+  const cx = 130;
+  const cy = 130;
+  const maxR = 90;
+
+  const bandToRadius = (band: number) => Math.max(0.2, Math.min(1, band / 9)) * maxR;
+
+  const axes = [
+    { key: 'listening' as const, label: 'Listening', dx: 0, dy: -1 },
+    { key: 'reading' as const, label: 'Reading', dx: 1, dy: 0 },
+    { key: 'writing' as const, label: 'Writing', dx: 0, dy: 1 },
+    { key: 'speaking' as const, label: 'Speaking', dx: -1, dy: 0 },
+  ];
+
+  const currentPoints = axes
+    .map((a) => {
+      const r = bandToRadius(user.skillBands[a.key]);
+      return `${cx + a.dx * r},${cy + a.dy * r}`;
+    })
+    .join(' ');
+
+  const targetR = bandToRadius(user.targetBand);
+  const targetPoints = axes.map((a) => `${cx + a.dx * targetR},${cy + a.dy * targetR}`).join(' ');
+
+  const mistakes = Object.entries(user.mistakeTags).sort((a, b) => b[1] - a[1]);
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-5">
+      <div>
+        <p className="eyebrow-track text-[#1899D6]">4-SKILL ANALYTICS</p>
+        <h1 className="text-2xl font-black text-[#3C3C3C]">Band Radar</h1>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* SVG 4-Skill Radar Chart */}
+        <div className="lg:col-span-6 card-3d rounded-[24px] bg-white p-5 flex flex-col items-center space-y-3" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+          <div className="flex items-center justify-between w-full">
+            <span className="eyebrow-track text-[#777777]">CURRENT VS TARGET ({user.targetBand.toFixed(1)})</span>
+            <span className="text-base font-black text-[#1899D6] num-tabular">
+              Overall {user.currentBand.toFixed(1)}
+            </span>
+          </div>
+
+          <svg viewBox="0 0 260 260" className="w-64 h-64" role="img" aria-label="4-Skill IELTS Band Radar">
+            {[0.33, 0.66, 1].map((scale) => (
+              <polygon
+                key={scale}
+                points={axes
+                  .map((a) => `${cx + a.dx * maxR * scale},${cy + a.dy * maxR * scale}`)
+                  .join(' ')}
+                fill="none"
+                stroke="#E5E5E5"
+                strokeWidth="2"
+              />
+            ))}
+            {axes.map((a) => (
+              <line
+                key={a.key}
+                x1={cx}
+                y1={cy}
+                x2={cx + a.dx * maxR}
+                y2={cy + a.dy * maxR}
+                stroke="#E5E5E5"
+                strokeWidth="2"
+              />
+            ))}
+
+            {/* Target Band Polygon */}
+            <polygon
+              points={targetPoints}
+              fill="rgba(255, 200, 0, 0.14)"
+              stroke="#FFC800"
+              strokeWidth="2.5"
+              strokeDasharray="5 4"
+            />
+
+            {/* Current Band Polygon */}
+            <polygon
+              points={currentPoints}
+              fill="rgba(28, 176, 246, 0.25)"
+              stroke="#1CB0F6"
+              strokeWidth="3.5"
+            />
+
+            {axes.map((a) => {
+              const r = bandToRadius(user.skillBands[a.key]);
+              const px = cx + a.dx * r;
+              const py = cy + a.dy * r;
+              return <circle key={a.key} cx={px} cy={py} r="5.5" fill="#1899D6" stroke="#FFFFFF" strokeWidth="2" />;
+            })}
+
+            <text x={cx} y="20" textAnchor="middle" className="fill-[#3C3C3C] text-[12px] font-black">
+              Listening ({user.skillBands.listening.toFixed(1)})
+            </text>
+            <text x="235" y={cy + 4} textAnchor="end" className="fill-[#3C3C3C] text-[12px] font-black">
+              Reading ({user.skillBands.reading.toFixed(1)})
+            </text>
+            <text x={cx} y="246" textAnchor="middle" className="fill-[#3C3C3C] text-[12px] font-black">
+              Writing ({user.skillBands.writing.toFixed(1)})
+            </text>
+            <text x="25" y={cy + 4} textAnchor="start" className="fill-[#3C3C3C] text-[12px] font-black">
+              Speaking ({user.skillBands.speaking.toFixed(1)})
+            </text>
+          </svg>
+        </div>
+
+        {/* Right Side: Skill Breakdown + Mistake Pattern Tracker */}
+        <div className="lg:col-span-6 space-y-4">
+          <div className="card-3d rounded-[24px] bg-white p-5 space-y-3" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+            <p className="eyebrow-track text-[#777777]">SKILL-BY-SKILL BAND TRACKER</p>
+            {SKILLS.map((s) => {
+              const val = user.skillBands[s.id];
+              const pct = Math.min(100, Math.round((val / 9) * 100));
+              return (
+                <div key={s.id} className="space-y-1">
+                  <div className="flex items-center justify-between text-sm font-black">
+                    <span className="text-[#3C3C3C]">{s.label}</span>
+                    <span className="num-tabular" style={{ color: s.color }}>
+                      Band {val.toFixed(1)}
+                    </span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-[#EFEFEF] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${pct}%`, backgroundColor: s.color }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="card-3d rounded-[24px] bg-white p-5 space-y-2.5" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+            <p className="eyebrow-track text-[#D9386A]">FOCUS AREAS FROM YOUR HISTORY</p>
+            {mistakes.map(([tag, count]) => (
+              <div
+                key={tag}
+                className="flex items-center justify-between rounded-xl bg-[#F7F7F7] px-3.5 py-2.5 text-xs font-extrabold"
+              >
+                <span className="text-[#3C3C3C]">{tag}</span>
+                <span className="text-[#D9386A] num-tabular">{count} alerts</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,17 @@
+{
+  // Telegram Serverless (tgcloud) Configuration
+  // Authenticate locally via `npx tgcloud login` using your BotFather CLI Access Token.
+  "name": "bandquest-ielts",
+  "runtime": "v8",
+  "frontend": {
+    "build": "npm run build",
+    "dist": "dist"
+  },
+  "schedules": [
+    {
+      "name": "daily-streak-reminder",
+      "cron": "0 18 * * *",
+      "task": "daily.js"
+    }
+  ]
+}

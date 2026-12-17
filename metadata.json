@@ -1,0 +1,6 @@
+{
+  "name": "BandQuest IELTS",
+  "description": "Tactile 2.5D IELTS 4-Skills learning Mini App and Zero-AI Speaking Coach powered by Telegram Serverless.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}

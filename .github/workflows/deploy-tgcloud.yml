@@ -1,0 +1,56 @@
+name: Deploy to Telegram Serverless (tgcloud)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: tgcloud-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript Check & Production Build
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Verify TGCLOUD_TOKEN Secret
+        run: |
+          if [ -z "$TGCLOUD_TOKEN" ]; then
+            echo "::error::Missing TGCLOUD_TOKEN secret. Add it in GitHub: Settings -> Secrets and variables -> Actions -> New repository secret."
+            exit 1
+          fi
+
+      - name: Install tgcloud CLI
+        run: npm install -g @tgcloud/cli
+
+      - name: Deploy Frontend & Serverless Backend (tgcloud push)
+        run: tgcloud push
+
+      - name: Apply Safe Database Migrations (tgcloud migrate)
+        run: tgcloud migrate

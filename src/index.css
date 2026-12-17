@@ -1,0 +1,248 @@
+@import "tailwindcss";
+
+:root {
+  /* Background & Surfaces */
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F7F7F7;
+  --border-soft: #E5E5E5;
+
+  /* Text */
+  --text-primary: #3C3C3C;
+  --text-muted: #777777;
+
+  /* Semantic Vibrant Palette + Darker 3D Lip Shades */
+  --blue-primary: #1CB0F6;
+  --blue-lip: #1899D6;
+
+  --green-primary: #58CC02;
+  --green-lip: #46A302;
+
+  --pink-primary: #FF5C8D;
+  --pink-lip: #D9386A;
+
+  --purple-primary: #CE82FF;
+  --purple-lip: #A55EEA;
+
+  --gold-primary: #FFC800;
+  --gold-lip: #E5A400;
+
+  --red-primary: #FF4B4B;
+  --red-lip: #EA2B2B;
+
+  --locked-bg: #E5E5E5;
+  --locked-lip: #AFAFAF;
+  --locked-ink: #AFAFAF;
+
+  /* Motion */
+  --spring-curve: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+html,
+body {
+  font-family: 'Nunito', 'Rubik', system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.font-arabic {
+  font-family: 'Rubik', 'Nunito', system-ui, sans-serif;
+}
+
+/* Subtle ultra-light geometric dot canvas (0% lag, zero noise) */
+.canvas-dots {
+  background-color: #FFFFFF;
+  background-image:
+    radial-gradient(#E5E5E5 1.35px, transparent 1.35px),
+    radial-gradient(#DDF4FF 1.5px, transparent 1.5px);
+  background-size: 28px 28px, 56px 56px;
+  background-position: 0 0, 14px 14px;
+}
+
+/* Signature 3D Tactile Button & Card Physics (Hard Bottom Lip, No Blurry Shadows) */
+.btn-3d {
+  --lip-color: #1899D6;
+  --lip-height: 5px;
+  position: relative;
+  border-bottom: var(--lip-height) solid var(--lip-color);
+  transition: transform 80ms ease, border-bottom-width 80ms ease, margin-top 80ms ease, background-color 120ms ease;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.btn-3d:active:not(:disabled) {
+  transform: translateY(4px);
+  border-bottom-width: 1px;
+  margin-top: 4px;
+}
+
+.btn-3d:disabled {
+  cursor: not-allowed;
+}
+
+.card-3d {
+  --lip-color: #E5E5E5;
+  border: 2px solid var(--border-soft);
+  border-bottom: 5px solid var(--lip-color);
+  transition: transform 120ms var(--spring-curve), border-bottom-width 80ms ease, border-color 120ms ease;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.card-3d-interactive:active:not(:disabled) {
+  transform: translateY(4px);
+  border-bottom-width: 2px;
+}
+
+/* Eyebrow typography */
+.eyebrow-track {
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+/* Tabular numbers for HUD, timers, and Band scores */
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pulsing aura ring for active next skill */
+@keyframes pulse-ring-anim {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.1);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.1);
+    opacity: 0;
+  }
+}
+
+.pulse-ring {
+  animation: pulse-ring-anim 2s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+}
+
+/* Spring pop-in */
+@keyframes spring-pop-anim {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.spring-pop {
+  animation: spring-pop-anim 340ms var(--spring-curve) both;
+}
+
+/* Error horizontal shake */
+@keyframes shake-error-anim {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  40% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  80% { transform: translateX(5px); }
+}
+
+.shake-error {
+  animation: shake-error-anim 360ms ease-in-out;
+}
+
+/* Lightweight CSS Confetti Burst */
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-10px) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(150px) rotate(360deg) scale(0.7);
+    opacity: 0;
+  }
+}
+
+.confetti-piece {
+  animation: confetti-fall 1.15s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+/* Safe area padding helpers for Telegram iOS/Android WebViews */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pb-nav-safe {
+  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
+button:focus {
+  outline: none;
+}
+
+button:focus-visible {
+  outline: 2px solid #1CB0F6;
+  outline-offset: 2px;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes cta-pulse-anim {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+.cta-pulse {
+  animation: cta-pulse-anim 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring,
+  .spring-pop,
+  .shake-error,
+  .confetti-piece,
+  .cta-pulse {
+    animation: none !important;
+  }
+  .btn-3d,
+  .card-3d {
+    transition: none !important;
+  }
+}
+
+/* Global Background Freeze when Telegram WebView is minimized/backgrounded */
+.app-bg-paused *,
+.app-bg-paused *::before,
+.app-bg-paused *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+/* Offscreen list layout & paint skipping for smooth scrolling on mobile WebViews */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 116px;
+}
+

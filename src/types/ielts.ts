@@ -1,0 +1,199 @@
+export type SkillId = 'listening' | 'reading' | 'writing' | 'speaking';
+
+export type TabId = 'learn' | 'speak' | 'vocab' | 'radar' | 'profile';
+
+export type NativeLang = 'ar' | 'en' | 'fr';
+export type TargetTrack = 'en-ielts' | 'fr-tcf' | 'es-dele';
+
+export type SkillState = 'locked' | 'active' | 'mastered';
+
+export interface ListeningQuestion {
+  id: string;
+  type: 'mcq' | 'fill';
+  prompt: string;
+  options?: string[];
+  correctAnswer: string;
+  hint: string;
+  explanation: string;
+  distractorTrap?: {
+    decoy: string;
+    trueValue: string;
+    transcriptDecoyPhrase?: string;
+    transcriptAnswerPhrase?: string;
+  };
+}
+
+export interface ListeningLesson {
+  title: string;
+  accentLabel: string;
+  accentLang: 'en-GB' | 'en-AU' | 'en-US';
+  telegramFileKey: string;
+  context: string;
+  transcript: { speaker: string; line: string }[];
+  questions: ListeningQuestion[];
+}
+
+export interface ReadingQuestion {
+  id: string;
+  type: 'tfng' | 'mcq';
+  prompt: string;
+  options: string[];
+  correctAnswer: string;
+  evidenceQuote: string;
+  explanation: string;
+}
+
+export interface ReadingLesson {
+  title: string;
+  sourceLabel: string;
+  wordCount: number;
+  paragraphs: string[];
+  questions: ReadingQuestion[];
+}
+
+export interface WritingChallenge {
+  id: string;
+  taskType: 'Task 1' | 'Task 2';
+  prompt: string;
+  weakSentence: string;
+  targetConnectors: string[];
+  targetAcademicWords: string[];
+  band8Model: string;
+  minWords: number;
+  checklist: string[];
+}
+
+export interface SpeakingDrillItem {
+  id: string;
+  part: 'Part 1' | 'Part 2' | 'Part 3';
+  question: string;
+  band8Sample: string;
+  keyPhrases: string[];
+  targetWpm: [number, number];
+}
+
+export interface GuidebookEntry {
+  word: string;
+  ipa: string;
+  pos: string;
+  bandLevel: string;
+  meaningAr: string;
+  meaningEn: string;
+  collocation: string;
+  example: string;
+}
+
+export interface UnitModule {
+  id: string;
+  number: number;
+  bandMilestone: string;
+  targetBandValue: number;
+  title: string;
+  subtitle: string;
+  themeColor: string;
+  themeLip: string;
+  guidebookGrammarTitle: string;
+  guidebookGrammarRule: string;
+  guidebookDistractors: string[];
+  guidebookConnectors: string[];
+  guidebookVocab: GuidebookEntry[];
+  listening: ListeningLesson;
+  reading: ReadingLesson;
+  writing: WritingChallenge;
+  speaking: SpeakingDrillItem[];
+  checkpointQuestions: {
+    id: string;
+    skill: SkillId;
+    prompt: string;
+    options: string[];
+    correctAnswer: string;
+    explanation: string;
+  }[];
+}
+
+export interface SrsCard {
+  id: string;
+  word: string;
+  ipa: string;
+  bandLevel: string;
+  meaningEn: string;
+  meaningAr: string;
+  example: string;
+  collocations: string[];
+  intervalDays: number;
+  easeFactor: number;
+  reps: number;
+  dueAt: number;
+}
+
+export interface SpeakingCueCard {
+  id: string;
+  part: 'Part 1' | 'Part 2' | 'Part 3';
+  topic: string;
+  bandTarget: string;
+  prompt: string;
+  bullets: string[];
+  targetKeywords: string[];
+  band8ModelText: string;
+  powerCollocations: string[];
+}
+
+export interface ShadowingSentence {
+  id: string;
+  topicTag: string;
+  accent: 'en-GB' | 'en-AU' | 'en-US';
+  accentLabel: string;
+  bandLabel: string;
+  text: string;
+  stressedDisplay: string;
+  focusFeature: string;
+  stressWords: string[];
+}
+
+export interface PeerSpeakingSubmission {
+  id: string;
+  alias: string;
+  topic: string;
+  prompt: string;
+  bandTarget: string;
+  durationSec: number;
+  wpm: number;
+  pauseRatio: number;
+  transcriptSnippet: string;
+  ratingsCount: number;
+  avgScore: number;
+  isMine?: boolean;
+}
+
+export interface SkillBands {
+  listening: number;
+  reading: number;
+  writing: number;
+  speaking: number;
+}
+
+export interface UserProgressState {
+  telegramUserId: string;
+  displayName: string;
+  username?: string;
+  photoUrl?: string;
+  avatarEmoji: string;
+  nativeLang: NativeLang;
+  targetTrack: TargetTrack;
+  currentBand: number;
+  targetBand: number;
+  streakDays: number;
+  energyBolts: number;
+  xp: number;
+  skillBands: SkillBands;
+  completedSkillsByUnit: Record<string, Record<SkillId, number>>; // 0..100
+  unlockedCheckpoints: Record<string, boolean>;
+  completedCheckpoints: Record<string, boolean>;
+  mistakeTags: Record<string, number>;
+  srsCards: SrsCard[];
+  peerSubmissions: PeerSpeakingSubmission[];
+  lastActiveDate: string;
+  lastSyncedAt?: number;
+  syncSource?: 'tgcloud' | 'local-preview';
+  meta?: Record<string, unknown>;
+}

@@ -175,22 +175,44 @@ export function saveUserStateLocal(state: UserProgressState): void {
   }
 }
 
+export function isDemoPreviewEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  const tg = getTelegramWebApp();
+  if (tg?.initData && tg.initData.length > 0) return false;
+  return new URLSearchParams(window.location.search).get('demo') === '1';
+}
+
 export function loadUserStateLocal(defaultState: UserProgressState): UserProgressState {
   try {
     const tgUser = getTelegramWebApp()?.initDataUnsafe?.user;
     const tgFullName = tgUser
       ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ').trim() || tgUser.first_name
       : '';
+    const demoMode = isDemoPreviewEnabled();
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as UserProgressState;
-      if (tgUser) {
-        parsed.telegramUserId = String(tgUser.id);
-        parsed.displayName = tgFullName || parsed.displayName;
-        parsed.username = tgUser.username || parsed.username;
-        parsed.photoUrl = tgUser.photo_url || parsed.photoUrl;
+      // Purge any stale prototype demo seed cached in real Telegram WebView / normal browser
+      const isStaleDemoSeed = !demoMode && parsed.telegramUserId === 'demo-tg-user';
+      if (!isStaleDemoSeed) {
+        if (tgUser) {
+          parsed.telegramUserId = String(tgUser.id);
+          parsed.displayName = tgFullName || parsed.displayName;
+          parsed.username = tgUser.username || parsed.username;
+          parsed.photoUrl = tgUser.photo_url || parsed.photoUrl;
+        }
+        // Normalize unrated state honestly when no real XP/lessons exist
+        const hasLessons = Object.values(parsed.completedSkillsByUnit || {}).some((unitMap) =>
+          Object.values(unitMap || {}).some((v) => Number(v || 0) > 0)
+        );
+        if (!hasLessons && Number(parsed.xp || 0) === 0 && !demoMode) {
+          parsed.currentBand = null;
+          parsed.streakDays = 0;
+          parsed.skillBands = { listening: 0, reading: 0, writing: 0, speaking: 0 };
+        }
+        return parsed;
       }
-      return parsed;
+      localStorage.removeItem(STORAGE_KEY);
     }
     if (tgUser) {
       return {
@@ -218,11 +240,10 @@ export interface ProfileBootstrapResponse {
     photoUrl?: string;
     nativeLang?: UserProgressState['nativeLang'];
     targetTrack?: UserProgressState['targetTrack'];
-    currentBand: number;
+    currentBand: number | null;
     targetBand: number;
     streakDays: number;
     xp: number;
-    credits: number;
     meta?: Record<string, unknown>;
     schemaVersion?: number;
     lastActiveDate?: string;
@@ -287,7 +308,7 @@ export function mergeBootstrapIntoState(
   }
 
   const remoteFullName = [rUser.firstName, rUser.lastName].filter(Boolean).join(' ').trim();
-  const hasRemoteHistory = rUser.xp > 0 || remoteLessons.length > 0;
+  const hasRemoteHistory = rUser.xp > 0 || remoteLessons.length > 0 || (remote.srsCards || []).length > 0;
 
   return {
     ...local,
@@ -298,25 +319,25 @@ export function mergeBootstrapIntoState(
     nativeLang: rUser.nativeLang || local.nativeLang,
     targetTrack: rUser.targetTrack || local.targetTrack,
     currentBand: hasRemoteHistory
-      ? Number(rUser.currentBand || local.currentBand)
-      : Math.max(local.currentBand, Number(rUser.currentBand || 5.5)),
+      ? rUser.currentBand !== null && Number(rUser.currentBand) > 0
+        ? Number(rUser.currentBand)
+        : null
+      : null,
     targetBand: Number(rUser.targetBand || local.targetBand),
-    streakDays: Math.max(1, Number(rUser.streakDays || local.streakDays)),
-    xp: hasRemoteHistory ? Number(rUser.xp || 0) : Math.max(local.xp, Number(rUser.xp || 0)),
-    energyBolts: hasRemoteHistory
-      ? Number(rUser.credits ?? local.energyBolts)
-      : Math.max(local.energyBolts, Number(rUser.credits ?? 25)),
-    skillBands: remote.skillBands
-      ? {
-          listening: Number(remote.skillBands.listening ?? local.skillBands.listening),
-          reading: Number(remote.skillBands.reading ?? local.skillBands.reading),
-          writing: Number(remote.skillBands.writing ?? local.skillBands.writing),
-          speaking: Number(remote.skillBands.speaking ?? local.skillBands.speaking),
-        }
-      : local.skillBands,
-    completedSkillsByUnit: nextCompletedByUnit,
-    completedCheckpoints: nextCheckpoints,
-    srsCards: Array.from(mergedCardsMap.values()),
+    streakDays: hasRemoteHistory ? Math.max(0, Number(rUser.streakDays || 0)) : 0,
+    xp: Number(rUser.xp || 0),
+    skillBands:
+      hasRemoteHistory && remote.skillBands
+        ? {
+            listening: Number(remote.skillBands.listening ?? 0),
+            reading: Number(remote.skillBands.reading ?? 0),
+            writing: Number(remote.skillBands.writing ?? 0),
+            speaking: Number(remote.skillBands.speaking ?? 0),
+          }
+        : { listening: 0, reading: 0, writing: 0, speaking: 0 },
+    completedSkillsByUnit: hasRemoteHistory ? nextCompletedByUnit : {},
+    completedCheckpoints: hasRemoteHistory ? nextCheckpoints : {},
+    srsCards: hasRemoteHistory ? Array.from(mergedCardsMap.values()) : [],
     lastActiveDate: rUser.lastActiveDate || local.lastActiveDate,
     lastSyncedAt: remote.syncedAt || Date.now(),
     syncSource: 'tgcloud',
@@ -355,7 +376,6 @@ async function dispatchProfileSync(state: UserProgressState): Promise<void> {
     targetBand: state.targetBand,
     streakDays: state.streakDays,
     xp: state.xp,
-    energyBolts: state.energyBolts,
     skillBands: state.skillBands,
     completedSkillsByUnit: state.completedSkillsByUnit,
     completedCheckpoints: state.completedCheckpoints,

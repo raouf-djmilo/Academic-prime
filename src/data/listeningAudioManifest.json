@@ -1,0 +1,430 @@
+{
+  "unit-1": {
+    "audioUrl": "./audio/listening/unit-01.mp3",
+    "totalSec": 56.25,
+    "sizeKb": 220.1,
+    "accentCode": "UK",
+    "voices": [
+      "en-GB-OliverNeural",
+      "en-GB-HollieNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Clerk",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 0.0,
+        "endSec": 5.62
+      },
+      {
+        "speaker": "Student",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 6.0,
+        "endSec": 12.48
+      },
+      {
+        "speaker": "Clerk",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 12.86,
+        "endSec": 21.71
+      },
+      {
+        "speaker": "Student",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 22.09,
+        "endSec": 27.71
+      },
+      {
+        "speaker": "Clerk",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 28.09,
+        "endSec": 37.74
+      },
+      {
+        "speaker": "Student",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 38.12,
+        "endSec": 48.6
+      },
+      {
+        "speaker": "Clerk",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 48.98,
+        "endSec": 56.23
+      }
+    ]
+  },
+  "unit-2": {
+    "audioUrl": "./audio/listening/unit-02.mp3",
+    "totalSec": 37.18,
+    "sizeKb": 145.6,
+    "accentCode": "UK",
+    "voices": [
+      "en-GB-OliverNeural",
+      "en-GB-HollieNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Omar",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 0.0,
+        "endSec": 4.94
+      },
+      {
+        "speaker": "Clara",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 5.32,
+        "endSec": 15.84
+      },
+      {
+        "speaker": "Omar",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 16.22,
+        "endSec": 21.18
+      },
+      {
+        "speaker": "Clara",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 21.56,
+        "endSec": 31.16
+      },
+      {
+        "speaker": "Omar",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 31.54,
+        "endSec": 37.16
+      }
+    ]
+  },
+  "unit-3": {
+    "audioUrl": "./audio/listening/unit-03.mp3",
+    "totalSec": 37.93,
+    "sizeKb": 148.5,
+    "accentCode": "AU",
+    "voices": [
+      "en-AU-WilliamMultilingualNeural",
+      "en-AU-NatashaNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Host",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 0.0,
+        "endSec": 5.88
+      },
+      {
+        "speaker": "Caller",
+        "voice": "en-AU-NatashaNeural",
+        "startSec": 6.26,
+        "endSec": 12.88
+      },
+      {
+        "speaker": "Host",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 13.26,
+        "endSec": 21.93
+      },
+      {
+        "speaker": "Caller",
+        "voice": "en-AU-NatashaNeural",
+        "startSec": 22.31,
+        "endSec": 29.08
+      },
+      {
+        "speaker": "Host",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 29.46,
+        "endSec": 37.9
+      }
+    ]
+  },
+  "unit-4": {
+    "audioUrl": "./audio/listening/unit-04.mp3",
+    "totalSec": 31.71,
+    "sizeKb": 124.3,
+    "accentCode": "UK",
+    "voices": [
+      "en-GB-HollieNeural",
+      "en-GB-OliverNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Maya",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 0.0,
+        "endSec": 6.53
+      },
+      {
+        "speaker": "Tom",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 6.91,
+        "endSec": 16.34
+      },
+      {
+        "speaker": "Maya",
+        "voice": "en-GB-HollieNeural",
+        "startSec": 16.72,
+        "endSec": 24.33
+      },
+      {
+        "speaker": "Tom",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 24.71,
+        "endSec": 31.69
+      }
+    ]
+  },
+  "unit-5": {
+    "audioUrl": "./audio/listening/unit-05.mp3",
+    "totalSec": 27.81,
+    "sizeKb": 109.0,
+    "accentCode": "AU",
+    "voices": [
+      "en-AU-WilliamMultilingualNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Lecturer",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 0.0,
+        "endSec": 11.33
+      },
+      {
+        "speaker": "Lecturer",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 11.71,
+        "endSec": 19.87
+      },
+      {
+        "speaker": "Lecturer",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 20.25,
+        "endSec": 27.78
+      }
+    ]
+  },
+  "unit-6": {
+    "audioUrl": "./audio/listening/unit-06.mp3",
+    "totalSec": 27.85,
+    "sizeKb": 109.2,
+    "accentCode": "US",
+    "voices": [
+      "en-US-AndrewNeural",
+      "en-US-AvaNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Ben",
+        "voice": "en-US-AndrewNeural",
+        "startSec": 0.0,
+        "endSec": 4.82
+      },
+      {
+        "speaker": "Lina",
+        "voice": "en-US-AvaNeural",
+        "startSec": 5.2,
+        "endSec": 14.11
+      },
+      {
+        "speaker": "Ben",
+        "voice": "en-US-AndrewNeural",
+        "startSec": 14.49,
+        "endSec": 21.74
+      },
+      {
+        "speaker": "Lina",
+        "voice": "en-US-AvaNeural",
+        "startSec": 22.12,
+        "endSec": 27.83
+      }
+    ]
+  },
+  "unit-7": {
+    "audioUrl": "./audio/listening/unit-07.mp3",
+    "totalSec": 27.06,
+    "sizeKb": 106.1,
+    "accentCode": "UK",
+    "voices": [
+      "en-GB-OliverNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Guide",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 0.0,
+        "endSec": 8.52
+      },
+      {
+        "speaker": "Guide",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 8.9,
+        "endSec": 18.69
+      },
+      {
+        "speaker": "Guide",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 19.07,
+        "endSec": 27.04
+      }
+    ]
+  },
+  "unit-8": {
+    "audioUrl": "./audio/listening/unit-08.mp3",
+    "totalSec": 23.25,
+    "sizeKb": 91.2,
+    "accentCode": "UK",
+    "voices": [
+      "en-GB-OliverNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Engineer",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 0.0,
+        "endSec": 6.72
+      },
+      {
+        "speaker": "Engineer",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 7.1,
+        "endSec": 14.32
+      },
+      {
+        "speaker": "Engineer",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 14.7,
+        "endSec": 23.22
+      }
+    ]
+  },
+  "unit-9": {
+    "audioUrl": "./audio/listening/unit-09.mp3",
+    "totalSec": 21.78,
+    "sizeKb": 85.5,
+    "accentCode": "AU",
+    "voices": [
+      "en-AU-WilliamMultilingualNeural",
+      "en-AU-NatashaNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Sam",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 0.0,
+        "endSec": 6.19
+      },
+      {
+        "speaker": "Nina",
+        "voice": "en-AU-NatashaNeural",
+        "startSec": 6.57,
+        "endSec": 14.25
+      },
+      {
+        "speaker": "Sam",
+        "voice": "en-AU-WilliamMultilingualNeural",
+        "startSec": 14.63,
+        "endSec": 21.76
+      }
+    ]
+  },
+  "unit-10": {
+    "audioUrl": "./audio/listening/unit-10.mp3",
+    "totalSec": 20.05,
+    "sizeKb": 78.7,
+    "accentCode": "US",
+    "voices": [
+      "en-US-AndrewNeural",
+      "en-US-AvaNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Manager",
+        "voice": "en-US-AndrewNeural",
+        "startSec": 0.0,
+        "endSec": 7.63
+      },
+      {
+        "speaker": "Assistant",
+        "voice": "en-US-AvaNeural",
+        "startSec": 8.01,
+        "endSec": 13.15
+      },
+      {
+        "speaker": "Manager",
+        "voice": "en-US-AndrewNeural",
+        "startSec": 13.53,
+        "endSec": 20.03
+      }
+    ]
+  },
+  "unit-11": {
+    "audioUrl": "./audio/listening/unit-11.mp3",
+    "totalSec": 30.75,
+    "sizeKb": 120.5,
+    "accentCode": "CA",
+    "voices": [
+      "en-CA-LiamNeural",
+      "en-CA-ClaraNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Clerk",
+        "voice": "en-CA-LiamNeural",
+        "startSec": 0.0,
+        "endSec": 7.54
+      },
+      {
+        "speaker": "Visitor",
+        "voice": "en-CA-ClaraNeural",
+        "startSec": 7.92,
+        "endSec": 12.91
+      },
+      {
+        "speaker": "Clerk",
+        "voice": "en-CA-LiamNeural",
+        "startSec": 13.29,
+        "endSec": 22.02
+      },
+      {
+        "speaker": "Visitor",
+        "voice": "en-CA-ClaraNeural",
+        "startSec": 22.4,
+        "endSec": 25.55
+      },
+      {
+        "speaker": "Clerk",
+        "voice": "en-CA-LiamNeural",
+        "startSec": 25.93,
+        "endSec": 30.73
+      }
+    ]
+  },
+  "unit-12": {
+    "audioUrl": "./audio/listening/unit-12.mp3",
+    "totalSec": 25.69,
+    "sizeKb": 100.7,
+    "accentCode": "UK",
+    "voices": [
+      "en-GB-OliverNeural"
+    ],
+    "segments": [
+      {
+        "speaker": "Speaker",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 0.0,
+        "endSec": 8.18
+      },
+      {
+        "speaker": "Speaker",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 8.56,
+        "endSec": 17.61
+      },
+      {
+        "speaker": "Speaker",
+        "voice": "en-GB-OliverNeural",
+        "startSec": 17.99,
+        "endSec": 25.67
+      }
+    ]
+  }
+}

@@ -93,3 +93,24 @@ export const mediaAssets = table('media_assets', {
   skillId: text('skill_id').notNull(),
   accent: text('accent').notNull(),
 });
+
+export const botConfig = table('bot_config', {
+  configKey: text('config_key').primaryKey(),
+  configValue: text('config_value').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const drillClaims = table(
+  'drill_claims',
+  {
+    claimKey: text('claim_key').primaryKey(),
+    telegramId: integer('telegram_id').notNull(),
+    drillId: text('drill_id').notNull(),
+    selectedIndex: integer('selected_index').notNull(),
+    isCorrect: integer('is_correct').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    userCreatedIdx: index('idx_drill_claims_user').on(t.telegramId, t.createdAt),
+  })
+);

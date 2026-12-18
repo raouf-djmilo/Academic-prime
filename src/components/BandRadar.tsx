@@ -18,7 +18,8 @@ export function BandRadar({ user }: BandRadarProps) {
   const cy = 130;
   const maxR = 90;
 
-  const bandToRadius = (band: number) => Math.max(0.2, Math.min(1, band / 9)) * maxR;
+  const bandToRadius = (band: number) => (band <= 0 ? 0.08 : Math.max(0.2, Math.min(1, band / 9))) * maxR;
+  const hasOverall = user.currentBand !== null && user.currentBand > 0;
 
   const axes = [
     { key: 'listening' as const, label: 'Listening', dx: 0, dy: -1 },
@@ -52,9 +53,14 @@ export function BandRadar({ user }: BandRadarProps) {
           <div className="flex items-center justify-between w-full">
             <span className="eyebrow-track text-[#777777]">CURRENT VS TARGET ({user.targetBand.toFixed(1)})</span>
             <span className="text-base font-black text-[#1899D6] num-tabular">
-              Overall {user.currentBand.toFixed(1)}
+              {hasOverall ? `Overall ${user.currentBand!.toFixed(1)}` : 'Overall —'}
             </span>
           </div>
+          {!hasOverall && (
+            <div className="w-full rounded-xl bg-[#F3F8FF] border border-[#B8E3FF] px-3 py-2 text-center text-xs font-extrabold text-[#1899D6]">
+              Complete 1 skill to unlock your Band
+            </div>
+          )}
 
           <svg viewBox="0 0 260 260" className="w-64 h-64" role="img" aria-label="4-Skill IELTS Band Radar">
             {[0.33, 0.66, 1].map((scale) => (
@@ -105,16 +111,16 @@ export function BandRadar({ user }: BandRadarProps) {
             })}
 
             <text x={cx} y="20" textAnchor="middle" className="fill-[#3C3C3C] text-[12px] font-black">
-              Listening ({user.skillBands.listening.toFixed(1)})
+              Listening ({user.skillBands.listening > 0 ? user.skillBands.listening.toFixed(1) : '—'})
             </text>
             <text x="235" y={cy + 4} textAnchor="end" className="fill-[#3C3C3C] text-[12px] font-black">
-              Reading ({user.skillBands.reading.toFixed(1)})
+              Reading ({user.skillBands.reading > 0 ? user.skillBands.reading.toFixed(1) : '—'})
             </text>
             <text x={cx} y="246" textAnchor="middle" className="fill-[#3C3C3C] text-[12px] font-black">
-              Writing ({user.skillBands.writing.toFixed(1)})
+              Writing ({user.skillBands.writing > 0 ? user.skillBands.writing.toFixed(1) : '—'})
             </text>
             <text x="25" y={cy + 4} textAnchor="start" className="fill-[#3C3C3C] text-[12px] font-black">
-              Speaking ({user.skillBands.speaking.toFixed(1)})
+              Speaking ({user.skillBands.speaking > 0 ? user.skillBands.speaking.toFixed(1) : '—'})
             </text>
           </svg>
         </div>
@@ -131,7 +137,7 @@ export function BandRadar({ user }: BandRadarProps) {
                   <div className="flex items-center justify-between text-sm font-black">
                     <span className="text-[#3C3C3C]">{s.label}</span>
                     <span className="num-tabular" style={{ color: s.color }}>
-                      Band {val.toFixed(1)}
+                      {val > 0 ? `Band ${val.toFixed(1)}` : 'Not started'}
                     </span>
                   </div>
                   <div className="w-full h-3 rounded-full bg-[#EFEFEF] overflow-hidden">
@@ -147,15 +153,21 @@ export function BandRadar({ user }: BandRadarProps) {
 
           <div className="card-3d rounded-[24px] bg-white p-5 space-y-2.5" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
             <p className="eyebrow-track text-[#D9386A]">FOCUS AREAS FROM YOUR HISTORY</p>
-            {mistakes.map(([tag, count]) => (
-              <div
-                key={tag}
-                className="flex items-center justify-between rounded-xl bg-[#F7F7F7] px-3.5 py-2.5 text-xs font-extrabold"
-              >
-                <span className="text-[#3C3C3C]">{tag}</span>
-                <span className="text-[#D9386A] num-tabular">{count} alerts</span>
+            {mistakes.length === 0 ? (
+              <div className="rounded-xl bg-[#F7F7F7] px-3.5 py-3 text-xs font-bold text-[#777777]">
+                No mistake patterns logged yet — complete your first lesson to see personalized exam tips here.
               </div>
-            ))}
+            ) : (
+              mistakes.map(([tag, count]) => (
+                <div
+                  key={tag}
+                  className="flex items-center justify-between rounded-xl bg-[#F7F7F7] px-3.5 py-2.5 text-xs font-extrabold"
+                >
+                  <span className="text-[#3C3C3C]">{tag}</span>
+                  <span className="text-[#D9386A] num-tabular">{count} alerts</span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>

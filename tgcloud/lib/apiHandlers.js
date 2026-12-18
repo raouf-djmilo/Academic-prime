@@ -11,7 +11,6 @@ export async function handleRecordLessonProgress(ctx, payload) {
   const mode = String(payload?.mode || 'listening');
   const scorePercent = Number(payload?.scorePercent || 100);
   const xpEarned = Number(payload?.xpEarned || (mode === 'checkpoint' ? 60 : 30));
-  const boltsDelta = mode === 'checkpoint' ? 10 : 2;
 
   const existing = await db
     .select()
@@ -51,7 +50,6 @@ export async function handleRecordLessonProgress(ctx, payload) {
     .update(users)
     .set({
       xp: sql`${users.xp} + ${xpEarned}`,
-      credits: sql`${users.credits} + ${boltsDelta}`,
       lastSeenAt: now,
     })
     .where(eq(users.telegramId, auth.telegramId))
@@ -121,7 +119,6 @@ export async function handleReviewSrsCard(ctx, payload) {
 export async function handlePublishSpeakingPeer(ctx, payload) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
-  const cost = Number(payload?.boltCost ?? 1);
 
   await db
     .insert(speakingSubmissions)
@@ -141,7 +138,6 @@ export async function handlePublishSpeakingPeer(ctx, payload) {
   await db
     .update(users)
     .set({
-      credits: sql`MAX(0, ${users.credits} - ${cost})`,
       xp: sql`${users.xp} + ${25}`,
       lastSeenAt: now,
     })
@@ -171,7 +167,6 @@ export async function handleSubmitPeerReview(ctx, payload) {
   await db
     .update(users)
     .set({
-      credits: sql`${users.credits} + ${3}`,
       xp: sql`${users.xp} + ${15}`,
       lastSeenAt: now,
     })

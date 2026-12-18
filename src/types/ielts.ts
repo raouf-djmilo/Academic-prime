@@ -9,10 +9,13 @@ export type SkillState = 'locked' | 'active' | 'mastered';
 
 export interface ListeningQuestion {
   id: string;
-  type: 'mcq' | 'fill';
+  type: 'mcq' | 'gap_fill' | 'speaker_match' | 'fill';
   prompt: string;
   options?: string[];
   correctAnswer: string;
+  acceptedAnswers?: string[];
+  wordLimit?: string;
+  placeholder?: string;
   hint: string;
   explanation: string;
   distractorTrap?: {
@@ -23,23 +26,53 @@ export interface ListeningQuestion {
   };
 }
 
+export interface ParaphraseBridge {
+  questionPhrase: string;
+  audioPhrase: string;
+}
+
 export interface ListeningLesson {
   title: string;
+  partLabel?: 'Part 1' | 'Part 2' | 'Part 3' | 'Part 4';
+  accentCode?: 'UK' | 'AU' | 'CA' | 'US';
   accentLabel: string;
   accentLang: 'en-GB' | 'en-AU' | 'en-US';
   telegramFileKey: string;
+  predictionCue?: string;
   context: string;
   transcript: { speaker: string; line: string }[];
+  paraphraseBridges?: ParaphraseBridge[];
   questions: ListeningQuestion[];
+}
+
+export interface ReadingVocabSpot {
+  word: string;
+  ipa?: string;
+  meaningEn: string;
+  meaningAr: string;
+  example?: string;
 }
 
 export interface ReadingQuestion {
   id: string;
-  type: 'tfng' | 'mcq';
+  type: 'tfng' | 'ynng' | 'mcq' | 'paragraph_pick' | 'gap_fill' | 'fact_opinion';
+  focusLabel?: string;
   prompt: string;
-  options: string[];
+  options?: string[];
   correctAnswer: string;
+  acceptedAnswers?: string[];
+  wordLimit?: string;
+  placeholder?: string;
+  hint?: string;
   evidenceQuote: string;
+  evidence?: {
+    paragraph: 'A' | 'B' | 'C';
+    quote: string | null;
+  };
+  paraphrasePair?: {
+    question: string;
+    passage: string;
+  };
   explanation: string;
 }
 
@@ -48,6 +81,8 @@ export interface ReadingLesson {
   sourceLabel: string;
   wordCount: number;
   paragraphs: string[];
+  labeledParagraphs?: { label: 'A' | 'B' | 'C'; text: string }[];
+  vocabSpots?: ReadingVocabSpot[];
   questions: ReadingQuestion[];
 }
 
@@ -86,12 +121,13 @@ export interface GuidebookEntry {
 export interface UnitModule {
   id: string;
   number: number;
-  bandMilestone: string;
-  targetBandValue: number;
+  icon: string;
+  categoryLabel: string;
   title: string;
   subtitle: string;
   themeColor: string;
   themeLip: string;
+  examSkills: Record<SkillId, string>;
   guidebookGrammarTitle: string;
   guidebookGrammarRule: string;
   guidebookDistractors: string[];
@@ -180,10 +216,9 @@ export interface UserProgressState {
   avatarEmoji: string;
   nativeLang: NativeLang;
   targetTrack: TargetTrack;
-  currentBand: number;
+  currentBand: number | null;
   targetBand: number;
   streakDays: number;
-  energyBolts: number;
   xp: number;
   skillBands: SkillBands;
   completedSkillsByUnit: Record<string, Record<SkillId, number>>; // 0..100

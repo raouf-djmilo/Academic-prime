@@ -6,17 +6,27 @@ import {
   UnitModule,
   UserProgressState,
 } from '../types/ielts';
+import { EDU_WORK_UNITS } from './units/eduWorkUnits';
+import { EXTENDED_UNITS } from './units/extendedUnits';
+import { LISTENING_PACKS } from './listeningPacks';
+import { READING_PACKS } from './readingPacks';
 
-export const UNIT_MODULES: UnitModule[] = [
+const UNIT_ONE: UnitModule[] = [
   {
     id: 'unit-1',
     number: 1,
-    bandMilestone: 'MODULE 1 • TARGET BAND 6.0',
-    targetBandValue: 6.0,
-    title: 'Travel & Public Transport',
-    subtitle: 'Daily commuting, ticket enquiries, and comparing urban transit options',
+    icon: '',
+    categoryLabel: 'Urban Life',
+    title: 'Urban Mobility & Transport',
+    subtitle: 'Commuting, tickets & transit',
     themeColor: '#1CB0F6',
     themeLip: '#1899D6',
+    examSkills: {
+      listening: 'Price & Number Traps',
+      reading: 'TFNG Basics',
+      writing: 'Task 1 Intro',
+      speaking: 'Part 1 Routine',
+    },
     guidebookGrammarTitle: 'Comparative Structures & Prepositions of Transit',
     guidebookGrammarRule:
       'In IELTS Part 1 & Writing Task 1, use "far more efficient than", "considerably cheaper", and accurate prepositions: "on the underground", "by tram", "commute to work".',
@@ -223,358 +233,17 @@ export const UNIT_MODULES: UnitModule[] = [
       },
     ],
   },
-  {
-    id: 'unit-2',
-    number: 2,
-    bandMilestone: 'MODULE 2 • TARGET BAND 7.0',
-    targetBandValue: 7.0,
-    title: 'Urban Life & Sustainability',
-    subtitle: 'Green architecture, renewable grids, and modern city planning',
-    themeColor: '#58CC02',
-    themeLip: '#46A302',
-    guidebookGrammarTitle: 'Complex Concession Clauses (Although / Despite)',
-    guidebookGrammarRule:
-      'Boost Grammatical Range by contrasting ideas cleanly: "Although urban green roofs require upfront capital, they lower cooling costs long-term" vs "Despite the initial expense, green roofs..."',
-    guidebookDistractors: [
-      'TRUE vs NOT GIVEN: Do not assume a city policy saves money unless the text explicitly mentions budget or cost.',
-      'Clause Traps: "Despite" must be followed by a noun/gerund, never a full subject + verb clause.',
-    ],
-    guidebookConnectors: ['Although', 'Despite', 'Nevertheless', 'Moreover', 'As a result'],
-    guidebookVocab: [
-      {
-        word: 'Sustainable',
-        ipa: '/səˈsteɪ.nə.bəl/',
-        pos: 'adj',
-        bandLevel: 'Band 7.0',
-        meaningAr: 'مستدام وصديق للبيئة',
-        meaningEn: 'Able to continue over time without depleting resources.',
-        collocation: 'sustainable urban planning',
-        example: 'Sustainable urban planning balances housing density with accessible parks.',
-      },
-      {
-        word: 'Mitigate',
-        ipa: '/ˈmɪt.ɪ.ɡeɪt/',
-        pos: 'verb',
-        bandLevel: 'Band 8.0',
-        meaningAr: 'يخفف من حدة أو أثر مشكلة',
-        meaningEn: 'Make something harmful or severe less intense.',
-        collocation: 'mitigate climate risks',
-        example: 'Tree-lined avenues help mitigate the urban heat island effect.',
-      },
-      {
-        word: 'Incentive',
-        ipa: '/ɪnˈsen.tɪv/',
-        pos: 'noun',
-        bandLevel: 'Band 7.0',
-        meaningAr: 'حافز مالي أو تشجيعي',
-        meaningEn: 'Something that motivates or encourages action.',
-        collocation: 'financial tax incentives',
-        example: 'Municipal tax incentives accelerated solar panel adoption across suburbs.',
-      },
-      {
-        word: 'Urbanization',
-        ipa: '/ˌɜː.bə.naɪˈzeɪ.ʃən/',
-        pos: 'noun',
-        bandLevel: 'Band 7.5',
-        meaningAr: 'التوسع العمراني والنزوح نحو المدن',
-        meaningEn: 'The process by which more people move to live in cities.',
-        collocation: 'rapid urbanization',
-        example: 'Rapid urbanization places unprecedented pressure on water supplies.',
-      },
-    ],
-    listening: {
-      title: 'Section 3: Eco-District Research Project',
-      accentLabel: 'Australian English (AU)',
-      accentLang: 'en-AU',
-      telegramFileKey: 'tg_audio_unit2_sec3_ecocity',
-      context: 'Two environmental design students compare findings on vertical gardens and rainwater harvesting.',
-      transcript: [
-        {
-          speaker: 'Maya',
-          line: 'Liam, have you finished checking the thermal sensors on the library green roof?',
-        },
-        {
-          speaker: 'Liam',
-          line: 'Yes! Surface temperatures were 12 degrees lower than on the traditional gravel roof next door.',
-        },
-        {
-          speaker: 'Maya',
-          line: 'Impressive. What about the irrigation cost? Dr. Patel warned it might exceed our budget.',
-        },
-        {
-          speaker: 'Liam',
-          line: 'Surprisingly, captured rainwater covered 85% of the summer demand, so maintenance stayed well within budget.',
-        },
-      ],
-      questions: [
-        {
-          id: 'u2-l1',
-          type: 'mcq',
-          prompt: 'How much cooler was the green roof compared to the traditional gravel roof?',
-          options: ['5 degrees', '12 degrees', '18 degrees', '85 degrees'],
-          correctAnswer: '12 degrees',
-          hint: 'Listen for the exact temperature difference reported by Liam.',
-          explanation: 'Liam reports surface temperatures were 12 degrees lower; 85% later refers to rainwater coverage, not temperature.',
-          distractorTrap: {
-            decoy: '85 (rainwater % figure)',
-            trueValue: '12 degrees lower',
-            transcriptDecoyPhrase: '85%',
-            transcriptAnswerPhrase: '12 degrees lower',
-          },
-        },
-        {
-          id: 'u2-l2',
-          type: 'mcq',
-          prompt: 'Why did the irrigation cost stay within budget?',
-          options: [
-            'The university cancelled the summer phase',
-            'Rainwater harvesting supplied most of the needed water',
-            'Dr. Patel provided extra funding',
-          ],
-          correctAnswer: 'Rainwater harvesting supplied most of the needed water',
-          hint: 'Pay attention to the percentage of water covered.',
-          explanation: 'Dr. Patel’s budget warning was a distractor—captured rainwater covered 85% of summer demand.',
-          distractorTrap: {
-            decoy: 'Dr. Patel warned it might exceed budget',
-            trueValue: 'Rainwater covered 85% of demand',
-            transcriptDecoyPhrase: 'Dr. Patel warned it might exceed our budget',
-            transcriptAnswerPhrase: 'captured rainwater covered 85% of the summer demand',
-          },
-        },
-      ],
-    },
-    reading: {
-      title: 'Sponge Cities and Urban Flood Resilience',
-      sourceLabel: 'IELTS Academic Reading · 138 words',
-      wordCount: 138,
-      paragraphs: [
-        'For over a century, cities managed heavy rainfall by sealing streets with impermeable concrete and rushing stormwater into underground pipes. However, intense storms caused by rapid urbanization increasingly overwhelm conventional drainage networks.',
-        'The "sponge city" model reverses this philosophy. Instead of repelling water, planners install permeable pavements, sunken bioswales, and restored wetlands that absorb rainfall directly where it lands. Filtered water is stored in underground cisterns for dry summer months.',
-        'Pilot districts in Wuhan and Singapore demonstrated that sponge infrastructure can mitigate peak flood volumes by up to 70%, while simultaneously lowering surrounding street temperatures during heatwaves.',
-      ],
-      questions: [
-        {
-          id: 'u2-r1',
-          type: 'tfng',
-          prompt: 'Traditional concrete drainage systems were designed to store rainwater for dry summer seasons.',
-          options: ['TRUE', 'FALSE', 'NOT GIVEN'],
-          correctAnswer: 'FALSE',
-          evidenceQuote: 'sealing streets with impermeable concrete and rushing stormwater into underground pipes.',
-          explanation: 'Traditional systems rushed stormwater away; storing water for summer is a feature of sponge cities.',
-        },
-        {
-          id: 'u2-r2',
-          type: 'mcq',
-          prompt: 'What secondary benefit did pilot sponge districts deliver besides flood reduction?',
-          options: [
-            'Lower summer street temperatures',
-            'Cheaper underground rail tickets',
-            'Higher residential property taxes',
-          ],
-          correctAnswer: 'Lower summer street temperatures',
-          evidenceQuote: 'while simultaneously lowering surrounding street temperatures during heatwaves.',
-          explanation: 'The final paragraph highlights cooling benefits during heatwaves.',
-        },
-      ],
-    },
-    writing: {
-      id: 'u2-w1',
-      taskType: 'Task 2',
-      prompt: 'Rewrite this weak claim into an academic concession paragraph arguing for green incentives.',
-      weakSentence:
-        'Solar roofs cost a lot of money at the start. Still, cities should give money to house owners so they put them on roofs and save power.',
-      targetConnectors: ['Although', 'Despite', 'Nevertheless', 'Moreover'],
-      targetAcademicWords: ['incentive', 'sustainable', 'mitigate', 'urbanization', 'emissions'],
-      band8Model:
-        'Although installing rooftop solar panels requires substantial upfront capital, municipal tax incentives can offset early expenses for homeowners. Moreover, widespread clean-energy adoption helps cities mitigate peak grid demand and curb carbon emissions amid rapid urbanization.',
-      minWords: 28,
-      checklist: [
-        'Write at least 28 words',
-        'Use a concession connector (Although / Despite / Nevertheless)',
-        'Include 2+ academic words (incentive, mitigate, sustainable, urbanization)',
-        'Write 2 or more clear academic sentences',
-      ],
-    },
-    speaking: [
-      {
-        id: 'u2-s1',
-        part: 'Part 3',
-        question: 'Should city governments spend more on public parks or on expanding highways?',
-        band8Sample:
-          'Although highways may appear to ease short-term bottlenecks, prioritizing green parks yields far more sustainable long-term benefits by mitigating heatwaves and improving residents’ mental wellbeing.',
-        keyPhrases: ['although', 'sustainable', 'mitigating', 'wellbeing'],
-        targetWpm: [120, 155],
-      },
-    ],
-    checkpointQuestions: [
-      {
-        id: 'u2-cp1',
-        skill: 'reading',
-        prompt: 'What is the core difference between FALSE and NOT GIVEN in IELTS Reading?',
-        options: [
-          'FALSE directly contradicts the passage; NOT GIVEN lacks enough information either way',
-          'NOT GIVEN means the statement is slightly false',
-          'FALSE means the exact word is missing from paragraph one',
-        ],
-        correctAnswer: 'FALSE directly contradicts the passage; NOT GIVEN lacks enough information either way',
-        explanation: 'Never assume outside knowledge—check whether the text explicitly opposes the claim or simply omits it.',
-      },
-      {
-        id: 'u2-cp2',
-        skill: 'writing',
-        prompt: 'Which structure is grammatically accurate at Band 8.0?',
-        options: [
-          'Despite the high initial cost, green roofs reduce energy bills.',
-          'Despite it costs a lot, green roofs reduce energy bills.',
-          'Although the high initial cost, green roofs reduce energy bills.',
-        ],
-        correctAnswer: 'Despite the high initial cost, green roofs reduce energy bills.',
-        explanation: '"Despite" takes a noun phrase or -ing gerund; "Although" takes a full subject + verb clause.',
-      },
-    ],
-  },
-  {
-    id: 'unit-3',
-    number: 3,
-    bandMilestone: 'MODULE 3 • TARGET BAND 8.0',
-    targetBandValue: 8.0,
-    title: 'Academic Research & Innovation',
-    subtitle: 'Empirical studies, data interpretation, and balanced argument synthesis',
-    themeColor: '#CE82FF',
-    themeLip: '#A55EEA',
-    guidebookGrammarTitle: 'Hedging Language & Passive Reporting (Band 8+)',
-    guidebookGrammarRule:
-      'Academic Band 8 writing avoids sweeping absolutes. Use hedging ("appears to indicate", "empirical findings suggest") instead of "proves 100%".',
-    guidebookDistractors: [
-      'Absolute Quantifiers: Words like "all", "always", or "every" in TFNG statements usually signal FALSE when the passage says "most" or "often".',
-      'Timeline Swaps: Academic lectures compare past methods (31% recall) with new trials (82% recall).',
-    ],
-    guidebookConnectors: ['However', 'Empirical data suggests', 'Consequently', 'Whereas', 'Primarily'],
-    guidebookVocab: [
-      {
-        word: 'Empirical',
-        ipa: '/ɪmˈpɪr.ɪ.kəl/',
-        pos: 'adj',
-        bandLevel: 'Band 8.0',
-        meaningAr: 'تجريبي قائم على الملاحظة والبيانات',
-        meaningEn: 'Based on verifiable observation or experiment rather than theory alone.',
-        collocation: 'empirical evidence',
-        example: 'Empirical evidence suggests spaced repetition doubles long-term recall.',
-      },
-      {
-        word: 'Ubiquitous',
-        ipa: '/juːˈbɪk.wɪ.təs/',
-        pos: 'adj',
-        bandLevel: 'Band 8.5',
-        meaningAr: 'منتشر في كل مكان',
-        meaningEn: 'Present, appearing, or found everywhere.',
-        collocation: 'ubiquitous digital tools',
-        example: 'Smartphones have become ubiquitous in modern university lecture halls.',
-      },
-    ],
-    listening: {
-      title: 'Section 4: Memory & Spaced Repetition Lecture',
-      accentLabel: 'North American (US)',
-      accentLang: 'en-US',
-      telegramFileKey: 'tg_audio_unit3_sec4_memory',
-      context: 'An academic lecture excerpt on Ebbinghaus forgetting curves and retrieval intervals.',
-      transcript: [
-        {
-          speaker: 'Lecturer',
-          line: 'In today’s cognitive psychology seminar, let us examine why cramming fails long-term retention.',
-        },
-        {
-          speaker: 'Lecturer',
-          line: 'When learners review a vocabulary item right before forgetting occurs, neural pathways strengthen substantially.',
-        },
-        {
-          speaker: 'Lecturer',
-          line: 'Empirical trials showed students using adaptive intervals recalled 82% of academic terms after six weeks, compared with just 31% for massed repetition.',
-        },
-      ],
-      questions: [
-        {
-          id: 'u3-l1',
-          type: 'mcq',
-          prompt: 'What percentage of terms did spaced-interval students recall after six weeks?',
-          options: ['31%', '62%', '82%', '94%'],
-          correctAnswer: '82%',
-          hint: 'Contrast the spaced group with the 31% massed repetition group.',
-          explanation: '31% is the massed-repetition decoy; adaptive spaced-interval students recalled 82%.',
-          distractorTrap: {
-            decoy: '31% (massed cramming)',
-            trueValue: '82% (adaptive intervals)',
-            transcriptDecoyPhrase: '31%',
-            transcriptAnswerPhrase: '82%',
-          },
-        },
-      ],
-    },
-    reading: {
-      title: 'Peer Review and Scientific Reproducibility',
-      sourceLabel: 'IELTS Academic Reading · 120 words',
-      wordCount: 120,
-      paragraphs: [
-        'Modern scientific publishing relies heavily on independent peer review to verify methodology before findings reach the public. Yet over the past decade, meta-researchers noted that promising laboratory results frequently fail when replicated by independent teams.',
-        'To enhance transparency, leading journals now encourage pre-registration—requiring researchers to declare hypotheses and sample sizes before collecting data. This simple procedural reform curbs selective reporting and strengthens public trust in empirical literature.',
-      ],
-      questions: [
-        {
-          id: 'u3-r1',
-          type: 'tfng',
-          prompt: 'Pre-registration requires scientists to publish their final conclusions before running experiments.',
-          options: ['TRUE', 'FALSE', 'NOT GIVEN'],
-          correctAnswer: 'FALSE',
-          evidenceQuote: 'requiring researchers to declare hypotheses and sample sizes before collecting data.',
-          explanation: 'They declare hypotheses and sample sizes beforehand, not final conclusions.',
-        },
-      ],
-    },
-    writing: {
-      id: 'u3-w1',
-      taskType: 'Task 1',
-      prompt: 'Summarize an upward research trend using cautious hedging and academic lexis.',
-      weakSentence:
-        'The chart shows digital study apps went up a lot from 2018 to 2025 and everyone uses them now.',
-      targetConnectors: ['However', 'Moreover', 'Consequently', 'Whereas'],
-      targetAcademicWords: ['empirical', 'ubiquitous', 'substantial', 'innovation', 'predominantly'],
-      band8Model:
-        'Between 2018 and 2025, adoption of mobile study platforms experienced a substantial upward trajectory, becoming virtually ubiquitous among university applicants. Moreover, empirical surveys indicate that learners predominantly value interactive audio feedback.',
-      minWords: 25,
-      checklist: [
-        'Write at least 25 words',
-        'Include 1+ formal connector (Moreover / Whereas / Consequently)',
-        'Use 2+ Band 8 lexis words (substantial, ubiquitous, empirical, predominantly)',
-        'Avoid exaggerated claims like "everyone"',
-      ],
-    },
-    speaking: [
-      {
-        id: 'u3-s1',
-        part: 'Part 3',
-        question: 'How has technology changed the way university students conduct research?',
-        band8Sample:
-          'Digital archives have made academic journals practically ubiquitous; however, students still need rigorous critical thinking to distinguish credible empirical evidence from unreliable sources.',
-        keyPhrases: ['ubiquitous', 'however', 'empirical evidence', 'distinguish'],
-        targetWpm: [120, 155],
-      },
-    ],
-    checkpointQuestions: [
-      {
-        id: 'u3-cp1',
-        skill: 'writing',
-        prompt: 'Which phrase demonstrates Band 8.0 academic hedging?',
-        options: [
-          'Empirical data appears to suggest a correlation between sleep and recall.',
-          'This graph proves beyond any doubt that every student sleeps poorly.',
-          'Everybody knows sleeping helps memory a lot.',
-        ],
-        correctAnswer: 'Empirical data appears to suggest a correlation between sleep and recall.',
-        explanation: '"Appears to suggest" expresses measured, objective academic precision.',
-      },
-    ],
-  },
 ];
+
+export const UNIT_MODULES: UnitModule[] = [
+  ...UNIT_ONE,
+  ...EDU_WORK_UNITS,
+  ...EXTENDED_UNITS,
+].map((unit) => ({
+  ...unit,
+  listening: LISTENING_PACKS[unit.id] || unit.listening,
+  reading: READING_PACKS[unit.id] || unit.reading,
+}));
 
 export const INITIAL_SRS_CARDS: SrsCard[] = [
   {
@@ -833,58 +502,67 @@ export const INITIAL_PEER_SUBMISSIONS: PeerSpeakingSubmission[] = [
   },
 ];
 
+/**
+ * Strict Real-User Clean Zero State (used for every new Telegram user).
+ * Zero fake Band, zero fake XP, zero fake completed lessons, zero due SRS badges.
+ */
 export const DEFAULT_USER_STATE: UserProgressState = {
-  telegramUserId: 'demo-tg-user',
-  displayName: 'Yacine',
-  avatarEmoji: '🦊',
+  telegramUserId: '',
+  displayName: 'Learner',
+  avatarEmoji: '',
   nativeLang: 'ar',
   targetTrack: 'en-ielts',
-  currentBand: 5.5,
+  currentBand: null,
   targetBand: 7.5,
-  streakDays: 12,
-  energyBolts: 25,
-  xp: 340,
+  streakDays: 0,
+  xp: 0,
+  skillBands: {
+    listening: 0,
+    reading: 0,
+    writing: 0,
+    speaking: 0,
+  },
+  completedSkillsByUnit: {},
+  unlockedCheckpoints: {},
+  completedCheckpoints: {},
+  mistakeTags: {},
+  srsCards: [],
+  peerSubmissions: INITIAL_PEER_SUBMISSIONS,
+  lastActiveDate: '',
+};
+
+/**
+ * Optional pre-populated Demo State — ONLY loaded when explicitly passed ?demo=1 outside Telegram.
+ */
+export const DEMO_USER_STATE: UserProgressState = {
+  telegramUserId: 'demo-tg-user',
+  displayName: 'Demo Learner',
+  avatarEmoji: '',
+  nativeLang: 'ar',
+  targetTrack: 'en-ielts',
+  currentBand: 6.0,
+  targetBand: 7.5,
+  streakDays: 5,
+  xp: 180,
   skillBands: {
     listening: 6.0,
-    reading: 5.5,
-    writing: 5.0,
-    speaking: 5.5,
+    reading: 6.0,
+    writing: 5.5,
+    speaking: 6.0,
   },
   completedSkillsByUnit: {
     'unit-1': {
       listening: 100,
       reading: 100,
-      writing: 40,
-      speaking: 0,
-    },
-    'unit-2': {
-      listening: 0,
-      reading: 0,
-      writing: 0,
-      speaking: 0,
-    },
-    'unit-3': {
-      listening: 0,
-      reading: 0,
       writing: 0,
       speaking: 0,
     },
   },
-  unlockedCheckpoints: {
-    'unit-1': false,
-    'unit-2': false,
-    'unit-3': false,
-  },
-  completedCheckpoints: {
-    'unit-1': false,
-    'unit-2': false,
-    'unit-3': false,
-  },
+  unlockedCheckpoints: {},
+  completedCheckpoints: {},
   mistakeTags: {
     'Section 1 Distractors': 2,
     'TFNG Evidence Scanning': 1,
-    'Cohesive Transitions': 3,
-    'Speaking Pauses > 2s': 2,
   },
   srsCards: INITIAL_SRS_CARDS,
   peerSubmissions: INITIAL_PEER_SUBMISSIONS,

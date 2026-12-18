@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Lock, Star, Volume2, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Volume2, X } from 'lucide-react';
 import { SkillId, UnitModule, UserProgressState } from '../types/ielts';
 import { haptics, speakText } from '../services/tgServerless';
 import { useTelegramBackButton } from '../lib/telegramNative';
@@ -26,10 +26,8 @@ const SKILL_META: Record<
   SkillId,
   {
     title: string;
-    subtitle: string;
     bg: string;
     lip: string;
-    trackTint: string;
     softBorder: string;
     softLip: string;
     activeCardBg: string;
@@ -38,54 +36,40 @@ const SKILL_META: Record<
 > = {
   listening: {
     title: 'Listening Studio',
-    subtitle: 'Audio & Distractors',
     bg: '#1CB0F6',
     lip: '#1899D6',
-    trackTint: 'rgba(28, 176, 246, 0.18)',
-    softBorder: 'rgba(28, 176, 246, 0.55)',
-    softLip: 'rgba(24, 153, 214, 0.55)',
+    softBorder: 'rgba(28, 176, 246, 0.5)',
+    softLip: 'rgba(24, 153, 214, 0.5)',
     activeCardBg: '#F0FAFF',
     icon: Headphones25DIcon,
   },
   reading: {
     title: 'Reading Lab',
-    subtitle: 'TFNG & Scanning',
     bg: '#58CC02',
     lip: '#46A302',
-    trackTint: 'rgba(88, 204, 2, 0.18)',
-    softBorder: 'rgba(88, 204, 2, 0.55)',
-    softLip: 'rgba(70, 163, 2, 0.55)',
+    softBorder: 'rgba(88, 204, 2, 0.5)',
+    softLip: 'rgba(70, 163, 2, 0.5)',
     activeCardBg: '#F4FCEE',
     icon: Book25DIcon,
   },
   writing: {
     title: 'Writing Clinic',
-    subtitle: 'Band 8 Cohesion',
     bg: '#CE82FF',
     lip: '#A55EEA',
-    trackTint: 'rgba(206, 130, 255, 0.18)',
-    softBorder: 'rgba(206, 130, 255, 0.55)',
-    softLip: 'rgba(165, 94, 234, 0.55)',
+    softBorder: 'rgba(206, 130, 255, 0.5)',
+    softLip: 'rgba(165, 94, 234, 0.5)',
     activeCardBg: '#FAF3FF',
     icon: PenNib25DIcon,
   },
   speaking: {
     title: 'Speaking Arena',
-    subtitle: 'Fluency & Pacing',
     bg: '#FF5C8D',
     lip: '#D9386A',
-    trackTint: 'rgba(255, 92, 141, 0.18)',
-    softBorder: 'rgba(255, 92, 141, 0.55)',
-    softLip: 'rgba(217, 56, 106, 0.55)',
+    softBorder: 'rgba(255, 92, 141, 0.5)',
+    softLip: 'rgba(217, 56, 106, 0.5)',
     activeCardBg: '#FFF4F7',
     icon: Mic25DIcon,
   },
-};
-
-const UNIT_BANNER_COLORS: Record<string, { bg: string; lip: string }> = {
-  'unit-1': { bg: '#149FE8', lip: '#0F7DB8' },
-  'unit-2': { bg: '#48B802', lip: '#388F00' },
-  'unit-3': { bg: '#A55EEA', lip: '#7E3AF2' },
 };
 
 const SKILL_ORDER: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];
@@ -100,41 +84,61 @@ export function LearnHub({
   onSaveToSrs,
 }: LearnHubProps) {
   const [guidebookOpen, setGuidebookOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryFilter, setLibraryFilter] = useState<'all' | 'active' | 'done'>('all');
   const [chestShake, setChestShake] = useState(false);
   const [lockedHint, setLockedHint] = useState(false);
 
   useTelegramBackButton(guidebookOpen, () => setGuidebookOpen(false));
+  useTelegramBackButton(libraryOpen, () => setLibraryOpen(false));
 
-  const activeUnit = units.find((u) => u.id === selectedUnitId) || units[0];
-  const bannerColors = UNIT_BANNER_COLORS[activeUnit.id] || {
+  const activeIdx = Math.max(0, units.findIndex((u) => u.id === selectedUnitId));
+  const activeUnit = units[activeIdx] || units[0];
+  const bannerColors = {
     bg: activeUnit.themeColor,
     lip: activeUnit.themeLip,
   };
 
-  const unitProgress = user.completedSkillsByUnit[activeUnit.id] || {
-    listening: 0,
-    reading: 0,
-    writing: 0,
-    speaking: 0,
+  const getUnitStats = (unitId: string) => {
+    const map = user.completedSkillsByUnit[unitId] || {
+      listening: 0,
+      reading: 0,
+      writing: 0,
+      speaking: 0,
+    };
+    const done = SKILL_ORDER.filter((s) => (map[s] || 0) >= 100).length;
+    const anyProgress = SKILL_ORDER.some((s) => (map[s] || 0) > 0);
+    const cpDone = Boolean(user.completedCheckpoints[unitId]);
+    const xp =
+      SKILL_ORDER.reduce((sum, s) => sum + ((map[s] || 0) >= 100 ? 35 : (map[s] || 0) > 0 ? 15 : 0), 0) +
+      (cpDone ? 60 : 0);
+    return { map, done, anyProgress, cpDone, xp, pct: Math.round((done / 4) * 100) };
   };
 
-  const completedCount = SKILL_ORDER.filter((s) => (unitProgress[s] || 0) >= 100).length;
-  const unitPct = Math.round((completedCount / 4) * 100);
-  const allSkillsComplete = completedCount === 4;
-  const checkpointDone = Boolean(user.completedCheckpoints[activeUnit.id]);
-  const unitXp =
-    SKILL_ORDER.reduce((sum, s) => sum + ((unitProgress[s] || 0) >= 100 ? 35 : (unitProgress[s] || 0) > 0 ? 15 : 0), 0) +
-    (checkpointDone ? 60 : 0);
+  const activeStats = getUnitStats(activeUnit.id);
+  const allSkillsComplete = activeStats.done === 4;
+  const recommendedSkill = SKILL_ORDER.find((s) => (activeStats.map[s] || 0) < 100) || null;
 
-  // Recommend first incomplete skill
-  const recommendedSkill = SKILL_ORDER.find((s) => (unitProgress[s] || 0) < 100) || null;
-
-  // Exact SVG Progress Ring Geometry: 56x56 container, cx=28 cy=28 r=25 strokeWidth=3.5
-  const ringRadius = 25;
+  // Clean single-ring geometry (only rendered when 0 < pct < 100)
+  const ringRadius = 26;
   const circumference = 2 * Math.PI * ringRadius;
 
+  const filteredUnits = units.filter((u) => {
+    const st = getUnitStats(u.id);
+    if (libraryFilter === 'active') return st.anyProgress && st.done < 4;
+    if (libraryFilter === 'done') return st.done === 4 || st.cpDone;
+    return true;
+  });
+
+  const handleStepUnit = (delta: number) => {
+    const nextIdx = (activeIdx + delta + units.length) % units.length;
+    haptics.tap('light');
+    haptics.select();
+    onSelectUnit(units[nextIdx].id);
+  };
+
   const handleChestClick = () => {
-    if (!allSkillsComplete && !checkpointDone) {
+    if (!allSkillsComplete && !activeStats.cpDone) {
       haptics.error();
       setChestShake(true);
       setLockedHint(true);
@@ -148,42 +152,51 @@ export function LearnHub({
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-3.5 pb-nav-safe space-y-3.5">
-      {/* ZONE 2A — Compact Unit Switcher Strip (Synced to Unit Banner Color) */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-        {units.map((unit) => {
-          const isSelected = unit.id === activeUnit.id;
-          const unitDone = Boolean(user.completedCheckpoints[unit.id]);
-          const pillPalette = UNIT_BANNER_COLORS[unit.id] || {
-            bg: unit.themeColor,
-            lip: unit.themeLip,
-          };
-          return (
-            <button
-              key={unit.id}
-              type="button"
-              onClick={() => {
-                haptics.tap('light');
-                haptics.select();
-                onSelectUnit(unit.id);
-              }}
-              className={`btn-3d px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-black whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                isSelected ? 'text-white' : 'bg-white text-[#3C3C3C] border-2 border-[#E5E5E5]'
-              }`}
-              style={{
-                backgroundColor: isSelected ? pillPalette.bg : '#FFFFFF',
-                ['--lip-color' as string]: isSelected ? pillPalette.lip : '#D4D4D4',
-                ['--lip-height' as string]: '3px',
-              }}
-            >
-              <span>Unit {unit.number}</span>
-              <span className="text-[11px] opacity-85 num-tabular">· {unit.targetBandValue.toFixed(1)}</span>
-              {unitDone && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-            </button>
-          );
-        })}
+      {/* ZONE 2A — Scalable Tactile Unit Selector Bar (12+ Open Modular IELTS Units) */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => handleStepUnit(-1)}
+          aria-label="Previous unit"
+          className="btn-3d w-10 h-10 rounded-2xl bg-white border-2 border-[#E5E5E5] text-[#3C3C3C] flex items-center justify-center shrink-0"
+          style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+        >
+          <ChevronLeft className="w-4 h-4 stroke-[3]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptics.tap('light');
+            setLibraryOpen(true);
+          }}
+          className="btn-3d flex-1 h-10 px-3.5 rounded-2xl bg-white border-2 border-[#E5E5E5] hover:border-[#1CB0F6] flex items-center justify-between gap-2 min-w-0"
+          style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <BookOpen className="w-4 h-4 text-[#1899D6] shrink-0" />
+            <span className="text-xs sm:text-sm font-black text-[#3C3C3C] whitespace-nowrap">
+              Unit {activeUnit.number} / {units.length}
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-[11px] font-black text-[#1899D6] whitespace-nowrap shrink-0">
+            Library
+            <ChevronDown className="w-3.5 h-3.5 stroke-[3]" />
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleStepUnit(1)}
+          aria-label="Next unit"
+          className="btn-3d w-10 h-10 rounded-2xl bg-white border-2 border-[#E5E5E5] text-[#3C3C3C] flex items-center justify-center shrink-0"
+          style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+        >
+          <ChevronRight className="w-4 h-4 stroke-[3]" />
+        </button>
       </div>
 
-      {/* ZONE 2B — Integrated Mission Hero Banner (with embedded Unit Progress strip) */}
+      {/* ZONE 2B — Integrated Mission Hero Banner (NO Band Labels on Units) */}
       <section
         className="btn-3d rounded-[20px] text-white overflow-hidden"
         style={{
@@ -194,13 +207,13 @@ export function LearnHub({
       >
         <div className="flex items-stretch justify-between">
           <div className="p-4 space-y-1 min-w-0">
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-white/85">
-              UNIT {activeUnit.number} • TARGET BAND {activeUnit.targetBandValue.toFixed(1)}
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-white/90">
+              UNIT {activeUnit.number} • {activeUnit.categoryLabel}
             </p>
             <h1 className="text-[20px] font-black leading-tight text-white text-balance">
               {activeUnit.title}
             </h1>
-            <p className="text-[13px] font-bold text-white/95 leading-snug">
+            <p className="text-[13px] font-bold text-white/95 leading-snug truncate">
               {activeUnit.subtitle}
             </p>
           </div>
@@ -226,26 +239,27 @@ export function LearnHub({
             Unit Progress
           </span>
           <div className="flex-1 h-2.5 rounded-full bg-black/22 overflow-hidden">
-            {unitPct > 0 && (
+            {activeStats.pct > 0 && (
               <div
                 className="h-full rounded-full bg-[#FFC800] transition-all duration-300"
-                style={{ width: `${unitPct}%` }}
+                style={{ width: `${activeStats.pct}%` }}
               />
             )}
           </div>
           <span className="text-xs font-black text-white whitespace-nowrap num-tabular">
-            {completedCount} / 4 Skills • {unitXp} XP
+            {activeStats.done} / 4 Skills • {activeStats.xp} XP
           </span>
         </div>
       </section>
 
-      {/* ZONE 3 — Smart 2x2 Skill Grid (Strict 3-State Visual Hierarchy & Exact 56x56 SVG Ring Math) */}
+      {/* ZONE 3 — Smart 2x2 Skill Grid (ZERO "circles inside circles" clutter!) */}
       <section aria-label="4-Skill IELTS Modules" className="grid grid-cols-2 gap-3">
         {SKILL_ORDER.map((skillId) => {
           const meta = SKILL_META[skillId];
           const Icon = meta.icon;
-          const pct = unitProgress[skillId] || 0;
+          const pct = Math.max(0, Math.min(100, Number(activeStats.map[skillId] || 0)));
           const isMastered = pct >= 100;
+          const isInProgress = pct > 0 && pct < 100;
           const isNext = recommendedSkill === skillId;
 
           const dashOffset = circumference - (pct / 100) * circumference;
@@ -258,7 +272,7 @@ export function LearnHub({
                 haptics.tap('light');
                 onStartSkill(activeUnit, skillId);
               }}
-              className="card-3d card-3d-interactive relative rounded-[20px] p-3.5 text-left flex flex-col justify-between min-h-[136px] transition-colors"
+              className="card-3d card-3d-interactive relative rounded-[20px] p-3.5 text-left flex flex-col justify-between min-h-[138px] transition-colors"
               style={{
                 backgroundColor: isNext ? meta.activeCardBg : '#FFFFFF',
                 borderColor: isNext
@@ -274,45 +288,61 @@ export function LearnHub({
                   : '#D4D4D4',
               }}
             >
-              {/* Top Row: Exact 56x56 SVG Progress Ring + 42x42 Centered Disc + State Badge */}
+              {/* Top Row: Clean 3-State Icon Geometry + Honest Badge */}
               <div className="flex items-start justify-between gap-2 w-full">
-                <div className="w-[56px] h-[56px] relative flex items-center justify-center shrink-0">
-                  <svg
-                    viewBox="0 0 56 56"
-                    width="56"
-                    height="56"
-                    className="block -rotate-90"
-                    aria-hidden="true"
-                  >
-                    <circle
-                      cx="28"
-                      cy="28"
-                      r={ringRadius}
-                      strokeWidth="3.5"
-                      stroke={meta.trackTint}
-                      fill="none"
-                    />
-                    {pct > 0 && (
+                {isInProgress ? (
+                  /* State B: 1..99% -> Single thin outer SVG arc with 4px air gap */
+                  <div className="w-[56px] h-[56px] relative flex items-center justify-center shrink-0">
+                    <svg
+                      viewBox="0 0 56 56"
+                      width="56"
+                      height="56"
+                      className="block -rotate-90"
+                      aria-hidden="true"
+                    >
                       <circle
                         cx="28"
                         cy="28"
                         r={ringRadius}
-                        strokeWidth="3.5"
+                        strokeWidth="3"
+                        stroke="#ECECEC"
+                        fill="none"
+                      />
+                      <circle
+                        cx="28"
+                        cy="28"
+                        r={ringRadius}
+                        strokeWidth="3"
                         stroke={meta.bg}
                         fill="none"
                         strokeLinecap="round"
                         strokeDasharray={circumference}
                         strokeDashoffset={dashOffset}
                       />
-                    )}
-                  </svg>
-                  <div
-                    className="absolute w-[42px] h-[42px] rounded-full flex items-center justify-center"
-                    style={{ backgroundColor: meta.bg }}
-                  >
-                    <Icon className="w-5 h-5" />
+                    </svg>
+                    <div
+                      className="absolute w-[40px] h-[40px] rounded-full flex items-center justify-center"
+                      style={{ backgroundColor: meta.bg }}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  /* State A (0%) & State C (100%) -> Clean solid disc, NO outer ring */
+                  <div className="relative w-[44px] h-[44px] shrink-0">
+                    <div
+                      className="w-[44px] h-[44px] rounded-full flex items-center justify-center"
+                      style={{ backgroundColor: meta.bg }}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
+                    {isMastered && (
+                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#FFC800] border-2 border-white flex items-center justify-center text-[#704600]">
+                        <Check className="w-3 h-3 stroke-[3.5]" />
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {isNext ? (
                   <span
@@ -322,82 +352,84 @@ export function LearnHub({
                     START
                   </span>
                 ) : isMastered ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF6D6] border border-[#F0D06B] text-[#D99600] text-[10px] font-black whitespace-nowrap shrink-0">
-                    <Star className="w-3 h-3 fill-[#FFC800] text-[#D99600]" />
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6FBE0] border border-[#58CC02]/60 text-[#2F6F00] text-[10px] font-black whitespace-nowrap shrink-0">
+                    <Check className="w-3 h-3 stroke-[3]" />
                     Done
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-full bg-[#F7F7F7] border border-[#E5E5E5] text-[#777777] text-[10px] font-extrabold whitespace-nowrap shrink-0 num-tabular">
-                    {pct}% · Open
+                    {pct}%
                   </span>
                 )}
               </div>
 
-              {/* Bottom Row: Compact Title + Subtitle */}
-              <div className="mt-2.5 space-y-0.5">
+              {/* Bottom Row: Skill Title + Official IELTS Sub-Skill Technique */}
+              <div className="mt-3 space-y-0.5">
                 <h2 className="text-[15px] sm:text-base font-black text-[#3C3C3C] leading-tight">
                   {meta.title}
                 </h2>
-                <p className="text-xs font-bold text-[#777777] leading-tight">{meta.subtitle}</p>
+                <p className="text-xs font-bold text-[#777777] leading-tight">
+                  {activeUnit.examSkills[skillId]}
+                </p>
               </div>
             </button>
           );
         })}
       </section>
 
-      {/* ZONE 4 — Honest Band Checkpoint Chest (Locked with Lock Icon vs Radiant Gold Claim) */}
+      {/* ZONE 4 — Honest Unit Checkpoint Chest (No Band Label) */}
       <section>
         <button
           type="button"
           onClick={handleChestClick}
           className={`card-3d w-full rounded-[20px] px-4 py-3.5 flex items-center justify-between gap-3 text-left ${
-            allSkillsComplete || checkpointDone ? 'card-3d-interactive spring-pop' : ''
+            allSkillsComplete || activeStats.cpDone ? 'card-3d-interactive spring-pop' : ''
           } ${chestShake ? 'shake-error' : ''}`}
           style={{
-            backgroundColor: checkpointDone
+            backgroundColor: activeStats.cpDone
               ? '#FFF9DB'
               : allSkillsComplete
               ? '#FFC800'
               : '#F7F7F7',
-            borderColor: allSkillsComplete || checkpointDone ? '#E5A400' : '#E5E5E5',
-            borderBottomWidth: allSkillsComplete || checkpointDone ? '5px' : '4px',
+            borderColor: allSkillsComplete || activeStats.cpDone ? '#E5A400' : '#E5E5E5',
+            borderBottomWidth: allSkillsComplete || activeStats.cpDone ? '5px' : '4px',
             ['--lip-color' as string]:
-              allSkillsComplete || checkpointDone ? '#E5A400' : '#D4D4D4',
+              allSkillsComplete || activeStats.cpDone ? '#E5A400' : '#D4D4D4',
           }}
         >
           <div className="flex items-center gap-3 min-w-0">
             <Chest25DIcon
-              unlocked={allSkillsComplete || checkpointDone}
+              unlocked={allSkillsComplete || activeStats.cpDone}
               className="w-12 h-12 shrink-0"
             />
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-[15px] sm:text-base font-black text-[#3C3C3C]">
-                  Band {activeUnit.targetBandValue.toFixed(1)} Mini-Mock
+                  Unit Checkpoint Mock
                 </h3>
                 <span
                   className="px-2 py-0.5 rounded-full text-[10px] font-black num-tabular whitespace-nowrap"
                   style={{
-                    backgroundColor: allSkillsComplete || checkpointDone ? '#FFF6D6' : '#E5E5E5',
-                    color: allSkillsComplete || checkpointDone ? '#8C5A00' : '#777777',
+                    backgroundColor: allSkillsComplete || activeStats.cpDone ? '#FFF6D6' : '#E5E5E5',
+                    color: allSkillsComplete || activeStats.cpDone ? '#8C5A00' : '#777777',
                   }}
                 >
-                  {checkpointDone ? 'Cleared' : `${completedCount} / 4 Skills`}
+                  {activeStats.cpDone ? 'Cleared' : `${activeStats.done} / 4 Skills`}
                 </span>
               </div>
               <p className="text-xs font-bold text-[#777777]">
                 {lockedHint
-                  ? `Complete all 4 skills first (${completedCount}/4 done)`
+                  ? `Complete all 4 skills first (${activeStats.done}/4 done)`
                   : allSkillsComplete
-                  ? 'Unlocked! Claim your Band upgrade test'
+                  ? 'Unlocked! Take this unit’s mixed-skill mock'
                   : 'Complete all 4 skills in this unit to unlock'}
               </p>
             </div>
           </div>
 
-          {allSkillsComplete || checkpointDone ? (
+          {allSkillsComplete || activeStats.cpDone ? (
             <span className="px-3 py-1.5 rounded-xl bg-white text-[#8C5A00] text-[11px] font-black uppercase tracking-wide whitespace-nowrap shrink-0">
-              {checkpointDone ? 'REPLAY' : 'CLAIM & START'}
+              {activeStats.cpDone ? 'REPLAY' : 'START MOCK'}
             </span>
           ) : (
             <div className="w-9 h-9 rounded-xl bg-[#EAEAEA] text-[#9E9E9E] flex items-center justify-center shrink-0">
@@ -407,7 +439,134 @@ export function LearnHub({
         </button>
       </section>
 
-      {/* Guidebook Modal Sheet: Band 7-8 AWL Vocabulary, Common Exam Distractors & Connectors */}
+      {/* Unit Library Slide-Up Sheet (Browse All 12+ Open IELTS Units) */}
+      {libraryOpen && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="spring-pop w-full sm:max-w-xl max-h-[88vh] bg-white rounded-t-3xl sm:rounded-3xl border-2 border-[#E5E5E5] flex flex-col overflow-hidden pb-safe">
+            <div className="p-4 sm:p-5 bg-[#1CB0F6] text-white flex items-center justify-between gap-3">
+              <div>
+                <p className="eyebrow-track text-white/90">OPEN IELTS CURRICULUM</p>
+                <h2 className="text-lg font-black">Unit Library ({units.length} Core Topics)</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  setLibraryOpen(false);
+                }}
+                className="w-10 h-10 rounded-xl bg-black/15 hover:bg-black/25 flex items-center justify-center"
+                aria-label="Close unit library"
+              >
+                <X className="w-5 h-5 stroke-[3]" />
+              </button>
+            </div>
+
+            {/* Filter Chips */}
+            <div className="px-4 py-3 border-b border-[#EFEFEF] flex items-center gap-2 bg-[#FAFAFA]">
+              {(
+                [
+                  { id: 'all', label: `All (${units.length})` },
+                  { id: 'active', label: 'In Progress' },
+                  { id: 'done', label: 'Done' },
+                ] as const
+              ).map((chip) => {
+                const selected = libraryFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      haptics.select();
+                      setLibraryFilter(chip.id);
+                    }}
+                    className={`px-3 py-1.5 rounded-full text-xs font-black border transition-colors ${
+                      selected
+                        ? 'bg-[#DDF4FF] border-[#1CB0F6] text-[#1899D6]'
+                        : 'bg-white border-[#E5E5E5] text-[#777777]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Unit Cards */}
+            <div className="p-4 overflow-y-auto space-y-2.5">
+              {filteredUnits.length === 0 ? (
+                <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-6 text-center text-sm font-bold text-[#777777]">
+                  No units match this filter yet. Pick any topic from All to begin!
+                </div>
+              ) : (
+                filteredUnits.map((unit) => {
+                  const st = getUnitStats(unit.id);
+                  const isCurrent = unit.id === activeUnit.id;
+                  return (
+                    <button
+                      key={unit.id}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        haptics.select();
+                        onSelectUnit(unit.id);
+                        setLibraryOpen(false);
+                      }}
+                      className={`card-3d w-full rounded-2xl p-3.5 text-left transition-colors ${
+                        isCurrent ? 'bg-[#F0FAFF] border-[#1CB0F6]' : 'bg-white border-[#E5E5E5]'
+                      }`}
+                      style={{
+                        ['--lip-color' as string]: isCurrent ? '#1899D6' : '#D4D4D4',
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-[#F3F8FF] border border-[#B8E3FF] text-[11px] font-black text-[#1899D6] flex items-center justify-center shrink-0 mt-0.5 num-tabular">
+                            {unit.number}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#777777]">
+                              {unit.categoryLabel}
+                            </p>
+                            <h3 className="text-sm font-black text-[#3C3C3C] leading-snug">
+                              {unit.title}
+                            </h3>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-black num-tabular shrink-0 ${
+                            st.done === 4
+                              ? 'bg-[#E6FBE0] text-[#46A302]'
+                              : 'bg-[#F3F8FF] text-[#1899D6]'
+                          }`}
+                        >
+                          {st.done}/4
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        <span className="px-2 py-0.5 rounded-lg bg-[#E8F7FF] text-[10px] font-extrabold text-[#1899D6]">
+                          L: {unit.examSkills.listening}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#ECFAE3] text-[10px] font-extrabold text-[#46A302]">
+                          R: {unit.examSkills.reading}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#F7ECFF] text-[10px] font-extrabold text-[#8B46D9]">
+                          W: {unit.examSkills.writing}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-[#FFECF2] text-[10px] font-extrabold text-[#D9386A]">
+                          S: {unit.examSkills.speaking}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Guidebook Modal Sheet */}
       {guidebookOpen && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="spring-pop w-full sm:max-w-xl max-h-[88vh] bg-white rounded-t-3xl sm:rounded-3xl border-2 border-[#E5E5E5] flex flex-col overflow-hidden pb-safe">
@@ -433,16 +592,14 @@ export function LearnHub({
             </div>
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-              {/* Grammar */}
               <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-4 space-y-1.5">
-                <p className="eyebrow-track text-[#1899D6]">Grammar & Structure</p>
+                <p className="eyebrow-track text-[#1899D6]">Grammar &amp; Structure</p>
                 <h3 className="text-base font-black text-[#3C3C3C]">{activeUnit.guidebookGrammarTitle}</h3>
                 <p className="text-sm font-bold text-[#555555] leading-relaxed">
                   {activeUnit.guidebookGrammarRule}
                 </p>
               </div>
 
-              {/* Common Exam Distractors */}
               <div className="rounded-2xl bg-[#FFF9DB] border-2 border-[#FFC800] p-4 space-y-2">
                 <p className="eyebrow-track text-[#B97800]">Common IELTS Exam Distractors</p>
                 <ul className="space-y-1.5">
@@ -454,9 +611,8 @@ export function LearnHub({
                 </ul>
               </div>
 
-              {/* Speaking & Writing Connectors */}
               <div className="space-y-2">
-                <p className="eyebrow-track text-[#A55EEA]">Useful Speaking & Writing Connectors</p>
+                <p className="eyebrow-track text-[#A55EEA]">Useful Speaking &amp; Writing Connectors</p>
                 <div className="flex flex-wrap gap-2">
                   {activeUnit.guidebookConnectors.map((conn) => (
                     <span
@@ -469,9 +625,8 @@ export function LearnHub({
                 </div>
               </div>
 
-              {/* Key Academic Word List (AWL) with RTL Arabic & + SRS Toggle */}
               <div className="space-y-3">
-                <p className="eyebrow-track text-[#777777]">Band 7–8 Key Vocabulary (AWL)</p>
+                <p className="eyebrow-track text-[#777777]">Key Academic Word List (AWL)</p>
                 {activeUnit.guidebookVocab.map((item) => {
                   const isSaved = user.srsCards.some(
                     (c) => c.word.toLowerCase() === item.word.toLowerCase()
@@ -503,7 +658,7 @@ export function LearnHub({
                                 : 'bg-[#F7F7F7] border-[#E5E5E5] hover:border-[#1CB0F6] text-[#3C3C3C]'
                             }`}
                           >
-                            {isSaved ? '✓ Saved' : '+ SRS'}
+                            {isSaved ? 'Saved' : '+ SRS'}
                           </button>
                           <button
                             type="button"

@@ -46,12 +46,12 @@ export function BottomNav({ activeTab, onSelectTab, dueVocabCount }: BottomNavPr
                 haptics.select();
                 onSelectTab(item.id);
               }}
-              className="min-h-[50px] flex flex-col items-center justify-center gap-1 rounded-[14px] outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1CB0F6] transition-transform duration-150 active:scale-95"
+              className="min-h-[50px] flex flex-col items-center justify-center gap-1 rounded-[14px] outline-none focus:outline-none focus-visible:outline-none transition-transform duration-150 active:scale-95"
             >
               <div
                 className={`relative flex items-center justify-center rounded-[14px] transition-all duration-150 ${
                   isActive
-                    ? 'bg-[#DDF4FF] border-2 border-[#84D8FF] px-3 py-1 scale-[1.06]'
+                    ? 'bg-[#DDF4FF] border-2 border-[#84D8FF] px-3 py-1 scale-[1.04]'
                     : 'px-3 py-1 border-2 border-transparent hover:bg-[#F7F7F7]'
                 }`}
               >

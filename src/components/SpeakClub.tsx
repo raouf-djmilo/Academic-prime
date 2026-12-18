@@ -21,7 +21,7 @@ import { ConfettiBurst } from './TactileIcons';
 
 interface SpeakClubProps {
   user: UserProgressState;
-  onPublishPeerSubmission: (sub: PeerSpeakingSubmission, boltCost: number) => void;
+  onPublishPeerSubmission: (sub: PeerSpeakingSubmission) => void;
   onSubmitPeerRating: (submissionId: string, score: number) => void;
   onSpeakingPracticeDone: (estimatedBand: number) => void;
 }
@@ -1272,41 +1272,38 @@ export function SpeakClub({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  disabled={submittedToPeer || user.energyBolts < 1 || isTooShortOrQuiet}
+                  disabled={submittedToPeer || isTooShortOrQuiet}
                   onClick={() => {
                     haptics.success();
-                    onPublishPeerSubmission(
-                      {
-                        id: `peer-${Date.now()}`,
-                        alias: `${user.displayName} (You)`,
-                        topic: activeCard.topic,
-                        prompt: activeCard.prompt,
-                        bandTarget: `Target ${user.targetBand.toFixed(1)}`,
-                        durationSec,
-                        wpm: arenaReport.wpm || 126,
-                        pauseRatio: arenaReport.pauseRatioPercent,
-                        transcriptSnippet:
-                          transcript.trim() ||
-                          'Practice recording submitted for community Fluency & Clarity ratings.',
-                        ratingsCount: 0,
-                        avgScore: acousticAdjustedBand,
-                        isMine: true,
-                      },
-                      1
-                    );
+                    onPublishPeerSubmission({
+                      id: `peer-${Date.now()}`,
+                      alias: `${user.displayName} (You)`,
+                      topic: activeCard.topic,
+                      prompt: activeCard.prompt,
+                      bandTarget: `Target ${user.targetBand.toFixed(1)}`,
+                      durationSec,
+                      wpm: arenaReport.wpm || 126,
+                      pauseRatio: arenaReport.pauseRatioPercent,
+                      transcriptSnippet:
+                        transcript.trim() ||
+                        'Practice recording submitted for community Fluency & Clarity ratings.',
+                      ratingsCount: 0,
+                      avgScore: acousticAdjustedBand,
+                      isMine: true,
+                    });
                     onSpeakingPracticeDone(acousticAdjustedBand);
                     setSubmittedToPeer(true);
                     setShowConfetti(true);
                     window.setTimeout(() => setShowConfetti(false), 1100);
                   }}
                   className={`btn-3d py-3 px-4 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 ${
-                    submittedToPeer || user.energyBolts < 1 || isTooShortOrQuiet
+                    submittedToPeer || isTooShortOrQuiet
                       ? 'bg-[#E5E5E5] text-[#AFAFAF] cursor-not-allowed'
                       : 'bg-[#1CB0F6] text-white'
                   }`}
                   style={{
                     ['--lip-color' as string]:
-                      submittedToPeer || user.energyBolts < 1 || isTooShortOrQuiet
+                      submittedToPeer || isTooShortOrQuiet
                         ? '#D4D4D4'
                         : '#1899D6',
                   }}
@@ -1317,7 +1314,7 @@ export function SpeakClub({
                       ? 'Sent to Peer Swap!'
                       : isTooShortOrQuiet
                       ? `Speak ${minValidSec}s+ to Submit`
-                      : 'Submit to Peer Swap (-1 ⚡)'}
+                      : 'Share to Peer Swap (Free)'}
                   </span>
                 </button>
 
@@ -1471,16 +1468,16 @@ export function SpeakClub({
                   ? ratio >= 0.85 && ratio <= 1.2
                     ? {
                         bg: 'bg-[#E6FBE0] border-[#58CC02] text-[#2F6F00]',
-                        text: `🎯 Great rhythm! (${shadowDurationSec.toFixed(1)}s vs ${dynamicNativeSec.toFixed(1)}s)`,
+                        text: `Great rhythm (${shadowDurationSec.toFixed(1)}s vs ${dynamicNativeSec.toFixed(1)}s)`,
                       }
                     : ratio < 0.85
                     ? {
                         bg: 'bg-[#DDF4FF] border-[#1CB0F6] text-[#1899D6]',
-                        text: `⚡ Slightly fast — slow down near ${dynamicNativeSec.toFixed(1)}s`,
+                        text: `Slightly fast — aim near ${dynamicNativeSec.toFixed(1)}s`,
                       }
                     : {
                         bg: 'bg-[#FFF9DB] border-[#FFC800] text-[#8C5A00]',
-                        text: `🐢 Too slow — aim near ${dynamicNativeSec.toFixed(1)}s`,
+                        text: `Slightly slow — aim near ${dynamicNativeSec.toFixed(1)}s`,
                       }
                   : null;
 
@@ -1538,7 +1535,7 @@ export function SpeakClub({
          ========================================================================== */}
       {mode === 'peer' && (
         <div className="space-y-3.5">
-          {/* Compact 3D Economy Header Banner */}
+          {/* Compact Community Exchange Header Banner (Free & Unlimited) */}
           <div
             className="card-3d rounded-[20px] bg-[#FFF4F7] border-[#FFB8CE] p-3.5 flex items-center justify-between gap-3"
             style={{ ['--lip-color' as string]: '#D9386A' }}
@@ -1546,17 +1543,17 @@ export function SpeakClub({
             <div className="space-y-0.5">
               <p className="eyebrow-track text-[#D9386A]">COMMUNITY SPEAKING EXCHANGE</p>
               <p className="text-xs font-extrabold text-[#3C3C3C]">
-                Review 2 peers → Earn +2 ⚡ & +30 XP to unlock reviews on your own recordings
+                Rate peer responses to earn +15 XP — Peer Swap is free &amp; unlimited for everyone.
               </p>
             </div>
-            <div className="px-3 py-1.5 rounded-2xl bg-white border-2 border-[#FFB8CE] text-sm font-black text-[#D9386A] whitespace-nowrap shrink-0 num-tabular">
-              ⚡ {user.energyBolts}
+            <div className="px-3 py-1.5 rounded-2xl bg-white border-2 border-[#FFB8CE] text-xs font-black text-[#D9386A] whitespace-nowrap shrink-0">
+              FREE
             </div>
           </div>
 
           {peerFeedbackToast && (
             <div className="spring-pop rounded-2xl bg-[#E6FBE0] border-2 border-[#58CC02] p-3 text-center text-xs font-black text-[#46A302]">
-              Review submitted! +15 XP & +3 ⚡ earned. Loading next learner...
+              Review submitted! +15 XP earned. Loading next learner...
             </div>
           )}
 
@@ -1649,7 +1646,7 @@ export function SpeakClub({
                             : 'bg-white border-[#E5E5E5] text-[#777777]'
                         }`}
                       >
-                        ✓ {chip}
+                        {chip}
                       </button>
                     );
                   })}
@@ -1666,7 +1663,7 @@ export function SpeakClub({
                             : 'bg-white border-[#E5E5E5] text-[#777777]'
                         }`}
                       >
-                        💡 {chip}
+                        {chip}
                       </button>
                     );
                   })}
@@ -1679,7 +1676,7 @@ export function SpeakClub({
                 className="btn-3d w-full py-3.5 rounded-2xl bg-[#58CC02] text-white text-sm font-black"
                 style={{ ['--lip-color' as string]: '#46A302' }}
               >
-                Submit Review (+15 XP • +3 ⚡)
+                Submit Review (+15 XP)
               </button>
             </div>
           )}

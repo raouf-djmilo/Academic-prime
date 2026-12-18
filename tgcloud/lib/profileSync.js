@@ -49,14 +49,14 @@ export async function runProfileBootstrap(ctx) {
         isPremium: auth.isPremium,
         nativeLang: 'ar',
         targetTrack: 'en-ielts',
-        currentBand: 5.5,
+        currentBand: 0,
         targetBand: 7.5,
-        streakDays: 1,
+        streakDays: 0,
         xp: 0,
-        credits: 25,
+        credits: 0,
         metaJson: '{}',
-        schemaVersion: 1,
-        lastActiveDate: today,
+        schemaVersion: 2,
+        lastActiveDate: '',
         lastSeenAt: now,
         createdAt: now,
       })
@@ -67,10 +67,10 @@ export async function runProfileBootstrap(ctx) {
       .insert(skillProgress)
       .values({
         telegramId: auth.telegramId,
-        listening: 5.5,
-        reading: 5.5,
-        writing: 5.0,
-        speaking: 5.5,
+        listening: 0,
+        reading: 0,
+        writing: 0,
+        speaking: 0,
         updatedAt: now,
       })
       .onConflictDoNothing({ target: skillProgress.telegramId })
@@ -78,20 +78,7 @@ export async function runProfileBootstrap(ctx) {
 
     userRow = await db.select().from(users).where(eq(users.telegramId, auth.telegramId)).get();
   } else {
-    // Smart Identity Sync: update identity only, preserving Band/XP/Streak/Credits/meta forever
-    let nextStreak = Number(userRow.streakDays || 1);
-    const prevDate = String(userRow.lastActiveDate || '');
-    if (prevDate && prevDate !== today) {
-      const prevMs = Date.parse(prevDate);
-      const todayMs = Date.parse(today);
-      const dayDiff = Math.round((todayMs - prevMs) / 86400000);
-      if (dayDiff === 1) {
-        nextStreak += 1;
-      } else if (dayDiff > 1) {
-        nextStreak = 1;
-      }
-    }
-
+    // Smart Identity Sync: update identity only, preserving Band/XP/Streak/meta forever
     await db
       .update(users)
       .set({
@@ -101,8 +88,6 @@ export async function runProfileBootstrap(ctx) {
         photoUrl: auth.photoUrl || userRow.photoUrl || '',
         languageCode: auth.languageCode,
         isPremium: auth.isPremium,
-        streakDays: nextStreak,
-        lastActiveDate: today,
         lastSeenAt: now,
       })
       .where(eq(users.telegramId, auth.telegramId))
@@ -122,10 +107,10 @@ export async function runProfileBootstrap(ctx) {
       .insert(skillProgress)
       .values({
         telegramId: auth.telegramId,
-        listening: 5.5,
-        reading: 5.5,
-        writing: 5.0,
-        speaking: 5.5,
+        listening: 0,
+        reading: 0,
+        writing: 0,
+        speaking: 0,
         updatedAt: now,
       })
       .onConflictDoNothing({ target: skillProgress.telegramId })
@@ -150,6 +135,8 @@ export async function runProfileBootstrap(ctx) {
     .all();
 
   const dueSrsCount = (srsRows || []).filter((r) => Number(r.dueAt || 0) <= now).length;
+  const hasRealProgress =
+    Number(userRow.xp || 0) > 0 || (lessonRows || []).length > 0 || (srsRows || []).length > 0;
 
   return {
     ok: true,
@@ -162,21 +149,23 @@ export async function runProfileBootstrap(ctx) {
       photoUrl: userRow.photoUrl,
       nativeLang: userRow.nativeLang,
       targetTrack: userRow.targetTrack,
-      currentBand: Number(userRow.currentBand),
-      targetBand: Number(userRow.targetBand),
-      streakDays: Number(userRow.streakDays),
-      xp: Number(userRow.xp),
-      credits: Number(userRow.credits),
+      currentBand:
+        hasRealProgress && Number(userRow.currentBand) > 0 ? Number(userRow.currentBand) : null,
+      targetBand: Number(userRow.targetBand || 7.5),
+      streakDays: hasRealProgress ? Number(userRow.streakDays || 0) : 0,
+      xp: Number(userRow.xp || 0),
       meta: safeParseJson(userRow.metaJson, {}),
-      schemaVersion: Number(userRow.schemaVersion || 1),
+      schemaVersion: Number(userRow.schemaVersion || 2),
       lastActiveDate: userRow.lastActiveDate,
     },
-    skillBands: {
-      listening: Number(skillRow?.listening ?? 5.5),
-      reading: Number(skillRow?.reading ?? 5.5),
-      writing: Number(skillRow?.writing ?? 5.0),
-      speaking: Number(skillRow?.speaking ?? 5.5),
-    },
+    skillBands: hasRealProgress
+      ? {
+          listening: Number(skillRow?.listening ?? 0),
+          reading: Number(skillRow?.reading ?? 0),
+          writing: Number(skillRow?.writing ?? 0),
+          speaking: Number(skillRow?.speaking ?? 0),
+        }
+      : { listening: 0, reading: 0, writing: 0, speaking: 0 },
     completedLessons: (lessonRows || []).map((r) => ({
       unit_id: r.unitId,
       skill_id: r.skillId,
@@ -216,9 +205,11 @@ export async function runProfileSync(ctx, payload = {}) {
       nativeLang: payload.nativeLang ?? existing?.nativeLang ?? 'ar',
       targetTrack: payload.targetTrack ?? existing?.targetTrack ?? 'en-ielts',
       currentBand:
-        typeof payload.currentBand === 'number'
+        payload.currentBand === null
+          ? 0
+          : typeof payload.currentBand === 'number'
           ? payload.currentBand
-          : Number(existing?.currentBand ?? 5.5),
+          : Number(existing?.currentBand ?? 0),
       targetBand:
         typeof payload.targetBand === 'number'
           ? payload.targetBand
@@ -226,24 +217,20 @@ export async function runProfileSync(ctx, payload = {}) {
       streakDays:
         typeof payload.streakDays === 'number'
           ? payload.streakDays
-          : Number(existing?.streakDays ?? 1),
+          : Number(existing?.streakDays ?? 0),
       xp: typeof payload.xp === 'number' ? payload.xp : Number(existing?.xp ?? 0),
-      credits:
-        typeof payload.energyBolts === 'number'
-          ? payload.energyBolts
-          : Number(existing?.credits ?? 25),
       metaJson: mergedMeta,
-      lastActiveDate: today,
+      lastActiveDate: Number(payload.xp ?? existing?.xp ?? 0) > 0 ? today : String(existing?.lastActiveDate || ''),
       lastSeenAt: now,
     })
     .where(eq(users.telegramId, auth.telegramId))
     .run();
 
   if (payload.skillBands && typeof payload.skillBands === 'object') {
-    const listening = Number(payload.skillBands.listening ?? 5.5);
-    const reading = Number(payload.skillBands.reading ?? 5.5);
-    const writing = Number(payload.skillBands.writing ?? 5.0);
-    const speaking = Number(payload.skillBands.speaking ?? 5.5);
+    const listening = Number(payload.skillBands.listening ?? 0);
+    const reading = Number(payload.skillBands.reading ?? 0);
+    const writing = Number(payload.skillBands.writing ?? 0);
+    const speaking = Number(payload.skillBands.speaking ?? 0);
     await db
       .insert(skillProgress)
       .values({

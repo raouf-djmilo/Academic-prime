@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { DEFAULT_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
+import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
 import { PeerSpeakingSubmission, SkillId, SrsCard, TabId, UnitModule, UserProgressState } from './types/ielts';
 import {
   bootstrapTelegramProfile,
   callServerlessEndpoint,
   flushPendingProfileSync,
+  isDemoPreviewEnabled,
   loadUserStateLocal,
   roundIeltsBand,
   saveUserStateLocal,
@@ -27,7 +28,8 @@ import { ProfileHub } from './components/ProfileHub';
 import { ConfettiBurst } from './components/TactileIcons';
 
 export default function App() {
-  const [user, setUser] = useState<UserProgressState>(() => loadUserStateLocal(DEFAULT_USER_STATE));
+  const initialSeed = isDemoPreviewEnabled() ? DEMO_USER_STATE : DEFAULT_USER_STATE;
+  const [user, setUser] = useState<UserProgressState>(() => loadUserStateLocal(initialSeed));
   const [activeTab, setActiveTab] = useState<TabId>('learn');
   const [selectedUnitId, setSelectedUnitId] = useState<string>(UNIT_MODULES[0].id);
   const [activeLesson, setActiveLesson] = useState<{ unit: UnitModule; mode: SkillId | 'checkpoint' } | null>(null);
@@ -44,7 +46,7 @@ export default function App() {
     });
 
     let cancelled = false;
-    bootstrapTelegramProfile(loadUserStateLocal(DEFAULT_USER_STATE))
+    bootstrapTelegramProfile(loadUserStateLocal(initialSeed))
       .then((res) => {
         if (!cancelled && res.synced) {
           setUser(res.state);
@@ -76,7 +78,6 @@ export default function App() {
     user.currentBand,
     user.targetBand,
     user.streakDays,
-    user.energyBolts,
     user.nativeLang,
     user.targetTrack,
     user.skillBands,
@@ -90,7 +91,31 @@ export default function App() {
     window.setTimeout(() => setConfettiBurst(false), 1200);
   };
 
-  const handleLessonComplete = (result: LessonCompletionResult) => {
+  const computeOverallBand = (bands: UserProgressState['skillBands']): number | null => {
+    const scored = [bands.listening, bands.reading, bands.writing, bands.speaking].filter((v) => v > 0);
+    if (scored.length === 0) return null;
+    const sum = scored.reduce((a, b) => a + b, 0);
+    return roundIeltsBand(sum / scored.length);
+  };
+
+  const bumpStreakIfNeeded = (prev: UserProgressState): { streakDays: number; lastActiveDate: string } => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (prev.lastActiveDate === today && prev.streakDays > 0) {
+      return { streakDays: prev.streakDays, lastActiveDate: today };
+    }
+    if (!prev.lastActiveDate || prev.streakDays === 0) {
+      return { streakDays: 1, lastActiveDate: today };
+    }
+    const prevMs = Date.parse(prev.lastActiveDate);
+    const todayMs = Date.parse(today);
+    const diffDays = !Number.isNaN(prevMs) && !Number.isNaN(todayMs) ? Math.round((todayMs - prevMs) / 86400000) : 0;
+    return {
+      streakDays: diffDays === 1 ? prev.streakDays + 1 : 1,
+      lastActiveDate: today,
+    };
+  };
+
+  const handleLessonComplete = (result: LessonCompletionResult, openNextSkillId?: SkillId) => {
     setUser((prev) => {
       const nextSkillsByUnit = { ...prev.completedSkillsByUnit };
       const unitMap = { ...(nextSkillsByUnit[result.unitId] || { listening: 0, reading: 0, writing: 0, speaking: 0 }) };
@@ -103,26 +128,27 @@ export default function App() {
       } else {
         unitMap[result.mode] = 100;
         nextSkillsByUnit[result.unitId] = unitMap;
-        nextSkillBands[result.mode] = Math.min(9.0, roundIeltsBand(nextSkillBands[result.mode] + 0.5));
+        const baseBand = result.scorePercent >= 85 ? 6.5 : result.scorePercent >= 65 ? 6.0 : 5.5;
+        const prevSkillBand = nextSkillBands[result.mode] || 0;
+        nextSkillBands[result.mode] =
+          prevSkillBand > 0
+            ? Math.min(9.0, roundIeltsBand(prevSkillBand + (result.scorePercent >= 70 ? 0.5 : 0)))
+            : baseBand;
       }
 
-      const avgBand = roundIeltsBand(
-        (nextSkillBands.listening +
-          nextSkillBands.reading +
-          nextSkillBands.writing +
-          nextSkillBands.speaking) /
-          4
-      );
-
+      const avgBand = computeOverallBand(nextSkillBands);
       const nextBand =
-        result.mode === 'checkpoint'
-          ? Math.min(9.0, Math.max(avgBand, roundIeltsBand(prev.currentBand + 0.5)))
-          : Math.max(prev.currentBand, avgBand);
+        result.mode === 'checkpoint' && avgBand !== null
+          ? Math.min(9.0, Math.max(avgBand, roundIeltsBand((prev.currentBand || avgBand) + 0.5)))
+          : avgBand;
+
+      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
 
       return {
         ...prev,
         xp: prev.xp + result.xpEarned,
-        energyBolts: prev.energyBolts + (result.mode === 'checkpoint' ? 10 : 2),
+        streakDays,
+        lastActiveDate,
         currentBand: nextBand,
         skillBands: nextSkillBands,
         completedSkillsByUnit: nextSkillsByUnit,
@@ -137,6 +163,14 @@ export default function App() {
       xpEarned: result.xpEarned,
     }).catch(() => {});
 
+    if (openNextSkillId) {
+      const targetUnit = UNIT_MODULES.find((u) => u.id === result.unitId);
+      if (targetUnit) {
+        setActiveLesson({ unit: targetUnit, mode: openNextSkillId });
+        triggerCelebration();
+        return;
+      }
+    }
     setActiveLesson(null);
     triggerCelebration();
   };
@@ -178,13 +212,17 @@ export default function App() {
     callServerlessEndpoint('saveSrsWord', { word: entry.word, card: newCard }).catch(() => {});
   };
 
-  const handlePublishPeerSubmission = (sub: PeerSpeakingSubmission, boltCost: number) => {
-    setUser((prev) => ({
-      ...prev,
-      energyBolts: Math.max(0, prev.energyBolts - boltCost),
-      xp: prev.xp + 25,
-      peerSubmissions: [sub, ...prev.peerSubmissions],
-    }));
+  const handlePublishPeerSubmission = (sub: PeerSpeakingSubmission) => {
+    setUser((prev) => {
+      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
+      return {
+        ...prev,
+        streakDays,
+        lastActiveDate,
+        xp: prev.xp + 25,
+        peerSubmissions: [sub, ...prev.peerSubmissions],
+      };
+    });
     callServerlessEndpoint('publishSpeakingPeer', {
       topic: sub.topic,
       prompt: sub.prompt,
@@ -192,40 +230,44 @@ export default function App() {
       wpm: sub.wpm,
       pauseRatio: sub.pauseRatio,
       snippet: sub.transcriptSnippet,
-      boltCost,
     }).catch(() => {});
     triggerCelebration();
   };
 
   const handleSubmitPeerRating = (submissionId: string, score: number) => {
-    setUser((prev) => ({
-      ...prev,
-      energyBolts: prev.energyBolts + 3,
-      xp: prev.xp + 15,
-      peerSubmissions: prev.peerSubmissions.map((s) =>
-        s.id === submissionId
-          ? {
-              ...s,
-              ratingsCount: s.ratingsCount + 1,
-              avgScore: roundIeltsBand((s.avgScore * s.ratingsCount + score) / (s.ratingsCount + 1)),
-            }
-          : s
-      ),
-    }));
+    setUser((prev) => {
+      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
+      return {
+        ...prev,
+        streakDays,
+        lastActiveDate,
+        xp: prev.xp + 15,
+        peerSubmissions: prev.peerSubmissions.map((s) =>
+          s.id === submissionId
+            ? {
+                ...s,
+                ratingsCount: s.ratingsCount + 1,
+                avgScore: roundIeltsBand((s.avgScore * s.ratingsCount + score) / (s.ratingsCount + 1)),
+              }
+            : s
+        ),
+      };
+    });
     callServerlessEndpoint('submitPeerReview', { submissionId, score }).catch(() => {});
   };
 
   const handleSpeakingPracticeDone = (estimatedBand: number) => {
     setUser((prev) => {
-      const nextSpeaking = Math.max(prev.skillBands.speaking, estimatedBand);
+      const nextSpeaking = Math.max(prev.skillBands.speaking || 0, estimatedBand);
       const nextSkills = { ...prev.skillBands, speaking: nextSpeaking };
-      const overall = roundIeltsBand(
-        (nextSkills.listening + nextSkills.reading + nextSkills.writing + nextSkills.speaking) / 4
-      );
+      const overall = computeOverallBand(nextSkills);
+      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
       return {
         ...prev,
+        streakDays,
+        lastActiveDate,
         skillBands: nextSkills,
-        currentBand: Math.max(prev.currentBand, overall),
+        currentBand: overall,
       };
     });
   };
@@ -291,14 +333,36 @@ export default function App() {
 
       <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} dueVocabCount={dueVocabCount} />
 
-      {activeLesson && (
-        <LessonModal
-          unit={activeLesson.unit}
-          mode={activeLesson.mode}
-          onClose={() => setActiveLesson(null)}
-          onComplete={handleLessonComplete}
-        />
-      )}
+      {activeLesson && (() => {
+        const order: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];
+        const labels: Record<SkillId, string> = {
+          listening: 'Listening Studio',
+          reading: 'Reading Lab',
+          writing: 'Writing Clinic',
+          speaking: 'Speaking Arena',
+        };
+        const uMap = user.completedSkillsByUnit[activeLesson.unit.id] || {
+          listening: 0,
+          reading: 0,
+          writing: 0,
+          speaking: 0,
+        };
+        const doneCount = order.filter((s) => (uMap[s] || 0) >= 100).length;
+        const nextId = order.find((s) => s !== activeLesson.mode && (uMap[s] || 0) < 100);
+        return (
+          <LessonModal
+            key={`${activeLesson.unit.id}-${activeLesson.mode}`}
+            unit={activeLesson.unit}
+            mode={activeLesson.mode}
+            completedSkillsCount={doneCount}
+            nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
+            srsCards={user.srsCards}
+            onSaveToSrs={handleSaveToSrs}
+            onClose={() => setActiveLesson(null)}
+            onComplete={handleLessonComplete}
+          />
+        );
+      })()}
     </div>
   );
 }

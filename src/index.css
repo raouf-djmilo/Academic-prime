@@ -196,6 +196,11 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+nav button:focus-visible,
+.lesson-footer-dock button:focus-visible {
+  outline: none;
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -218,13 +223,32 @@ button:focus-visible {
   animation: cta-pulse-anim 1.8s ease-in-out infinite;
 }
 
+@keyframes check-stroke-draw {
+  from {
+    stroke-dashoffset: 34;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.check-draw-path {
+  stroke-dasharray: 34;
+  stroke-dashoffset: 34;
+  animation: check-stroke-draw 420ms ease-out 120ms forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pulse-ring,
   .spring-pop,
   .shake-error,
   .confetti-piece,
-  .cta-pulse {
+  .cta-pulse,
+  .check-draw-path {
     animation: none !important;
+  }
+  .check-draw-path {
+    stroke-dashoffset: 0 !important;
   }
   .btn-3d,
   .card-3d {

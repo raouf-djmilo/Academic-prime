@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, CheckCircle2, Globe, Send, Sparkles } from 'lucide-react';
 import { NativeLang, TargetTrack, UserProgressState } from '../types/ielts';
 import { haptics, isTelegramServerlessLive } from '../services/tgServerless';
@@ -31,11 +31,16 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
   const [qIdx, setQIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [avatarBroken, setAvatarBroken] = useState(false);
+
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [user.photoUrl]);
+
   const [botInput, setBotInput] = useState('');
   const [botLog, setBotLog] = useState<{ from: 'bot' | 'user'; text: string }[]>([
     {
       from: 'bot',
-      text: 'Welcome to BandQuest Bot! Send /daily for a 60-second IELTS drill, /speak for a Cue Card, or open the Mini App anytime.',
+      text: 'Welcome to BandQuest Bot! Use /drill for a 30-second Band 8.0 micro-drill, /speak for a Cue Card, /stats for your saved progress, or /help anytime.',
     },
   ]);
 
@@ -47,8 +52,8 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
     if (!cmd) return;
     haptics.tap('light');
     let reply =
-      'Drill logged! Try /daily, /speak, or /vocab to keep your IELTS streak alive.';
-    if (cmd.toLowerCase().startsWith('/daily')) {
+      'Try /drill, /speak, /stats, /app, or /help to keep your IELTS streak alive.';
+    if (cmd.toLowerCase().startsWith('/drill') || cmd.toLowerCase().startsWith('/daily')) {
       reply =
         'Daily Micro-Drill: Replace "very big problem" with a Band 8 collocation -> "severe infrastructure bottleneck". Streak synced!';
     } else if (cmd.toLowerCase().startsWith('/speak')) {
@@ -93,7 +98,9 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
                 onError={() => setAvatarBroken(true)}
               />
             ) : (
-              <span>{user.avatarEmoji}</span>
+              <span className="text-base font-black text-[#1899D6]">
+                {(user.displayName || 'L').slice(0, 1).toUpperCase()}
+              </span>
             )}
           </div>
           <div className="min-w-0">
@@ -113,7 +120,7 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
                 }`}
               >
                 <CheckCircle2 className="w-3 h-3" />
-                {isCloudSynced ? 'Synced to Telegram Cloud ✓' : 'Local Preview Cache'}
+                {isCloudSynced ? 'Synced to Cloud' : 'Local Preview'}
               </span>
             </div>
           </div>
@@ -271,7 +278,7 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
               </div>
               <span className="text-[11px] font-black text-[#46A302] flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {isCloudSynced ? 'Synced to Telegram Cloud ✓' : 'Local Sync'}
+                {isCloudSynced ? 'Synced to Cloud' : 'Local Sync'}
               </span>
             </div>
 

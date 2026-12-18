@@ -1,122 +1,177 @@
 // Telegram Serverless Update Handler (handlers/message.js)
-// Reacts natively to /start, /daily, voice notes, and IELTS text practice.
+// Official commands: /start, /app, /drill, /speak, /stats, /help + voice notes & text analysis.
 import { db, api } from 'sdk';
 import { eq, sql } from 'sdk/db';
-import { users, skillProgress, speakingSubmissions } from '../schema.js';
+import { users, speakingSubmissions } from '../schema.js';
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
+import {
+  buildDrillKeyboard,
+  buildHelpMessage,
+  buildLaunchRow,
+  buildQuickActionKeyboard,
+  buildSpeakingPromptMessage,
+  buildStatsMessage,
+  ensureBotSetup,
+  ensureUserRecord,
+  escapeHtml,
+  formatDrillMessage,
+  pickRandomDrill,
+  pickRandomSpeakingPrompt,
+} from '../lib/botUx.js';
+
+function matchCommand(text, name) {
+  return new RegExp(`^\\/${name}(?:@[A-Za-z0-9_]+)?(?:\\s|$)`, 'i').test(text);
+}
 
 export default async function (message) {
-  if (!message || !message.from) return;
+  if (!message || !message.from || !message.chat) return;
 
-  const userId = Number(message.from.id);
-  const firstName = String(message.from.first_name || 'Learner');
-  const lastName = String(message.from.last_name || '');
-  const username = String(message.from.username || '');
-  const languageCode = String(message.from.language_code || 'en');
-  const isPremium = message.from.is_premium ? 1 : 0;
-  const today = new Date().toISOString().slice(0, 10);
-  const now = Date.now();
+  // Ensure bottom-left Mini App menu button + official slash commands are registered (cached in SQLite)
+  await ensureBotSetup();
+
+  const chatId = message.chat.id;
   const text = (message.text || '').trim();
+  const isVoice = Boolean(message.voice);
 
-  const existing = await db.select().from(users).where(eq(users.telegramId, userId)).get();
+  const { isNew, userId, firstName, userRow, skillRow, now } = await ensureUserRecord(
+    message.from,
+    { touchStreak: isVoice }
+  );
+  const safeName = escapeHtml(firstName);
 
-  if (!existing) {
-    await db
-      .insert(users)
-      .values({
-        telegramId: userId,
-        firstName,
-        lastName,
-        username,
-        photoUrl: '',
-        languageCode,
-        isPremium,
-        nativeLang: 'ar',
-        targetTrack: 'en-ielts',
-        currentBand: 5.5,
-        targetBand: 7.5,
-        streakDays: 1,
-        xp: 0,
-        credits: 25,
-        metaJson: '{}',
-        schemaVersion: 1,
-        lastActiveDate: today,
-        lastSeenAt: now,
-        createdAt: now,
-      })
-      .onConflictDoNothing({ target: users.telegramId })
-      .run();
+  // /start — New Learner Onboarding or Returning User Dashboard
+  if (matchCommand(text, 'start')) {
+    let greeting;
+    if (isNew) {
+      greeting = [
+        `Welcome to <b>BandQuest IELTS</b>, <b>${safeName}</b>! 🎓`,
+        '',
+        'Prepare smarter for Band 7.5+ in two simple ways:',
+        '• <b>Mini App:</b> Interactive Listening, Reading, Writing, Speaking &amp; FSRS Vocab lessons.',
+        '• <b>Right here in Chat:</b> Daily 30-second drills &amp; voice note speaking feedback.',
+        '',
+        'Tap below to launch your first session 👇',
+      ].join('\n');
+    } else {
+      const hasProgress = Number(userRow?.xp ?? 0) > 0 && Number(userRow?.currentBand ?? 0) > 0;
+      const bandText = hasProgress ? Number(userRow.currentBand).toFixed(1) : '—';
+      const target = Number(userRow?.targetBand ?? 7.5).toFixed(1);
+      const streak = hasProgress ? Number(userRow?.streakDays ?? 0) : 0;
+      const xp = Number(userRow?.xp ?? 0);
 
-    await db
-      .insert(skillProgress)
-      .values({
-        telegramId: userId,
-        listening: 5.5,
-        reading: 5.5,
-        writing: 5.0,
-        speaking: 5.5,
-        updatedAt: now,
-      })
-      .onConflictDoNothing({ target: skillProgress.telegramId })
-      .run();
-  } else {
-    // Returning learner: preserve all scores, update identity only
-    await db
-      .update(users)
-      .set({
-        firstName,
-        lastName,
-        username,
-        languageCode,
-        isPremium,
-        lastSeenAt: now,
-      })
-      .where(eq(users.telegramId, userId))
-      .run();
-  }
-
-  if (text.startsWith('/start')) {
-    const greeting = existing
-      ? `Welcome back, ${firstName}! Current Band: ${Number(existing.currentBand || 5.5).toFixed(1)} · ${Number(existing.xp || 0)} XP · ${Number(existing.streakDays || 1)}-day streak.\n\nYour full IELTS progress is restored and ready.`
-      : `Welcome ${firstName} to BandQuest IELTS!\n\nPractice Listening, Reading, Writing, Speaking, and FSRS Vocabulary inside the Mini App—or send voice notes right here for instant feedback.`;
-
-    const keyboardRows = [];
-    try {
-      const menuBtn = await api.getChatMenuButton({});
-      if (menuBtn?.web_app?.url) {
-        keyboardRows.push([{ text: 'Open BandQuest Mini App', web_app: { url: menuBtn.web_app.url } }]);
-      }
-    } catch {
-      // Menu button not configured yet; fall back to bot deep-link or drill button
+      greeting = [
+        `Welcome back, <b>${safeName}</b>! 👋`,
+        '',
+        `🎯 Band <b>${bandText}</b> / ${target} • 🔥 <b>${streak}d</b> Streak • ⭐ <b>${xp} XP</b>`,
+        '',
+        'Your full IELTS progress is saved and ready to pick up where you left off.',
+      ].join('\n');
     }
-    keyboardRows.push([{ text: 'Quick Daily Drill', callback_data: 'drill_start' }]);
 
     await api.sendMessage({
-      chat_id: message.chat.id,
+      chat_id: chatId,
       text: greeting,
-      reply_markup: { inline_keyboard: keyboardRows },
+      parse_mode: 'HTML',
+      reply_markup: buildQuickActionKeyboard(),
     });
     return;
   }
 
-  if (text.startsWith('/daily')) {
+  // /app — Direct Mini App Launch Card
+  if (matchCommand(text, 'app')) {
     await api.sendMessage({
-      chat_id: message.chat.id,
-      text:
-        'Daily Band 8.0 Upgrade:\nChoose the best academic verb to complete:\n"Dedicated bus lanes ____ peak-hour congestion."',
+      chat_id: chatId,
+      text: [
+        '🚀 <b>BandQuest IELTS Mini App</b>',
+        '',
+        'Open your personalized 4-skill roadmap, FSRS Vocabulary deck, and Speaking fluency studio.',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [buildLaunchRow('🚀 Open BandQuest Mini App')],
+      },
+    });
+    return;
+  }
+
+  // /drill (and /daily alias) — Fresh Randomized Band 8.0 Micro-Drill
+  if (matchCommand(text, 'drill') || matchCommand(text, 'daily')) {
+    const drill = pickRandomDrill();
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatDrillMessage(drill),
+      parse_mode: 'HTML',
+      reply_markup: buildDrillKeyboard(drill),
+    });
+    return;
+  }
+
+  // /speak — Random IELTS Speaking Prompt
+  if (matchCommand(text, 'speak')) {
+    const promptItem = pickRandomSpeakingPrompt();
+    await api.sendMessage({
+      chat_id: chatId,
+      text: buildSpeakingPromptMessage(promptItem),
+      parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
-          [
-            { text: 'alleviate', callback_data: 'drill_correct' },
-            { text: 'make smaller', callback_data: 'drill_wrong' },
-          ],
+          [{ text: '🔄 Another Prompt', callback_data: 'speak:prompt' }],
+          buildLaunchRow('🎙️ Open Speak Club'),
         ],
       },
     });
     return;
   }
 
-  if (message.voice) {
+  // /stats — Permanent Band, Skill Breakdown, Streak & XP
+  if (matchCommand(text, 'stats')) {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: buildStatsMessage(userRow, skillRow),
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          buildLaunchRow('🚀 Open BandQuest Mini App'),
+          [{ text: '⚡ Quick Daily Drill', callback_data: 'drill:next' }],
+        ],
+      },
+    });
+    return;
+  }
+
+  // /help — Cheat-sheet of Chat Commands + Mini App
+  if (matchCommand(text, 'help')) {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: buildHelpMessage(),
+      parse_mode: 'HTML',
+      reply_markup: buildQuickActionKeyboard(),
+    });
+    return;
+  }
+
+  // Voice Note Handler — saves ONLY Telegram file_id & duration (zero external storage)
+  if (isVoice) {
+    const duration = Number(message.voice.duration || 0);
+    if (duration < 5) {
+      await api.sendMessage({
+        chat_id: chatId,
+        text: [
+          '🎙️ <b>Almost there!</b>',
+          '',
+          `Your clip was only <b>${duration}s</b>. Try speaking for at least <b>8–10 seconds</b> for a real fluency drill!`,
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '🔄 Get a Speaking Prompt', callback_data: 'speak:prompt' }],
+            buildLaunchRow('🎙️ Open Speak Club'),
+          ],
+        },
+      });
+      return;
+    }
+
     await db
       .insert(speakingSubmissions)
       .values({
@@ -124,8 +179,8 @@ export default async function (message) {
         alias: firstName,
         topic: 'Chat Voice Practice',
         prompt: '',
-        voiceFileId: message.voice.file_id,
-        durationSec: Number(message.voice.duration || 15),
+        voiceFileId: String(message.voice.file_id || ''),
+        durationSec: duration,
         wpm: 125,
         pauseRatio: 14,
         transcriptSnippet: '',
@@ -136,24 +191,119 @@ export default async function (message) {
     await db
       .update(users)
       .set({
-        credits: sql`${users.credits} + 5`,
+        xp: sql`${users.xp} + 15`,
         lastSeenAt: now,
       })
       .where(eq(users.telegramId, userId))
       .run();
 
+    let pacingTip;
+    if (duration < 15) {
+      pacingTip = 'Good warm-up! Next try extending to 30–45s using a reason + one specific example.';
+    } else if (duration <= 75) {
+      pacingTip = 'Great IELTS length! Self-check: did you include at least 2 linkers (e.g., "Furthermore", "However") and avoid long pauses?';
+    } else {
+      pacingTip = 'Strong stamina! In Part 2 (2 mins), wrap up clearly in the final 15s to show strong coherence.';
+    }
+
     await api.sendMessage({
-      chat_id: message.chat.id,
-      text: `Voice note saved (${message.voice.duration}s) using Telegram file_id! Queued for Peer Speaking feedback. +5 ⚡ Credits!`,
+      chat_id: chatId,
+      text: [
+        `✅ <b>Voice note saved (${duration}s)!</b>`,
+        '',
+        '<b>+15 XP</b> added to your BandQuest profile.',
+        '',
+        `💡 <b>Fluency Tip:</b> ${escapeHtml(pacingTip)}`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          buildLaunchRow('🎙️ Open Speak Club'),
+          [{ text: '🔄 Next Prompt', callback_data: 'speak:prompt' }],
+        ],
+      },
     });
     return;
   }
 
-  if (text.length > 25 && !text.startsWith('/')) {
-    const analysis = evaluateSpeakingRuleBased({ transcript: text, durationSec: 30, silentSec: 3 });
+  // Unknown slash command fallback
+  if (text.startsWith('/')) {
     await api.sendMessage({
-      chat_id: message.chat.id,
-      text: `Deterministic Lexis Check:\nEstimated Band: ${analysis.estimatedBand}\nCohesive devices: ${analysis.cohesiveHits.join(', ') || 'none yet'}`,
+      chat_id: chatId,
+      text: 'I didn’t recognize that command. Use /drill, /speak, /stats, /app, or /help.',
+      reply_markup: buildQuickActionKeyboard(),
+    });
+    return;
+  }
+
+  // Smart Free-Text Analyzer for English responses (15+ words)
+  const wordCount = text ? text.split(/\s+/).filter(Boolean).length : 0;
+  if (wordCount >= 15) {
+    const analysis = evaluateSpeakingRuleBased({
+      transcript: text,
+      durationSec: Math.max(15, Math.round(wordCount / 2.2)),
+      silentSec: 2,
+    });
+    const cohesiveLine =
+      analysis.cohesiveHits.length > 0
+        ? analysis.cohesiveHits.map((w) => escapeHtml(w)).join(', ')
+        : 'none yet (try "However", "Furthermore", "Consequently")';
+    const lexisLine =
+      analysis.lexisHits.length > 0
+        ? analysis.lexisHits.map((w) => escapeHtml(w)).join(', ')
+        : 'none yet (try "sustainable", "mitigate", "efficient")';
+
+    const tips = [];
+    if (analysis.cohesiveHits.length < 2) {
+      tips.push('Add 1–2 linking words to boost Cohesion.');
+    }
+    if (analysis.lexisHits.length < 2) {
+      tips.push('Swap a basic word for an academic Band 7.5+ collocation.');
+    }
+    if (wordCount < 35) {
+      tips.push('Develop your idea with a short example (aim for 35–60 words).');
+    }
+    if (tips.length === 0) {
+      tips.push('Strong vocabulary and flow! Ready to try a Speaking Voice Note.');
+    }
+
+    await api.sendMessage({
+      chat_id: chatId,
+      text: [
+        '📝 <b>Instant Band Check</b>',
+        '',
+        `• Words: <b>${analysis.wordCount}</b>`,
+        `• Estimated Band: <b>${analysis.estimatedBand.toFixed(1)}</b>`,
+        `• Connectors: <i>${cohesiveLine}</i>`,
+        `• Academic Lexis: <i>${lexisLine}</i>`,
+        '',
+        `💡 <b>Tip:</b> ${escapeHtml(tips.join(' '))}`,
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          buildLaunchRow('✍️ Practice Writing in App'),
+          [
+            { text: '⚡ Quick Drill', callback_data: 'drill:next' },
+            { text: '🎙️ Speaking Prompt', callback_data: 'speak:prompt' },
+          ],
+        ],
+      },
+    });
+    return;
+  }
+
+  // Short casual message — keep conversation helpful with quick actions
+  if (text.length > 0) {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: [
+        `Hey <b>${safeName}</b>! What would you like to practice?`,
+        '',
+        'Tip: Send a <b>Voice Note</b> (10s+) for speaking practice, or type a short English paragraph (15+ words) for an instant Band check.',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: buildQuickActionKeyboard(),
     });
   }
 }

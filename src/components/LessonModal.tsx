@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   Eye,
   EyeOff,
   Highlighter,
@@ -19,7 +20,9 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { ListeningQuestion, ReadingQuestion, SkillId, UnitModule } from '../types/ielts';
+import { ListeningQuestion, ReadingQuestion, SkillId, SrsCard, UnitModule } from '../types/ielts';
+import { ReadingLabView } from './ReadingLabView';
+import listeningManifestRaw from '../data/listeningAudioManifest.json';
 import {
   analyzeSpeakingDeterministic,
   analyzeWritingDeterministic,
@@ -40,11 +43,46 @@ export interface LessonCompletionResult {
 interface LessonModalProps {
   unit: UnitModule;
   mode: SkillId | 'checkpoint';
+  completedSkillsCount?: number;
+  nextSkill?: { id: SkillId; label: string } | null;
+  srsCards?: SrsCard[];
+  onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
   onClose: () => void;
-  onComplete: (result: LessonCompletionResult) => void;
+  onComplete: (result: LessonCompletionResult, openNextSkillId?: SkillId) => void;
 }
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E'];
+
+interface ListeningManifestEntry {
+  audioUrl: string;
+  totalSec: number;
+  sizeKb: number;
+  accentCode: string;
+  voices: string[];
+  segments: { speaker: string; voice: string; startSec: number; endSec: number }[];
+}
+
+const LISTENING_MANIFEST = listeningManifestRaw as Record<string, ListeningManifestEntry>;
+
+function normalizeListeningAnswer(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[£$€,%]/g, '')
+    .replace(/[.,!?;:'"()-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isListeningAnswerCorrect(q: ListeningQuestion, userInput: string): boolean {
+  const norm = normalizeListeningAnswer(userInput);
+  if (!norm) return false;
+  if (norm === normalizeListeningAnswer(q.correctAnswer)) return true;
+  if (Array.isArray(q.acceptedAnswers)) {
+    return q.acceptedAnswers.some((acc) => normalizeListeningAnswer(acc) === norm);
+  }
+  return false;
+}
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -132,27 +170,49 @@ function renderHighlightedTranscriptLine(
   });
 }
 
-export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProps) {
+export function LessonModal({
+  unit,
+  mode,
+  completedSkillsCount = 0,
+  nextSkill = null,
+  srsCards = [],
+  onSaveToSrs,
+  onClose,
+  onComplete,
+}: LessonModalProps) {
+  const startedAtRef = useRef(Date.now());
   const [stepIdx, setStepIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [feedbackState, setFeedbackState] = useState<'idle' | 'correct' | 'wrong'>('idle');
   const [shakeCard, setShakeCard] = useState(false);
-  const [correctCount, setCorrectCount] = useState(0);
+  const [firstTryCorrectCount, setFirstTryCorrectCount] = useState(0);
+  const [missedStepIndices, setMissedStepIndices] = useState<number[]>([]);
+  const [lessonDurationSec, setLessonDurationSec] = useState(0);
+  const [examMode, setExamMode] = useState(false);
+  const [countUpPct, setCountUpPct] = useState(0);
+  const [countUpXp, setCountUpXp] = useState(0);
   const [showConfetti, setShowConfetti] = useState(false);
   const [finishedSummary, setFinishedSummary] = useState<LessonCompletionResult | null>(null);
 
-  // Listening state
+  // Listening state (MP3 HTMLAudioElement primary + speechSynthesis fallback)
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<0.85 | 1.0>(1.0);
+  const [playbackSpeed, setPlaybackSpeed] = useState<0.8 | 1.0 | 1.25>(1.0);
   const [activeTranscriptLine, setActiveTranscriptLine] = useState<number | null>(null);
   const [showTranscript, setShowTranscript] = useState(false);
+  const [showOfficialTips, setShowOfficialTips] = useState(false);
   const [transcriptLockToast, setTranscriptLockToast] = useState(false);
+  const [gapInput, setGapInput] = useState('');
   const [audioElapsedSec, setAudioElapsedSec] = useState(0);
   const audioElapsedRef = useRef(0);
   const scrubberTimeRef = useRef<HTMLSpanElement | null>(null);
   const scrubberFillRef = useRef<HTMLDivElement | null>(null);
+  const scrubberRangeRef = useRef<HTMLInputElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
   const audioCancelledRef = useRef(false);
   const audioTickerRef = useRef<number | null>(null);
+  const [unlockedTranscriptAny, setUnlockedTranscriptAny] = useState(false);
+  const [questionAttempts, setQuestionAttempts] = useState(0);
+  const [showFullScriptConfirm, setShowFullScriptConfirm] = useState(false);
 
   // Reading highlight & auto-scroll evidence ref
   const [highlightedSentences, setHighlightedSentences] = useState<Record<string, boolean>>({});
@@ -204,8 +264,18 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
     }
   }, []);
 
-  // Compute Listening timeline segments
+  const manifestEntry = mode === 'listening' ? LISTENING_MANIFEST[unit.id] : undefined;
+
+  // Compute Listening timeline segments (real ffprobe MP3 timestamps when available)
   const listeningTimeline = useMemo(() => {
+    if (manifestEntry?.segments?.length === unit.listening.transcript.length && manifestEntry.totalSec > 0) {
+      const segments = manifestEntry.segments.map((s) => ({
+        start: s.startSec,
+        end: s.endSec,
+        dur: Math.max(0.2, Number((s.endSec - s.startSec).toFixed(2))),
+      }));
+      return { segments, totalSec: Math.max(1, manifestEntry.totalSec) };
+    }
     let cursor = 0;
     const segments = unit.listening.transcript.map((item) => {
       const words = item.line.split(/\s+/).filter(Boolean).length;
@@ -216,7 +286,14 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       return { start, end, dur };
     });
     return { segments, totalSec: Math.max(1, Number(cursor.toFixed(1))) };
-  }, [unit.listening.transcript, playbackSpeed]);
+  }, [manifestEntry, unit.listening.transcript, playbackSpeed]);
+
+  // Keep HTMLAudioElement playbackRate in sync
+  useEffect(() => {
+    if (audioElRef.current) {
+      audioElRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -235,6 +312,11 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       document.removeEventListener('visibilitychange', onVisibility);
       audioCancelledRef.current = true;
       if (audioTickerRef.current) window.clearInterval(audioTickerRef.current);
+      if (audioElRef.current) {
+        audioElRef.current.pause();
+        audioElRef.current.src = '';
+        audioElRef.current = null;
+      }
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       window.speechSynthesis?.cancel();
       stopSpeakingCapture();
@@ -287,6 +369,39 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       const pct = Math.min(100, Math.round((sec / listeningTimeline.totalSec) * 100));
       scrubberFillRef.current.style.width = `${pct}%`;
     }
+    if (scrubberRangeRef.current) {
+      scrubberRangeRef.current.value = String(Math.min(listeningTimeline.totalSec, sec));
+    }
+  };
+
+  const ensureHtmlAudio = (): HTMLAudioElement | null => {
+    if (!manifestEntry?.audioUrl) return null;
+    if (!audioElRef.current) {
+      const audio = new Audio();
+      audio.preload = 'none';
+      audio.setAttribute('playsinline', 'true');
+      audio.src = manifestEntry.audioUrl;
+      audio.playbackRate = playbackSpeed;
+      audio.addEventListener('timeupdate', () => {
+        const cur = audio.currentTime;
+        updateScrubberDom(cur);
+        const lineIdx = listeningTimeline.segments.findIndex(
+          (seg) => cur >= seg.start && cur <= seg.end
+        );
+        if (lineIdx !== -1) setActiveTranscriptLine(lineIdx);
+      });
+      audio.addEventListener('ended', () => {
+        updateScrubberDom(listeningTimeline.totalSec);
+        setAudioElapsedSec(listeningTimeline.totalSec);
+        setIsPlayingAudio(false);
+        setActiveTranscriptLine(null);
+      });
+      audio.addEventListener('error', () => {
+        setIsPlayingAudio(false);
+      });
+      audioElRef.current = audio;
+    }
+    return audioElRef.current;
   };
 
   const stopAudioPlayback = () => {
@@ -295,10 +410,44 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       window.clearInterval(audioTickerRef.current);
       audioTickerRef.current = null;
     }
+    if (audioElRef.current && !audioElRef.current.paused) {
+      audioElRef.current.pause();
+    }
     window.speechSynthesis?.cancel();
     setAudioElapsedSec(audioElapsedRef.current);
     setIsPlayingAudio(false);
     setActiveTranscriptLine(null);
+  };
+
+  const seekAndPlayAudio = async (targetSec: number, startIdx?: number) => {
+    const safeSec = Math.max(0, Math.min(listeningTimeline.totalSec - 0.1, targetSec));
+    const audio = ensureHtmlAudio();
+    if (audio) {
+      try {
+        audio.playbackRate = playbackSpeed;
+        audio.currentTime = safeSec;
+        updateScrubberDom(safeSec);
+        setAudioElapsedSec(safeSec);
+        setIsPlayingAudio(true);
+        const idx =
+          startIdx !== undefined
+            ? startIdx
+            : listeningTimeline.segments.findIndex((seg) => safeSec >= seg.start && safeSec <= seg.end);
+        if (idx !== -1) setActiveTranscriptLine(idx);
+        await audio.play();
+        return;
+      } catch {
+        // Fallback to speechSynthesis below if MP3 fails
+      }
+    }
+    const idx =
+      startIdx !== undefined
+        ? startIdx
+        : Math.max(
+            0,
+            listeningTimeline.segments.findIndex((seg) => safeSec >= seg.start && safeSec < seg.end)
+          );
+    playListeningFromIndex(idx === -1 ? 0 : idx, safeSec);
   };
 
   const playListeningFromIndex = async (startIndex: number, startOffsetSec?: number) => {
@@ -354,36 +503,20 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       return;
     }
     const curElapsed = audioElapsedRef.current;
-    const resumeIdx =
-      curElapsed >= listeningTimeline.totalSec - 0.3
-        ? 0
-        : Math.max(
-            0,
-            listeningTimeline.segments.findIndex(
-              (seg) => curElapsed >= seg.start && curElapsed < seg.end
-            )
-          );
-    const offset = curElapsed >= listeningTimeline.totalSec - 0.3 ? 0 : curElapsed;
-    playListeningFromIndex(resumeIdx === -1 ? 0 : resumeIdx, offset);
+    const targetSec = curElapsed >= listeningTimeline.totalSec - 0.3 ? 0 : curElapsed;
+    seekAndPlayAudio(targetSec);
   };
 
   const rewindListening5s = () => {
     haptics.tap('light');
     const targetSec = Math.max(0, Number((audioElapsedRef.current - 5).toFixed(1)));
-    const targetIdx = Math.max(
-      0,
-      listeningTimeline.segments.findIndex(
-        (seg) => targetSec >= seg.start && targetSec < seg.end
-      )
-    );
     updateScrubberDom(targetSec);
     setAudioElapsedSec(targetSec);
+    if (audioElRef.current) {
+      audioElRef.current.currentTime = targetSec;
+    }
     if (isPlayingAudio) {
-      audioCancelledRef.current = true;
-      window.speechSynthesis?.cancel();
-      window.setTimeout(() => {
-        playListeningFromIndex(targetIdx === -1 ? 0 : targetIdx, targetSec);
-      }, 40);
+      seekAndPlayAudio(targetSec);
     }
   };
 
@@ -649,15 +782,83 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
 
   const currentQuestion = questionsList[stepIdx];
 
+  const pauseListeningInPlace = () => {
+    if (audioElRef.current && !audioElRef.current.paused) {
+      const cur = audioElRef.current.currentTime;
+      audioElRef.current.pause();
+      if (!audioElRef.current.ended) {
+        updateScrubberDom(cur);
+        setAudioElapsedSec(cur);
+      }
+      setIsPlayingAudio(false);
+      setActiveTranscriptLine(null);
+      return;
+    }
+    if (isPlayingAudio) {
+      stopAudioPlayback();
+    }
+  };
+
+  // Count-up tween (600ms, GPU/rAF safe with clean cancellation) for Finish Screen
+  useEffect(() => {
+    if (!finishedSummary) return;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setCountUpPct(finishedSummary.scorePercent);
+      setCountUpXp(finishedSummary.xpEarned);
+      return;
+    }
+    const start = performance.now();
+    const duration = 600;
+    let rafId = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setCountUpPct(Math.round(finishedSummary.scorePercent * eased));
+      setCountUpXp(Math.round(finishedSummary.xpEarned * eased));
+      if (t < 1) rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [finishedSummary]);
+
   const handleCheckMcq = () => {
-    if (!selectedOption || !currentQuestion) return;
-    if (selectedOption === currentQuestion.correctAnswer) {
+    if (!currentQuestion) return;
+    if (mode === 'listening') {
+      pauseListeningInPlace();
+    }
+    const isGap =
+      (mode === 'listening' || mode === 'reading') &&
+      (currentQuestion as ListeningQuestion | ReadingQuestion).type === 'gap_fill';
+    const isRight = isGap
+      ? Boolean(gapInput.trim()) &&
+        isListeningAnswerCorrect(currentQuestion as ListeningQuestion, gapInput)
+      : Boolean(selectedOption) && selectedOption === currentQuestion.correctAnswer;
+
+    if (isGap ? !gapInput.trim() : !selectedOption) return;
+
+    if (isRight) {
       haptics.success();
       setFeedbackState('correct');
-      setCorrectCount((c) => c + 1);
+      if (questionAttempts === 0) {
+        setFirstTryCorrectCount((c) => c + 1);
+      }
+      if (mode === 'listening' && stepIdx === totalSteps - 1) {
+        setUnlockedTranscriptAny(true);
+      }
     } else {
       haptics.error();
+      const nextAttempts = questionAttempts + 1;
+      setQuestionAttempts(nextAttempts);
       setFeedbackState('wrong');
+      if (questionAttempts === 0) {
+        setMissedStepIndices((prev) => (prev.includes(stepIdx) ? prev : [...prev, stepIdx]));
+      }
+      if (mode === 'listening' && nextAttempts >= 2 && stepIdx === totalSteps - 1) {
+        setUnlockedTranscriptAny(true);
+      }
       setShakeCard(true);
       window.setTimeout(() => setShakeCard(false), 380);
     }
@@ -668,22 +869,33 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
     if (stepIdx + 1 < totalSteps) {
       setStepIdx((i) => i + 1);
       setSelectedOption(null);
+      setGapInput('');
       setFeedbackState('idle');
+      setQuestionAttempts(0);
       setShowTranscript(false);
-      setAudioElapsedSec(0);
-      audioElapsedRef.current = 0;
-      stopAudioPlayback();
+      setShowFullScriptConfirm(false);
+      if (mode !== 'listening') {
+        setAudioElapsedSec(0);
+        audioElapsedRef.current = 0;
+        stopAudioPlayback();
+      } else {
+        pauseListeningInPlace();
+      }
     } else {
       stopAudioPlayback();
-      const scorePercent = Math.round((correctCount / Math.max(1, totalSteps)) * 100);
+      const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+      setLessonDurationSec(elapsed);
+      // Honest accuracy from first-attempt correct / total questions (NO fake Math.max floor!)
+      const scorePercent = Math.round((firstTryCorrectCount / Math.max(1, totalSteps)) * 100);
       const result: LessonCompletionResult = {
         unitId: unit.id,
         mode,
-        scorePercent: Math.max(scorePercent, 75),
+        scorePercent,
         xpEarned: mode === 'checkpoint' ? 60 : 30,
         estimatedBandDelta: mode === 'checkpoint' ? 0.5 : 0.0,
       };
       setShowConfetti(true);
+      window.setTimeout(() => setShowConfetti(false), 1250);
       setFinishedSummary(result);
     }
   };
@@ -748,7 +960,10 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
   const handleCompleteWritingOrSpeaking = () => {
     stopSpeakingCapture();
     haptics.success();
+    const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+    setLessonDurationSec(elapsed);
     setShowConfetti(true);
+    window.setTimeout(() => setShowConfetti(false), 1250);
     setFinishedSummary({
       unitId: unit.id,
       mode,
@@ -788,11 +1003,34 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       ? 'Writing Clinic'
       : mode === 'speaking'
       ? 'Speaking Arena'
-      : `Band ${unit.targetBandValue.toFixed(1)} Mini-Mock`;
+      : `Unit ${unit.number} Checkpoint Mock`;
 
   const listeningQuestion = mode === 'listening' ? (currentQuestion as ListeningQuestion | undefined) : undefined;
   const readingQuestion = mode === 'reading' ? (currentQuestion as ReadingQuestion | undefined) : undefined;
-  const transcriptUnlocked = mode === 'listening' && feedbackState !== 'idle';
+  const isFinalQuestion = stepIdx === totalSteps - 1;
+  const answerRevealed =
+    feedbackState === 'correct' || (feedbackState === 'wrong' && questionAttempts >= 2);
+  // Prevent spoilers: full Script only auto-unlocks after final Q is revealed (or explicit opt-in after answering earlier Q)
+  const transcriptUnlocked =
+    mode === 'listening' &&
+    ((isFinalQuestion && answerRevealed) || unlockedTranscriptAny || (answerRevealed && showFullScriptConfirm));
+  const canCheckMcq =
+    (mode === 'listening' && listeningQuestion?.type === 'gap_fill') ||
+    (mode === 'reading' && readingQuestion?.type === 'gap_fill')
+      ? Boolean(gapInput.trim())
+      : Boolean(selectedOption);
+
+  // Locate exact turn timestamp for Replay Clue
+  const clueTurnIdx = listeningQuestion
+    ? unit.listening.transcript.findIndex((seg) => {
+        const lower = seg.line.toLowerCase();
+        const ans = listeningQuestion.distractorTrap?.transcriptAnswerPhrase?.toLowerCase();
+        const dec = listeningQuestion.distractorTrap?.transcriptDecoyPhrase?.toLowerCase();
+        return (ans && lower.includes(ans)) || (dec && lower.includes(dec));
+      })
+    : -1;
+  const clueStartSec =
+    clueTurnIdx !== -1 ? listeningTimeline.segments[clueTurnIdx]?.start ?? null : null;
 
   const wordsRemaining =
     mode === 'writing' && writingReport
@@ -830,411 +1068,572 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
         </span>
       </div>
 
-      {/* Main Lesson Content */}
-      <div className="flex-1 overflow-y-auto px-4 pb-6">
-        <div className="max-w-3xl mx-auto space-y-4 pt-1">
-          {finishedSummary ? (
-            <div
-              className="spring-pop card-3d rounded-3xl bg-white p-6 sm:p-8 text-center space-y-5 mt-6"
-              style={{ ['--lip-color' as string]: '#E5A400', borderColor: '#FFC800' }}
-            >
-              <div className="w-20 h-20 rounded-3xl bg-[#FFC800] text-white mx-auto flex items-center justify-center">
-                <CheckCircle2 className="w-11 h-11 stroke-[2.8]" />
-              </div>
-              <div className="space-y-1">
-                <p className="eyebrow-track text-[#B97800]">UNIT {unit.number} COMPLETE</p>
-                <h2 className="text-2xl font-black text-[#3C3C3C]">{modeLabel} Mastered!</h2>
-                <p className="text-sm font-bold text-[#777777]">
-                  Progress synced automatically to your IELTS Band tracker.
-                </p>
-              </div>
+      {/* Main Lesson Content (extra bottom clearance for mobile Listening + Official Guides) */}
+      <div
+        className="flex-1 overflow-y-auto px-4"
+        style={{
+          paddingBottom:
+            mode === 'listening'
+              ? 'calc(124px + env(safe-area-inset-bottom, 0px))'
+              : '24px',
+        }}
+      >
+        <div className={`max-w-3xl mx-auto pt-1 ${mode === 'listening' ? 'space-y-2.5' : 'space-y-4'}`}>
+          {finishedSummary ? (() => {
+            const isMcqMode = mode === 'listening' || mode === 'reading' || mode === 'checkpoint';
+            const projectedCount =
+              mode === 'checkpoint'
+                ? completedSkillsCount
+                : Math.min(4, completedSkillsCount + 1);
+            const allFourDone = projectedCount >= 4;
+            const shortModeTitle =
+              mode === 'listening'
+                ? 'Listening'
+                : mode === 'reading'
+                ? 'Reading'
+                : mode === 'writing'
+                ? 'Writing'
+                : mode === 'speaking'
+                ? 'Speaking'
+                : 'Checkpoint';
+            const finishHeading =
+              finishedSummary.scorePercent >= 90
+                ? `${shortModeTitle} Mastered`
+                : `${shortModeTitle} Complete`;
+            const accuracyTone =
+              finishedSummary.scorePercent >= 80
+                ? { bg: '#E6FBE0', border: '#58CC02', text: '#2F6F00' }
+                : finishedSummary.scorePercent >= 50
+                ? { bg: '#FFF9DB', border: '#FFC800', text: '#8C5A00' }
+                : { bg: '#F0FAFF', border: '#1CB0F6', text: '#1899D6' };
 
-              <div className="grid grid-cols-2 gap-3 max-w-sm mx-auto">
-                <div className="rounded-2xl bg-[#FFF9DB] border-2 border-[#FFC800] p-3">
-                  <p className="eyebrow-track text-[#B97800]">XP Earned</p>
-                  <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
-                    +{finishedSummary.xpEarned}
-                  </p>
-                </div>
-                <div className="rounded-2xl bg-[#E6FBE0] border-2 border-[#58CC02] p-3">
-                  <p className="eyebrow-track text-[#46A302]">Accuracy</p>
-                  <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
-                    {finishedSummary.scorePercent}%
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.success();
-                  onComplete(finishedSummary);
-                }}
-                className="btn-3d w-full max-w-sm mx-auto py-3.5 px-6 rounded-2xl bg-[#58CC02] text-white text-base font-black"
-                style={{ ['--lip-color' as string]: '#46A302' }}
+            return (
+              <div
+                className="spring-pop card-3d rounded-3xl bg-white p-6 sm:p-7 text-center space-y-5 mt-6"
+                style={{ ['--lip-color' as string]: '#D4D4D4', borderColor: '#E5E5E5' }}
               >
-                Continue Learning
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* ================= LISTENING STUDIO ================= */}
-              {mode === 'listening' && listeningQuestion && (
-                <div className="space-y-4">
+                {/* GPU-safe SVG Stroke-Draw Checkmark Badge */}
+                <div className="spring-pop w-20 h-20 rounded-full bg-[#58CC02] border-b-4 border-[#46A302] mx-auto flex items-center justify-center">
+                  <svg viewBox="0 0 40 40" className="w-10 h-10" fill="none" aria-hidden="true">
+                    <path
+                      d="M10 21 L17 28 L31 13"
+                      stroke="#FFFFFF"
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="check-draw-path"
+                    />
+                  </svg>
+                </div>
+
+                <div className="space-y-1">
+                  <p className="eyebrow-track text-[#1899D6]">
+                    {allFourDone
+                      ? `UNIT ${unit.number} COMPLETE`
+                      : `UNIT ${unit.number} • ${projectedCount} / 4 DONE`}
+                  </p>
+                  <h2 className="text-2xl font-black text-[#3C3C3C]">{finishHeading}</h2>
+                </div>
+
+                {/* Clean 2x2 Metrics Grid */}
+                <div className="grid grid-cols-2 gap-2.5 max-w-sm mx-auto">
+                  <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-3">
+                    <p className="eyebrow-track text-[#777777]">Score</p>
+                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
+                      {isMcqMode ? `${firstTryCorrectCount} / ${totalSteps}` : '1 / 1'}
+                    </p>
+                  </div>
                   <div
-                    className="card-3d rounded-3xl bg-[#F0FAFF] border-[#84D8FF] p-4 sm:p-5 space-y-3"
-                    style={{ ['--lip-color' as string]: '#1899D6' }}
+                    className="rounded-2xl border-2 p-3"
+                    style={{
+                      backgroundColor: accuracyTone.bg,
+                      borderColor: accuracyTone.border,
+                    }}
                   >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div>
-                        <p className="eyebrow-track text-[#1899D6]">{unit.listening.accentLabel}</p>
-                        <h2 className="text-lg font-black text-[#3C3C3C]">{unit.listening.title}</h2>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.tap('light');
-                          setPlaybackSpeed((s) => (s === 1.0 ? 0.85 : 1.0));
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white border-2 border-[#84D8FF] text-xs font-black text-[#1899D6] num-tabular"
-                      >
-                        Speed: {playbackSpeed}x
-                      </button>
-                    </div>
-                    <p className="text-xs font-bold text-[#555555]">{unit.listening.context}</p>
+                    <p className="eyebrow-track" style={{ color: accuracyTone.text }}>
+                      Accuracy
+                    </p>
+                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
+                      {countUpPct}%
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#F0FAFF] border-2 border-[#84D8FF] p-3">
+                    <p className="eyebrow-track text-[#1899D6]">Time</p>
+                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
+                      {formatClock(lessonDurationSec)}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-[#FFF9DB] border-2 border-[#FFC800] p-3">
+                    <p className="eyebrow-track text-[#8C5A00]">XP</p>
+                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
+                      +{countUpXp}
+                    </p>
+                  </div>
+                </div>
 
-                    {/* Audio Scrubber & Timestamps */}
-                    <div className="rounded-2xl bg-white/90 border-2 border-[#BDE8FF] p-3 space-y-2.5">
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          ref={scrubberTimeRef}
-                          className="text-[11px] font-black text-[#1899D6] num-tabular w-9"
-                        >
-                          {formatClock(audioElapsedSec)}
-                        </span>
-                        <div className="flex-1 h-2.5 rounded-full bg-[#DCEFFB] overflow-hidden relative">
-                          <div
-                            ref={scrubberFillRef}
-                            className="h-full rounded-full bg-[#1CB0F6] transition-all duration-150"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                Math.round((audioElapsedSec / listeningTimeline.totalSec) * 100)
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                        <span className="text-[11px] font-black text-[#777777] num-tabular w-9 text-right">
-                          {formatClock(listeningTimeline.totalSec)}
-                        </span>
-                      </div>
+                {/* Smart Action Buttons */}
+                <div className="space-y-2 max-w-sm mx-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.success();
+                      onComplete(finishedSummary, nextSkill?.id);
+                    }}
+                    className="btn-3d w-full py-3.5 px-6 rounded-2xl bg-[#58CC02] text-white text-base font-black outline-none"
+                    style={{ ['--lip-color' as string]: '#46A302' }}
+                  >
+                    {nextSkill ? `Next: ${nextSkill.label}` : 'Back to Unit'}
+                  </button>
 
-                      <div className="flex items-center gap-2 flex-wrap">
+                  {mode === 'listening' && (missedStepIndices.length > 0 || Boolean(manifestEntry)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        setFinishedSummary(null);
+                        setStepIdx(missedStepIndices.length > 0 ? missedStepIndices[0] : 0);
+                        setFeedbackState('idle');
+                        setSelectedOption(null);
+                        setGapInput('');
+                        setQuestionAttempts(0);
+                        setUnlockedTranscriptAny(true);
+                        setShowTranscript(true);
+                      }}
+                      className="btn-3d w-full py-2.5 px-5 rounded-2xl bg-white border-2 border-[#E5E5E5] text-[#1899D6] text-sm font-black outline-none"
+                      style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+                    >
+                      {missedStepIndices.length > 0 ? 'Review Mistakes' : 'View Script'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })() : (
+            <>
+              {/* ================= LISTENING STUDIO (Compact Sticky Deck + 3-Stage Engine) ================= */}
+              {mode === 'listening' && listeningQuestion && (
+                <div className="space-y-2">
+                  {/* Compact Sticky Audio Deck (~96px max — keeps Q + all A-D visible above footer!) */}
+                  <div
+                    className="sticky top-0 z-20 card-3d rounded-2xl bg-[#F0FAFF] border-[#84D8FF] px-3 py-2 space-y-1.5"
+                    style={{ ['--lip-color' as string]: '#1899D6', borderBottomWidth: '3px' }}
+                  >
+                    {/* Row 1: Single non-wrapping control row */}
+                    <div className="flex items-center justify-between gap-2 flex-nowrap">
+                      <span className="px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[10px] font-black text-[#1899D6] uppercase tracking-wider whitespace-nowrap shrink-0">
+                        {unit.listening.partLabel || 'Part 1'} • {unit.listening.accentCode || 'UK'}
+                      </span>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={toggleListeningDialogue}
-                          className="btn-3d px-4 py-2.5 rounded-2xl bg-[#1CB0F6] text-white text-xs sm:text-sm font-black flex items-center gap-2"
-                          style={{ ['--lip-color' as string]: '#1899D6' }}
+                          disabled={examMode}
+                          onClick={() => {
+                            haptics.tap('light');
+                            setPlaybackSpeed((s) => (s === 1.0 ? 1.25 : s === 1.25 ? 0.8 : 1.0));
+                          }}
+                          className={`h-7 px-2 rounded-lg border text-[11px] font-black num-tabular whitespace-nowrap ${
+                            examMode
+                              ? 'bg-[#F7F7F7] border-[#E5E5E5] text-[#AFAFAF] cursor-not-allowed'
+                              : 'bg-white border-[#84D8FF] text-[#1899D6]'
+                          }`}
+                          title="Playback speed"
                         >
-                          {isPlayingAudio ? (
-                            <>
-                              <Pause className="w-4 h-4 fill-current" />
-                              <span>Stop Audio</span>
-                              <span className="flex items-end gap-0.5 h-3.5 ml-0.5" aria-hidden="true">
-                                <span className="w-1 h-2 bg-white rounded-full animate-pulse" />
-                                <span className="w-1 h-3.5 bg-white rounded-full animate-bounce" />
-                                <span className="w-1 h-2.5 bg-white rounded-full animate-pulse" />
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <Play className="w-4 h-4 fill-current" />
-                              <span>Play IELTS Audio</span>
-                            </>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={rewindListening5s}
-                          className="btn-3d px-3 py-2.5 rounded-2xl bg-white border-2 border-[#BDE8FF] text-xs font-black text-[#1899D6] flex items-center gap-1"
-                          style={{ ['--lip-color' as string]: '#BDE8FF', ['--lip-height' as string]: '3px' }}
-                          title="Replay -5 seconds"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>-5s</span>
+                          {examMode ? '1x' : `${playbackSpeed}x`}
                         </button>
 
                         <button
                           type="button"
                           onClick={() => {
-                            if (!transcriptUnlocked) {
+                            haptics.tap('light');
+                            setExamMode((prev) => {
+                              const next = !prev;
+                              if (next) {
+                                setPlaybackSpeed(1.0);
+                                if (!isFinalQuestion) setShowTranscript(false);
+                              }
+                              return next;
+                            });
+                          }}
+                          className={`h-7 px-2 rounded-lg border text-[11px] font-black whitespace-nowrap transition-colors ${
+                            examMode
+                              ? 'bg-[#FFF9DB] border-[#FFC800] text-[#8C5A00]'
+                              : 'bg-white border-[#84D8FF] text-[#777777]'
+                          }`}
+                          title="Exam Mode: 1x speed, no rewind, script locked"
+                        >
+                          Exam
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (examMode && !(isFinalQuestion && answerRevealed)) {
                               haptics.tap('light');
                               setTranscriptLockToast(true);
-                              window.setTimeout(() => setTranscriptLockToast(false), 2200);
+                              window.setTimeout(() => setTranscriptLockToast(false), 2000);
+                              return;
+                            }
+                            if (!transcriptUnlocked) {
+                              if (answerRevealed && !isFinalQuestion) {
+                                haptics.tap('light');
+                                setShowFullScriptConfirm(true);
+                                setShowTranscript(true);
+                                return;
+                              }
+                              haptics.tap('light');
+                              setTranscriptLockToast(true);
+                              window.setTimeout(() => setTranscriptLockToast(false), 2000);
                               return;
                             }
                             haptics.tap('light');
                             setShowTranscript((t) => !t);
                           }}
-                          className={`ml-auto px-3.5 py-2.5 rounded-2xl border-2 text-xs font-black flex items-center gap-1.5 transition-colors ${
-                            !transcriptUnlocked
-                              ? 'bg-[#F7F7F7] border-[#E5E5E5] text-[#AFAFAF] cursor-not-allowed'
+                          className={`h-7 px-2 rounded-lg border text-[11px] font-black flex items-center gap-1 whitespace-nowrap transition-colors ${
+                            !transcriptUnlocked || (examMode && !(isFinalQuestion && answerRevealed))
+                              ? 'bg-[#F7F7F7] border-[#E5E5E5] text-[#AFAFAF]'
                               : showTranscript
                               ? 'bg-[#DDF4FF] border-[#1CB0F6] text-[#1899D6]'
                               : 'bg-white border-[#84D8FF] text-[#1899D6]'
                           }`}
                         >
-                          {!transcriptUnlocked ? (
-                            <Lock className="w-3.5 h-3.5" />
+                          {!transcriptUnlocked || (examMode && !(isFinalQuestion && answerRevealed)) ? (
+                            <Lock className="w-3 h-3" />
                           ) : showTranscript ? (
-                            <EyeOff className="w-3.5 h-3.5" />
+                            <EyeOff className="w-3 h-3" />
                           ) : (
-                            <Eye className="w-3.5 h-3.5" />
+                            <Eye className="w-3 h-3" />
                           )}
-                          <span>
-                            {!transcriptUnlocked
-                              ? 'Transcript Locked'
-                              : showTranscript
-                              ? 'Hide Transcript'
-                              : 'Transcript'}
-                          </span>
+                          <span>{showTranscript ? 'Hide' : 'Script'}</span>
                         </button>
                       </div>
+                    </div>
 
-                      {transcriptLockToast && !transcriptUnlocked && (
-                        <p className="text-[11px] font-extrabold text-[#1899D6] bg-[#EBF8FF] px-2.5 py-1.5 rounded-xl">
-                          Listen first — transcript unlocks right after you tap Check Answer!
-                        </p>
+                    {/* Row 2: Compact 38px Play/Pause + Slim Interactive Scrubber + -5s */}
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleListeningDialogue}
+                        className="btn-3d w-9 h-9 rounded-xl bg-[#1CB0F6] text-white flex items-center justify-center shrink-0"
+                        style={{ ['--lip-color' as string]: '#1899D6', ['--lip-height' as string]: '3px' }}
+                        aria-label={isPlayingAudio ? 'Pause audio' : 'Play audio'}
+                      >
+                        {isPlayingAudio ? (
+                          <Pause className="w-4 h-4 fill-current" />
+                        ) : (
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        )}
+                      </button>
+
+                      <div className="flex-1 min-w-0 space-y-0.5">
+                        <div className="relative h-4 flex items-center">
+                          <div className="w-full h-2 rounded-full bg-[#D1ECFC] overflow-hidden">
+                            <div
+                              ref={scrubberFillRef}
+                              className="h-full rounded-full bg-[#1CB0F6]"
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  Math.round((audioElapsedSec / listeningTimeline.totalSec) * 100)
+                                )}%`,
+                              }}
+                            />
+                          </div>
+                          <input
+                            ref={scrubberRangeRef}
+                            type="range"
+                            min={0}
+                            max={listeningTimeline.totalSec}
+                            step={0.1}
+                            defaultValue={audioElapsedSec}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              updateScrubberDom(val);
+                              setAudioElapsedSec(val);
+                              if (audioElRef.current) {
+                                audioElRef.current.currentTime = val;
+                              }
+                            }}
+                            aria-label="Audio scrubber"
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] font-black num-tabular leading-none">
+                          <span ref={scrubberTimeRef} className="text-[#1899D6]">
+                            {formatClock(audioElapsedSec)}
+                          </span>
+                          <span className="text-[#777777] truncate max-w-[62%]">
+                            {unit.listening.title}
+                          </span>
+                          <span className="text-[#777777]">
+                            {formatClock(listeningTimeline.totalSec)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {!examMode && (
+                        <button
+                          type="button"
+                          onClick={rewindListening5s}
+                          className="h-8 px-2 rounded-xl bg-white border border-[#84D8FF] text-[11px] font-black text-[#1899D6] flex items-center gap-0.5 shrink-0 active:scale-95"
+                          title="Replay -5 seconds"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>5s</span>
+                        </button>
                       )}
                     </div>
 
-                    {transcriptUnlocked && showTranscript && (
-                      <div className="mt-1 rounded-2xl bg-white border-2 border-[#E5E5E5] p-3 space-y-2 spring-pop">
-                        {unit.listening.transcript.map((item, idx) => (
-                          <p
-                            key={idx}
-                            className={`text-xs leading-relaxed p-1.5 rounded-lg transition-colors ${
-                              activeTranscriptLine === idx
-                                ? 'bg-[#DDF4FF] font-extrabold text-[#1899D6]'
-                                : 'font-semibold text-[#555555]'
-                            }`}
-                          >
-                            <span className="font-black text-[#3C3C3C]">{item.speaker}: </span>
-                            {renderHighlightedTranscriptLine(
-                              item.line,
-                              listeningQuestion.distractorTrap?.transcriptDecoyPhrase,
-                              listeningQuestion.distractorTrap?.transcriptAnswerPhrase,
-                              true
-                            )}
-                          </p>
-                        ))}
+                    {transcriptLockToast && (
+                      <p className="text-[11px] font-extrabold text-[#1899D6] bg-white px-2 py-1 rounded-lg border border-[#BDE8FF]">
+                        Script unlocks after Q{totalSteps}.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Distraction-Free Micro Focus Label (replaces tall Predict box & context) */}
+                  <div className={`space-y-2 pt-0.5 ${shakeCard ? 'shake-error' : ''}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="eyebrow-track text-[#1899D6]">
+                        Q{stepIdx + 1} / {totalSteps} •{' '}
+                        {listeningQuestion.type === 'gap_fill'
+                          ? 'Note Completion'
+                          : listeningQuestion.type === 'speaker_match'
+                          ? 'Speaker Match'
+                          : 'Focus: Key Detail'}
+                      </span>
+                      {listeningQuestion.wordLimit && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#F7F7F7] border border-[#E5E5E5] text-[10px] font-black text-[#555555]">
+                          {listeningQuestion.wordLimit}
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="text-[15px] font-black text-[#3C3C3C] leading-snug">
+                      {listeningQuestion.prompt}
+                    </h3>
+
+                    {listeningQuestion.type === 'gap_fill' ? (
+                      <div className="space-y-1.5">
+                        <input
+                          type="text"
+                          value={gapInput}
+                          disabled={answerRevealed}
+                          onChange={(e) => {
+                            setGapInput(e.target.value);
+                            if (feedbackState === 'wrong' && questionAttempts < 2) {
+                              setFeedbackState('idle');
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && gapInput.trim() && !answerRevealed) {
+                              handleCheckMcq();
+                            }
+                          }}
+                          placeholder={listeningQuestion.placeholder || 'Type your answer...'}
+                          className="w-full px-3.5 py-2.5 rounded-2xl border-2 text-sm sm:text-base font-extrabold text-[#3C3C3C] bg-white outline-none transition-colors"
+                          style={{
+                            borderColor:
+                              feedbackState === 'correct'
+                                ? '#58CC02'
+                                : feedbackState === 'wrong'
+                                ? '#FF4B4B'
+                                : '#84D8FF',
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {(listeningQuestion.options || []).map((opt, idx) => {
+                          const isPicked = selectedOption === opt;
+                          const showCorrect =
+                            answerRevealed && opt === listeningQuestion.correctAnswer;
+                          const showWrong =
+                            feedbackState === 'wrong' &&
+                            isPicked &&
+                            opt !== listeningQuestion.correctAnswer;
+                          const letter = OPTION_LETTERS[idx] || String(idx + 1);
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              disabled={answerRevealed}
+                              onClick={() => {
+                                haptics.select();
+                                setSelectedOption(opt);
+                                if (feedbackState === 'wrong' && questionAttempts < 2) {
+                                  setFeedbackState('idle');
+                                }
+                              }}
+                              className="card-3d card-3d-interactive w-full px-3 py-2 rounded-2xl text-left font-extrabold text-sm transition-colors flex items-center gap-2.5"
+                              style={{
+                                backgroundColor: showCorrect
+                                  ? '#E6FBE0'
+                                  : showWrong
+                                  ? '#FFDFE0'
+                                  : isPicked
+                                  ? '#DDF4FF'
+                                  : '#FFFFFF',
+                                borderColor: showCorrect
+                                  ? '#58CC02'
+                                  : showWrong
+                                  ? '#FF4B4B'
+                                  : isPicked
+                                  ? '#1CB0F6'
+                                  : '#E5E5E5',
+                                borderBottomWidth: '3px',
+                                ['--lip-color' as string]: showCorrect
+                                  ? '#46A302'
+                                  : showWrong
+                                  ? '#EA2B2B'
+                                  : isPicked
+                                  ? '#1899D6'
+                                  : '#D4D4D4',
+                              }}
+                            >
+                              <span
+                                className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 border ${
+                                  showCorrect
+                                    ? 'bg-[#58CC02] border-[#46A302] text-white'
+                                    : showWrong
+                                    ? 'bg-[#FF4B4B] border-[#EA2B2B] text-white'
+                                    : isPicked
+                                    ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
+                                    : 'bg-[#F7F7F7] border-[#E5E5E5] text-[#777777]'
+                                }`}
+                              >
+                                {letter}
+                              </span>
+                              <span className="flex-1 leading-snug">{opt}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
-                  {/* Question Card with A/B/C/D Letter Badges */}
-                  <div className={`space-y-3 ${shakeCard ? 'shake-error' : ''}`}>
-                    <h3 className="text-base sm:text-lg font-black text-[#3C3C3C]">
-                      {listeningQuestion.prompt}
-                    </h3>
-                    <div className="grid grid-cols-1 gap-2.5">
-                      {(listeningQuestion.options || []).map((opt, idx) => {
-                        const isPicked = selectedOption === opt;
-                        const showCorrect =
-                          feedbackState !== 'idle' && opt === listeningQuestion.correctAnswer;
-                        const showWrong =
-                          feedbackState === 'wrong' &&
-                          isPicked &&
-                          opt !== listeningQuestion.correctAnswer;
-                        const letter = OPTION_LETTERS[idx] || String(idx + 1);
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            disabled={feedbackState === 'correct'}
-                            onClick={() => {
-                              haptics.select();
-                              setSelectedOption(opt);
-                              if (feedbackState === 'wrong') setFeedbackState('idle');
-                            }}
-                            className="card-3d card-3d-interactive w-full p-3.5 rounded-2xl text-left font-extrabold text-sm sm:text-base transition-colors flex items-center gap-3"
-                            style={{
-                              backgroundColor: showCorrect
-                                ? '#E6FBE0'
-                                : showWrong
-                                ? '#FFDFE0'
-                                : isPicked
-                                ? '#DDF4FF'
-                                : '#FFFFFF',
-                              borderColor: showCorrect
-                                ? '#58CC02'
-                                : showWrong
-                                ? '#FF4B4B'
-                                : isPicked
-                                ? '#1CB0F6'
-                                : '#E5E5E5',
-                              ['--lip-color' as string]: showCorrect
-                                ? '#46A302'
-                                : showWrong
-                                ? '#EA2B2B'
-                                : isPicked
-                                ? '#1899D6'
-                                : '#D4D4D4',
-                            }}
-                          >
-                            <span
-                              className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 border-2 ${
-                                showCorrect
-                                  ? 'bg-[#58CC02] border-[#46A302] text-white'
-                                  : showWrong
-                                  ? 'bg-[#FF4B4B] border-[#EA2B2B] text-white'
-                                  : isPicked
-                                  ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
-                                  : 'bg-[#F7F7F7] border-[#E5E5E5] text-[#777777]'
-                              }`}
-                            >
-                              {letter}
-                            </span>
-                            <span className="flex-1">{opt}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ================= READING LAB ================= */}
-              {mode === 'reading' && readingQuestion && (
-                <div className="space-y-3.5">
-                  <div
-                    className="card-3d rounded-3xl bg-[#F7FFF2] border-[#B8F28B] p-4 space-y-2.5"
-                    style={{ ['--lip-color' as string]: '#46A302' }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="eyebrow-track text-[#46A302]">{unit.reading.sourceLabel}</p>
-                        <h2 className="text-base sm:text-lg font-black text-[#3C3C3C]">
-                          {unit.reading.title}
-                        </h2>
+                  {/* Stage 3: Post-Answer Interactive Dialogue Transcript ("Ear-Training Autopsy") */}
+                  {transcriptUnlocked && showTranscript && (
+                    <div className="spring-pop rounded-2xl bg-white border-2 border-[#E5E5E5] p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 flex-nowrap">
+                        <p className="eyebrow-track text-[#1899D6] whitespace-nowrap truncate">
+                          Tap any line to replay
+                        </p>
+                        {manifestEntry && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#F0FAFF] border border-[#BDE8FF] text-[10px] font-black text-[#1899D6] whitespace-nowrap shrink-0">
+                            MP3
+                          </span>
+                        )}
                       </div>
-                      <span className="text-[11px] font-extrabold text-[#46A302] flex items-center gap-1 shrink-0">
-                        <Highlighter className="w-3.5 h-3.5" /> Tap to highlight
-                      </span>
-                    </div>
 
-                    {/* Bounded Scrollable Passage Container (prevents NOT GIVEN clipping on mobile) */}
-                    <div className="relative">
-                      <div
-                        className="overflow-y-auto pr-1.5 space-y-2.5 text-[15px] font-semibold text-[#3C3C3C] leading-[1.6]"
-                        style={{ maxHeight: '34vh' }}
-                      >
-                        {unit.reading.paragraphs.map((para, pIdx) => {
-                          const key = `p-${pIdx}`;
-                          const isHighlighted = highlightedSentences[key];
+                      {!isFinalQuestion && (
+                        <p className="text-[11px] font-bold text-[#8C5A00] bg-[#FFF9DB] border border-[#F5D96B] rounded-lg px-2 py-1">
+                          Previewing full script — upcoming questions may appear below.
+                        </p>
+                      )}
+
+                      <div className="space-y-1.5">
+                        {unit.listening.transcript.map((item, idx) => {
+                          const seg = listeningTimeline.segments[idx];
+                          const isSpeakerA = idx === 0 || item.speaker === unit.listening.transcript[0].speaker;
+                          const isActive = activeTranscriptLine === idx;
                           return (
-                            <p
-                              key={key}
+                            <button
+                              key={idx}
+                              type="button"
                               onClick={() => {
-                                haptics.select();
-                                setHighlightedSentences((prev) => ({
-                                  ...prev,
-                                  [key]: !prev[key],
-                                }));
+                                haptics.tap('light');
+                                seekAndPlayAudio(seg.start, idx);
                               }}
-                              className={`p-2 rounded-xl cursor-pointer transition-colors ${
-                                isHighlighted ? 'bg-[#FFF3B0]' : 'hover:bg-white/80'
+                              className={`w-full text-left rounded-xl p-2 border transition-colors ${
+                                isActive
+                                  ? 'bg-[#DDF4FF] border-[#1CB0F6]'
+                                  : 'bg-[#FAFAFA] border-[#EFEFEF] hover:border-[#84D8FF]'
                               }`}
                             >
-                              {renderHighlightedParagraph(
-                                para,
-                                readingQuestion.evidenceQuote,
-                                feedbackState !== 'idle',
-                                feedbackState === 'correct',
-                                evidenceMarkRef
-                              )}
-                            </p>
+                              <div className="flex items-center justify-between gap-2 mb-0.5">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                                    isSpeakerA
+                                      ? 'bg-[#E5F6FF] text-[#1899D6]'
+                                      : 'bg-[#F5ECFF] text-[#7E3AF2]'
+                                  }`}
+                                >
+                                  {item.speaker}
+                                </span>
+                                <span className="text-[10px] font-black text-[#1899D6] num-tabular">
+                                  ▶ {formatClock(seg.start)}
+                                </span>
+                              </div>
+                              <p className="text-xs font-semibold text-[#3C3C3C] leading-relaxed">
+                                {renderHighlightedTranscriptLine(
+                                  item.line,
+                                  listeningQuestion.distractorTrap?.transcriptDecoyPhrase,
+                                  listeningQuestion.distractorTrap?.transcriptAnswerPhrase,
+                                  answerRevealed
+                                )}
+                              </p>
+                            </button>
                           );
                         })}
                       </div>
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[#F7FFF2] via-[#F7FFF2]/70 to-transparent rounded-b-xl"
-                      />
-                    </div>
-                  </div>
 
-                  <div className={`space-y-2.5 ${shakeCard ? 'shake-error' : ''}`}>
-                    <p className="eyebrow-track text-[#777777]">
-                      {readingQuestion.type === 'tfng'
-                        ? 'TRUE / FALSE / NOT GIVEN'
-                        : 'ACADEMIC MULTIPLE CHOICE'}
-                    </p>
-                    <h3 className="text-base sm:text-lg font-black text-[#3C3C3C] leading-snug">
-                      {readingQuestion.prompt}
-                    </h3>
-                    <div
-                      className={
-                        readingQuestion.type === 'tfng'
-                          ? 'grid grid-cols-3 gap-2'
-                          : 'grid grid-cols-1 gap-2.5'
-                      }
-                    >
-                      {(readingQuestion.options || []).map((opt) => {
-                        const isPicked = selectedOption === opt;
-                        const showCorrect =
-                          feedbackState !== 'idle' && opt === readingQuestion.correctAnswer;
-                        const showWrong =
-                          feedbackState === 'wrong' &&
-                          isPicked &&
-                          opt !== readingQuestion.correctAnswer;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            disabled={feedbackState === 'correct'}
-                            onClick={() => {
-                              haptics.select();
-                              setSelectedOption(opt);
-                              if (feedbackState === 'wrong') setFeedbackState('idle');
-                            }}
-                            className={`card-3d card-3d-interactive rounded-2xl font-black transition-colors ${
-                              readingQuestion.type === 'tfng'
-                                ? 'py-3 px-1.5 text-center text-xs sm:text-sm whitespace-nowrap'
-                                : 'p-3.5 text-left text-sm'
-                            }`}
-                            style={{
-                              backgroundColor: showCorrect
-                                ? '#E6FBE0'
-                                : showWrong
-                                ? '#FFDFE0'
-                                : isPicked
-                                ? '#E6FBE0'
-                                : '#FFFFFF',
-                              borderColor: showCorrect
-                                ? '#58CC02'
-                                : showWrong
-                                ? '#FF4B4B'
-                                : isPicked
-                                ? '#58CC02'
-                                : '#E5E5E5',
-                              ['--lip-color' as string]: showCorrect
-                                ? '#46A302'
-                                : showWrong
-                                ? '#EA2B2B'
-                                : isPicked
-                                ? '#46A302'
-                                : '#D4D4D4',
-                            }}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
+                      {/* Paraphrase Bridge (clean 1 pair per row with hairline divider) */}
+                      {unit.listening.paraphraseBridges && unit.listening.paraphraseBridges.length > 0 && (
+                        <div className="rounded-xl bg-[#F3F8FF] border border-[#BDE8FF] p-2.5">
+                          <p className="eyebrow-track text-[#1899D6] mb-1">PARAPHRASE BRIDGE</p>
+                          <div className="divide-y divide-[#D6EBFF]">
+                            {unit.listening.paraphraseBridges.map((pb, i) => (
+                              <div
+                                key={i}
+                                className="flex items-center flex-wrap gap-1.5 py-1.5 text-[11px] font-bold text-[#3C3C3C]"
+                              >
+                                <span className="px-2 py-0.5 rounded-md bg-white border border-[#D4EAFB]">
+                                  {pb.questionPhrase}
+                                </span>
+                                <span className="text-[#1899D6] font-black">↔</span>
+                                <span className="px-2 py-0.5 rounded-md bg-[#E6FBE0] text-[#2F6F00]">
+                                  “{pb.audioPhrase}”
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  )}
                 </div>
+              )}
+
+              {/* ================= READING LAB (12-Unit Modular Reader + Evidence Autopsy) ================= */}
+              {mode === 'reading' && readingQuestion && (
+                <ReadingLabView
+                  unit={unit}
+                  reading={unit.reading}
+                  question={readingQuestion}
+                  stepIdx={stepIdx}
+                  totalSteps={totalSteps}
+                  selectedOption={selectedOption}
+                  gapInput={gapInput}
+                  feedbackState={feedbackState}
+                  answerRevealed={answerRevealed}
+                  shakeCard={shakeCard}
+                  srsCards={srsCards}
+                  onSelectOption={(opt) => {
+                    setSelectedOption(opt);
+                    if (feedbackState === 'wrong' && questionAttempts < 2) {
+                      setFeedbackState('idle');
+                    }
+                  }}
+                  onChangeGapInput={(val) => {
+                    setGapInput(val);
+                    if (feedbackState === 'wrong' && questionAttempts < 2) {
+                      setFeedbackState('idle');
+                    }
+                  }}
+                  onEnterGapSubmit={handleCheckMcq}
+                  onSaveVocab={onSaveToSrs}
+                />
               )}
 
               {/* ================= CHECKPOINT MINI-MOCK ================= */}
@@ -1245,7 +1644,7 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
                     style={{ ['--lip-color' as string]: '#E5A400' }}
                   >
                     <p className="eyebrow-track text-[#B97800]">
-                      BAND {unit.targetBandValue.toFixed(1)} CHECKPOINT · QUESTION {stepIdx + 1} OF{' '}
+                      UNIT {unit.number} CHECKPOINT · QUESTION {stepIdx + 1} OF{' '}
                       {totalSteps}
                     </p>
                     <h2 className="text-lg font-black text-[#3C3C3C]">{currentQuestion.prompt}</h2>
@@ -1565,7 +1964,7 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
                                 : 'bg-white border-[#FFB8CE] text-[#D9386A]'
                             }`}
                           >
-                            {hit ? `✓ ${kp}` : kp}
+                            {kp}
                           </span>
                         );
                       })}
@@ -1780,20 +2179,20 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
       {/* Bottom Sticky Action Dock + Duolingo-style Feedback Sheet */}
       {!finishedSummary && (
         <div
-          className="border-t border-[#EFEFEF] bg-white px-4 pt-3"
-          style={{ paddingBottom: 'calc(14px + env(safe-area-inset-bottom))' }}
+          className="lesson-footer-dock border-t border-[#EFEFEF] bg-white px-4 pt-2.5"
+          style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}
         >
-          <div className="max-w-3xl mx-auto space-y-2.5">
-            {/* Instant Feedback & Distractor / Evidence Sheet (For MCQ / TFNG modes) */}
+          <div className="max-w-3xl mx-auto space-y-2">
+            {/* Instant Feedback & Distractor / Evidence Sheet (Honest 2-Attempt IELTS Flow) */}
             {currentQuestion && feedbackState !== 'idle' && (
               <div
-                className={`spring-pop rounded-2xl border-2 p-3.5 space-y-2 ${
+                className={`spring-pop rounded-2xl border-2 p-3 space-y-1.5 ${
                   feedbackState === 'correct'
                     ? 'bg-[#E6FBE0] border-[#58CC02]'
                     : 'bg-[#FFDFE0] border-[#FF4B4B]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <p
                     className="text-sm font-black flex items-center gap-1.5"
                     style={{ color: feedbackState === 'correct' ? '#46A302' : '#EA2B2B' }}
@@ -1803,13 +2202,32 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
                         <span>Exact IELTS Match!</span>
                       </>
+                    ) : answerRevealed ? (
+                      <>
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>Answer revealed — let’s move forward:</span>
+                      </>
                     ) : (
                       <>
                         <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>Not quite — check the IELTS clue:</span>
+                        <span>Not quite — listen for the revised detail after the trap!</span>
                       </>
                     )}
                   </p>
+
+                  {mode === 'listening' && clueStartSec !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        seekAndPlayAudio(clueStartSec, clueTurnIdx);
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[11px] font-black text-[#1899D6] num-tabular whitespace-nowrap shrink-0"
+                    >
+                      ▶ Replay Clue ({formatClock(clueStartSec)})
+                    </button>
+                  )}
+
                   {mode === 'listening' && transcriptUnlocked && (
                     <button
                       type="button"
@@ -1819,37 +2237,58 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
                       }}
                       className="text-[11px] font-black text-[#1899D6] underline shrink-0"
                     >
-                      View Transcript
+                      View Script
                     </button>
                   )}
                 </div>
 
-                {/* Listening Distractor Trap Expose */}
-                {listeningQuestion?.distractorTrap && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white/85 px-2.5 py-1.5 text-xs font-extrabold border border-black/5">
-                    <span className="eyebrow-track text-[#777777]">IELTS TRAP:</span>
+                {/* Listening Distractor Trap Expose — Compact 1-line proof strip */}
+                {answerRevealed && listeningQuestion?.distractorTrap && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 text-xs font-extrabold border border-black/5">
+                    <span className="eyebrow-track text-[#777777]">Trap:</span>
                     <span className="px-1.5 py-0.5 rounded bg-[#FFDFE0] text-[#EA2B2B] line-through">
                       {listeningQuestion.distractorTrap.decoy}
                     </span>
-                    <span className="text-[#777777]">→</span>
+                    <span className="text-[#777777]">-&gt;</span>
                     <span className="px-1.5 py-0.5 rounded bg-[#E6FBE0] text-[#2F6F00]">
-                      ✓ {listeningQuestion.distractorTrap.trueValue}
+                      {listeningQuestion.distractorTrap.trueValue}
                     </span>
                   </div>
                 )}
 
-                {/* Reading Evidence Quote */}
-                {readingQuestion?.evidenceQuote && (
-                  <p className="text-[11px] font-extrabold text-[#2F6F00] bg-white/80 px-2.5 py-1.5 rounded-xl border border-[#58CC02]/30">
-                    Evidence: “{readingQuestion.evidenceQuote}”
+                {/* Reading 2-line proof strip (only after reveal) */}
+                {answerRevealed && readingQuestion && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 text-[11px] font-extrabold border border-black/5">
+                    {readingQuestion.correctAnswer === 'NOT GIVEN' ? (
+                      <span className="text-[#555555]">Not stated in the passage</span>
+                    ) : readingQuestion.paraphrasePair ? (
+                      <>
+                        <span className="text-[#777777]">Q:</span>
+                        <span className="text-[#3C3C3C]">“{readingQuestion.paraphrasePair.question}”</span>
+                        <span className="text-[#46A302]">-&gt;</span>
+                        <span className="text-[#2F6F00]">“{readingQuestion.paraphrasePair.passage}”</span>
+                      </>
+                    ) : (
+                      readingQuestion.evidenceQuote && (
+                        <span className="text-[#2F6F00]">“{readingQuestion.evidenceQuote}”</span>
+                      )
+                    )}
+                  </div>
+                )}
+
+                {mode !== 'listening' && mode !== 'reading' && (
+                  <p className="text-xs font-bold text-[#3C3C3C] leading-relaxed">
+                    {answerRevealed
+                      ? currentQuestion.explanation
+                      : (currentQuestion as { hint?: string }).hint || 'Try once more.'}
                   </p>
                 )}
 
-                <p className="text-xs font-bold text-[#3C3C3C] leading-relaxed">
-                  {feedbackState === 'correct'
-                    ? currentQuestion.explanation
-                    : (currentQuestion as { hint?: string }).hint || currentQuestion.explanation}
-                </p>
+                {mode === 'reading' && !answerRevealed && (
+                  <p className="text-xs font-bold text-[#3C3C3C]">
+                    {readingQuestion?.hint || 'Check the paragraph again.'}
+                  </p>
+                )}
               </div>
             )}
 
@@ -1913,28 +2352,48 @@ export function LessonModal({ unit, mode, onClose, onComplete }: LessonModalProp
                     : 'Record at least 8s to save'}
                 </span>
               </button>
-            ) : feedbackState === 'correct' ? (
+            ) : answerRevealed ? (
               <button
                 type="button"
                 onClick={handleAdvanceMcq}
-                className="btn-3d w-full py-3.5 rounded-2xl bg-[#58CC02] text-white font-black text-base"
+                className="btn-3d w-full py-3 rounded-2xl bg-[#58CC02] text-white font-black text-base outline-none"
                 style={{ ['--lip-color' as string]: '#46A302' }}
               >
-                {stepIdx + 1 < totalSteps ? 'Next Question' : 'Complete Lesson'}
+                {stepIdx + 1 < totalSteps
+                  ? 'Next Question'
+                  : mode === 'listening'
+                  ? 'Finish Listening'
+                  : mode === 'reading'
+                  ? 'Finish Reading'
+                  : 'Complete Lesson'}
+              </button>
+            ) : feedbackState === 'wrong' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  setFeedbackState('idle');
+                  setSelectedOption(null);
+                  setGapInput('');
+                }}
+                className="btn-3d w-full py-3 rounded-2xl bg-[#1CB0F6] text-white font-black text-base outline-none"
+                style={{ ['--lip-color' as string]: '#1899D6' }}
+              >
+                Try Again
               </button>
             ) : (
               <button
                 type="button"
-                disabled={!selectedOption}
+                disabled={!canCheckMcq}
                 onClick={handleCheckMcq}
-                className="btn-3d w-full py-3.5 rounded-2xl font-black text-base transition-colors"
+                className="btn-3d w-full py-3 rounded-2xl font-black text-base transition-colors outline-none"
                 style={{
-                  backgroundColor: selectedOption ? accentHex : '#E5E5E5',
-                  color: selectedOption ? '#FFFFFF' : '#AFAFAF',
-                  ['--lip-color' as string]: selectedOption ? accentLipHex : '#D4D4D4',
+                  backgroundColor: canCheckMcq ? accentHex : '#E5E5E5',
+                  color: canCheckMcq ? '#FFFFFF' : '#AFAFAF',
+                  ['--lip-color' as string]: canCheckMcq ? accentLipHex : '#D4D4D4',
                 }}
               >
-                {feedbackState === 'wrong' ? 'Check Again' : 'Check Answer'}
+                Check Answer
               </button>
             )}
           </div>

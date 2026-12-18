@@ -75,12 +75,14 @@ export function installVisibilityFreeze(onHide?: () => void): () => void {
     }
   };
 
+  const handlePageHide = () => onHide?.();
   applyVisibility();
   document.addEventListener('visibilitychange', applyVisibility);
-  window.addEventListener('pagehide', () => onHide?.());
+  window.addEventListener('pagehide', handlePageHide);
 
   return () => {
     document.removeEventListener('visibilitychange', applyVisibility);
+    window.removeEventListener('pagehide', handlePageHide);
     document.documentElement.classList.remove('app-bg-paused');
   };
 }

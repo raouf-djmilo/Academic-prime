@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { UserProgressState } from '../types/ielts';
-import { Bolt25DIcon, Flame25DIcon, TargetFlagIcon } from './TactileIcons';
+import { Flame25DIcon, TargetFlagIcon } from './TactileIcons';
 import { haptics } from '../services/tgServerless';
 
 interface TopHudProps {
@@ -58,7 +58,9 @@ export function TopHud({ user, onOpenBandRadar, onOpenProfile }: TopHudProps) {
                 onError={() => setAvatarBroken(true)}
               />
             ) : (
-              <span>{user.avatarEmoji}</span>
+              <span className="text-xs font-black text-[#1899D6]">
+                {(user.displayName || 'L').slice(0, 1).toUpperCase()}
+              </span>
             )}
           </button>
           <button
@@ -77,45 +79,35 @@ export function TopHud({ user, onOpenBandRadar, onOpenProfile }: TopHudProps) {
           </button>
         </div>
 
-        {/* Center: Interactive BAND 5.5 Tactile Pill (34px) */}
+        {/* Center: Interactive BAND Pill (shows BAND — for new users) */}
         <button
           type="button"
           onClick={() => {
             haptics.tap('light');
             onOpenBandRadar();
           }}
-          className="h-[34px] px-3 rounded-full bg-[#F3F8FF] border-2 border-[#B8E3FF] hover:border-[#1CB0F6] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors active:scale-95"
+          className="h-[34px] px-3.5 rounded-full bg-[#F3F8FF] border-2 border-[#B8E3FF] hover:border-[#1CB0F6] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors active:scale-95"
           title={`Target Band: ${user.targetBand.toFixed(1)}`}
         >
           <span className="text-[10px] font-black text-[#1899D6] uppercase tracking-wider leading-none">
             Band
           </span>
           <span className="text-sm font-black text-[#1899D6] num-tabular leading-none">
-            {user.currentBand.toFixed(1)}
+            {user.currentBand !== null && user.currentBand > 0
+              ? user.currentBand.toFixed(1)
+              : '—'}
           </span>
         </button>
 
-        {/* Right: Uniform 34px Stat Pills (Streak + Credits) */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div
-            className="h-[34px] px-2.5 rounded-full bg-[#FFF7E6] border border-[#FFE0A3] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Daily study streak"
-          >
-            <Flame25DIcon className="w-4 h-4 shrink-0" />
-            <span className="text-xs font-black text-[#E58A00] num-tabular leading-none">
-              {user.streakDays}
-            </span>
-          </div>
-
-          <div
-            className="h-[34px] px-2.5 rounded-full bg-[#FFF0F5] border border-[#FFC2D6] flex items-center gap-1 whitespace-nowrap shrink-0"
-            title="Peer Practice Credits"
-          >
-            <Bolt25DIcon className="w-4 h-4 shrink-0" />
-            <span className="text-xs font-black text-[#D9386A] num-tabular leading-none">
-              {user.energyBolts}
-            </span>
-          </div>
+        {/* Right: Daily Study Streak Pill (Credits removed for clean frictionless HUD) */}
+        <div
+          className="h-[34px] px-3 rounded-full bg-[#FFF7E6] border border-[#FFE0A3] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          title="Daily study streak"
+        >
+          <Flame25DIcon className="w-4 h-4 shrink-0" />
+          <span className="text-xs font-black text-[#E58A00] num-tabular leading-none">
+            {user.streakDays}
+          </span>
         </div>
       </div>
     </header>

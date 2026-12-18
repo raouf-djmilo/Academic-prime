@@ -14,8 +14,6 @@ concurrency:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
-    env:
-      TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
 
     steps:
       - name: Checkout Repository
@@ -26,31 +24,45 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
-      - name: TypeScript Check & Production Build
-        run: |
-          npm run lint
-          npm run build
+      - name: Cache Bun & CLI Dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install Dependencies Fast
+        run: bun install --frozen-lockfile
 
       - name: Verify TGCLOUD_TOKEN Secret
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
         run: |
           if [ -z "$TGCLOUD_TOKEN" ]; then
-            echo "::error::Missing TGCLOUD_TOKEN secret. Add it in GitHub: Settings -> Secrets and variables -> Actions -> New repository secret."
+            echo "::error::Missing TGCLOUD_TOKEN secret. Add it in GitHub: Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
 
+      - name: TypeScript Check & Build
+        run: |
+          bun run lint
+          npm run build
+
       - name: Install tgcloud CLI
-        run: npm install -g @tgcloud/cli
+        run: bun add -g @tgcloud/cli
 
       - name: Deploy Frontend & Serverless Backend (tgcloud push)
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
         run: tgcloud push
 
       - name: Apply Safe Database Migrations (tgcloud migrate)
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
         run: tgcloud migrate

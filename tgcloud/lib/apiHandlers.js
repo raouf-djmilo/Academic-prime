@@ -1,23 +1,7 @@
-// Telegram Serverless Endpoints (endpoints/api.js)
-// Zero-Trust endpoints: user identity always extracted from verified ctx.auth.user (initData).
-import {
-  requireAuthUser,
-  runProfileBootstrap,
-  runProfileSync,
-} from '../lib/profileSync.js';
+// Shared Telegram Serverless Endpoint Handlers (in tgcloud/lib/ so tgcloud/endpoints/ stays flat)
+import { requireAuthUser } from './profileSync.js';
 
-export async function bootstrapProfile(ctx) {
-  return runProfileBootstrap(ctx);
-}
-
-export async function syncProfile(ctx, payload) {
-  if (payload?.action === 'boot') {
-    return runProfileBootstrap(ctx);
-  }
-  return runProfileSync(ctx, payload);
-}
-
-export async function recordLessonProgress(ctx, payload) {
+export async function handleRecordLessonProgress(ctx, payload) {
   const auth = requireAuthUser(ctx);
   if (!auth) return { ok: false, error: 'Unauthorized' };
 
@@ -54,7 +38,7 @@ export async function recordLessonProgress(ctx, payload) {
   return { ok: true, syncedAt: now };
 }
 
-export async function saveSrsWord(ctx, payload) {
+export async function handleSaveSrsWord(ctx, payload) {
   const auth = requireAuthUser(ctx);
   if (!auth) return { ok: false, error: 'Unauthorized' };
 
@@ -82,7 +66,7 @@ export async function saveSrsWord(ctx, payload) {
   return { ok: true, syncedAt: now };
 }
 
-export async function reviewSrsCard(ctx, payload) {
+export async function handleReviewSrsCard(ctx, payload) {
   const auth = requireAuthUser(ctx);
   if (!auth) return { ok: false, error: 'Unauthorized' };
 
@@ -96,7 +80,7 @@ export async function reviewSrsCard(ctx, payload) {
   return { ok: true, syncedAt: now };
 }
 
-export async function publishSpeakingPeer(ctx, payload) {
+export async function handlePublishSpeakingPeer(ctx, payload) {
   const auth = requireAuthUser(ctx);
   if (!auth) return { ok: false, error: 'Unauthorized' };
 
@@ -124,7 +108,7 @@ export async function publishSpeakingPeer(ctx, payload) {
   return { ok: true, syncedAt: now };
 }
 
-export async function submitPeerReview(ctx, payload) {
+export async function handleSubmitPeerReview(ctx, payload) {
   const auth = requireAuthUser(ctx);
   if (!auth) return { ok: false, error: 'Unauthorized' };
 

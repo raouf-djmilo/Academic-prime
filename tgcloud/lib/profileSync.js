@@ -1,7 +1,17 @@
 // Shared Zero-Trust Profile Bootstrap & Sync Library for tgcloud Endpoints
 
+export function normalizeInvocation(arg1, arg2) {
+  if (arg1 && (arg1.db || arg1.auth || arg1.initData || arg1.telegram)) {
+    return { ctx: arg1, payload: arg2 || {} };
+  }
+  if (arg2 && (arg2.db || arg2.auth || arg2.initData || arg2.telegram)) {
+    return { ctx: arg2, payload: arg1 || {} };
+  }
+  return { ctx: arg1 || {}, payload: arg2 || {} };
+}
+
 export function requireAuthUser(ctx) {
-  const authUser = ctx?.auth?.user;
+  const authUser = ctx?.auth?.user || ctx?.initData?.user || ctx?.user;
   if (!authUser || !authUser.id) {
     return null;
   }

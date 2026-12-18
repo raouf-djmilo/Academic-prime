@@ -303,7 +303,7 @@ export function mergeBootstrapIntoState(
 export async function bootstrapTelegramProfile(
   currentLocal: UserProgressState
 ): Promise<{ synced: boolean; state: UserProgressState }> {
-  const res = await callServerlessEndpoint<ProfileBootstrapResponse>('profile/bootstrap', {});
+  const res = await callServerlessEndpoint<ProfileBootstrapResponse>('bootstrapProfile', {});
   if (res.source === 'tgcloud' && res.data?.ok && res.data.user) {
     const hydrated = mergeBootstrapIntoState(currentLocal, res.data);
     saveUserStateLocal(hydrated);
@@ -324,7 +324,7 @@ let latestOnSyncedCb: ((ts: number) => void) | undefined;
 
 async function dispatchProfileSync(state: UserProgressState): Promise<void> {
   if (!isTelegramServerlessLive()) return;
-  const res = await callServerlessEndpoint<{ ok: boolean; syncedAt?: number }>('profile/sync', {
+  const res = await callServerlessEndpoint<{ ok: boolean; syncedAt?: number }>('syncProfile', {
     nativeLang: state.nativeLang,
     targetTrack: state.targetTrack,
     currentBand: state.currentBand,

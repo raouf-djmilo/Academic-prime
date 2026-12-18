@@ -1,10 +1,11 @@
 // Shared Telegram Serverless Endpoint Handlers (in tgcloud/lib/ so tgcloud/endpoints/ stays flat)
+import { db, EndpointError } from 'sdk';
+import { and, eq, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
+import { users, completedLessons, srsVocab, speakingSubmissions } from '../schema.js';
 
 export async function handleRecordLessonProgress(ctx, payload) {
   const auth = requireAuthUser(ctx);
-  if (!auth) return { ok: false, error: 'Unauthorized' };
-
   const now = Date.now();
   const unitId = String(payload?.unitId || 'unit-1');
   const mode = String(payload?.mode || 'listening');
@@ -12,120 +13,170 @@ export async function handleRecordLessonProgress(ctx, payload) {
   const xpEarned = Number(payload?.xpEarned || (mode === 'checkpoint' ? 60 : 30));
   const boltsDelta = mode === 'checkpoint' ? 10 : 2;
 
-  const existing = await ctx.db.get(
-    `SELECT id FROM completed_lessons WHERE telegram_id = ? AND unit_id = ? AND skill_id = ?`,
-    [auth.telegramId, unitId, mode]
-  );
+  const existing = await db
+    .select()
+    .from(completedLessons)
+    .where(
+      and(
+        eq(completedLessons.telegramId, auth.telegramId),
+        eq(completedLessons.unitId, unitId),
+        eq(completedLessons.skillId, mode)
+      )
+    )
+    .get();
 
   if (existing) {
-    await ctx.db.run(
-      `UPDATE completed_lessons SET score_percent = MAX(score_percent, ?), updated_at = ? WHERE id = ?`,
-      [scorePercent, now, existing.id]
-    );
+    await db
+      .update(completedLessons)
+      .set({
+        scorePercent: Math.max(Number(existing.scorePercent || 0), scorePercent),
+        updatedAt: now,
+      })
+      .where(eq(completedLessons.id, existing.id))
+      .run();
   } else {
-    await ctx.db.run(
-      `INSERT INTO completed_lessons (telegram_id, unit_id, skill_id, score_percent, updated_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      [auth.telegramId, unitId, mode, scorePercent, now]
-    );
+    await db
+      .insert(completedLessons)
+      .values({
+        telegramId: auth.telegramId,
+        unitId,
+        skillId: mode,
+        scorePercent,
+        updatedAt: now,
+      })
+      .run();
   }
 
-  await ctx.db.run(
-    `UPDATE users SET xp = xp + ?, credits = credits + ?, last_seen_at = ? WHERE telegram_id = ?`,
-    [xpEarned, boltsDelta, now, auth.telegramId]
-  );
+  await db
+    .update(users)
+    .set({
+      xp: sql`${users.xp} + ${xpEarned}`,
+      credits: sql`${users.credits} + ${boltsDelta}`,
+      lastSeenAt: now,
+    })
+    .where(eq(users.telegramId, auth.telegramId))
+    .run();
 
   return { ok: true, syncedAt: now };
 }
 
 export async function handleSaveSrsWord(ctx, payload) {
   const auth = requireAuthUser(ctx);
-  if (!auth) return { ok: false, error: 'Unauthorized' };
-
   const word = String(payload?.word || '').trim();
-  if (!word) return { ok: false, error: 'Missing word' };
+  if (!word) {
+    throw new EndpointError('Missing word', { code: 'INVALID_WORD' });
+  }
 
   const now = Date.now();
-  const existing = await ctx.db.get(
-    `SELECT id FROM srs_vocab WHERE telegram_id = ? AND word = ?`,
-    [auth.telegramId, word]
-  );
-  const cardJson = JSON.stringify(payload?.card || { word });
+  const existing = await db
+    .select()
+    .from(srsVocab)
+    .where(and(eq(srsVocab.telegramId, auth.telegramId), eq(srsVocab.word, word)))
+    .get();
 
   if (!existing) {
-    await ctx.db.run(
-      `INSERT INTO srs_vocab (telegram_id, word, card_json, interval_days, ease_factor, reps, due_at)
-       VALUES (?, ?, ?, 0, 2.5, 0, ?)`,
-      [auth.telegramId, word, cardJson, now]
-    );
-    await ctx.db.run(`UPDATE users SET xp = xp + 5, last_seen_at = ? WHERE telegram_id = ?`, [
-      now,
-      auth.telegramId,
-    ]);
+    await db
+      .insert(srsVocab)
+      .values({
+        telegramId: auth.telegramId,
+        word,
+        cardJson: JSON.stringify(payload?.card || { word }),
+        intervalDays: 0,
+        easeFactor: 2.5,
+        reps: 0,
+        dueAt: now,
+      })
+      .run();
+
+    await db
+      .update(users)
+      .set({
+        xp: sql`${users.xp} + ${5}`,
+        lastSeenAt: now,
+      })
+      .where(eq(users.telegramId, auth.telegramId))
+      .run();
   }
+
   return { ok: true, syncedAt: now };
 }
 
 export async function handleReviewSrsCard(ctx, payload) {
   const auth = requireAuthUser(ctx);
-  if (!auth) return { ok: false, error: 'Unauthorized' };
-
   const now = Date.now();
   const xpGain = payload?.rating === 'again' ? 2 : 5;
-  await ctx.db.run(`UPDATE users SET xp = xp + ?, last_seen_at = ? WHERE telegram_id = ?`, [
-    xpGain,
-    now,
-    auth.telegramId,
-  ]);
+
+  await db
+    .update(users)
+    .set({
+      xp: sql`${users.xp} + ${xpGain}`,
+      lastSeenAt: now,
+    })
+    .where(eq(users.telegramId, auth.telegramId))
+    .run();
+
   return { ok: true, syncedAt: now };
 }
 
 export async function handlePublishSpeakingPeer(ctx, payload) {
   const auth = requireAuthUser(ctx);
-  if (!auth) return { ok: false, error: 'Unauthorized' };
-
   const now = Date.now();
   const cost = Number(payload?.boltCost ?? 1);
-  await ctx.db.run(
-    `INSERT INTO speaking_submissions (telegram_id, alias, topic, prompt, duration_sec, wpm, pause_ratio, transcript_snippet, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      auth.telegramId,
-      `${auth.firstName}`,
-      String(payload?.topic || 'Cue Card'),
-      String(payload?.prompt || ''),
-      Number(payload?.durationSec || 15),
-      Number(payload?.wpm || 120),
-      Number(payload?.pauseRatio || 12),
-      String(payload?.snippet || ''),
-      now,
-    ]
-  );
-  await ctx.db.run(
-    `UPDATE users SET credits = MAX(0, credits - ?), xp = xp + 25, last_seen_at = ? WHERE telegram_id = ?`,
-    [cost, now, auth.telegramId]
-  );
+
+  await db
+    .insert(speakingSubmissions)
+    .values({
+      telegramId: auth.telegramId,
+      alias: auth.firstName,
+      topic: String(payload?.topic || 'Cue Card'),
+      prompt: String(payload?.prompt || ''),
+      durationSec: Number(payload?.durationSec || 15),
+      wpm: Number(payload?.wpm || 120),
+      pauseRatio: Number(payload?.pauseRatio || 12),
+      transcriptSnippet: String(payload?.snippet || ''),
+      createdAt: now,
+    })
+    .run();
+
+  await db
+    .update(users)
+    .set({
+      credits: sql`MAX(0, ${users.credits} - ${cost})`,
+      xp: sql`${users.xp} + ${25}`,
+      lastSeenAt: now,
+    })
+    .where(eq(users.telegramId, auth.telegramId))
+    .run();
+
   return { ok: true, syncedAt: now };
 }
 
 export async function handleSubmitPeerReview(ctx, payload) {
   const auth = requireAuthUser(ctx);
-  if (!auth) return { ok: false, error: 'Unauthorized' };
-
   const now = Date.now();
   const { submissionId, score } = payload || {};
+
   if (submissionId) {
-    await ctx.db.run(
-      `UPDATE speaking_submissions
-       SET ratings_count = ratings_count + 1,
-           avg_score = ((avg_score * ratings_count) + ?) / (ratings_count + 1)
-       WHERE id = ?`,
-      [Number(score || 7.0), Number(submissionId)]
-    );
+    const numericScore = Number(score || 7.0);
+    await db
+      .update(speakingSubmissions)
+      .set({
+        ratingsCount: sql`${speakingSubmissions.ratingsCount} + 1`,
+        avgScore: sql`((${speakingSubmissions.avgScore} * ${speakingSubmissions.ratingsCount}) + ${numericScore}) / (${speakingSubmissions.ratingsCount} + 1)`,
+      })
+      .where(eq(speakingSubmissions.id, Number(submissionId)))
+      .run();
   }
-  await ctx.db.run(
-    `UPDATE users SET credits = credits + 3, xp = xp + 15, last_seen_at = ? WHERE telegram_id = ?`,
-    [now, auth.telegramId]
-  );
+
+  await db
+    .update(users)
+    .set({
+      credits: sql`${users.credits} + ${3}`,
+      xp: sql`${users.xp} + ${15}`,
+      lastSeenAt: now,
+    })
+    .where(eq(users.telegramId, auth.telegramId))
+    .run();
+
   return { ok: true, syncedAt: now };
 }

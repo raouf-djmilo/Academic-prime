@@ -37,7 +37,11 @@ interface TelegramWebApp {
     setItem: (key: string, value: string, cb?: (err: unknown, stored: boolean) => void) => void;
   };
   Serverless?: {
-    call: <T = unknown>(endpoint: string, payload?: Record<string, unknown>) => Promise<T>;
+    call: <T = unknown>(
+      endpoint: string,
+      payload?: Record<string, unknown>,
+      cb?: (err: { message?: string; type?: string; parameters?: Record<string, unknown> } | null, result?: T) => void
+    ) => Promise<T> | void;
   };
 }
 
@@ -111,7 +115,8 @@ export const haptics = {
 
 /**
  * Unified Telegram Serverless RPC Caller.
- * Uses native Telegram.WebApp.Serverless.call(endpoint, payload) inside Telegram when initData is present,
+ * Uses native Telegram.WebApp.Serverless.call(endpoint, payload, cb) inside Telegram when initData is present,
+ * supporting both callback-style (telegram-web-app.js) and Promise return values,
  * and gracefully persists via localStorage in web preview.
  */
 export async function callServerlessEndpoint<TResponse = unknown>(
@@ -121,9 +126,28 @@ export async function callServerlessEndpoint<TResponse = unknown>(
   const tg = getTelegramWebApp();
   if (tg?.initData && tg.initData.length > 0 && tg?.Serverless?.call) {
     try {
-      const data = await tg.Serverless.call<TResponse>(endpoint, {
-        ...payload,
-        initData: tg.initData,
+      const data = await new Promise<TResponse>((resolve, reject) => {
+        let settled = false;
+        const finish = (err: unknown, result?: TResponse) => {
+          if (settled) return;
+          settled = true;
+          if (err) reject(err);
+          else resolve(result as TResponse);
+        };
+
+        try {
+          const maybePromise = tg.Serverless!.call<TResponse>(endpoint, payload, (err, result) => {
+            finish(err, result);
+          });
+          if (maybePromise && typeof (maybePromise as Promise<TResponse>).then === 'function') {
+            (maybePromise as Promise<TResponse>).then(
+              (res) => finish(null, res),
+              (err) => finish(err)
+            );
+          }
+        } catch (err) {
+          finish(err);
+        }
       });
       return { ok: true, source: 'tgcloud', data };
     } catch {

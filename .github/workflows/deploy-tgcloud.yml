@@ -64,9 +64,9 @@ jobs:
       - name: Deploy Frontend & Serverless Backend (tgcloud push)
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
-        run: tgcloud push
+        run: tgcloud push --force
 
       - name: Apply Safe Database Migrations (tgcloud migrate)
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
-        run: tgcloud migrate
+        run: tgcloud migrate --yes

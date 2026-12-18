@@ -1,75 +1,95 @@
-// Telegram Serverless Built-In SQLite Schema (npx tgcloud migrate)
+// Telegram Serverless Built-In SQLite Schema (tgcloud migrate)
 // Permanent identity anchored to immutable Telegram telegram_id (Primary Key).
-// Zero external databases required.
+import { table, integer, text, real, index, uniqueIndex } from 'sdk/db';
 
-export const tables = {
-  users: {
-    telegram_id: 'INTEGER PRIMARY KEY',
-    first_name: "TEXT NOT NULL DEFAULT 'Learner'",
-    last_name: "TEXT NOT NULL DEFAULT ''",
-    username: "TEXT NOT NULL DEFAULT ''",
-    photo_url: "TEXT NOT NULL DEFAULT ''",
-    language_code: "TEXT NOT NULL DEFAULT 'en'",
-    is_premium: 'INTEGER NOT NULL DEFAULT 0',
-    native_lang: "TEXT NOT NULL DEFAULT 'ar'",
-    target_track: "TEXT NOT NULL DEFAULT 'en-ielts'",
-    current_band: 'REAL NOT NULL DEFAULT 5.5',
-    target_band: 'REAL NOT NULL DEFAULT 7.5',
-    streak_days: 'INTEGER NOT NULL DEFAULT 1',
-    xp: 'INTEGER NOT NULL DEFAULT 0',
-    credits: 'INTEGER NOT NULL DEFAULT 25',
-    meta_json: "TEXT NOT NULL DEFAULT '{}'",
-    schema_version: 'INTEGER NOT NULL DEFAULT 1',
-    last_active_date: "TEXT NOT NULL DEFAULT ''",
-    last_seen_at: 'INTEGER NOT NULL DEFAULT 0',
-    created_at: 'INTEGER NOT NULL DEFAULT 0',
+export const users = table('users', {
+  telegramId: integer('telegram_id').primaryKey(),
+  firstName: text('first_name').notNull().default('Learner'),
+  lastName: text('last_name').notNull().default(''),
+  username: text('username').notNull().default(''),
+  photoUrl: text('photo_url').notNull().default(''),
+  languageCode: text('language_code').notNull().default('en'),
+  isPremium: integer('is_premium').notNull().default(0),
+  nativeLang: text('native_lang').notNull().default('ar'),
+  targetTrack: text('target_track').notNull().default('en-ielts'),
+  currentBand: real('current_band').notNull().default(5.5),
+  targetBand: real('target_band').notNull().default(7.5),
+  streakDays: integer('streak_days').notNull().default(1),
+  xp: integer('xp').notNull().default(0),
+  credits: integer('credits').notNull().default(25),
+  metaJson: text('meta_json').notNull().default('{}'),
+  schemaVersion: integer('schema_version').notNull().default(1),
+  lastActiveDate: text('last_active_date').notNull().default(''),
+  lastSeenAt: integer('last_seen_at').notNull().default(0),
+  createdAt: integer('created_at').notNull().default(0),
+});
+
+export const skillProgress = table('skill_progress', {
+  telegramId: integer('telegram_id').primaryKey(),
+  listening: real('listening').notNull().default(5.5),
+  reading: real('reading').notNull().default(5.5),
+  writing: real('writing').notNull().default(5.0),
+  speaking: real('speaking').notNull().default(5.5),
+  updatedAt: integer('updated_at').notNull().default(0),
+});
+
+export const completedLessons = table(
+  'completed_lessons',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    telegramId: integer('telegram_id').notNull(),
+    unitId: text('unit_id').notNull(),
+    skillId: text('skill_id').notNull(),
+    scorePercent: integer('score_percent').notNull().default(100),
+    updatedAt: integer('updated_at').notNull(),
   },
-  skill_progress: {
-    telegram_id: 'INTEGER PRIMARY KEY',
-    listening: 'REAL NOT NULL DEFAULT 5.5',
-    reading: 'REAL NOT NULL DEFAULT 5.5',
-    writing: 'REAL NOT NULL DEFAULT 5.0',
-    speaking: 'REAL NOT NULL DEFAULT 5.5',
-    updated_at: 'INTEGER NOT NULL DEFAULT 0',
+  (t) => ({
+    userUnitSkillIdx: uniqueIndex('uidx_completed_lesson').on(t.telegramId, t.unitId, t.skillId),
+  })
+);
+
+export const srsVocab = table(
+  'srs_vocab',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    telegramId: integer('telegram_id').notNull(),
+    word: text('word').notNull(),
+    cardJson: text('card_json').notNull().default('{}'),
+    intervalDays: integer('interval_days').notNull().default(0),
+    easeFactor: real('ease_factor').notNull().default(2.5),
+    reps: integer('reps').notNull().default(0),
+    dueAt: integer('due_at').notNull(),
   },
-  completed_lessons: {
-    id: 'INTEGER PRIMARY KEY AUTOINCREMENT',
-    telegram_id: 'INTEGER NOT NULL',
-    unit_id: 'TEXT NOT NULL',
-    skill_id: 'TEXT NOT NULL',
-    score_percent: 'INTEGER NOT NULL DEFAULT 100',
-    updated_at: 'INTEGER NOT NULL',
+  (t) => ({
+    userWordIdx: uniqueIndex('uidx_srs_user_word').on(t.telegramId, t.word),
+  })
+);
+
+export const speakingSubmissions = table(
+  'speaking_submissions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    telegramId: integer('telegram_id').notNull(),
+    alias: text('alias').notNull().default('Anonymous Learner'),
+    topic: text('topic').notNull(),
+    prompt: text('prompt').notNull().default(''),
+    voiceFileId: text('voice_file_id'),
+    durationSec: integer('duration_sec').notNull().default(15),
+    wpm: integer('wpm').notNull().default(120),
+    pauseRatio: integer('pause_ratio').notNull().default(15),
+    transcriptSnippet: text('transcript_snippet').notNull().default(''),
+    ratingsCount: integer('ratings_count').notNull().default(0),
+    avgScore: real('avg_score').notNull().default(6.0),
+    createdAt: integer('created_at').notNull(),
   },
-  srs_vocab: {
-    id: 'INTEGER PRIMARY KEY AUTOINCREMENT',
-    telegram_id: 'INTEGER NOT NULL',
-    word: 'TEXT NOT NULL',
-    card_json: "TEXT NOT NULL DEFAULT '{}'",
-    interval_days: 'INTEGER NOT NULL DEFAULT 0',
-    ease_factor: 'REAL NOT NULL DEFAULT 2.5',
-    reps: 'INTEGER NOT NULL DEFAULT 0',
-    due_at: 'INTEGER NOT NULL',
-  },
-  speaking_submissions: {
-    id: 'INTEGER PRIMARY KEY AUTOINCREMENT',
-    telegram_id: 'INTEGER NOT NULL',
-    alias: "TEXT NOT NULL DEFAULT 'Anonymous Learner'",
-    topic: 'TEXT NOT NULL',
-    prompt: "TEXT NOT NULL DEFAULT ''",
-    voice_file_id: 'TEXT',
-    duration_sec: 'INTEGER NOT NULL DEFAULT 15',
-    wpm: 'INTEGER NOT NULL DEFAULT 120',
-    pause_ratio: 'INTEGER NOT NULL DEFAULT 15',
-    transcript_snippet: "TEXT NOT NULL DEFAULT ''",
-    ratings_count: 'INTEGER NOT NULL DEFAULT 0',
-    avg_score: 'REAL NOT NULL DEFAULT 6.0',
-    created_at: 'INTEGER NOT NULL',
-  },
-  media_assets: {
-    // Official IELTS audio hosted in a private Telegram Channel via file_id (zero external S3)
-    asset_key: 'TEXT PRIMARY KEY',
-    telegram_file_id: 'TEXT NOT NULL',
-    skill_id: 'TEXT NOT NULL',
-    accent: 'TEXT NOT NULL',
-  },
-};
+  (t) => ({
+    createdIdx: index('idx_speaking_created').on(t.createdAt),
+  })
+);
+
+export const mediaAssets = table('media_assets', {
+  assetKey: text('asset_key').primaryKey(),
+  telegramFileId: text('telegram_file_id').notNull(),
+  skillId: text('skill_id').notNull(),
+  accent: text('accent').notNull(),
+});

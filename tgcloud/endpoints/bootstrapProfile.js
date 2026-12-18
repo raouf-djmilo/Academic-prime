@@ -1,6 +1,5 @@
-import { normalizeInvocation, runProfileBootstrap } from '../lib/profileSync.js';
+import { runProfileBootstrap } from '../lib/profileSync.js';
 
-export default async function handler(arg1, arg2) {
-  const { ctx } = normalizeInvocation(arg1, arg2);
-  return runProfileBootstrap(ctx);
+export default async function (input, ctx) {
+  return runProfileBootstrap(ctx, input);
 }

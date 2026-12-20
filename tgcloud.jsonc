@@ -8,7 +8,7 @@
   "schedules": {
     "daily-streak-reminder": {
       "task": "daily",
-      "cron": "0 18 * * *"
+      "cron": "0 * * * *"
     }
   }
 }

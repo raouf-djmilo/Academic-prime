@@ -7,9 +7,27 @@ export type TargetTrack = 'en-ielts' | 'fr-tcf' | 'es-dele';
 
 export type SkillState = 'locked' | 'active' | 'mastered';
 
+export type ListeningTrapType =
+  | 'price_number'
+  | 'spelling'
+  | 'self_correction'
+  | 'paraphrase'
+  | 'map_direction'
+  | 'speaker_attitude'
+  | 'signposting';
+
+export interface BlindDictationItem {
+  turnIdx: number;
+  maskedWords: string[];
+  hint?: string;
+}
+
 export interface ListeningQuestion {
   id: string;
-  type: 'mcq' | 'gap_fill' | 'speaker_match' | 'fill';
+  type: 'mcq' | 'gap_fill' | 'speaker_match' | 'fill' | 'map_pin';
+  trapType?: ListeningTrapType;
+  focusCue?: string;
+  isBonus?: boolean;
   prompt: string;
   options?: string[];
   correctAnswer: string;
@@ -43,6 +61,8 @@ export interface ListeningLesson {
   transcript: { speaker: string; line: string }[];
   paraphraseBridges?: ParaphraseBridge[];
   questions: ListeningQuestion[];
+  bonusQuestions?: ListeningQuestion[];
+  dictationItems?: BlindDictationItem[];
 }
 
 export interface ReadingVocabSpot {
@@ -208,6 +228,8 @@ export interface SkillBands {
   speaking: number;
 }
 
+export type StreakFlameState = 'extinguished' | 'pending' | 'at_risk' | 'lit';
+
 export interface UserProgressState {
   telegramUserId: string;
   displayName: string;
@@ -219,6 +241,18 @@ export interface UserProgressState {
   currentBand: number | null;
   targetBand: number;
   streakDays: number;
+  longestStreak?: number;
+  streakFreezes?: number;
+  dailyXpGoal?: number;
+  todayXp?: number;
+  todayXpDate?: string;
+  lastCompletedDate?: string;
+  streakHistory?: string[];
+  frozenDates?: string[];
+  timezone?: string;
+  reminderEnabled?: boolean;
+  reminderHour?: number;
+  mutedUntilTs?: number;
   xp: number;
   skillBands: SkillBands;
   completedSkillsByUnit: Record<string, Record<SkillId, number>>; // 0..100

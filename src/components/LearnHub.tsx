@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Volume2, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Search, Volume2, X } from 'lucide-react';
 import { SkillId, UnitModule, UserProgressState } from '../types/ielts';
 import { haptics, speakText } from '../services/tgServerless';
 import { useTelegramBackButton } from '../lib/telegramNative';
@@ -74,6 +74,45 @@ const SKILL_META: Record<
 
 const SKILL_ORDER: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];
 
+const COMPACT_CHIP_MAP: Record<string, string> = {
+  'Price & Number Traps': 'Price Traps',
+  'Yes / No / Not Given': 'YNNG',
+  'Summary Completion': 'Summary Fill',
+  'Sentence Completion': 'Sentence Fill',
+  'Table Completion': 'Table Fill',
+  'Note Completion': 'Note Fill',
+  'Matching Headings': 'Match Headings',
+  'Paragraph Matching': 'Match Paras',
+  'Lecture Signposting': 'Signposting',
+  'Lecture Synthesis': 'Synthesis',
+  'Paraphrase Scanning': 'Paraphrasing',
+  'Flowchart Steps': 'Flowcharts',
+  'Self-Corrections': 'Corrections',
+  'Adv / Disadv Essay': 'Adv / Disadv',
+  'Problem & Solution': 'Problem / Sol',
+  'Two-Part Essay': 'Two-Part',
+  'Process Diagram': 'Process',
+  'Balanced Hedging': 'Hedging',
+  'Task 1 Intro': 'T1 Intro',
+  'Task 1 Pie Chart': 'T1 Pie Chart',
+  'Task 1 Map Changes': 'T1 Map Changes',
+  'Task 1 Tables': 'T1 Tables',
+  'Task 2 Discussion': 'T2 Discussion',
+  'Part 1 Work & Routine': 'P1 Work & Routine',
+  'Part 2 Study Memory': 'P2 Study Memory',
+  'Part 2 Natural Place': 'P2 Nature Place',
+  'Part 2 Book or Film': 'P2 Book / Film',
+  'Part 2 Memorable Trip': 'P2 Trip',
+};
+
+function compactChipLabel(label: string): string {
+  if (COMPACT_CHIP_MAP[label]) return COMPACT_CHIP_MAP[label];
+  return label
+    .replace(/^Part 1 /, 'P1 ')
+    .replace(/^Part 2 /, 'P2 ')
+    .replace(/^Part 3 /, 'P3 ');
+}
+
 export function LearnHub({
   units,
   selectedUnitId,
@@ -86,6 +125,7 @@ export function LearnHub({
   const [guidebookOpen, setGuidebookOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'active' | 'done'>('all');
+  const [libraryQuery, setLibraryQuery] = useState('');
   const [chestShake, setChestShake] = useState(false);
   const [lockedHint, setLockedHint] = useState(false);
 
@@ -125,10 +165,27 @@ export function LearnHub({
 
   const filteredUnits = units.filter((u) => {
     const st = getUnitStats(u.id);
-    if (libraryFilter === 'active') return st.anyProgress && st.done < 4;
-    if (libraryFilter === 'done') return st.done === 4 || st.cpDone;
-    return true;
+    if (libraryFilter === 'active' && !(st.anyProgress && st.done < 4)) return false;
+    if (libraryFilter === 'done' && !(st.done === 4 || st.cpDone)) return false;
+    const q = libraryQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.title.toLowerCase().includes(q) ||
+      u.categoryLabel.toLowerCase().includes(q) ||
+      u.examSkills.listening.toLowerCase().includes(q) ||
+      u.examSkills.reading.toLowerCase().includes(q) ||
+      u.examSkills.writing.toLowerCase().includes(q) ||
+      u.examSkills.speaking.toLowerCase().includes(q) ||
+      `unit ${u.number}`.includes(q)
+    );
   });
+
+  const getListeningMeta = (unit: UnitModule): string => {
+    const rawPart = unit.listening?.partLabel || 'Part 1';
+    const partCode = rawPart.replace(/^Part\s*/i, 'P');
+    const mins = partCode === 'P4' ? 15 : partCode === 'P3' ? 14 : 12;
+    return `${partCode} • ~${mins}m`;
+  };
 
   const handleStepUnit = (delta: number) => {
     const nextIdx = (activeIdx + delta + units.length) % units.length;
@@ -152,16 +209,15 @@ export function LearnHub({
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-3.5 pb-nav-safe space-y-3.5">
-      {/* ZONE 2A — Scalable Tactile Unit Selector Bar (12+ Open Modular IELTS Units) */}
-      <div className="flex items-center gap-2">
+      {/* ZONE 2A — Optical Liquid Glass Unit Selector Bar (12+ Open Modular IELTS Units) */}
+      <div className="flex items-center gap-2.5">
         <button
           type="button"
           onClick={() => handleStepUnit(-1)}
           aria-label="Previous unit"
-          className="btn-3d w-10 h-10 rounded-2xl bg-white border-2 border-[#E5E5E5] text-[#3C3C3C] flex items-center justify-center shrink-0"
-          style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+          className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[38px] h-[38px] text-[#334155] flex items-center justify-center shrink-0"
         >
-          <ChevronLeft className="w-4 h-4 stroke-[3]" />
+          <ChevronLeft className="relative z-10 w-[18px] h-[18px]" strokeWidth={2.2} />
         </button>
 
         <button
@@ -170,18 +226,17 @@ export function LearnHub({
             haptics.tap('light');
             setLibraryOpen(true);
           }}
-          className="btn-3d flex-1 h-10 px-3.5 rounded-2xl bg-white border-2 border-[#E5E5E5] hover:border-[#1CB0F6] flex items-center justify-between gap-2 min-w-0"
-          style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+          className="liquid-glass-bar liquid-glass-press-subtle flex-1 h-[38px] px-4 flex items-center justify-between gap-2 min-w-0"
         >
-          <span className="flex items-center gap-2 min-w-0">
-            <BookOpen className="w-4 h-4 text-[#1899D6] shrink-0" />
-            <span className="text-xs sm:text-sm font-black text-[#3C3C3C] whitespace-nowrap">
+          <span className="relative z-10 flex items-center gap-2 min-w-0">
+            <BookOpen className="w-4 h-4 text-[#475569] shrink-0" strokeWidth={2} />
+            <span className="text-xs sm:text-[13px] font-extrabold text-[#0F172A] whitespace-nowrap num-tabular">
               Unit {activeUnit.number} / {units.length}
             </span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[11px] font-black text-[#1899D6] whitespace-nowrap shrink-0">
+          <span className="relative z-10 inline-flex items-center gap-1 text-[11px] font-extrabold text-[#334155] whitespace-nowrap shrink-0">
             Library
-            <ChevronDown className="w-3.5 h-3.5 stroke-[3]" />
+            <ChevronDown className="w-3.5 h-3.5" strokeWidth={2.4} />
           </span>
         </button>
 
@@ -189,10 +244,9 @@ export function LearnHub({
           type="button"
           onClick={() => handleStepUnit(1)}
           aria-label="Next unit"
-          className="btn-3d w-10 h-10 rounded-2xl bg-white border-2 border-[#E5E5E5] text-[#3C3C3C] flex items-center justify-center shrink-0"
-          style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
+          className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[38px] h-[38px] text-[#334155] flex items-center justify-center shrink-0"
         >
-          <ChevronRight className="w-4 h-4 stroke-[3]" />
+          <ChevronRight className="relative z-10 w-[18px] h-[18px]" strokeWidth={2.2} />
         </button>
       </div>
 
@@ -439,68 +493,133 @@ export function LearnHub({
         </button>
       </section>
 
-      {/* Unit Library Slide-Up Sheet (Browse All 12+ Open IELTS Units) */}
+      {/* Unit Library Slide-Up Sheet (Calm Apple-Grade Liquid Glass Aesthetic) */}
       {libraryOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="spring-pop w-full sm:max-w-xl max-h-[88vh] bg-white rounded-t-3xl sm:rounded-3xl border-2 border-[#E5E5E5] flex flex-col overflow-hidden pb-safe">
-            <div className="p-4 sm:p-5 bg-[#1CB0F6] text-white flex items-center justify-between gap-3">
-              <div>
-                <p className="eyebrow-track text-white/90">OPEN IELTS CURRICULUM</p>
-                <h2 className="text-lg font-black">Unit Library ({units.length} Core Topics)</h2>
+        <div
+          className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setLibraryOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unit Library"
+        >
+          <div
+            className="spring-pop w-full sm:max-w-xl max-h-[88vh] bg-[#F2F4F8] rounded-t-3xl sm:rounded-3xl border border-[#E2E8F0] flex flex-col overflow-hidden pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Light Frosted Header */}
+            <div className="relative px-4 pt-3 pb-3.5 bg-[#F7F9FC] border-b border-[#E5E9F0]">
+              <div className="w-10 h-1 rounded-full bg-slate-300/80 mx-auto mb-2.5" aria-hidden="true" />
+              <div className="pr-11">
+                <h2 className="text-[19px] font-black text-[#0F172A] leading-tight">
+                  Unit Library
+                </h2>
+                <p className="mt-0.5 text-xs font-semibold text-[#64748B]">
+                  {units.length} open topics • Any order
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap('light');
-                  setLibraryOpen(false);
-                }}
-                className="w-10 h-10 rounded-xl bg-black/15 hover:bg-black/25 flex items-center justify-center"
-                aria-label="Close unit library"
-              >
-                <X className="w-5 h-5 stroke-[3]" />
-              </button>
+              <div className="absolute top-[14px] right-[16px] z-20">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap('light');
+                    setLibraryOpen(false);
+                  }}
+                  className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[34px] h-[34px] flex items-center justify-center text-[#334155]"
+                  aria-label="Close unit library"
+                >
+                  <X className="relative z-10 w-4 h-4" strokeWidth={2.5} />
+                </button>
+              </div>
             </div>
 
-            {/* Filter Chips */}
-            <div className="px-4 py-3 border-b border-[#EFEFEF] flex items-center gap-2 bg-[#FAFAFA]">
-              {(
-                [
+            {/* Segmented Optical Liquid Glass Filter Pill + Slim Search Input */}
+            <div className="px-4 py-3 border-b border-[#E5E9F0] bg-[#F7F9FC]/90 space-y-2.5">
+              {(() => {
+                const filterItems = [
                   { id: 'all', label: `All (${units.length})` },
-                  { id: 'active', label: 'In Progress' },
+                  { id: 'active', label: 'Active' },
                   { id: 'done', label: 'Done' },
-                ] as const
-              ).map((chip) => {
-                const selected = libraryFilter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => {
-                      haptics.select();
-                      setLibraryFilter(chip.id);
-                    }}
-                    className={`px-3 py-1.5 rounded-full text-xs font-black border transition-colors ${
-                      selected
-                        ? 'bg-[#DDF4FF] border-[#1CB0F6] text-[#1899D6]'
-                        : 'bg-white border-[#E5E5E5] text-[#777777]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
+                ] as const;
+                const activeFilterIdx = Math.max(
+                  0,
+                  filterItems.findIndex((c) => c.id === libraryFilter)
                 );
-              })}
+                return (
+                  <div
+                    role="tablist"
+                    aria-label="Filter units"
+                    className="liquid-glass-bar w-full grid grid-cols-3 p-1"
+                    style={{ ['--active-idx' as string]: activeFilterIdx }}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="liquid-glass-lens pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] z-[1]"
+                      style={{ transform: 'translateX(calc(var(--active-idx) * 100%))' }}
+                    />
+                    {filterItems.map((chip) => {
+                      const selected = libraryFilter === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          onClick={() => {
+                            haptics.select();
+                            setLibraryFilter(chip.id);
+                          }}
+                          className={`relative z-10 h-8 rounded-full text-xs whitespace-nowrap flex items-center justify-center liquid-glass-press-subtle num-tabular ${
+                            selected ? 'font-extrabold text-[#0F172A]' : 'font-bold text-[#64748B]'
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={libraryQuery}
+                  onChange={(e) => setLibraryQuery(e.target.value)}
+                  placeholder="Filter topics..."
+                  className="w-full h-9 pl-8 pr-8 rounded-full bg-white border border-[#E2E8F0] focus:border-[#38BDF8] outline-none text-xs font-semibold text-[#0F172A] placeholder:text-slate-400 transition-colors"
+                />
+                {libraryQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setLibraryQuery('')}
+                    aria-label="Clear topic filter"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"
+                  >
+                    <X className="w-3 h-3" strokeWidth={2.5} />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Scrollable Unit Cards */}
+            {/* Scrollable Uniform Unit Cards */}
             <div className="p-4 overflow-y-auto space-y-2.5">
               {filteredUnits.length === 0 ? (
-                <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-6 text-center text-sm font-bold text-[#777777]">
-                  No units match this filter yet. Pick any topic from All to begin!
+                <div className="rounded-2xl bg-white border border-[#E2E8F0] p-6 text-center text-sm font-bold text-[#64748B]">
+                  No topics match this filter yet.
                 </div>
               ) : (
                 filteredUnits.map((unit) => {
                   const st = getUnitStats(unit.id);
                   const isCurrent = unit.id === activeUnit.id;
+                  const skillDots: { id: SkillId; dot: string; label: string }[] = [
+                    { id: 'listening', dot: '#1CB0F6', label: compactChipLabel(unit.examSkills.listening) },
+                    { id: 'reading', dot: '#58CC02', label: compactChipLabel(unit.examSkills.reading) },
+                    { id: 'writing', dot: '#CE82FF', label: compactChipLabel(unit.examSkills.writing) },
+                    { id: 'speaking', dot: '#FF5C8D', label: compactChipLabel(unit.examSkills.speaking) },
+                  ];
+                  const fillColor = st.done === 4 ? '#10B981' : unit.themeColor;
+
                   return (
                     <button
                       key={unit.id}
@@ -511,51 +630,99 @@ export function LearnHub({
                         onSelectUnit(unit.id);
                         setLibraryOpen(false);
                       }}
-                      className={`card-3d w-full rounded-2xl p-3.5 text-left transition-colors ${
-                        isCurrent ? 'bg-[#F0FAFF] border-[#1CB0F6]' : 'bg-white border-[#E5E5E5]'
-                      }`}
+                      className="relative overflow-hidden w-full rounded-2xl bg-white p-3.5 pb-4 text-left border transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.04)] active:scale-[0.99] cv-auto"
                       style={{
-                        ['--lip-color' as string]: isCurrent ? '#1899D6' : '#D4D4D4',
+                        borderColor: isCurrent ? unit.themeColor : '#E2E8F0',
+                        boxShadow: isCurrent
+                          ? `0 0 0 1px ${unit.themeColor}33, 0 4px 14px rgba(15,23,42,0.06)`
+                          : undefined,
                       }}
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2.5">
                         <div className="flex items-start gap-2.5 min-w-0">
-                          <span className="w-7 h-7 rounded-lg bg-[#F3F8FF] border border-[#B8E3FF] text-[11px] font-black text-[#1899D6] flex items-center justify-center shrink-0 mt-0.5 num-tabular">
+                          <span
+                            className="w-8 h-8 rounded-xl text-xs font-black flex items-center justify-center shrink-0 mt-0.5 num-tabular border"
+                            style={{
+                              backgroundColor: `${unit.themeColor}1A`,
+                              borderColor: `${unit.themeColor}40`,
+                              color: unit.themeLip,
+                            }}
+                          >
                             {unit.number}
                           </span>
                           <div className="min-w-0">
-                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#777777]">
+                            <p className="text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-[#64748B] truncate">
                               {unit.categoryLabel}
                             </p>
-                            <h3 className="text-sm font-black text-[#3C3C3C] leading-snug">
+                            <h3 className="text-[13.5px] font-black text-[#0F172A] leading-snug truncate">
                               {unit.title}
                             </h3>
                           </div>
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-black num-tabular shrink-0 ${
-                            st.done === 4
-                              ? 'bg-[#E6FBE0] text-[#46A302]'
-                              : 'bg-[#F3F8FF] text-[#1899D6]'
-                          }`}
-                        >
-                          {st.done}/4
-                        </span>
+
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <div className="flex items-center gap-1.5">
+                            {isCurrent && (
+                              <span
+                                className="px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold uppercase tracking-wider"
+                                style={{
+                                  backgroundColor: `${unit.themeColor}1F`,
+                                  color: unit.themeLip,
+                                }}
+                              >
+                                Current
+                              </span>
+                            )}
+                            <span
+                              className={`text-[11px] font-black num-tabular ${
+                                st.done === 4 ? 'text-[#059669]' : 'text-[#334155]'
+                              }`}
+                            >
+                              {st.done}/4
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold text-[#94A3B8] num-tabular whitespace-nowrap">
+                            {getListeningMeta(unit)}
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        <span className="px-2 py-0.5 rounded-lg bg-[#E8F7FF] text-[10px] font-extrabold text-[#1899D6]">
-                          L: {unit.examSkills.listening}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-[#ECFAE3] text-[10px] font-extrabold text-[#46A302]">
-                          R: {unit.examSkills.reading}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-[#F7ECFF] text-[10px] font-extrabold text-[#8B46D9]">
-                          W: {unit.examSkills.writing}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-[#FFECF2] text-[10px] font-extrabold text-[#D9386A]">
-                          S: {unit.examSkills.speaking}
-                        </span>
+                      {/* Uniform 2x2 Minimal Skill Dot Grid */}
+                      <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                        {skillDots.map((item) => {
+                          const skillDone = (st.map[item.id] || 0) >= 100;
+                          return (
+                            <div key={item.id} className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: item.dot }}
+                                aria-hidden="true"
+                              />
+                              <span
+                                className={`text-[11px] truncate ${
+                                  skillDone
+                                    ? 'font-bold text-[#0F172A]'
+                                    : 'font-semibold text-slate-600'
+                                }`}
+                              >
+                                {item.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Slim 3px Bottom Progress Track */}
+                      <div className="absolute inset-x-0 bottom-0 h-[3px] bg-slate-100">
+                        {st.pct > 0 && (
+                          <div
+                            className="h-full transition-all duration-300"
+                            style={{
+                              width: `${st.pct}%`,
+                              backgroundColor: fillColor,
+                            }}
+                          />
+                        )}
                       </div>
                     </button>
                   );

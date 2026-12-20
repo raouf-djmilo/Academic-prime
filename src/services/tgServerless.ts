@@ -1,4 +1,5 @@
 import { SkillId, SrsCard, UserProgressState } from '../types/ielts';
+import { getBrowserTimeZone } from '../lib/streakClient';
 
 interface TelegramWebApp {
   initData?: string;
@@ -201,13 +202,21 @@ export function loadUserStateLocal(defaultState: UserProgressState): UserProgres
           parsed.username = tgUser.username || parsed.username;
           parsed.photoUrl = tgUser.photo_url || parsed.photoUrl;
         }
-        // Normalize unrated state honestly when no real XP/lessons exist
-        const hasLessons = Object.values(parsed.completedSkillsByUnit || {}).some((unitMap) =>
-          Object.values(unitMap || {}).some((v) => Number(v || 0) > 0)
+        // Normalize unready tracks back to active English IELTS curriculum
+        if (parsed.targetTrack !== 'en-ielts') {
+          parsed.targetTrack = 'en-ielts';
+        }
+        // Normalize unrated state honestly when no skills are completed
+        const completedSkillsCount = Object.values(parsed.completedSkillsByUnit || {}).reduce(
+          (sum, unitMap) =>
+            sum + Object.values(unitMap || {}).filter((v) => Number(v || 0) >= 100).length,
+          0
         );
-        if (!hasLessons && Number(parsed.xp || 0) === 0 && !demoMode) {
+        if (completedSkillsCount === 0 && !demoMode) {
           parsed.currentBand = null;
-          parsed.streakDays = 0;
+          if (Number(parsed.xp || 0) === 0) {
+            parsed.streakDays = 0;
+          }
           parsed.skillBands = { listening: 0, reading: 0, writing: 0, speaking: 0 };
         }
         return parsed;
@@ -243,6 +252,17 @@ export interface ProfileBootstrapResponse {
     currentBand: number | null;
     targetBand: number;
     streakDays: number;
+    longestStreak?: number;
+    streakFreezes?: number;
+    dailyXpGoal?: number;
+    todayXp?: number;
+    lastCompletedDate?: string;
+    streakHistory?: string[];
+    frozenDates?: string[];
+    timezone?: string;
+    reminderEnabled?: boolean;
+    reminderHour?: number;
+    mutedUntilTs?: number;
     xp: number;
     meta?: Record<string, unknown>;
     schemaVersion?: number;
@@ -309,6 +329,11 @@ export function mergeBootstrapIntoState(
 
   const remoteFullName = [rUser.firstName, rUser.lastName].filter(Boolean).join(' ').trim();
   const hasRemoteHistory = rUser.xp > 0 || remoteLessons.length > 0 || (remote.srsCards || []).length > 0;
+  const mergedCompletedCount = Object.values(nextCompletedByUnit).reduce(
+    (sum: number, unitMap) =>
+      sum + Object.values(unitMap || {}).filter((val) => Number(val || 0) >= 100).length,
+    0
+  );
 
   return {
     ...local,
@@ -317,14 +342,36 @@ export function mergeBootstrapIntoState(
     username: rUser.username || local.username,
     photoUrl: rUser.photoUrl || local.photoUrl,
     nativeLang: rUser.nativeLang || local.nativeLang,
-    targetTrack: rUser.targetTrack || local.targetTrack,
-    currentBand: hasRemoteHistory
-      ? rUser.currentBand !== null && Number(rUser.currentBand) > 0
+    targetTrack: 'en-ielts',
+    currentBand:
+      mergedCompletedCount > 0 && rUser.currentBand !== null && Number(rUser.currentBand) > 0
         ? Number(rUser.currentBand)
-        : null
-      : null,
+        : null,
     targetBand: Number(rUser.targetBand || local.targetBand),
-    streakDays: hasRemoteHistory ? Math.max(0, Number(rUser.streakDays || 0)) : 0,
+    streakDays: hasRemoteHistory || rUser.lastCompletedDate ? Math.max(0, Number(rUser.streakDays || 0)) : 0,
+    longestStreak: Math.max(0, Number(rUser.longestStreak ?? local.longestStreak ?? 0)),
+    streakFreezes:
+      typeof rUser.streakFreezes === 'number'
+        ? Math.max(0, Math.min(2, rUser.streakFreezes))
+        : local.streakFreezes ?? 1,
+    dailyXpGoal:
+      typeof rUser.dailyXpGoal === 'number' && rUser.dailyXpGoal >= 10
+        ? rUser.dailyXpGoal
+        : local.dailyXpGoal ?? 20,
+    todayXp: typeof rUser.todayXp === 'number' ? Math.max(0, rUser.todayXp) : local.todayXp ?? 0,
+    todayXpDate: rUser.lastActiveDate || local.todayXpDate || '',
+    lastCompletedDate: rUser.lastCompletedDate ?? local.lastCompletedDate ?? '',
+    streakHistory: Array.isArray(rUser.streakHistory) ? rUser.streakHistory : local.streakHistory ?? [],
+    frozenDates: Array.isArray(rUser.frozenDates) ? rUser.frozenDates : local.frozenDates ?? [],
+    timezone: rUser.timezone || local.timezone || getBrowserTimeZone(),
+    reminderEnabled:
+      typeof rUser.reminderEnabled === 'boolean'
+        ? rUser.reminderEnabled
+        : local.reminderEnabled !== false,
+    reminderHour:
+      typeof rUser.reminderHour === 'number' ? rUser.reminderHour : local.reminderHour ?? 19,
+    mutedUntilTs:
+      typeof rUser.mutedUntilTs === 'number' ? rUser.mutedUntilTs : local.mutedUntilTs ?? 0,
     xp: Number(rUser.xp || 0),
     skillBands:
       hasRemoteHistory && remote.skillBands
@@ -348,7 +395,10 @@ export function mergeBootstrapIntoState(
 export async function bootstrapTelegramProfile(
   currentLocal: UserProgressState
 ): Promise<{ synced: boolean; state: UserProgressState }> {
-  const res = await callServerlessEndpoint<ProfileBootstrapResponse>('bootstrapProfile', {});
+  const timezone = getBrowserTimeZone();
+  const res = await callServerlessEndpoint<ProfileBootstrapResponse>('bootstrapProfile', {
+    timezone,
+  });
   if (res.source === 'tgcloud' && res.data?.ok && res.data.user) {
     const hydrated = mergeBootstrapIntoState(currentLocal, res.data);
     saveUserStateLocal(hydrated);
@@ -358,6 +408,7 @@ export async function bootstrapTelegramProfile(
     synced: false,
     state: {
       ...currentLocal,
+      timezone: currentLocal.timezone || timezone,
       syncSource: currentLocal.syncSource || 'local-preview',
     },
   };
@@ -375,6 +426,17 @@ async function dispatchProfileSync(state: UserProgressState): Promise<void> {
     currentBand: state.currentBand,
     targetBand: state.targetBand,
     streakDays: state.streakDays,
+    longestStreak: state.longestStreak ?? 0,
+    streakFreezes: state.streakFreezes ?? 1,
+    dailyXpGoal: state.dailyXpGoal ?? 20,
+    todayXp: state.todayXp ?? 0,
+    lastCompletedDate: state.lastCompletedDate ?? '',
+    streakHistory: state.streakHistory ?? [],
+    frozenDates: state.frozenDates ?? [],
+    timezone: state.timezone || getBrowserTimeZone(),
+    reminderEnabled: state.reminderEnabled !== false,
+    reminderHour: state.reminderHour ?? 19,
+    mutedUntilTs: state.mutedUntilTs ?? 0,
     xp: state.xp,
     skillBands: state.skillBands,
     completedSkillsByUnit: state.completedSkillsByUnit,

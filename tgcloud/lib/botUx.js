@@ -4,7 +4,7 @@ import { eq } from 'sdk/db';
 import { users, skillProgress, botConfig } from '../schema.js';
 
 export const MINI_APP_URL = 'https://app9027137524.tgcloud.ai/';
-export const BOT_SETUP_KEY = 'bot_setup_v2';
+export const BOT_SETUP_KEY = 'bot_setup_v3';
 
 export const BOT_COMMANDS = [
   { command: 'start', description: 'Launch BandQuest & view your IELTS dashboard' },
@@ -12,6 +12,7 @@ export const BOT_COMMANDS = [
   { command: 'drill', description: 'Quick 30-second Band 8.0 micro-drill' },
   { command: 'speak', description: 'Get an IELTS Speaking prompt & send a voice note' },
   { command: 'stats', description: 'View your permanent Band, Streak & XP' },
+  { command: 'reminders', description: 'Configure or snooze daily study reminders' },
   { command: 'help', description: 'How to use Chat + Mini App together' },
 ];
 
@@ -263,6 +264,74 @@ export function buildStatsMessage(userRow, skillRow) {
   ].join('\n');
 }
 
+export function buildReminderInlineKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: 'Open App', web_app: { url: MINI_APP_URL } },
+        { text: '30s Drill', callback_data: 'drill:next' },
+      ],
+      [{ text: 'Mute / Settings', callback_data: 'notif:menu' }],
+    ],
+  };
+}
+
+export function buildMuteMenuKeyboard(userRow) {
+  const isEnabled = Number(userRow?.reminderEnabled ?? 1) === 1;
+  return {
+    inline_keyboard: [
+      [
+        { text: 'Snooze 24h', callback_data: 'notif:mute:24h' },
+        { text: 'Snooze 7 Days', callback_data: 'notif:mute:7d' },
+      ],
+      [
+        isEnabled
+          ? { text: 'Turn Off Reminders', callback_data: 'notif:off' }
+          : { text: 'Turn On Reminders', callback_data: 'notif:on' },
+      ],
+      [{ text: 'Back', callback_data: 'notif:back' }],
+    ],
+  };
+}
+
+export function buildRemindersStatusMessage(userRow, nowMs = Date.now()) {
+  const isEnabled = Number(userRow?.reminderEnabled ?? 1) === 1;
+  const mutedUntilTs = Number(userRow?.mutedUntilTs || 0);
+  const hour = String(Number(userRow?.reminderHour ?? 19)).padStart(2, '0');
+  const tz = escapeHtml(userRow?.timezone || 'UTC');
+  const streak = Math.max(0, Number(userRow?.streakDays || 0));
+  const freezes = Math.max(0, Number(userRow?.streakFreezes ?? 1));
+
+  let statusLine = 'Active';
+  if (!isEnabled) {
+    statusLine = 'Turned Off';
+  } else if (mutedUntilTs > nowMs) {
+    const hoursLeft = Math.max(1, Math.ceil((mutedUntilTs - nowMs) / 3600000));
+    statusLine = hoursLeft > 24 ? `Snoozed (${Math.ceil(hoursLeft / 24)}d left)` : `Snoozed (${hoursLeft}h left)`;
+  } else if (userRow?.lastNotifStage === 'dormant') {
+    statusLine = 'Paused after inactivity (complete any drill to resume)';
+  }
+
+  return [
+    '<b>Daily Study Reminders</b>',
+    '',
+    `<b>Status:</b> ${statusLine}`,
+    `<b>Schedule:</b> ${hour}:00 (${tz})`,
+    `<b>Streak:</b> ${streak} day${streak === 1 ? '' : 's'} · Freezes: ${freezes}/2`,
+    '',
+    'Adjust your reminder time inside the Mini App Streak sheet, or snooze/toggle below.',
+  ].join('\n');
+}
+
+export function buildDailyReminderCopy(userRow) {
+  const safeName = escapeHtml(userRow?.firstName || 'Learner');
+  const streak = Math.max(0, Number(userRow?.streakDays || 0));
+  if (streak > 0) {
+    return `<b>${safeName}</b>, your <b>${streak}-day</b> IELTS streak is waiting. Complete one 30-second drill or lesson today to keep it lit.`;
+  }
+  return `<b>${safeName}</b>, ready for a quick IELTS session? One 30-second drill starts your streak today.`;
+}
+
 export function buildHelpMessage() {
   return [
     '📘 <b>BandQuest IELTS Guide</b>',
@@ -273,6 +342,7 @@ export function buildHelpMessage() {
     '/drill — 30-second Band 8.0 micro-drill',
     '/speak — Speaking prompt + voice note feedback',
     '/stats — Your saved Band, Streak & XP',
+    '/reminders — Configure or snooze daily reminders',
     '/help — Show this guide',
     '',
     '<b>Two ways to practice</b>',
@@ -368,10 +438,24 @@ export async function ensureUserRecord(from, { touchStreak = false } = {}) {
         currentBand: 0,
         targetBand: 7.5,
         streakDays: 0,
+        longestStreak: 0,
+        streakFreezes: 1,
+        dailyXpGoal: 20,
+        todayXp: 0,
+        streakHistoryJson: '[]',
+        lastCompletedDate: '',
+        timezone: 'UTC',
+        reminderEnabled: 1,
+        reminderHour: 19,
+        mutedUntilTs: 0,
+        lastNotifDate: '',
+        lastNotifStage: '',
+        missedNotifCount: 0,
+        botBlocked: 0,
         xp: 0,
         credits: 0,
         metaJson: '{}',
-        schemaVersion: 2,
+        schemaVersion: 3,
         lastActiveDate: touchStreak ? today : '',
         lastSeenAt: now,
         createdAt: now,

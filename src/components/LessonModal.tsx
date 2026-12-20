@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeftRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -8,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  HelpCircle,
   Highlighter,
   Lock,
   Mic,
@@ -20,8 +22,29 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { ListeningQuestion, ReadingQuestion, SkillId, SrsCard, UnitModule } from '../types/ielts';
+import {
+  ListeningQuestion,
+  ListeningTrapType,
+  ReadingQuestion,
+  SkillId,
+  SrsCard,
+  UnitModule,
+} from '../types/ielts';
 import { ReadingLabView } from './ReadingLabView';
+import { ListeningMapSvg } from './ListeningMapSvg';
+import { ListeningTipsSheet } from './ListeningTipsSheet';
+import { BlindDictationPanel } from './BlindDictationPanel';
+import { getTopSessionMissedTrap } from '../lib/trapAnalytics';
+import { isPhraseMatchUkUs } from '../lib/spellingNormalize';
+import {
+  BonusSpark3D,
+  DictationMic3D,
+  Headphones3D,
+  LoopBadgeIcon,
+  Notepad3D,
+  Signpost3D,
+  TrapShield3D,
+} from './Icons3D';
 import listeningManifestRaw from '../data/listeningAudioManifest.json';
 import {
   analyzeSpeakingDeterministic,
@@ -43,9 +66,13 @@ export interface LessonCompletionResult {
 interface LessonModalProps {
   unit: UnitModule;
   mode: SkillId | 'checkpoint';
+  initialListeningMode?: 'core' | 'bonus' | 'dictation';
   completedSkillsCount?: number;
   nextSkill?: { id: SkillId; label: string } | null;
   srsCards?: SrsCard[];
+  earnedBonusKeys?: string[];
+  onRecordTrap?: (trapType: ListeningTrapType, isCorrect: boolean) => void;
+  onBonusXpEarned?: (xpDelta: number, key: string) => void;
   onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
   onClose: () => void;
   onComplete: (result: LessonCompletionResult, openNextSkillId?: SkillId) => void;
@@ -78,11 +105,17 @@ function isListeningAnswerCorrect(q: ListeningQuestion, userInput: string): bool
   const norm = normalizeListeningAnswer(userInput);
   if (!norm) return false;
   if (norm === normalizeListeningAnswer(q.correctAnswer)) return true;
+  if (isPhraseMatchUkUs(userInput, q.correctAnswer)) return true;
   if (Array.isArray(q.acceptedAnswers)) {
-    return q.acceptedAnswers.some((acc) => normalizeListeningAnswer(acc) === norm);
+    return q.acceptedAnswers.some(
+      (acc) => normalizeListeningAnswer(acc) === norm || isPhraseMatchUkUs(userInput, acc)
+    );
   }
   return false;
 }
+
+const SPECK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+const SPECK_COLORS = ['#22C55E', '#38BDF8', '#FBBF24', '#4ADE80'];
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
@@ -173,9 +206,13 @@ function renderHighlightedTranscriptLine(
 export function LessonModal({
   unit,
   mode,
+  initialListeningMode = 'core',
   completedSkillsCount = 0,
   nextSkill = null,
   srsCards = [],
+  earnedBonusKeys = [],
+  onRecordTrap,
+  onBonusXpEarned,
   onSaveToSrs,
   onClose,
   onComplete,
@@ -213,6 +250,17 @@ export function LessonModal({
   const [unlockedTranscriptAny, setUnlockedTranscriptAny] = useState(false);
   const [questionAttempts, setQuestionAttempts] = useState(0);
   const [showFullScriptConfirm, setShowFullScriptConfirm] = useState(false);
+  const [listeningSet, setListeningSet] = useState<'core' | 'bonus' | 'dictation'>(
+    mode === 'listening' ? initialListeningMode : 'core'
+  );
+  const [bonusFinished, setBonusFinished] = useState<{ hits: number; total: number } | null>(null);
+  const [sessionMissedTraps, setSessionMissedTraps] = useState<ListeningTrapType[]>([]);
+  const [preReadLeft, setPreReadLeft] = useState(0);
+  const preReadTimerRef = useRef<number | null>(null);
+  const [loopingTurnIdx, setLoopingTurnIdx] = useState<number | null>(null);
+  const loopBoundsRef = useRef<{ start: number; end: number } | null>(null);
+  const loopPollRef = useRef<number | null>(null);
+  const lastLoopSeekRef = useRef<number>(0);
 
   // Reading highlight & auto-scroll evidence ref
   const [highlightedSentences, setHighlightedSentences] = useState<Record<string, boolean>>({});
@@ -312,6 +360,9 @@ export function LessonModal({
       document.removeEventListener('visibilitychange', onVisibility);
       audioCancelledRef.current = true;
       if (audioTickerRef.current) window.clearInterval(audioTickerRef.current);
+      if (preReadTimerRef.current) window.clearInterval(preReadTimerRef.current);
+      if (loopPollRef.current) window.clearInterval(loopPollRef.current);
+      loopBoundsRef.current = null;
       if (audioElRef.current) {
         audioElRef.current.pause();
         audioElRef.current.src = '';
@@ -404,8 +455,70 @@ export function LessonModal({
     return audioElRef.current;
   };
 
+  const clearPreReadTimer = () => {
+    if (preReadTimerRef.current) {
+      window.clearInterval(preReadTimerRef.current);
+      preReadTimerRef.current = null;
+    }
+    setPreReadLeft(0);
+  };
+
+  const stopSentenceLoop = () => {
+    if (loopPollRef.current) {
+      window.clearInterval(loopPollRef.current);
+      loopPollRef.current = null;
+    }
+    loopBoundsRef.current = null;
+    setLoopingTurnIdx(null);
+  };
+
+  const startPreReadCountdown = () => {
+    clearPreReadTimer();
+    setPreReadLeft(15);
+    let remaining = 15;
+    preReadTimerRef.current = window.setInterval(() => {
+      if (document.hidden) return;
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearPreReadTimer();
+        haptics.tap('light');
+        seekAndPlayAudio(0, 0);
+      } else {
+        setPreReadLeft(remaining);
+      }
+    }, 1000);
+  };
+
+  const toggleSentenceLoop = (idx: number, seg: { start: number; end: number }) => {
+    haptics.tap('light');
+    if (loopingTurnIdx === idx) {
+      stopSentenceLoop();
+      return;
+    }
+    stopSentenceLoop();
+    setLoopingTurnIdx(idx);
+    loopBoundsRef.current = { start: seg.start, end: seg.end };
+    lastLoopSeekRef.current = Date.now();
+    seekAndPlayAudio(seg.start, idx);
+
+    loopPollRef.current = window.setInterval(() => {
+      if (document.hidden || !loopBoundsRef.current) return;
+      const audio = audioElRef.current;
+      if (!audio || audio.paused) return;
+      const now = Date.now();
+      if (now - lastLoopSeekRef.current < 250) return;
+      if (audio.currentTime >= loopBoundsRef.current.end - 0.05) {
+        lastLoopSeekRef.current = now;
+        audio.currentTime = loopBoundsRef.current.start;
+        updateScrubberDom(loopBoundsRef.current.start);
+      }
+    }, 120);
+  };
+
   const stopAudioPlayback = () => {
     audioCancelledRef.current = true;
+    clearPreReadTimer();
+    stopSentenceLoop();
     if (audioTickerRef.current) {
       window.clearInterval(audioTickerRef.current);
       audioTickerRef.current = null;
@@ -498,6 +611,7 @@ export function LessonModal({
 
   const toggleListeningDialogue = () => {
     haptics.tap('medium');
+    clearPreReadTimer();
     if (isPlayingAudio) {
       stopAudioPlayback();
       return;
@@ -761,10 +875,17 @@ export function LessonModal({
     }, 100);
   };
 
-  // Determine total steps
+  // Determine total steps (Core vs optional Bonus Pack)
+  const bonusQuestions = unit.listening.bonusQuestions || [];
+  const dictationItems = unit.listening.dictationItems || [];
+  const isBonusListening = mode === 'listening' && listeningSet === 'bonus';
+  const isDictationListening = mode === 'listening' && listeningSet === 'dictation';
+
   const questionsList =
     mode === 'listening'
-      ? unit.listening.questions
+      ? isBonusListening
+        ? bonusQuestions
+        : unit.listening.questions
       : mode === 'reading'
       ? unit.reading.questions
       : mode === 'checkpoint'
@@ -844,6 +965,13 @@ export function LessonModal({
       setFeedbackState('correct');
       if (questionAttempts === 0) {
         setFirstTryCorrectCount((c) => c + 1);
+        if (mode === 'listening') {
+          const lq = currentQuestion as ListeningQuestion;
+          if (lq.trapType) onRecordTrap?.(lq.trapType, true);
+          if (isBonusListening && !earnedBonusKeys.includes(lq.id)) {
+            onBonusXpEarned?.(5, lq.id);
+          }
+        }
       }
       if (mode === 'listening' && stepIdx === totalSteps - 1) {
         setUnlockedTranscriptAny(true);
@@ -855,6 +983,13 @@ export function LessonModal({
       setFeedbackState('wrong');
       if (questionAttempts === 0) {
         setMissedStepIndices((prev) => (prev.includes(stepIdx) ? prev : [...prev, stepIdx]));
+        if (mode === 'listening') {
+          const lq = currentQuestion as ListeningQuestion;
+          if (lq.trapType) {
+            onRecordTrap?.(lq.trapType, false);
+            setSessionMissedTraps((prev) => [...prev, lq.trapType!]);
+          }
+        }
       }
       if (mode === 'listening' && nextAttempts >= 2 && stepIdx === totalSteps - 1) {
         setUnlockedTranscriptAny(true);
@@ -862,6 +997,25 @@ export function LessonModal({
       setShakeCard(true);
       window.setTimeout(() => setShakeCard(false), 380);
     }
+  };
+
+  const openListeningMode = (target: 'core' | 'bonus' | 'dictation') => {
+    stopAudioPlayback();
+    haptics.tap('light');
+    setFinishedSummary(null);
+    setBonusFinished(null);
+    setListeningSet(target);
+    setStepIdx(0);
+    setSelectedOption(null);
+    setGapInput('');
+    setFeedbackState('idle');
+    setQuestionAttempts(0);
+    setFirstTryCorrectCount(0);
+    setMissedStepIndices([]);
+    setSessionMissedTraps([]);
+    setShowTranscript(false);
+    setShowFullScriptConfirm(false);
+    setUnlockedTranscriptAny(target === 'bonus');
   };
 
   const handleAdvanceMcq = () => {
@@ -883,6 +1037,12 @@ export function LessonModal({
       }
     } else {
       stopAudioPlayback();
+      if (isBonusListening) {
+        setBonusFinished({ hits: firstTryCorrectCount, total: totalSteps });
+        setShowConfetti(true);
+        window.setTimeout(() => setShowConfetti(false), 1100);
+        return;
+      }
       const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
       setLessonDurationSec(elapsed);
       // Honest accuracy from first-attempt correct / total questions (NO fake Math.max floor!)
@@ -1171,6 +1331,18 @@ export function LessonModal({
                   </div>
                 </div>
 
+                {/* Quiet Single-Line Trap Review Badge (only when a trap was missed) */}
+                {mode === 'listening' && (() => {
+                  const topMissed = getTopSessionMissedTrap(sessionMissedTraps);
+                  if (!topMissed) return null;
+                  return (
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#64748B]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#F97316]" aria-hidden="true" />
+                      <span>Review focus: {topMissed.label}</span>
+                    </div>
+                  );
+                })()}
+
                 {/* Smart Action Buttons */}
                 <div className="space-y-2 max-w-sm mx-auto">
                   <button
@@ -1185,12 +1357,42 @@ export function LessonModal({
                     {nextSkill ? `Next: ${nextSkill.label}` : 'Back to Unit'}
                   </button>
 
+                  {mode === 'listening' && bonusQuestions.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openListeningMode('bonus')}
+                        className="btn-3d w-full py-3 px-3 rounded-2xl bg-[#FFFBEB] border-2 border-[#FDE68A] text-[#92400E] outline-none flex flex-col items-center gap-1"
+                        style={{ ['--lip-color' as string]: '#F59E0B', ['--lip-height' as string]: '3px' }}
+                      >
+                        <BonusSpark3D size={28} />
+                        <span className="text-xs font-black leading-none">
+                          Bonus Drill (+{bonusQuestions.length})
+                        </span>
+                      </button>
+                      {dictationItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openListeningMode('dictation')}
+                          className="btn-3d w-full py-3 px-3 rounded-2xl bg-[#F0F9FF] border-2 border-[#BAE6FD] text-[#0369A1] outline-none flex flex-col items-center gap-1"
+                          style={{ ['--lip-color' as string]: '#38BDF8', ['--lip-height' as string]: '3px' }}
+                        >
+                          <DictationMic3D size={28} />
+                          <span className="text-xs font-black leading-none">
+                            Dictation ({dictationItems.length})
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {mode === 'listening' && (missedStepIndices.length > 0 || Boolean(manifestEntry)) && (
                     <button
                       type="button"
                       onClick={() => {
                         haptics.tap('light');
                         setFinishedSummary(null);
+                        setListeningSet('core');
                         setStepIdx(missedStepIndices.length > 0 ? missedStepIndices[0] : 0);
                         setFeedbackState('idle');
                         setSelectedOption(null);
@@ -1210,8 +1412,68 @@ export function LessonModal({
             );
           })() : (
             <>
-              {/* ================= LISTENING STUDIO (Compact Sticky Deck + 3-Stage Engine) ================= */}
-              {mode === 'listening' && listeningQuestion && (
+              {/* ================= LISTENING STUDIO (Compact Sticky Deck + Bonus + Map + Dictation) ================= */}
+              {mode === 'listening' && isDictationListening && (
+                <BlindDictationPanel
+                  audioUrl={manifestEntry?.audioUrl}
+                  accentLang={unit.listening.accentLang}
+                  transcript={unit.listening.transcript}
+                  segments={listeningTimeline.segments}
+                  items={dictationItems}
+                  onClose={() => openListeningMode('core')}
+                  onComplete={(hits, total) => {
+                    if (hits > 0 && total > 0) {
+                      onBonusXpEarned?.(hits >= total ? 10 : 5, `${unit.id}:dictation`);
+                    }
+                  }}
+                />
+              )}
+
+              {mode === 'listening' && isBonusListening && bonusFinished && (
+                <div className="spring-pop rounded-3xl bg-white border-2 border-[#E2E8F0] p-6 text-center space-y-4">
+                  <div className="w-14 h-14 mx-auto rounded-full bg-[#E0F2FE] border-2 border-[#7DD3FC] flex items-center justify-center text-[#0284C7]">
+                    <CheckCircle2 className="w-7 h-7" strokeWidth={2.5} />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="text-xl font-black text-[#0F172A]">Bonus Complete</h2>
+                    <p className="text-xs font-bold text-[#64748B] num-tabular">
+                      {bonusFinished.hits} / {bonusFinished.total} first-try hits
+                    </p>
+                  </div>
+                  {(() => {
+                    const topMissed = getTopSessionMissedTrap(sessionMissedTraps);
+                    if (!topMissed) return null;
+                    return (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#64748B]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#F97316]" aria-hidden="true" />
+                        <span>Review focus: {topMissed.label}</span>
+                      </div>
+                    );
+                  })()}
+                  <div className="space-y-2 max-w-xs mx-auto">
+                    {dictationItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openListeningMode('dictation')}
+                        className="btn-3d w-full py-3 rounded-2xl bg-[#1CB0F6] text-white text-sm font-black"
+                        style={{ ['--lip-color' as string]: '#1899D6' }}
+                      >
+                        Try Blind Dictation
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onClose()}
+                      className="btn-3d w-full py-2.5 rounded-2xl bg-white border-2 border-[#E2E8F0] text-[#334155] text-sm font-black"
+                      style={{ ['--lip-color' as string]: '#CBD5E1', ['--lip-height' as string]: '3px' }}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {mode === 'listening' && !isDictationListening && !bonusFinished && listeningQuestion && (
                 <div className="space-y-2">
                   {/* Compact Sticky Audio Deck (~96px max — keeps Q + all A-D visible above footer!) */}
                   <div
@@ -1219,12 +1481,34 @@ export function LessonModal({
                     style={{ ['--lip-color' as string]: '#1899D6', borderBottomWidth: '3px' }}
                   >
                     {/* Row 1: Single non-wrapping control row */}
-                    <div className="flex items-center justify-between gap-2 flex-nowrap">
-                      <span className="px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[10px] font-black text-[#1899D6] uppercase tracking-wider whitespace-nowrap shrink-0">
-                        {unit.listening.partLabel || 'Part 1'} • {unit.listening.accentCode || 'UK'}
-                      </span>
+                    <div className="flex items-center justify-between gap-1.5 flex-nowrap">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[10px] font-black text-[#1899D6] uppercase tracking-wider whitespace-nowrap shrink-0">
+                          {isBonusListening ? 'Bonus • ' : ''}
+                          {unit.listening.partLabel || 'Part 1'} • {unit.listening.accentCode || 'UK'}
+                        </span>
+                        {bonusQuestions.length > 0 && !isBonusListening && !examMode && (
+                          <button
+                            type="button"
+                            onClick={() => openListeningMode('bonus')}
+                            className="h-6 px-2 rounded-full bg-white border border-[#BAE6FD] text-[10px] font-extrabold text-[#0284C7] whitespace-nowrap shrink-0"
+                            title="Optional extra questions"
+                          >
+                            +{bonusQuestions.length} Bonus
+                          </button>
+                        )}
+                        {isBonusListening && (
+                          <button
+                            type="button"
+                            onClick={() => openListeningMode('core')}
+                            className="h-6 px-2 rounded-full bg-white border border-[#CBD5E1] text-[10px] font-extrabold text-[#475569] whitespace-nowrap shrink-0"
+                          >
+                            Core
+                          </button>
+                        )}
+                      </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           disabled={examMode}
@@ -1251,6 +1535,11 @@ export function LessonModal({
                               if (next) {
                                 setPlaybackSpeed(1.0);
                                 if (!isFinalQuestion) setShowTranscript(false);
+                                if (!isPlayingAudio && audioElapsedRef.current < 0.2) {
+                                  startPreReadCountdown();
+                                }
+                              } else {
+                                clearPreReadTimer();
                               }
                               return next;
                             });
@@ -1260,9 +1549,21 @@ export function LessonModal({
                               ? 'bg-[#FFF9DB] border-[#FFC800] text-[#8C5A00]'
                               : 'bg-white border-[#84D8FF] text-[#777777]'
                           }`}
-                          title="Exam Mode: 1x speed, no rewind, script locked"
+                          title="Exam Mode: 15s pre-read, 1x speed, no rewind, script locked"
                         >
                           Exam
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.tap('light');
+                            setShowOfficialTips(true);
+                          }}
+                          aria-label="Listening rules and tips"
+                          className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-7 h-7 flex items-center justify-center text-[#0284C7] shrink-0"
+                        >
+                          <HelpCircle className="relative z-10 w-3.5 h-3.5" strokeWidth={2.5} />
                         </button>
 
                         <button
@@ -1308,6 +1609,46 @@ export function LessonModal({
                         </button>
                       </div>
                     </div>
+
+                    {/* Slim 15s Exam Pre-Read Countdown Bar (amber pulse in final 3s) */}
+                    {examMode && preReadLeft > 0 && !isPlayingAudio && (
+                      <div
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border transition-colors ${
+                          preReadLeft <= 3
+                            ? 'bg-[#FEF3C7] border-[#F59E0B] preread-amber-pulse'
+                            : 'bg-[#FFF9DB] border-[#F5D96B]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span
+                            className={`text-[11px] font-black num-tabular whitespace-nowrap ${
+                              preReadLeft <= 3 ? 'text-[#B45309]' : 'text-[#8C5A00]'
+                            }`}
+                          >
+                            {preReadLeft}s Pre-Read
+                          </span>
+                          <div className="flex-1 h-1.5 rounded-full bg-[#FDE68A] overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-1000 linear ${
+                                preReadLeft <= 3 ? 'bg-[#EA580C]' : 'bg-[#D97706]'
+                              }`}
+                              style={{ width: `${Math.round((preReadLeft / 15) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.tap('light');
+                            clearPreReadTimer();
+                            seekAndPlayAudio(0, 0);
+                          }}
+                          className="px-2 py-0.5 rounded-lg bg-[#0F172A] text-white text-[10px] font-black whitespace-nowrap shrink-0"
+                        >
+                          Start Now
+                        </button>
+                      </div>
+                    )}
 
                     {/* Row 2: Compact 38px Play/Pause + Slim Interactive Scrubber + -5s */}
                     <div className="flex items-center gap-2">
@@ -1391,16 +1732,30 @@ export function LessonModal({
                     )}
                   </div>
 
-                  {/* Distraction-Free Micro Focus Label (replaces tall Predict box & context) */}
-                  <div className={`space-y-2 pt-0.5 ${shakeCard ? 'shake-error' : ''}`}>
+                  {/* Distraction-Free Micro Focus Label + Directional Slide-Fade Transition */}
+                  <div
+                    key={`lq-${listeningSet}-${stepIdx}`}
+                    className={`q-slide-in space-y-2 pt-0.5 ${shakeCard ? 'shake-error' : ''}`}
+                  >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="eyebrow-track text-[#1899D6]">
-                        Q{stepIdx + 1} / {totalSteps} •{' '}
-                        {listeningQuestion.type === 'gap_fill'
-                          ? 'Note Completion'
-                          : listeningQuestion.type === 'speaker_match'
-                          ? 'Speaker Match'
-                          : 'Focus: Key Detail'}
+                      <span className="inline-flex items-center gap-1.5 eyebrow-track text-[#1899D6]">
+                        {listeningQuestion.trapType === 'signposting' ? (
+                          <Signpost3D size={18} />
+                        ) : listeningQuestion.type === 'gap_fill' ? (
+                          <Notepad3D size={18} />
+                        ) : (
+                          <Headphones3D size={18} />
+                        )}
+                        <span>
+                          {isBonusListening ? 'Bonus ' : ''}Q{stepIdx + 1} / {totalSteps} •{' '}
+                          {listeningQuestion.focusCue
+                            ? `Focus: ${listeningQuestion.focusCue}`
+                            : listeningQuestion.type === 'gap_fill'
+                            ? 'Note Completion'
+                            : listeningQuestion.type === 'speaker_match'
+                            ? 'Speaker Match'
+                            : 'Focus: Key Detail'}
+                        </span>
                       </span>
                       {listeningQuestion.wordLimit && (
                         <span className="px-2 py-0.5 rounded-md bg-[#F7F7F7] border border-[#E5E5E5] text-[10px] font-black text-[#555555]">
@@ -1412,6 +1767,21 @@ export function LessonModal({
                     <h3 className="text-[15px] font-black text-[#3C3C3C] leading-snug">
                       {listeningQuestion.prompt}
                     </h3>
+
+                    {listeningQuestion.type === 'map_pin' && (
+                      <ListeningMapSvg
+                        selectedPin={selectedOption}
+                        correctPin={listeningQuestion.correctAnswer}
+                        showFeedback={answerRevealed || feedbackState === 'wrong'}
+                        disabled={answerRevealed}
+                        onSelectPin={(pin) => {
+                          setSelectedOption(pin);
+                          if (feedbackState === 'wrong' && questionAttempts < 2) {
+                            setFeedbackState('idle');
+                          }
+                        }}
+                      />
+                    )}
 
                     {listeningQuestion.type === 'gap_fill' ? (
                       <div className="space-y-1.5">
@@ -1465,7 +1835,9 @@ export function LessonModal({
                                   setFeedbackState('idle');
                                 }
                               }}
-                              className="card-3d card-3d-interactive w-full px-3 py-2 rounded-2xl text-left font-extrabold text-sm transition-colors flex items-center gap-2.5"
+                              className={`card-3d card-3d-interactive w-full px-3 py-2 rounded-2xl text-left font-extrabold text-sm transition-colors flex items-center gap-2.5 ${
+                                showCorrect && feedbackState === 'correct' ? 'correct-pop' : ''
+                              }`}
                               style={{
                                 backgroundColor: showCorrect
                                   ? '#E6FBE0'
@@ -1492,7 +1864,7 @@ export function LessonModal({
                               }}
                             >
                               <span
-                                className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 border ${
+                                className={`relative w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 border ${
                                   showCorrect
                                     ? 'bg-[#58CC02] border-[#46A302] text-white'
                                     : showWrong
@@ -1502,7 +1874,21 @@ export function LessonModal({
                                     : 'bg-[#F7F7F7] border-[#E5E5E5] text-[#777777]'
                                 }`}
                               >
-                                {letter}
+                                {showCorrect ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : letter}
+                                {showCorrect && feedbackState === 'correct' && (
+                                  <span className="pointer-events-none absolute inset-0" aria-hidden="true">
+                                    {SPECK_ANGLES.map((ang, si) => (
+                                      <span
+                                        key={ang}
+                                        className="speck-burst-dot absolute left-1/2 top-1/2 w-1.5 h-1.5 rounded-full"
+                                        style={{
+                                          ['--ang' as string]: `${ang}deg`,
+                                          backgroundColor: SPECK_COLORS[si % SPECK_COLORS.length],
+                                        }}
+                                      />
+                                    ))}
+                                  </span>
+                                )}
                               </span>
                               <span className="flex-1 leading-snug">{opt}</span>
                             </button>
@@ -1537,16 +1923,14 @@ export function LessonModal({
                           const seg = listeningTimeline.segments[idx];
                           const isSpeakerA = idx === 0 || item.speaker === unit.listening.transcript[0].speaker;
                           const isActive = activeTranscriptLine === idx;
+                          const isLooping = loopingTurnIdx === idx;
                           return (
-                            <button
+                            <div
                               key={idx}
-                              type="button"
-                              onClick={() => {
-                                haptics.tap('light');
-                                seekAndPlayAudio(seg.start, idx);
-                              }}
                               className={`w-full text-left rounded-xl p-2 border transition-colors ${
-                                isActive
+                                isLooping
+                                  ? 'bg-[#E0F2FE] border-[#0284C7] ring-1 ring-[#38BDF8]/60'
+                                  : isActive
                                   ? 'bg-[#DDF4FF] border-[#1CB0F6]'
                                   : 'bg-[#FAFAFA] border-[#EFEFEF] hover:border-[#84D8FF]'
                               }`}
@@ -1561,22 +1945,65 @@ export function LessonModal({
                                 >
                                   {item.speaker}
                                 </span>
-                                <span className="text-[10px] font-black text-[#1899D6] num-tabular">
-                                  ▶ {formatClock(seg.start)}
-                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSentenceLoop(idx, seg)}
+                                    aria-label={isLooping ? 'Stop A-B loop' : 'Loop this sentence'}
+                                    aria-pressed={isLooping}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold transition-colors ${
+                                      isLooping
+                                        ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                                        : 'bg-white border-[#E2E8F0] text-[#64748B] hover:border-[#7DD3FC] hover:text-[#0284C7]'
+                                    }`}
+                                  >
+                                      <LoopBadgeIcon active={isLooping && isPlayingAudio} size={12} />
+                                      <span>{isLooping ? 'A–B' : 'Loop'}</span>
+                                    </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      haptics.tap('light');
+                                      stopSentenceLoop();
+                                      seekAndPlayAudio(seg.start, idx);
+                                    }}
+                                    className="inline-flex items-center gap-1 text-[10px] font-black text-[#1899D6] num-tabular"
+                                  >
+                                    <Play className="w-2.5 h-2.5 fill-current" />
+                                    <span>{formatClock(seg.start)}</span>
+                                  </button>
+                                </div>
                               </div>
-                              <p className="text-xs font-semibold text-[#3C3C3C] leading-relaxed">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  haptics.tap('light');
+                                  stopSentenceLoop();
+                                  seekAndPlayAudio(seg.start, idx);
+                                }}
+                                className="w-full text-left text-xs font-semibold text-[#3C3C3C] leading-relaxed"
+                              >
                                 {renderHighlightedTranscriptLine(
                                   item.line,
                                   listeningQuestion.distractorTrap?.transcriptDecoyPhrase,
                                   listeningQuestion.distractorTrap?.transcriptAnswerPhrase,
                                   answerRevealed
                                 )}
-                              </p>
-                            </button>
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
+
+                      {dictationItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openListeningMode('dictation')}
+                          className="w-full h-9 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] text-[#0284C7] text-xs font-extrabold flex items-center justify-center gap-1.5"
+                        >
+                          <span>Practice Blind Dictation ({dictationItems.length} turns)</span>
+                        </button>
+                      )}
 
                       {/* Paraphrase Bridge (clean 1 pair per row with hairline divider) */}
                       {unit.listening.paraphraseBridges && unit.listening.paraphraseBridges.length > 0 && (
@@ -1591,7 +2018,7 @@ export function LessonModal({
                                 <span className="px-2 py-0.5 rounded-md bg-white border border-[#D4EAFB]">
                                   {pb.questionPhrase}
                                 </span>
-                                <span className="text-[#1899D6] font-black">↔</span>
+                                <ArrowLeftRight className="w-3 h-3 text-[#1899D6] shrink-0" strokeWidth={2.5} />
                                 <span className="px-2 py-0.5 rounded-md bg-[#E6FBE0] text-[#2F6F00]">
                                   “{pb.audioPhrase}”
                                 </span>
@@ -2177,7 +2604,7 @@ export function LessonModal({
       </div>
 
       {/* Bottom Sticky Action Dock + Duolingo-style Feedback Sheet */}
-      {!finishedSummary && (
+      {!finishedSummary && !isDictationListening && !bonusFinished && (
         <div
           className="lesson-footer-dock border-t border-[#EFEFEF] bg-white px-4 pt-2.5"
           style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}
@@ -2222,9 +2649,10 @@ export function LessonModal({
                         haptics.tap('light');
                         seekAndPlayAudio(clueStartSec, clueTurnIdx);
                       }}
-                      className="px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[11px] font-black text-[#1899D6] num-tabular whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[11px] font-black text-[#1899D6] num-tabular whitespace-nowrap shrink-0"
                     >
-                      ▶ Replay Clue ({formatClock(clueStartSec)})
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      <span>Replay Clue ({formatClock(clueStartSec)})</span>
                     </button>
                   )}
 
@@ -2242,14 +2670,15 @@ export function LessonModal({
                   )}
                 </div>
 
-                {/* Listening Distractor Trap Expose — Compact 1-line proof strip */}
+                {/* Listening Distractor Trap Expose — Compact 1-line proof strip with 3D Shield */}
                 {answerRevealed && listeningQuestion?.distractorTrap && (
                   <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 text-xs font-extrabold border border-black/5">
-                    <span className="eyebrow-track text-[#777777]">Trap:</span>
+                    <TrapShield3D size={16} />
+                    <span className="eyebrow-track text-[#92400E]">Trap:</span>
                     <span className="px-1.5 py-0.5 rounded bg-[#FFDFE0] text-[#EA2B2B] line-through">
                       {listeningQuestion.distractorTrap.decoy}
                     </span>
-                    <span className="text-[#777777]">-&gt;</span>
+                    <ArrowLeftRight className="w-3 h-3 text-[#94A3B8] shrink-0" />
                     <span className="px-1.5 py-0.5 rounded bg-[#E6FBE0] text-[#2F6F00]">
                       {listeningQuestion.distractorTrap.trueValue}
                     </span>
@@ -2399,6 +2828,11 @@ export function LessonModal({
           </div>
         </div>
       )}
+
+      <ListeningTipsSheet
+        open={showOfficialTips}
+        onClose={() => setShowOfficialTips(false)}
+      />
     </div>
   );
 }

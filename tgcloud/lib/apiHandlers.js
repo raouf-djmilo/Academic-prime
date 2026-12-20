@@ -2,6 +2,7 @@
 import { db, EndpointError } from 'sdk';
 import { and, eq, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
+import { recordStreakActivity } from './streakEngine.js';
 import { users, completedLessons, srsVocab, speakingSubmissions } from '../schema.js';
 
 export async function handleRecordLessonProgress(ctx, payload) {
@@ -55,7 +56,13 @@ export async function handleRecordLessonProgress(ctx, payload) {
     .where(eq(users.telegramId, auth.telegramId))
     .run();
 
-  return { ok: true, syncedAt: now };
+  const streak = await recordStreakActivity(auth.telegramId, xpEarned, {
+    forceIgniteLesson: true,
+    timezone: payload?.timezone,
+    nowMs: now,
+  });
+
+  return { ok: true, syncedAt: now, streak };
 }
 
 export async function handleSaveSrsWord(ctx, payload) {
@@ -94,6 +101,12 @@ export async function handleSaveSrsWord(ctx, payload) {
       })
       .where(eq(users.telegramId, auth.telegramId))
       .run();
+
+    const streak = await recordStreakActivity(auth.telegramId, 5, {
+      timezone: payload?.timezone,
+      nowMs: now,
+    });
+    return { ok: true, syncedAt: now, streak };
   }
 
   return { ok: true, syncedAt: now };
@@ -113,7 +126,12 @@ export async function handleReviewSrsCard(ctx, payload) {
     .where(eq(users.telegramId, auth.telegramId))
     .run();
 
-  return { ok: true, syncedAt: now };
+  const streak = await recordStreakActivity(auth.telegramId, xpGain, {
+    timezone: payload?.timezone,
+    nowMs: now,
+  });
+
+  return { ok: true, syncedAt: now, streak };
 }
 
 export async function handlePublishSpeakingPeer(ctx, payload) {
@@ -144,7 +162,12 @@ export async function handlePublishSpeakingPeer(ctx, payload) {
     .where(eq(users.telegramId, auth.telegramId))
     .run();
 
-  return { ok: true, syncedAt: now };
+  const streak = await recordStreakActivity(auth.telegramId, 25, {
+    timezone: payload?.timezone,
+    nowMs: now,
+  });
+
+  return { ok: true, syncedAt: now, streak };
 }
 
 export async function handleSubmitPeerReview(ctx, payload) {
@@ -173,5 +196,10 @@ export async function handleSubmitPeerReview(ctx, payload) {
     .where(eq(users.telegramId, auth.telegramId))
     .run();
 
-  return { ok: true, syncedAt: now };
+  const streak = await recordStreakActivity(auth.telegramId, 15, {
+    timezone: payload?.timezone,
+    nowMs: now,
+  });
+
+  return { ok: true, syncedAt: now, streak };
 }

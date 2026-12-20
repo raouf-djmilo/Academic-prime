@@ -9,6 +9,11 @@ import {
 import { EDU_WORK_UNITS } from './units/eduWorkUnits';
 import { EXTENDED_UNITS } from './units/extendedUnits';
 import { LISTENING_PACKS } from './listeningPacks';
+import {
+  CORE_LISTENING_META,
+  LISTENING_BONUS_PACKS,
+  LISTENING_DICTATION_PACKS,
+} from './listeningBonusPacks';
 import { READING_PACKS } from './readingPacks';
 
 const UNIT_ONE: UnitModule[] = [
@@ -239,11 +244,22 @@ export const UNIT_MODULES: UnitModule[] = [
   ...UNIT_ONE,
   ...EDU_WORK_UNITS,
   ...EXTENDED_UNITS,
-].map((unit) => ({
-  ...unit,
-  listening: LISTENING_PACKS[unit.id] || unit.listening,
-  reading: READING_PACKS[unit.id] || unit.reading,
-}));
+].map((unit) => {
+  const baseListening = LISTENING_PACKS[unit.id] || unit.listening;
+  return {
+    ...unit,
+    listening: {
+      ...baseListening,
+      questions: baseListening.questions.map((q) => {
+        const meta = CORE_LISTENING_META[q.id];
+        return meta ? { ...q, trapType: meta.trapType, focusCue: meta.focusCue } : q;
+      }),
+      bonusQuestions: LISTENING_BONUS_PACKS[unit.id] || [],
+      dictationItems: LISTENING_DICTATION_PACKS[unit.id] || [],
+    },
+    reading: READING_PACKS[unit.id] || unit.reading,
+  };
+});
 
 export const INITIAL_SRS_CARDS: SrsCard[] = [
   {
@@ -515,6 +531,17 @@ export const DEFAULT_USER_STATE: UserProgressState = {
   currentBand: null,
   targetBand: 7.5,
   streakDays: 0,
+  longestStreak: 0,
+  streakFreezes: 1,
+  dailyXpGoal: 20,
+  todayXp: 0,
+  todayXpDate: '',
+  lastCompletedDate: '',
+  streakHistory: [],
+  frozenDates: [],
+  reminderEnabled: true,
+  reminderHour: 19,
+  mutedUntilTs: 0,
   xp: 0,
   skillBands: {
     listening: 0,
@@ -543,6 +570,23 @@ export const DEMO_USER_STATE: UserProgressState = {
   currentBand: 6.0,
   targetBand: 7.5,
   streakDays: 5,
+  longestStreak: 7,
+  streakFreezes: 1,
+  dailyXpGoal: 20,
+  todayXp: 20,
+  todayXpDate: new Date().toISOString().slice(0, 10),
+  lastCompletedDate: new Date().toISOString().slice(0, 10),
+  streakHistory: [
+    new Date(Date.now() - 4 * 86400000).toISOString().slice(0, 10),
+    new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10),
+    new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10),
+    new Date(Date.now() - 1 * 86400000).toISOString().slice(0, 10),
+    new Date().toISOString().slice(0, 10),
+  ],
+  frozenDates: [],
+  reminderEnabled: true,
+  reminderHour: 19,
+  mutedUntilTs: 0,
   xp: 180,
   skillBands: {
     listening: 6.0,

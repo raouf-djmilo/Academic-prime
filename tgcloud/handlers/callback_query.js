@@ -3,9 +3,14 @@
 import { db, api } from 'sdk';
 import { eq, sql } from 'sdk/db';
 import { users, drillClaims } from '../schema.js';
+import { recordStreakActivity } from '../lib/streakEngine.js';
 import {
+  buildDailyReminderCopy,
   buildDrillKeyboard,
   buildLaunchRow,
+  buildMuteMenuKeyboard,
+  buildReminderInlineKeyboard,
+  buildRemindersStatusMessage,
   buildSpeakingPromptMessage,
   buildStatsMessage,
   ensureUserRecord,
@@ -148,8 +153,8 @@ export default async function (callbackQuery) {
     const chosenText = escapeHtml(drill.options[choiceIdx]);
     const correctText = escapeHtml(drill.options[drill.correctIndex]);
 
+    let streakNote = '';
     if (isCorrect) {
-      await safeAnswer(callbackQuery.id, '✅ Correct! +10 XP');
       await db
         .update(users)
         .set({
@@ -158,6 +163,14 @@ export default async function (callbackQuery) {
         })
         .where(eq(users.telegramId, userId))
         .run();
+
+      const streakResult = await recordStreakActivity(userId, 10, { nowMs: now });
+      if (streakResult?.justIgnited) {
+        streakNote = `\nStreak lit! (${streakResult.streakDays} day${streakResult.streakDays === 1 ? '' : 's'})`;
+        await safeAnswer(callbackQuery.id, 'Correct! +10 XP · Streak lit!');
+      } else {
+        await safeAnswer(callbackQuery.id, 'Correct! +10 XP');
+      }
     } else {
       await safeAnswer(callbackQuery.id, 'Not quite — check the Band 8 tip!');
     }
@@ -171,7 +184,7 @@ export default async function (callbackQuery) {
           `Your answer: <b>${chosenText}</b>`,
           `💡 ${escapeHtml(drill.explanation)}`,
           '',
-          'Added to your BandQuest profile.',
+          `Added to your BandQuest profile.${streakNote}`,
         ].join('\n')
       : [
           `❌ <b>Close!</b> · <i>${escapeHtml(drill.category)}</i>`,
@@ -241,19 +254,27 @@ export default async function (callbackQuery) {
     }
 
     const isCorrect = data === 'drill_correct';
+    let legacyStreakNote = '';
     if (isCorrect) {
-      await safeAnswer(callbackQuery.id, 'Band 8.0! +10 XP');
       await db
         .update(users)
         .set({ xp: sql`${users.xp} + 10`, lastSeenAt: now })
         .where(eq(users.telegramId, userId))
         .run();
+
+      const streakResult = await recordStreakActivity(userId, 10, { nowMs: now });
+      if (streakResult?.justIgnited) {
+        legacyStreakNote = `\nStreak lit! (${streakResult.streakDays} day${streakResult.streakDays === 1 ? '' : 's'})`;
+        await safeAnswer(callbackQuery.id, 'Band 8.0! +10 XP · Streak lit!');
+      } else {
+        await safeAnswer(callbackQuery.id, 'Band 8.0! +10 XP');
+      }
     } else {
       await safeAnswer(callbackQuery.id, 'Try an academic verb!');
     }
 
     const resultText = isCorrect
-      ? '✅ <b>Exact Band 8.0 collocation! +10 XP</b>\n\n"Alleviate congestion" was added to your BandQuest profile.'
+      ? `✅ <b>Exact Band 8.0 collocation! +10 XP</b>\n\n"Alleviate congestion" was added to your BandQuest profile.${legacyStreakNote}`
       : '❌ <b>Close!</b>\n\nIn IELTS Writing/Speaking, <b>"alleviate congestion"</b> scores higher Lexical Resource than "make smaller".';
 
     const keyboard = {
@@ -267,6 +288,91 @@ export default async function (callbackQuery) {
       await safeEditMessage(chatId, messageId, resultText, keyboard);
     } else {
       await api.sendMessage({ chat_id: chatId, text: resultText, parse_mode: 'HTML', reply_markup: keyboard });
+    }
+    return;
+  }
+
+  // 6) Notification Mute / Settings inline callbacks
+  if (data.startsWith('notif:')) {
+    let updatedRow = userRow;
+    let feedbackText = '';
+
+    if (data === 'notif:menu') {
+      await safeAnswer(callbackQuery.id, 'Reminder settings');
+      const statusText = buildRemindersStatusMessage(updatedRow, now);
+      const menuKeyboard = buildMuteMenuKeyboard(updatedRow);
+      if (messageId) {
+        await safeEditMessage(chatId, messageId, statusText, menuKeyboard);
+      } else {
+        await api.sendMessage({ chat_id: chatId, text: statusText, parse_mode: 'HTML', reply_markup: menuKeyboard });
+      }
+      return;
+    }
+
+    if (data === 'notif:mute:24h') {
+      const mutedUntilTs = now + 86400000;
+      await db
+        .update(users)
+        .set({ mutedUntilTs })
+        .where(eq(users.telegramId, userId))
+        .run();
+      updatedRow = { ...userRow, mutedUntilTs };
+      feedbackText = 'Snoozed for 24 hours';
+    } else if (data === 'notif:mute:7d') {
+      const mutedUntilTs = now + 7 * 86400000;
+      await db
+        .update(users)
+        .set({ mutedUntilTs })
+        .where(eq(users.telegramId, userId))
+        .run();
+      updatedRow = { ...userRow, mutedUntilTs };
+      feedbackText = 'Snoozed for 7 days';
+    } else if (data === 'notif:off') {
+      await db
+        .update(users)
+        .set({ reminderEnabled: 0 })
+        .where(eq(users.telegramId, userId))
+        .run();
+      updatedRow = { ...userRow, reminderEnabled: 0 };
+      feedbackText = 'Reminders turned off';
+    } else if (data === 'notif:on') {
+      await db
+        .update(users)
+        .set({
+          reminderEnabled: 1,
+          mutedUntilTs: 0,
+          lastNotifStage: '',
+          missedNotifCount: 0,
+        })
+        .where(eq(users.telegramId, userId))
+        .run();
+      updatedRow = {
+        ...userRow,
+        reminderEnabled: 1,
+        mutedUntilTs: 0,
+        lastNotifStage: '',
+        missedNotifCount: 0,
+      };
+      feedbackText = 'Reminders turned on';
+    } else if (data === 'notif:back') {
+      await safeAnswer(callbackQuery.id);
+      const reminderText = buildDailyReminderCopy(updatedRow);
+      const reminderKeyboard = buildReminderInlineKeyboard();
+      if (messageId) {
+        await safeEditMessage(chatId, messageId, reminderText, reminderKeyboard);
+      } else {
+        await api.sendMessage({ chat_id: chatId, text: reminderText, parse_mode: 'HTML', reply_markup: reminderKeyboard });
+      }
+      return;
+    }
+
+    await safeAnswer(callbackQuery.id, feedbackText);
+    const updatedText = buildRemindersStatusMessage(updatedRow, now);
+    const updatedKeyboard = buildMuteMenuKeyboard(updatedRow);
+    if (messageId) {
+      await safeEditMessage(chatId, messageId, updatedText, updatedKeyboard);
+    } else {
+      await api.sendMessage({ chat_id: chatId, text: updatedText, parse_mode: 'HTML', reply_markup: updatedKeyboard });
     }
     return;
   }

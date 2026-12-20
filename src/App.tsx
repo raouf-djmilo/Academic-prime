@@ -1,6 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
-import { PeerSpeakingSubmission, SkillId, SrsCard, TabId, UnitModule, UserProgressState } from './types/ielts';
+import {
+  ListeningTrapType,
+  PeerSpeakingSubmission,
+  SkillId,
+  SrsCard,
+  TabId,
+  UnitModule,
+  UserProgressState,
+} from './types/ielts';
 import {
   bootstrapTelegramProfile,
   callServerlessEndpoint,
@@ -17,6 +25,12 @@ import {
   installVisibilityFreeze,
   useTelegramBackButton,
 } from './lib/telegramNative';
+import {
+  applyClientStreakXp,
+  computeStreakFlameState,
+  getBrowserTimeZone,
+} from './lib/streakClient';
+import { recordTrapAttemptInMeta } from './lib/trapAnalytics';
 import { TopHud } from './components/TopHud';
 import { BottomNav } from './components/BottomNav';
 import { LearnHub } from './components/LearnHub';
@@ -25,6 +39,7 @@ import { SpeakClub } from './components/SpeakClub';
 import { VocabSrs } from './components/VocabSrs';
 import { BandRadar } from './components/BandRadar';
 import { ProfileHub } from './components/ProfileHub';
+import { StreakSheet } from './components/StreakSheet';
 import { ConfettiBurst } from './components/TactileIcons';
 
 export default function App() {
@@ -32,8 +47,14 @@ export default function App() {
   const [user, setUser] = useState<UserProgressState>(() => loadUserStateLocal(initialSeed));
   const [activeTab, setActiveTab] = useState<TabId>('learn');
   const [selectedUnitId, setSelectedUnitId] = useState<string>(UNIT_MODULES[0].id);
-  const [activeLesson, setActiveLesson] = useState<{ unit: UnitModule; mode: SkillId | 'checkpoint' } | null>(null);
+  const [activeLesson, setActiveLesson] = useState<{
+    unit: UnitModule;
+    mode: SkillId | 'checkpoint';
+    initialListeningMode?: 'core' | 'bonus' | 'dictation';
+  } | null>(null);
   const [confettiBurst, setConfettiBurst] = useState(false);
+  const [streakOpen, setStreakOpen] = useState(false);
+  const [justIgnited, setJustIgnited] = useState(false);
   const skipFirstSyncRef = useRef(true);
 
   useTelegramBackButton(Boolean(activeLesson), () => setActiveLesson(null));
@@ -78,12 +99,23 @@ export default function App() {
     user.currentBand,
     user.targetBand,
     user.streakDays,
+    user.longestStreak,
+    user.streakFreezes,
+    user.dailyXpGoal,
+    user.todayXp,
+    user.lastCompletedDate,
+    user.streakHistory,
+    user.frozenDates,
+    user.reminderEnabled,
+    user.reminderHour,
+    user.mutedUntilTs,
     user.nativeLang,
     user.targetTrack,
     user.skillBands,
     user.completedSkillsByUnit,
     user.completedCheckpoints,
     user.srsCards,
+    user.meta,
   ]);
 
   const triggerCelebration = () => {
@@ -91,28 +123,16 @@ export default function App() {
     window.setTimeout(() => setConfettiBurst(false), 1200);
   };
 
+  const triggerIgnition = () => {
+    setJustIgnited(true);
+    window.setTimeout(() => setJustIgnited(false), 680);
+  };
+
   const computeOverallBand = (bands: UserProgressState['skillBands']): number | null => {
     const scored = [bands.listening, bands.reading, bands.writing, bands.speaking].filter((v) => v > 0);
     if (scored.length === 0) return null;
     const sum = scored.reduce((a, b) => a + b, 0);
     return roundIeltsBand(sum / scored.length);
-  };
-
-  const bumpStreakIfNeeded = (prev: UserProgressState): { streakDays: number; lastActiveDate: string } => {
-    const today = new Date().toISOString().slice(0, 10);
-    if (prev.lastActiveDate === today && prev.streakDays > 0) {
-      return { streakDays: prev.streakDays, lastActiveDate: today };
-    }
-    if (!prev.lastActiveDate || prev.streakDays === 0) {
-      return { streakDays: 1, lastActiveDate: today };
-    }
-    const prevMs = Date.parse(prev.lastActiveDate);
-    const todayMs = Date.parse(today);
-    const diffDays = !Number.isNaN(prevMs) && !Number.isNaN(todayMs) ? Math.round((todayMs - prevMs) / 86400000) : 0;
-    return {
-      streakDays: diffDays === 1 ? prev.streakDays + 1 : 1,
-      lastActiveDate: today,
-    };
   };
 
   const handleLessonComplete = (result: LessonCompletionResult, openNextSkillId?: SkillId) => {
@@ -142,13 +162,17 @@ export default function App() {
           ? Math.min(9.0, Math.max(avgBand, roundIeltsBand((prev.currentBand || avgBand) + 0.5)))
           : avgBand;
 
-      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(
+        prev,
+        result.xpEarned,
+        true
+      );
+      if (ignited) window.setTimeout(() => triggerIgnition(), 120);
 
       return {
         ...prev,
+        ...streakPatch,
         xp: prev.xp + result.xpEarned,
-        streakDays,
-        lastActiveDate,
         currentBand: nextBand,
         skillBands: nextSkillBands,
         completedSkillsByUnit: nextSkillsByUnit,
@@ -161,6 +185,7 @@ export default function App() {
       mode: result.mode,
       scorePercent: result.scorePercent,
       xpEarned: result.xpEarned,
+      timezone: user.timezone || getBrowserTimeZone(),
     }).catch(() => {});
 
     if (openNextSkillId) {
@@ -176,12 +201,22 @@ export default function App() {
   };
 
   const handleRateSrs = (cardId: string, rating: 'again' | 'good' | 'easy') => {
-    setUser((prev) => ({
-      ...prev,
-      xp: prev.xp + (rating === 'again' ? 2 : 5),
-      srsCards: prev.srsCards.map((c) => (c.id === cardId ? scheduleSrsCard(c, rating) : c)),
-    }));
-    callServerlessEndpoint('reviewSrsCard', { cardId, rating }).catch(() => {});
+    const xpDelta = rating === 'again' ? 2 : 5;
+    setUser((prev) => {
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, xpDelta);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
+      return {
+        ...prev,
+        ...streakPatch,
+        xp: prev.xp + xpDelta,
+        srsCards: prev.srsCards.map((c) => (c.id === cardId ? scheduleSrsCard(c, rating) : c)),
+      };
+    });
+    callServerlessEndpoint('reviewSrsCard', {
+      cardId,
+      rating,
+      timezone: user.timezone || getBrowserTimeZone(),
+    }).catch(() => {});
   };
 
   const handleSaveToSrs = (entry: UnitModule['guidebookVocab'][number]) => {
@@ -203,22 +238,29 @@ export default function App() {
     setUser((prev) => {
       const exists = prev.srsCards.some((c) => c.word.trim().toLowerCase() === normalized);
       if (exists) return prev;
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 5);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
       return {
         ...prev,
+        ...streakPatch,
         xp: prev.xp + 5,
         srsCards: [newCard, ...prev.srsCards],
       };
     });
-    callServerlessEndpoint('saveSrsWord', { word: entry.word, card: newCard }).catch(() => {});
+    callServerlessEndpoint('saveSrsWord', {
+      word: entry.word,
+      card: newCard,
+      timezone: user.timezone || getBrowserTimeZone(),
+    }).catch(() => {});
   };
 
   const handlePublishPeerSubmission = (sub: PeerSpeakingSubmission) => {
     setUser((prev) => {
-      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 25);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
       return {
         ...prev,
-        streakDays,
-        lastActiveDate,
+        ...streakPatch,
         xp: prev.xp + 25,
         peerSubmissions: [sub, ...prev.peerSubmissions],
       };
@@ -230,17 +272,18 @@ export default function App() {
       wpm: sub.wpm,
       pauseRatio: sub.pauseRatio,
       snippet: sub.transcriptSnippet,
+      timezone: user.timezone || getBrowserTimeZone(),
     }).catch(() => {});
     triggerCelebration();
   };
 
   const handleSubmitPeerRating = (submissionId: string, score: number) => {
     setUser((prev) => {
-      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 15);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
       return {
         ...prev,
-        streakDays,
-        lastActiveDate,
+        ...streakPatch,
         xp: prev.xp + 15,
         peerSubmissions: prev.peerSubmissions.map((s) =>
           s.id === submissionId
@@ -253,7 +296,11 @@ export default function App() {
         ),
       };
     });
-    callServerlessEndpoint('submitPeerReview', { submissionId, score }).catch(() => {});
+    callServerlessEndpoint('submitPeerReview', {
+      submissionId,
+      score,
+      timezone: user.timezone || getBrowserTimeZone(),
+    }).catch(() => {});
   };
 
   const handleSpeakingPracticeDone = (estimatedBand: number) => {
@@ -261,18 +308,49 @@ export default function App() {
       const nextSpeaking = Math.max(prev.skillBands.speaking || 0, estimatedBand);
       const nextSkills = { ...prev.skillBands, speaking: nextSpeaking };
       const overall = computeOverallBand(nextSkills);
-      const { streakDays, lastActiveDate } = bumpStreakIfNeeded(prev);
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 15);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
       return {
         ...prev,
-        streakDays,
-        lastActiveDate,
+        ...streakPatch,
         skillBands: nextSkills,
         currentBand: overall,
       };
     });
   };
 
+  const handleRecordListeningTrap = (trapType: ListeningTrapType, isCorrect: boolean) => {
+    setUser((prev) => ({
+      ...prev,
+      meta: recordTrapAttemptInMeta(prev.meta, trapType, isCorrect),
+    }));
+  };
+
+  const handleBonusXpEarned = (xpDelta: number, key: string) => {
+    if (xpDelta <= 0 || !key) return;
+    setUser((prev) => {
+      const baseMeta = prev.meta && typeof prev.meta === 'object' ? prev.meta : {};
+      const seen = Array.isArray(baseMeta.bonusHits)
+        ? (baseMeta.bonusHits as string[])
+        : [];
+      if (seen.includes(key)) return prev;
+      const nextSeen = [...seen, key].slice(-120);
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, xpDelta);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
+      return {
+        ...prev,
+        ...streakPatch,
+        xp: prev.xp + xpDelta,
+        meta: {
+          ...baseMeta,
+          bonusHits: nextSeen,
+        },
+      };
+    });
+  };
+
   const dueVocabCount = user.srsCards.filter((c) => c.dueAt <= Date.now()).length;
+  const flameState = computeStreakFlameState(user);
 
   return (
     <div className="min-h-screen canvas-dots flex flex-col">
@@ -280,8 +358,11 @@ export default function App() {
 
       <TopHud
         user={user}
+        flameState={flameState}
+        justIgnited={justIgnited}
         onOpenBandRadar={() => setActiveTab('radar')}
         onOpenProfile={() => setActiveTab('profile')}
+        onOpenStreak={() => setStreakOpen(true)}
       />
 
       <main className="flex-1">
@@ -308,7 +389,20 @@ export default function App() {
 
         {activeTab === 'vocab' && <VocabSrs cards={user.srsCards} onRateCard={handleRateSrs} />}
 
-        {activeTab === 'radar' && <BandRadar user={user} />}
+        {activeTab === 'radar' && (
+          <BandRadar
+            user={user}
+            onPracticeListeningTrap={(unitId) => {
+              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+              setSelectedUnitId(target.id);
+              setActiveLesson({
+                unit: target,
+                mode: 'listening',
+                initialListeningMode: 'bonus',
+              });
+            }}
+          />
+        )}
 
         {activeTab === 'profile' && (
           <ProfileHub
@@ -333,6 +427,21 @@ export default function App() {
 
       <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} dueVocabCount={dueVocabCount} />
 
+      <StreakSheet
+        open={streakOpen}
+        user={user}
+        flameState={flameState}
+        justIgnited={justIgnited}
+        onClose={() => setStreakOpen(false)}
+        onUpdateSettings={(patch) =>
+          setUser((prev) => ({
+            ...prev,
+            ...patch,
+            timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
+          }))
+        }
+      />
+
       {activeLesson && (() => {
         const order: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];
         const labels: Record<SkillId, string> = {
@@ -351,12 +460,18 @@ export default function App() {
         const nextId = order.find((s) => s !== activeLesson.mode && (uMap[s] || 0) < 100);
         return (
           <LessonModal
-            key={`${activeLesson.unit.id}-${activeLesson.mode}`}
+            key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || 'core'}`}
             unit={activeLesson.unit}
             mode={activeLesson.mode}
+            initialListeningMode={activeLesson.initialListeningMode}
             completedSkillsCount={doneCount}
             nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
             srsCards={user.srsCards}
+            earnedBonusKeys={
+              Array.isArray(user.meta?.bonusHits) ? (user.meta.bonusHits as string[]) : []
+            }
+            onRecordTrap={handleRecordListeningTrap}
+            onBonusXpEarned={handleBonusXpEarned}
             onSaveToSrs={handleSaveToSrs}
             onClose={() => setActiveLesson(null)}
             onComplete={handleLessonComplete}

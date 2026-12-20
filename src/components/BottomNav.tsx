@@ -1,13 +1,7 @@
 import React from 'react';
+import { BookOpen, Compass, Home, Mic, UserCircle } from 'lucide-react';
 import { TabId } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
-import {
-  NavLearn25DIcon,
-  NavProfile25DIcon,
-  NavRadar25DIcon,
-  NavSpeak25DIcon,
-  NavVocab25DIcon,
-} from './TactileIcons';
 
 interface BottomNavProps {
   activeTab: TabId;
@@ -18,62 +12,72 @@ interface BottomNavProps {
 const NAV_ITEMS: {
   id: TabId;
   label: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }[] = [
-  { id: 'learn', label: 'Learn', icon: NavLearn25DIcon },
-  { id: 'speak', label: 'Speak Club', icon: NavSpeak25DIcon },
-  { id: 'vocab', label: 'Vocab SRS', icon: NavVocab25DIcon },
-  { id: 'radar', label: 'Band Radar', icon: NavRadar25DIcon },
-  { id: 'profile', label: 'Profile', icon: NavProfile25DIcon },
+  { id: 'learn', label: 'Learn', icon: Home },
+  { id: 'speak', label: 'Speak Club', icon: Mic },
+  { id: 'vocab', label: 'Vocab SRS', icon: BookOpen },
+  { id: 'radar', label: 'Band Radar', icon: Compass },
+  { id: 'profile', label: 'Profile', icon: UserCircle },
 ];
 
 export function BottomNav({ activeTab, onSelectTab, dueVocabCount }: BottomNavProps) {
+  const activeIdx = Math.max(0, NAV_ITEMS.findIndex((item) => item.id === activeTab));
+
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#ECECEC] pb-safe"
+      className="fixed left-1/2 -translate-x-1/2 z-40 w-fit"
+      style={{ bottom: 'calc(14px + env(safe-area-inset-bottom, 0px))' }}
     >
-      <div className="max-w-5xl mx-auto px-2 h-16 grid grid-cols-5 items-center gap-1">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                haptics.tap('light');
-                haptics.select();
-                onSelectTab(item.id);
-              }}
-              className="min-h-[50px] flex flex-col items-center justify-center gap-1 rounded-[14px] outline-none focus:outline-none focus-visible:outline-none transition-transform duration-150 active:scale-95"
-            >
-              <div
-                className={`relative flex items-center justify-center rounded-[14px] transition-all duration-150 ${
-                  isActive
-                    ? 'bg-[#DDF4FF] border-2 border-[#84D8FF] px-3 py-1 scale-[1.04]'
-                    : 'px-3 py-1 border-2 border-transparent hover:bg-[#F7F7F7]'
+      <div className="liquid-glass-bar h-[58px] p-[5px] flex items-center">
+        <div
+          className="relative flex items-center gap-[2px] h-full"
+          style={{ ['--active-idx' as string]: activeIdx }}
+        >
+          {/* Raised optical liquid glass sliding lens */}
+          <div
+            aria-hidden="true"
+            className="liquid-glass-lens pointer-events-none absolute top-0 left-0 w-[56px] h-[48px]"
+            style={{ transform: 'translateX(calc(var(--active-idx) * 58px))' }}
+          />
+
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={item.label}
+                title={item.label}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => {
+                  haptics.tap('light');
+                  haptics.select();
+                  onSelectTab(item.id);
+                }}
+                className={`relative z-10 w-[56px] h-[48px] rounded-full flex items-center justify-center outline-none focus:outline-none focus-visible:outline-none liquid-glass-press ${
+                  isActive ? 'text-[#0F172A]' : 'text-[#64748B] hover:text-[#334155]'
                 }`}
               >
-                <div className="relative w-[26px] h-[26px] flex items-center justify-center">
-                  <Icon className="w-[26px] h-[26px]" />
+                <span className="relative flex items-center justify-center">
+                  <Icon
+                    className={`w-[22px] h-[22px] transition-transform duration-200 ${
+                      isActive ? 'scale-[1.04]' : ''
+                    }`}
+                    strokeWidth={isActive ? 2.2 : 1.85}
+                  />
                   {item.id === 'vocab' && dueVocabCount > 0 && (
-                    <span className="absolute -top-1 -right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#FF4B4B] text-white text-[10px] font-black flex items-center justify-center border-2 border-white leading-none num-tabular">
+                    <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF4B4B] text-white text-[9.5px] font-black flex items-center justify-center border-[1.5px] border-white leading-none num-tabular">
                       {dueVocabCount}
                     </span>
                   )}
-                </div>
-              </div>
-              <span
-                className={`text-[11px] leading-none whitespace-nowrap shrink-0 ${
-                  isActive ? 'font-extrabold text-[#1899D6]' : 'font-bold text-[#777777]'
-                }`}
-              >
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </nav>
   );

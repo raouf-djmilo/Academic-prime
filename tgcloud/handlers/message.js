@@ -4,11 +4,14 @@ import { db, api } from 'sdk';
 import { eq, sql } from 'sdk/db';
 import { users, speakingSubmissions } from '../schema.js';
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
+import { recordStreakActivity } from '../lib/streakEngine.js';
 import {
   buildDrillKeyboard,
   buildHelpMessage,
   buildLaunchRow,
+  buildMuteMenuKeyboard,
   buildQuickActionKeyboard,
+  buildRemindersStatusMessage,
   buildSpeakingPromptMessage,
   buildStatsMessage,
   ensureBotSetup,
@@ -35,12 +38,24 @@ export default async function (message) {
 
   const { isNew, userId, firstName, userRow, skillRow, now } = await ensureUserRecord(
     message.from,
-    { touchStreak: isVoice }
+    { touchStreak: false }
   );
   const safeName = escapeHtml(firstName);
 
   // /start — New Learner Onboarding or Returning User Dashboard
   if (matchCommand(text, 'start')) {
+    if (userRow && (Number(userRow.botBlocked || 0) === 1 || userRow.lastNotifStage === 'dormant')) {
+      await db
+        .update(users)
+        .set({
+          botBlocked: 0,
+          ...(userRow.lastNotifStage === 'dormant'
+            ? { lastNotifStage: '', missedNotifCount: 0 }
+            : {}),
+        })
+        .where(eq(users.telegramId, userId))
+        .run();
+    }
     let greeting;
     if (isNew) {
       greeting = [
@@ -139,6 +154,17 @@ export default async function (message) {
     return;
   }
 
+  // /reminders — Configure or snooze daily smart study reminders
+  if (matchCommand(text, 'reminders')) {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: buildRemindersStatusMessage(userRow, now),
+      parse_mode: 'HTML',
+      reply_markup: buildMuteMenuKeyboard(userRow),
+    });
+    return;
+  }
+
   // /help — Cheat-sheet of Chat Commands + Mini App
   if (matchCommand(text, 'help')) {
     await api.sendMessage({
@@ -153,7 +179,7 @@ export default async function (message) {
   // Voice Note Handler — saves ONLY Telegram file_id & duration (zero external storage)
   if (isVoice) {
     const duration = Number(message.voice.duration || 0);
-    if (duration < 5) {
+    if (duration < 8) {
       await api.sendMessage({
         chat_id: chatId,
         text: [
@@ -197,6 +223,11 @@ export default async function (message) {
       .where(eq(users.telegramId, userId))
       .run();
 
+    const streakResult = await recordStreakActivity(userId, 15, { nowMs: now });
+    const streakLine = streakResult?.justIgnited
+      ? `\nStreak lit for today! (${streakResult.streakDays} day${streakResult.streakDays === 1 ? '' : 's'})`
+      : '';
+
     let pacingTip;
     if (duration < 15) {
       pacingTip = 'Good warm-up! Next try extending to 30–45s using a reason + one specific example.';
@@ -211,7 +242,7 @@ export default async function (message) {
       text: [
         `✅ <b>Voice note saved (${duration}s)!</b>`,
         '',
-        '<b>+15 XP</b> added to your BandQuest profile.',
+        `<b>+15 XP</b> added to your BandQuest profile.${streakLine}`,
         '',
         `💡 <b>Fluency Tip:</b> ${escapeHtml(pacingTip)}`,
       ].join('\n'),

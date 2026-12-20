@@ -2,6 +2,13 @@
 import { db, EndpointError } from 'sdk';
 import { and, eq } from 'sdk/db';
 import { users, skillProgress, completedLessons, srsVocab } from '../schema.js';
+import {
+  encodeStreakHistory,
+  evaluateStreakDrift,
+  getLocalDateInfo,
+  parseStreakHistory,
+  sanitizeTimeZone,
+} from './streakEngine.js';
 
 export function requireAuthUser(ctx) {
   const authUser = ctx?.initData?.user;
@@ -29,10 +36,10 @@ function safeParseJson(raw, fallback) {
   }
 }
 
-export async function runProfileBootstrap(ctx) {
+export async function runProfileBootstrap(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
-  const today = new Date().toISOString().slice(0, 10);
+  const tz = sanitizeTimeZone(payload?.timezone);
 
   let userRow = await db.select().from(users).where(eq(users.telegramId, auth.telegramId)).get();
 
@@ -52,10 +59,24 @@ export async function runProfileBootstrap(ctx) {
         currentBand: 0,
         targetBand: 7.5,
         streakDays: 0,
+        longestStreak: 0,
+        streakFreezes: 1,
+        dailyXpGoal: 20,
+        todayXp: 0,
+        streakHistoryJson: '[]',
+        lastCompletedDate: '',
+        timezone: tz,
+        reminderEnabled: 1,
+        reminderHour: 19,
+        mutedUntilTs: 0,
+        lastNotifDate: '',
+        lastNotifStage: '',
+        missedNotifCount: 0,
+        botBlocked: 0,
         xp: 0,
         credits: 0,
         metaJson: '{}',
-        schemaVersion: 2,
+        schemaVersion: 3,
         lastActiveDate: '',
         lastSeenAt: now,
         createdAt: now,
@@ -78,7 +99,7 @@ export async function runProfileBootstrap(ctx) {
 
     userRow = await db.select().from(users).where(eq(users.telegramId, auth.telegramId)).get();
   } else {
-    // Smart Identity Sync: update identity only, preserving Band/XP/Streak/meta forever
+    // Smart Identity Sync: update identity + timezone only, preserving Band/XP/Streak/meta forever
     await db
       .update(users)
       .set({
@@ -88,6 +109,7 @@ export async function runProfileBootstrap(ctx) {
         photoUrl: auth.photoUrl || userRow.photoUrl || '',
         languageCode: auth.languageCode,
         isPremium: auth.isPremium,
+        timezone: payload?.timezone ? tz : userRow.timezone || 'UTC',
         lastSeenAt: now,
       })
       .where(eq(users.telegramId, auth.telegramId))
@@ -95,6 +117,9 @@ export async function runProfileBootstrap(ctx) {
 
     userRow = await db.select().from(users).where(eq(users.telegramId, auth.telegramId)).get();
   }
+
+  const drifted = await evaluateStreakDrift(userRow, now, payload?.timezone || userRow.timezone);
+  const { litDates, frozenDates } = parseStreakHistory(drifted.streakHistoryJson);
 
   let skillRow = await db
     .select()
@@ -136,27 +161,38 @@ export async function runProfileBootstrap(ctx) {
 
   const dueSrsCount = (srsRows || []).filter((r) => Number(r.dueAt || 0) <= now).length;
   const hasRealProgress =
-    Number(userRow.xp || 0) > 0 || (lessonRows || []).length > 0 || (srsRows || []).length > 0;
+    Number(drifted.xp || 0) > 0 || (lessonRows || []).length > 0 || (srsRows || []).length > 0;
 
   return {
     ok: true,
     syncedAt: now,
     user: {
-      telegramId: String(userRow.telegramId),
-      firstName: userRow.firstName,
-      lastName: userRow.lastName,
-      username: userRow.username,
-      photoUrl: userRow.photoUrl,
-      nativeLang: userRow.nativeLang,
-      targetTrack: userRow.targetTrack,
+      telegramId: String(drifted.telegramId),
+      firstName: drifted.firstName,
+      lastName: drifted.lastName,
+      username: drifted.username,
+      photoUrl: drifted.photoUrl,
+      nativeLang: drifted.nativeLang,
+      targetTrack: drifted.targetTrack,
       currentBand:
-        hasRealProgress && Number(userRow.currentBand) > 0 ? Number(userRow.currentBand) : null,
-      targetBand: Number(userRow.targetBand || 7.5),
-      streakDays: hasRealProgress ? Number(userRow.streakDays || 0) : 0,
-      xp: Number(userRow.xp || 0),
-      meta: safeParseJson(userRow.metaJson, {}),
-      schemaVersion: Number(userRow.schemaVersion || 2),
-      lastActiveDate: userRow.lastActiveDate,
+        hasRealProgress && Number(drifted.currentBand) > 0 ? Number(drifted.currentBand) : null,
+      targetBand: Number(drifted.targetBand || 7.5),
+      streakDays: hasRealProgress || drifted.lastCompletedDate ? Number(drifted.streakDays || 0) : 0,
+      longestStreak: Number(drifted.longestStreak || 0),
+      streakFreezes: Math.max(0, Math.min(2, Number(drifted.streakFreezes ?? 1))),
+      dailyXpGoal: Math.max(10, Number(drifted.dailyXpGoal || 20)),
+      todayXp: Math.max(0, Number(drifted.todayXp || 0)),
+      lastCompletedDate: String(drifted.lastCompletedDate || ''),
+      streakHistory: litDates,
+      frozenDates,
+      timezone: String(drifted.timezone || tz),
+      reminderEnabled: Number(drifted.reminderEnabled ?? 1) === 1,
+      reminderHour: Number.isFinite(Number(drifted.reminderHour)) ? Number(drifted.reminderHour) : 19,
+      mutedUntilTs: Number(drifted.mutedUntilTs || 0),
+      xp: Number(drifted.xp || 0),
+      meta: safeParseJson(drifted.metaJson, {}),
+      schemaVersion: Number(drifted.schemaVersion || 3),
+      lastActiveDate: drifted.lastActiveDate,
     },
     skillBands: hasRealProgress
       ? {
@@ -187,17 +223,38 @@ export async function runProfileBootstrap(ctx) {
 export async function runProfileSync(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
-  const today = new Date().toISOString().slice(0, 10);
 
   let existing = await db.select().from(users).where(eq(users.telegramId, auth.telegramId)).get();
   if (!existing) {
-    await runProfileBootstrap(ctx);
+    await runProfileBootstrap(ctx, payload);
     existing = await db.select().from(users).where(eq(users.telegramId, auth.telegramId)).get();
   }
+
+  const tz = sanitizeTimeZone(payload.timezone || existing?.timezone);
+  const { dateStr: localToday } = getLocalDateInfo(tz, now);
 
   const prevMeta = safeParseJson(existing?.metaJson, {});
   const incomingMeta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {};
   const mergedMeta = JSON.stringify({ ...prevMeta, ...incomingMeta });
+
+  const prevParsedHistory = parseStreakHistory(existing?.streakHistoryJson);
+  const mergedLit = Array.isArray(payload.streakHistory)
+    ? Array.from(new Set([...prevParsedHistory.litDates, ...payload.streakHistory]))
+    : prevParsedHistory.litDates;
+  const mergedFrozen = Array.isArray(payload.frozenDates)
+    ? Array.from(new Set([...prevParsedHistory.frozenDates, ...payload.frozenDates]))
+    : prevParsedHistory.frozenDates;
+
+  const incomingGoal = Number(payload.dailyXpGoal);
+  const validGoal = [10, 20, 40, 60].includes(incomingGoal)
+    ? incomingGoal
+    : Number(existing?.dailyXpGoal ?? 20);
+
+  const incomingHour = Number(payload.reminderHour);
+  const validHour =
+    Number.isFinite(incomingHour) && incomingHour >= 0 && incomingHour <= 23
+      ? Math.round(incomingHour)
+      : Number(existing?.reminderHour ?? 19);
 
   await db
     .update(users)
@@ -216,11 +273,44 @@ export async function runProfileSync(ctx, payload = {}) {
           : Number(existing?.targetBand ?? 7.5),
       streakDays:
         typeof payload.streakDays === 'number'
-          ? payload.streakDays
+          ? Math.max(0, payload.streakDays)
           : Number(existing?.streakDays ?? 0),
+      longestStreak:
+        typeof payload.longestStreak === 'number'
+          ? Math.max(Number(existing?.longestStreak ?? 0), payload.longestStreak)
+          : Number(existing?.longestStreak ?? 0),
+      streakFreezes:
+        typeof payload.streakFreezes === 'number'
+          ? Math.max(0, Math.min(2, payload.streakFreezes))
+          : Number(existing?.streakFreezes ?? 1),
+      dailyXpGoal: validGoal,
+      todayXp:
+        typeof payload.todayXp === 'number'
+          ? Math.max(0, payload.todayXp)
+          : Number(existing?.todayXp ?? 0),
+      lastCompletedDate:
+        typeof payload.lastCompletedDate === 'string' && payload.lastCompletedDate
+          ? payload.lastCompletedDate
+          : String(existing?.lastCompletedDate || ''),
+      streakHistoryJson: encodeStreakHistory(mergedLit, mergedFrozen),
+      timezone: tz,
+      reminderEnabled:
+        typeof payload.reminderEnabled === 'boolean'
+          ? payload.reminderEnabled
+            ? 1
+            : 0
+          : Number(existing?.reminderEnabled ?? 1),
+      reminderHour: validHour,
+      mutedUntilTs:
+        typeof payload.mutedUntilTs === 'number'
+          ? Math.max(0, payload.mutedUntilTs)
+          : Number(existing?.mutedUntilTs ?? 0),
       xp: typeof payload.xp === 'number' ? payload.xp : Number(existing?.xp ?? 0),
       metaJson: mergedMeta,
-      lastActiveDate: Number(payload.xp ?? existing?.xp ?? 0) > 0 ? today : String(existing?.lastActiveDate || ''),
+      lastActiveDate:
+        Number(payload.xp ?? existing?.xp ?? 0) > 0
+          ? localToday
+          : String(existing?.lastActiveDate || ''),
       lastSeenAt: now,
     })
     .where(eq(users.telegramId, auth.telegramId))

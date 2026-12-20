@@ -1,8 +1,12 @@
 import React from 'react';
+import { ArrowRight } from 'lucide-react';
 import { SkillId, UserProgressState } from '../types/ielts';
+import { getWeakestTrap } from '../lib/trapAnalytics';
+import { haptics } from '../services/tgServerless';
 
 interface BandRadarProps {
   user: UserProgressState;
+  onPracticeListeningTrap?: (unitId: string) => void;
 }
 
 const SKILLS: { id: SkillId; label: string; color: string }[] = [
@@ -12,7 +16,7 @@ const SKILLS: { id: SkillId; label: string; color: string }[] = [
   { id: 'speaking', label: 'Speaking', color: '#FF5C8D' },
 ];
 
-export function BandRadar({ user }: BandRadarProps) {
+export function BandRadar({ user, onPracticeListeningTrap }: BandRadarProps) {
   // 4-axis SVG Radar math (center 130, 130; radius 90)
   const cx = 130;
   const cy = 130;
@@ -39,6 +43,7 @@ export function BandRadar({ user }: BandRadarProps) {
   const targetPoints = axes.map((a) => `${cx + a.dx * targetR},${cy + a.dy * targetR}`).join(' ');
 
   const mistakes = Object.entries(user.mistakeTags).sort((a, b) => b[1] - a[1]);
+  const weakestTrap = getWeakestTrap(user.meta);
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-5">
@@ -150,6 +155,36 @@ export function BandRadar({ user }: BandRadarProps) {
               );
             })}
           </div>
+
+          {weakestTrap && (
+            <div className="rounded-[20px] bg-[#F0F9FF] border border-[#BAE6FD] px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#0284C7]">
+                  Listening Focus
+                </p>
+                <p className="text-sm font-black text-[#0F172A] truncate">
+                  {weakestTrap.label}
+                </p>
+                <p className="text-[11px] font-semibold text-[#64748B] num-tabular">
+                  {weakestTrap.misses} missed of {weakestTrap.attempts}
+                </p>
+              </div>
+              {onPracticeListeningTrap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap('light');
+                    onPracticeListeningTrap(weakestTrap.recommendedUnitId);
+                  }}
+                  className="btn-3d h-9 px-3.5 rounded-xl bg-[#1CB0F6] text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
+                  style={{ ['--lip-color' as string]: '#1899D6', ['--lip-height' as string]: '3px' }}
+                >
+                  <span>Practice</span>
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="card-3d rounded-[24px] bg-white p-5 space-y-2.5" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
             <p className="eyebrow-track text-[#D9386A]">FOCUS AREAS FROM YOUR HISTORY</p>

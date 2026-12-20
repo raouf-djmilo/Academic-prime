@@ -213,28 +213,37 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'en-ielts', label: 'IELTS EN' },
-                  { id: 'fr-tcf', label: 'TCF FR' },
-                  { id: 'es-dele', label: 'DELE ES' },
-                ] as { id: TargetTrack; label: string }[]
+                  { id: 'en-ielts', label: 'IELTS EN', ready: true },
+                  { id: 'fr-tcf', label: 'TCF FR', ready: false },
+                  { id: 'es-dele', label: 'DELE ES', ready: false },
+                ] as { id: TargetTrack; label: string; ready: boolean }[]
               ).map((tr) => {
-                const active = user.targetTrack === tr.id;
+                const active = tr.ready && user.targetTrack === tr.id;
                 return (
                   <button
                     key={tr.id}
                     type="button"
+                    disabled={!tr.ready}
                     onClick={() => {
+                      if (!tr.ready) return;
                       haptics.select();
                       onUpdateSettings({ targetTrack: tr.id });
                     }}
-                    className={`p-2.5 rounded-xl border-2 flex items-center justify-center gap-2 text-xs font-black ${
+                    className={`p-2.5 rounded-xl border-2 flex flex-col items-center justify-center gap-1 text-xs font-black ${
                       active
                         ? 'bg-[#DDF4FF] border-[#1CB0F6] text-[#1899D6]'
-                        : 'bg-[#F7F7F7] border-[#E5E5E5] text-[#777777]'
+                        : 'bg-[#F7F7F7] border-[#E5E5E5] text-[#94A3B8] opacity-70 cursor-not-allowed'
                     }`}
                   >
-                    <TargetFlagIcon track={tr.id} className="w-5 h-3.5 rounded-sm" />
-                    <span>{tr.label}</span>
+                    <span className="flex items-center gap-1.5">
+                      <TargetFlagIcon track={tr.id} className="w-5 h-3.5 rounded-sm" />
+                      <span>{tr.label}</span>
+                    </span>
+                    {!tr.ready && (
+                      <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 leading-none">
+                        Soon
+                      </span>
+                    )}
                   </button>
                 );
               })}

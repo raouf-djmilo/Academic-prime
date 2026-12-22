@@ -1004,7 +1004,7 @@
     "pos": "n",
     "ipa": "/ˈmɒnɪtərɪŋ/",
     "defSimpleEn": "watching closely over time",
-    "exampleEn": "Long monitoring revealed subtle travel shifts.",
+    "exampleEn": "Close monitoring revealed subtle travel shifts.",
     "glossAr": "مراقبة"
   },
   "municipal": {
@@ -1227,7 +1227,7 @@
     "lemma": "predominantly",
     "pos": "adv",
     "ipa": "/prɪˈdɒmɪnəntli/",
-    "defSimpleEn": "mostly or mainly in share",
+    "defSimpleEn": "mostly or mainly",
     "exampleEn": "Drivers predominantly chose punctual buses.",
     "glossAr": "بشكل غالب"
   },
@@ -1677,7 +1677,7 @@
     "ipa": "/ˈsʌtl/",
     "defSimpleEn": "small and easy to miss",
     "exampleEn": "Data caught subtle commuter shifts.",
-    "glossAr": "دقيق / خفي"
+    "glossAr": "دقيق وخفي"
   },
   "surprisingly": {
     "lemma": "surprisingly",

@@ -219,17 +219,28 @@ export function WordTapPopover({
       />
 
       <div className="relative z-10 space-y-1.5">
-        {/* Top Row: lemma + pos + ipa + close */}
+        {/* Top Row: lemma (tappable to replay neural audio!) + pos + crisp IPA + close */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-baseline gap-1.5 flex-wrap min-w-0">
-            <span className="text-[14px] font-black text-[#0F172A] leading-none">
-              {entry.lemma}
-            </span>
+            {canPlayAudio ? (
+              <button
+                type="button"
+                onClick={handlePlay}
+                aria-label={`Play pronunciation of ${entry.lemma}`}
+                className="text-[14.5px] font-black text-[#0F172A] leading-none hover:text-[#0284C7] active:scale-[0.98] transition-colors text-left cursor-pointer"
+              >
+                {entry.lemma}
+              </button>
+            ) : (
+              <span className="text-[14.5px] font-black text-[#0F172A] leading-none">
+                {entry.lemma}
+              </span>
+            )}
             <span className="px-1.5 py-[1px] rounded bg-[#F1F5F9] border border-[#E2E8F0] text-[9.5px] font-extrabold text-[#475569] uppercase tracking-wide">
               {entry.pos}
             </span>
             {entry.ipa && (
-              <span className="text-[10.5px] font-semibold text-[#64748B]">{entry.ipa}</span>
+              <span className="text-[11px] font-bold text-[#475569]">{entry.ipa}</span>
             )}
           </div>
           <button

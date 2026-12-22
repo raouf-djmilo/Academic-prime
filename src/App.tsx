@@ -33,6 +33,8 @@ import {
 } from './lib/streakClient';
 import { recordTrapAttemptInMeta } from './lib/trapAnalytics';
 import { recordReadingTrapInMeta } from './lib/readingAnalytics';
+import { recordWritingTrapInMeta } from './lib/writingGrader';
+import type { WritingTrapType } from './data/writingPacks';
 import {
   ListeningAbilityState,
   getCalibratedListeningBand,
@@ -158,7 +160,8 @@ export default function App() {
       } else {
         const prevPct = Math.max(0, Number(unitMap[result.mode] || 0));
         const wasAlreadyDone = prevPct >= 100;
-        const requiresScoreGate = result.mode === 'listening' || result.mode === 'reading';
+        const requiresScoreGate =
+          result.mode === 'listening' || result.mode === 'reading' || result.mode === 'writing';
         const passedGate = !requiresScoreGate || result.scorePercent >= 60;
 
         // Honest Home mastery guard: never stamp 100% Done on a < 60% first attempt!
@@ -367,6 +370,13 @@ export default function App() {
     }));
   };
 
+  const handleRecordWritingTrap = (trapType: WritingTrapType, isCorrect: boolean) => {
+    setUser((prev) => ({
+      ...prev,
+      meta: recordWritingTrapInMeta(prev.meta, trapType, isCorrect),
+    }));
+  };
+
   const handleBonusXpEarned = (xpDelta: number, key: string) => {
     if (xpDelta <= 0 || !key) return;
     setUser((prev) => {
@@ -488,6 +498,14 @@ export default function App() {
                 initialReadingMode: 'bonus',
               });
             }}
+            onPracticeWritingTrap={(unitId) => {
+              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+              setSelectedUnitId(target.id);
+              setActiveLesson({
+                unit: target,
+                mode: 'writing',
+              });
+            }}
           />
         )}
 
@@ -565,6 +583,7 @@ export default function App() {
             )}
             onRecordTrap={handleRecordListeningTrap}
             onRecordReadingTrap={handleRecordReadingTrap}
+            onRecordWritingTrap={handleRecordWritingTrap}
             onBonusXpEarned={handleBonusXpEarned}
             onInfiniteSprintComplete={handleInfiniteSprintComplete}
             onSaveToSrs={handleSaveToSrs}

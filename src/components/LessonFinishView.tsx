@@ -19,6 +19,7 @@ export interface LessonFinishViewProps {
   paceTag: 'Quick Recall' | 'Exam Pace' | 'Deep Study';
   reviewFocusLabel?: string | null;
   secondaryMetaLine?: string | null;
+  lookupCount?: number;
   primaryCtaLabel: string;
   onPrimaryCta: () => void;
   bonusCount?: number;
@@ -93,6 +94,7 @@ export function LessonFinishView({
   paceTag,
   reviewFocusLabel,
   secondaryMetaLine,
+  lookupCount = 0,
   primaryCtaLabel,
   onPrimaryCta,
   bonusCount = 0,
@@ -213,7 +215,7 @@ export function LessonFinishView({
       </div>
 
       {/* Honest Single-Line Review Focus or Calibration Status */}
-      {(reviewFocusLabel || secondaryMetaLine) && (
+      {(reviewFocusLabel || secondaryMetaLine || lookupCount > 2) && (
         <div className="space-y-1">
           {reviewFocusLabel && (
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-bold text-[#475569]">
@@ -225,6 +227,11 @@ export function LessonFinishView({
             <p className="text-[10.5px] font-bold text-[#64748B] num-tabular">
               {secondaryMetaLine}
             </p>
+          )}
+          {lookupCount > 2 && !(secondaryMetaLine && /lookup/i.test(secondaryMetaLine)) && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[10px] font-bold text-[#475569] num-tabular">
+              Lookups: {lookupCount}
+            </span>
           )}
         </div>
       )}

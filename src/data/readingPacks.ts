@@ -41,7 +41,7 @@ export const READING_PACKS: Record<string, ReadingLesson> = {
         word: 'subtler',
         ipa: '/ˈsʌt.lər/',
         meaningEn: 'Smaller and harder to notice immediately.',
-        meaningAr: 'أكثر دقة وهدوءاً',
+        meaningAr: 'دقيق وخفي',
       },
       {
         word: 'infrastructure',

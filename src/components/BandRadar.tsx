@@ -3,12 +3,14 @@ import { ArrowRight } from 'lucide-react';
 import { SkillId, UserProgressState } from '../types/ielts';
 import { getWeakestTrap } from '../lib/trapAnalytics';
 import { getWeakestReadingTrap } from '../lib/readingAnalytics';
+import { getWeakestWritingTrap } from '../lib/writingGrader';
 import { haptics } from '../services/tgServerless';
 
 interface BandRadarProps {
   user: UserProgressState;
   onPracticeListeningTrap?: (unitId: string) => void;
   onPracticeReadingTrap?: (unitId: string) => void;
+  onPracticeWritingTrap?: (unitId: string) => void;
 }
 
 const SKILLS: { id: SkillId; label: string; color: string }[] = [
@@ -18,7 +20,12 @@ const SKILLS: { id: SkillId; label: string; color: string }[] = [
   { id: 'speaking', label: 'Speaking', color: '#FF5C8D' },
 ];
 
-export function BandRadar({ user, onPracticeListeningTrap, onPracticeReadingTrap }: BandRadarProps) {
+export function BandRadar({
+  user,
+  onPracticeListeningTrap,
+  onPracticeReadingTrap,
+  onPracticeWritingTrap,
+}: BandRadarProps) {
   // 4-axis SVG Radar math (center 130, 130; radius 90)
   const cx = 130;
   const cy = 130;
@@ -47,6 +54,7 @@ export function BandRadar({ user, onPracticeListeningTrap, onPracticeReadingTrap
   const mistakes = Object.entries(user.mistakeTags).sort((a, b) => b[1] - a[1]);
   const weakestTrap = getWeakestTrap(user.meta);
   const weakestReadingTrap = getWeakestReadingTrap(user.meta);
+  const weakestWritingTrap = getWeakestWritingTrap(user.meta);
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-5">
@@ -211,6 +219,36 @@ export function BandRadar({ user, onPracticeListeningTrap, onPracticeReadingTrap
                   }}
                   className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
                   style={{ backgroundColor: '#58CC02', borderColor: '#46A302', ['--lip-color' as string]: '#46A302' }}
+                >
+                  <span>Practice</span>
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />
+                </button>
+              )}
+            </div>
+          )}
+
+          {weakestWritingTrap && (
+            <div className="tactile-25d rounded-[20px] px-4 py-3 flex items-center justify-between gap-3" style={{ backgroundColor: '#FAF5FF', borderColor: '#E9D5FF', ['--lip-color' as string]: '#D8B4FE' }}>
+              <div className="min-w-0">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#7E22CE]">
+                  Writing Focus
+                </p>
+                <p className="text-sm font-black text-[#0F172A] truncate">
+                  {weakestWritingTrap.label}
+                </p>
+                <p className="text-[11px] font-semibold text-[#64748B] num-tabular">
+                  {weakestWritingTrap.misses} missed of {weakestWritingTrap.attempts}
+                </p>
+              </div>
+              {onPracticeWritingTrap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap('light');
+                    onPracticeWritingTrap(weakestWritingTrap.recommendedUnitId);
+                  }}
+                  className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
+                  style={{ backgroundColor: '#9333EA', borderColor: '#7E22CE', ['--lip-color' as string]: '#7E22CE' }}
                 >
                   <span>Practice</span>
                   <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />

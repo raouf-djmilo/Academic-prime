@@ -38,6 +38,8 @@ import { ListeningMapSvg } from './ListeningMapSvg';
 import { ListeningTipsSheet } from './ListeningTipsSheet';
 import { BlindDictationPanel } from './BlindDictationPanel';
 import { InfiniteDrillPanel } from './InfiniteDrillPanel';
+import { WritingClinicView } from './WritingClinicView';
+import type { WritingTrapType } from '../data/writingPacks';
 import {
   LessonFinishView,
   computeDynamicXp,
@@ -89,6 +91,7 @@ interface LessonModalProps {
   alreadyMastered?: boolean;
   onRecordTrap?: (trapType: ListeningTrapType, isCorrect: boolean) => void;
   onRecordReadingTrap?: (trapType: ReadingTrapType, isCorrect: boolean) => void;
+  onRecordWritingTrap?: (trapType: WritingTrapType, isCorrect: boolean) => void;
   onBonusXpEarned?: (xpDelta: number, key: string) => void;
   onInfiniteSprintComplete?: (patch: {
     ability: ListeningAbilityState;
@@ -217,6 +220,7 @@ export function LessonModal({
   alreadyMastered = false,
   onRecordTrap,
   onRecordReadingTrap,
+  onRecordWritingTrap,
   onBonusXpEarned,
   onInfiniteSprintComplete,
   onSaveToSrs,
@@ -326,6 +330,13 @@ export function LessonModal({
   const [showPeekHint, setShowPeekHint] = useState(false);
   const [writingSubmitted, setWritingSubmitted] = useState(false);
   const [showComparisonDrawer, setShowComparisonDrawer] = useState(true);
+  const [writingProgressPct, setWritingProgressPct] = useState(16);
+  const [writingFinishMeta, setWritingFinishMeta] = useState<{
+    hits: number;
+    total: number;
+    estimatedBand: number;
+    examMode: boolean;
+  } | null>(null);
   const prevMatchedChipsRef = useRef(0);
 
   // Speaking Quick Drill state (Zero-AI RMS + anti-cheat + spoiler lock)
@@ -971,9 +982,7 @@ export function LessonModal({
     finishedSummary || bonusFinished || readingBonusFinished || subModeFinished || isReviewReading
       ? 100
       : mode === 'writing'
-      ? writingSubmitted
-        ? 100
-        : Math.max(12, Math.min(90, Math.round(((writingDraft.trim().split(/\s+/).filter(Boolean).length) / unit.writing.minWords) * 85)))
+      ? writingProgressPct
       : Math.max(10, Math.round(((stepIdx + (feedbackState === 'correct' ? 1 : 0)) / Math.max(1, totalSteps)) * 100));
 
   const currentQuestion = questionsList[stepIdx];
@@ -1460,7 +1469,12 @@ export function LessonModal({
                 ? { total: finishedSummary.xpEarned, subLabel: 'Mock bonus' }
                 : computeDynamicXp({
                     accuracyPercent: finishedSummary.scorePercent,
-                    examMode: mode === 'listening' ? examMode : false,
+                    examMode:
+                      mode === 'listening'
+                        ? examMode
+                        : mode === 'writing'
+                        ? Boolean(writingFinishMeta?.examMode)
+                        : false,
                     isRepeatMastery: alreadyMastered,
                   });
             const topMissed =
@@ -1479,13 +1493,30 @@ export function LessonModal({
                 }
                 title={finishHeading}
                 accuracyPercent={finishedSummary.scorePercent}
-                hits={isMcqMode ? firstTryCorrectCount : 1}
-                total={isMcqMode ? totalSteps : 1}
+                hits={
+                  mode === 'writing' && writingFinishMeta
+                    ? writingFinishMeta.hits
+                    : isMcqMode
+                    ? firstTryCorrectCount
+                    : 1
+                }
+                total={
+                  mode === 'writing' && writingFinishMeta
+                    ? writingFinishMeta.total
+                    : isMcqMode
+                    ? totalSteps
+                    : 1
+                }
                 elapsedSec={lessonDurationSec}
                 xp={xpObj}
                 paceTag={paceTag}
                 reviewFocusLabel={topMissed?.label || null}
-                secondaryMetaLine={readingMetaLine}
+                secondaryMetaLine={
+                  mode === 'writing' && writingFinishMeta
+                    ? `Est. Band ${writingFinishMeta.estimatedBand.toFixed(1)}${writingFinishMeta.examMode ? ' • Exam Target' : ''}`
+                    : readingMetaLine
+                }
+                lookupCount={mode === 'reading' ? readingTotalLookups : 0}
                 primaryCtaLabel={
                   shouldRetryReadingFirst
                     ? 'Retry Reading'
@@ -2451,213 +2482,38 @@ export function LessonModal({
                 </div>
               )}
 
-              {/* ================= WRITING CLINIC ================= */}
-              {mode === 'writing' && writingReport && (
-                <div className="space-y-4">
-                  <div
-                    className="card-3d rounded-3xl bg-[#F9F0FF] border-[#CE82FF] p-4 space-y-2"
-                    style={{ ['--lip-color' as string]: '#A55EEA' }}
-                  >
-                    <p className="eyebrow-track text-[#A55EEA]">{unit.writing.taskType} BAND UPGRADE</p>
-                    <h2 className="text-base sm:text-lg font-black text-[#3C3C3C]">
-                      {unit.writing.prompt}
-                    </h2>
-                    <div className="rounded-2xl bg-white border-2 border-[#E5E5E5] p-3">
-                      <p className="eyebrow-track text-[#777777] mb-1">
-                        Band 5.0 Baseline (Rewrite Stronger)
-                      </p>
-                      <p className="text-xs sm:text-sm font-bold text-[#777777] italic">
-                        "{unit.writing.weakSentence}"
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Interactive Dopamine Chip Tracker */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="eyebrow-track text-[#777777]">
-                        Tap or type Band 7.5+ lexis & connectors
-                      </p>
-                      <span className="text-[11px] font-black text-[#58CC02] num-tabular">
-                        {matchedWritingChips.size} / {allWritingChips.length} used
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {allWritingChips.map((chip) => {
-                        const isUsed = matchedWritingChips.has(chip);
-                        return (
-                          <button
-                            key={chip}
-                            type="button"
-                            disabled={writingSubmitted}
-                            onClick={() => {
-                              haptics.tap('light');
-                              setWritingDraft((d) => (d ? `${d.trimEnd()} ${chip} ` : `${chip} `));
-                            }}
-                            className={`btn-3d px-3 py-1.5 rounded-xl border-2 text-xs font-black flex items-center gap-1 transition-colors ${
-                              isUsed
-                                ? 'bg-[#E6FBE0] border-[#58CC02] text-[#46A302]'
-                                : 'bg-white border-[#CE82FF] text-[#7E3AF2]'
-                            }`}
-                            style={{
-                              ['--lip-color' as string]: isUsed ? '#46A302' : '#A55EEA',
-                              ['--lip-height' as string]: '3px',
-                            }}
-                          >
-                            {isUsed ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : <span>+</span>}
-                            <span>{chip}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {!writingSubmitted ? (
-                    <textarea
-                      value={writingDraft}
-                      onChange={(e) => setWritingDraft(e.target.value)}
-                      rows={5}
-                      placeholder="Write your upgraded Band 7.5+ paragraph here..."
-                      className="w-full rounded-2xl border-2 border-[#E5E5E5] focus:border-[#CE82FF] focus:outline-none p-3.5 text-sm font-bold text-[#3C3C3C]"
-                    />
-                  ) : (
-                    <div className="spring-pop card-3d rounded-3xl bg-[#F9F0FF] border-[#CE82FF] p-4 space-y-3" style={{ ['--lip-color' as string]: '#A55EEA' }}>
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="eyebrow-track text-[#A55EEA]">DRAFT GRADED</p>
-                          <h3 className="text-lg font-black text-[#3C3C3C]">
-                            Estimated Band {writingReport.estimatedBand.toFixed(1)}
-                          </h3>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            haptics.tap('light');
-                            setWritingSubmitted(false);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-white border-2 border-[#CE82FF] text-xs font-black text-[#7E3AF2]"
-                        >
-                          Edit Draft
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.tap('light');
-                          setShowComparisonDrawer((s) => !s);
-                        }}
-                        className="w-full flex items-center justify-between rounded-2xl bg-white border-2 border-[#E5E5E5] px-3.5 py-2.5 text-xs font-black text-[#3C3C3C]"
-                      >
-                        <span className="flex items-center gap-1.5 text-[#7E3AF2]">
-                          <Sparkles className="w-4 h-4" /> Side-by-Side Band 8.0 Comparison
-                        </span>
-                        {showComparisonDrawer ? (
-                          <ChevronUp className="w-4 h-4 text-[#777777]" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-[#777777]" />
-                        )}
-                      </button>
-
-                      {showComparisonDrawer && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div className="rounded-2xl bg-white border-2 border-[#E5E5E5] p-3 space-y-1">
-                            <p className="eyebrow-track text-[#777777]">Your Draft ({writingReport.wordCount} words)</p>
-                            <p className="text-xs font-bold text-[#3C3C3C] leading-relaxed">
-                              {writingDraft}
-                            </p>
-                          </div>
-                          <div className="rounded-2xl bg-[#E6FBE0] border-2 border-[#58CC02] p-3 space-y-1">
-                            <p className="eyebrow-track text-[#46A302]">Band 8.0 Model Answer</p>
-                            <p className="text-xs font-bold text-[#3C3C3C] leading-relaxed">
-                              {unit.writing.band8Model}
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Deterministic Band Rubric Live Checklist */}
-                  <div
-                    className="card-3d rounded-2xl bg-[#F7F7F7] p-4 space-y-2.5"
-                    style={{ ['--lip-color' as string]: '#D4D4D4' }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-[#3C3C3C] num-tabular">
-                        Words: {writingReport.wordCount} / {unit.writing.minWords} · Connectors:{' '}
-                        {writingReport.connectorsFound.length}
-                      </span>
-                      <span
-                        className={`text-sm font-black num-tabular ${
-                          writingReport.wordCount === 0 ? 'text-[#AFAFAF]' : 'text-[#A55EEA]'
-                        }`}
-                      >
-                        Est. Band{' '}
-                        {writingReport.wordCount === 0
-                          ? '—'
-                          : writingReport.estimatedBand.toFixed(1)}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {unit.writing.checklist.map((item, idx) => {
-                        const ok = writingReport.passedChecklist[idx];
-                        return (
-                          <div key={item} className="flex items-center gap-2 text-xs font-bold">
-                            {ok ? (
-                              <CheckCircle2 className="w-4 h-4 text-[#58CC02] shrink-0" />
-                            ) : (
-                              <AlertCircle className="w-4 h-4 text-[#AFAFAF] shrink-0" />
-                            )}
-                            <span className={ok ? 'text-[#3C3C3C]' : 'text-[#777777]'}>{item}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {!writingSubmitted && (
-                      <div className="pt-1 border-t border-[#E5E5E5]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            haptics.tap('light');
-                            setShowPeekHint((m) => !m);
-                          }}
-                          className="text-xs font-black text-[#1899D6] flex items-center gap-1.5"
-                        >
-                          {showPeekHint ? (
-                            <EyeOff className="w-3.5 h-3.5" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                          <span>
-                            {showPeekHint
-                              ? 'Hide Band 8.0 Structure Hint'
-                              : 'Peek Hint (Unlock full comparison after submitting)'}
-                          </span>
-                        </button>
-
-                        {showPeekHint && (
-                          <div className="mt-2 rounded-xl bg-white p-3 border-2 border-[#E5E5E5] space-y-1.5">
-                            <p className="eyebrow-track text-[#1899D6]">Band 8.0 Opening Blueprint</p>
-                            <p className="text-xs font-bold text-[#555555] leading-relaxed">
-                              Start by framing the core issue with a high-band noun phrase, then link
-                              your solution using{' '}
-                              <span className="font-black text-[#7E3AF2]">
-                                {unit.writing.targetConnectors.slice(0, 2).join(' / ')}
-                              </span>{' '}
-                              and{' '}
-                              <span className="font-black text-[#46A302]">
-                                {unit.writing.targetAcademicWords.slice(0, 2).join(', ')}
-                              </span>
-                              .
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
+              {/* ================= WRITING CLINIC (Modular 3-Step Component) ================= */}
+              {mode === 'writing' && (
+                <WritingClinicView
+                  unit={unit}
+                  telegramId={telegramId}
+                  onRecordWritingTrap={onRecordWritingTrap}
+                  onProgressChange={setWritingProgressPct}
+                  onFinish={(res) => {
+                    haptics.success();
+                    const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+                    const xpInfo = computeDynamicXp({
+                      accuracyPercent: res.scorePercent,
+                      examMode: res.examMode,
+                      isRepeatMastery: alreadyMastered,
+                    });
+                    setLessonDurationSec(elapsed);
+                    setWritingFinishMeta({
+                      hits: res.firstTryHits,
+                      total: res.totalSteps,
+                      estimatedBand: res.estimatedBand,
+                      examMode: res.examMode,
+                    });
+                    setShowConfetti(true);
+                    window.setTimeout(() => setShowConfetti(false), 1250);
+                    setFinishedSummary({
+                      unitId: unit.id,
+                      mode: 'writing',
+                      scorePercent: res.scorePercent,
+                      xpEarned: xpInfo.total,
+                    });
+                  }}
+                />
               )}
 
               {/* ================= SPEAKING ARENA QUICK DRILL ================= */}
@@ -2913,6 +2769,7 @@ export function LessonModal({
 
       {/* Bottom Sticky Action Dock + Compact Tactile Feedback Sheet */}
       {!finishedSummary &&
+        mode !== 'writing' &&
         !isDictationListening &&
         !isInfiniteListening &&
         !isVocabReading &&
@@ -3047,40 +2904,7 @@ export function LessonModal({
             )}
 
             {/* Mode-Specific Primary CTA */}
-            {mode === 'writing' ? (
-              writingSubmitted ? (
-                <button
-                  type="button"
-                  onClick={handleCompleteWritingOrSpeaking}
-                  className="btn-3d w-full py-3.5 rounded-2xl bg-[#58CC02] text-white font-black text-base"
-                  style={{ ['--lip-color' as string]: '#46A302' }}
-                >
-                  Complete Writing Clinic (+35 XP)
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={wordsRemaining > 0}
-                  onClick={() => {
-                    haptics.success();
-                    setWritingSubmitted(true);
-                    setShowComparisonDrawer(true);
-                  }}
-                  className={`btn-3d w-full py-3.5 rounded-2xl font-black text-sm sm:text-base transition-colors ${
-                    wordsRemaining > 0
-                      ? 'bg-[#E5E5E5] text-[#AFAFAF] cursor-not-allowed'
-                      : 'bg-[#CE82FF] text-white'
-                  }`}
-                  style={{
-                    ['--lip-color' as string]: wordsRemaining > 0 ? '#D4D4D4' : '#A55EEA',
-                  }}
-                >
-                  {wordsRemaining > 0
-                    ? `Write ${wordsRemaining} more ${wordsRemaining === 1 ? 'word' : 'words'} to unlock submit`
-                    : 'Submit & Grade Draft'}
-                </button>
-              )
-            ) : mode === 'speaking' ? (
+            {mode === 'speaking' ? (
               <button
                 type="button"
                 disabled={!canSaveSpeaking}

@@ -38,6 +38,12 @@ import { READING_PACKS } from '../src/data/readingPacks';
 import guideManifestRaw from '../src/data/guideAudioManifest.json';
 import tier1Raw from '../src/data/lexicon_tier1.json';
 import tier2Raw from '../src/data/lexicon_tier2.json';
+import { WRITING_PACKS } from '../src/data/writingPacks';
+import {
+  getWeakestWritingTrap,
+  gradeWritingDraft,
+  recordWritingTrapInMeta,
+} from '../src/lib/writingGrader';
 import {
   LexiconEntry,
   allowGloss,
@@ -560,6 +566,60 @@ function testLexiconEngine(): void {
   console.log('PASS Lexicon Engine (lemma, AllowGloss, eta_lookup, Exam Integrity, Popover clamp)');
 }
 
+function testWritingClinic(): void {
+  const u1 = WRITING_PACKS['unit-1'];
+
+  // Incomplete word-count guard
+  const tooShort = gradeWritingDraft('Overall cars dropped.', u1, false);
+  assert.equal(tooShort.readyToScore, false);
+  assert.equal(tooShort.overallBand, null);
+
+  // Anti-gibberish guard (50 words of random keyboard mash)
+  const gib = gradeWritingDraft(
+    Array(50).fill('qzxcvbnmlk').join(' ') + '. ' + Array(10).fill('sdfghjklp').join(' ') + '.',
+    u1,
+    false
+  );
+  assert.equal(gib.readyToScore, false);
+  assert.equal(gib.overallBand, null);
+
+  // Strong Band 7.5+ draft hits Task 1 numbers, connectors, lexis, zero weak hits
+  const strong = gradeWritingDraft(u1.step3_write.band8Model, u1, false);
+  assert.equal(strong.readyToScore, true);
+  assert.ok(strong.overallBand !== null && strong.overallBand >= 7.0, `Expected >=7.0, got ${strong.overallBand}`);
+  assert.equal(strong.missingKeywords.length, 0);
+  assert.ok(strong.connectorsFound.includes('overall') && strong.connectorsFound.includes('whereas'));
+
+  // Weak Band 5 draft triggers weakHits swaps & mechanic issue
+  const weakDraft =
+    'cars went down very much and buses are good things in cities today. i think people get nice big buses and make good trips every single day because cars are bad. the the bus share was 46 and cars were 36 in 2025 while before it was 58 in 2015';
+  const weakRep = gradeWritingDraft(weakDraft, u1, false);
+  assert.equal(weakRep.readyToScore, true);
+  assert.ok(weakRep.weakHits.some((w) => w.word === 'very'));
+  assert.ok(weakRep.weakHits.some((w) => w.word === 'good'));
+  assert.ok(weakRep.mechanicIssues.length >= 2, 'Must flag duplicate word + lowercase i + missing capital/period');
+  assert.ok(weakRep.segments.some((s) => s.kind === 'weak'));
+
+  // writingTraps CRDT-lite Math.max merge
+  const merged = mergeUserMeta(
+    { writingTraps: { weak_lexis: { attempts: 6, misses: 2 }, overview_missing: { attempts: 3, misses: 1 } } },
+    { writingTraps: { weak_lexis: { attempts: 4, misses: 4 }, data_omission: { attempts: 2, misses: 1 } } }
+  );
+  assert.deepEqual(merged.writingTraps.weak_lexis, { attempts: 6, misses: 4 });
+  assert.deepEqual(merged.writingTraps.data_omission, { attempts: 2, misses: 1 });
+  assert.deepEqual(merged.writingTraps.overview_missing, { attempts: 3, misses: 1 });
+
+  // Beta(1,3) weakest Writing trap
+  let wm = recordWritingTrapInMeta({}, 'data_omission', false);
+  wm = recordWritingTrapInMeta(wm, 'data_omission', false);
+  wm = recordWritingTrapInMeta(wm, 'low_cohesion', true);
+  wm = recordWritingTrapInMeta(wm, 'low_cohesion', false);
+  const weakWriting = getWeakestWritingTrap(wm);
+  assert.ok(weakWriting && weakWriting.trapType === 'data_omission');
+
+  console.log(`PASS Writing Clinic (anti-gibberish, strong=${strong.overallBand}, weak=${weakRep.overallBand}, writingTraps merge, Beta(1,3))`);
+}
+
 function testZeroEmojis(): void {
   const files = [
     'src/lib/listeningGrader.ts',
@@ -568,6 +628,10 @@ function testZeroEmojis(): void {
     'src/lib/readingAnalytics.ts',
     'src/lib/lexiconEngine.ts',
     'src/lib/lexiconLoader.ts',
+    'src/lib/writingGrader.ts',
+    'src/data/writingPacks.ts',
+    'src/components/Task1Visuals.tsx',
+    'src/components/WritingClinicView.tsx',
     'src/components/WordTapPopover.tsx',
     'src/data/lexicon_tier1.json',
     'src/data/lexicon_tier2.json',
@@ -612,5 +676,6 @@ testProceduralSprintsAndIrt();
 testSemanticMetaMerge();
 testReadingLabRules();
 testLexiconEngine();
+testWritingClinic();
 testZeroEmojis();
 console.log('ALL PHASE A VERIFICATION CHECKS PASSED');

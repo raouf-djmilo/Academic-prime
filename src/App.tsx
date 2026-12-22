@@ -3,6 +3,7 @@ import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsC
 import {
   ListeningTrapType,
   PeerSpeakingSubmission,
+  ReadingTrapType,
   SkillId,
   SrsCard,
   TabId,
@@ -31,6 +32,12 @@ import {
   getBrowserTimeZone,
 } from './lib/streakClient';
 import { recordTrapAttemptInMeta } from './lib/trapAnalytics';
+import { recordReadingTrapInMeta } from './lib/readingAnalytics';
+import {
+  ListeningAbilityState,
+  getCalibratedListeningBand,
+  readListeningAbility,
+} from './lib/proceduralListening';
 import { TopHud } from './components/TopHud';
 import { BottomNav } from './components/BottomNav';
 import { LearnHub } from './components/LearnHub';
@@ -50,7 +57,8 @@ export default function App() {
   const [activeLesson, setActiveLesson] = useState<{
     unit: UnitModule;
     mode: SkillId | 'checkpoint';
-    initialListeningMode?: 'core' | 'bonus' | 'dictation';
+    initialListeningMode?: 'core' | 'bonus' | 'dictation' | 'infinite';
+    initialReadingMode?: 'core' | 'bonus' | 'vocab' | 'passage_review';
   } | null>(null);
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
@@ -144,23 +152,49 @@ export default function App() {
       const nextCheckpoints = { ...prev.completedCheckpoints };
 
       if (result.mode === 'checkpoint') {
-        nextCheckpoints[result.unitId] = true;
+        if (result.scorePercent >= 60) {
+          nextCheckpoints[result.unitId] = true;
+        }
       } else {
-        unitMap[result.mode] = 100;
+        const prevPct = Math.max(0, Number(unitMap[result.mode] || 0));
+        const wasAlreadyDone = prevPct >= 100;
+        const requiresScoreGate = result.mode === 'listening' || result.mode === 'reading';
+        const passedGate = !requiresScoreGate || result.scorePercent >= 60;
+
+        // Honest Home mastery guard: never stamp 100% Done on a < 60% first attempt!
+        if (wasAlreadyDone || passedGate) {
+          unitMap[result.mode] = 100;
+        } else {
+          unitMap[result.mode] = Math.max(prevPct, Math.max(10, result.scorePercent));
+        }
         nextSkillsByUnit[result.unitId] = unitMap;
-        const baseBand = result.scorePercent >= 85 ? 6.5 : result.scorePercent >= 65 ? 6.0 : 5.5;
-        const prevSkillBand = nextSkillBands[result.mode] || 0;
-        nextSkillBands[result.mode] =
-          prevSkillBand > 0
-            ? Math.min(9.0, roundIeltsBand(prevSkillBand + (result.scorePercent >= 70 ? 0.5 : 0)))
-            : baseBand;
+
+        // Prevent fake +0.5 inflation from replaying the same memorized unit.
+        // Listening band stays anchored to calibrated IRT-lite theta_L once unlocked.
+        if (result.mode === 'listening') {
+          const calibrated = getCalibratedListeningBand(readListeningAbility(prev.meta));
+          if (calibrated !== null) {
+            nextSkillBands.listening = calibrated;
+          } else if (!wasAlreadyDone && passedGate) {
+            const earned = result.scorePercent >= 85 ? 6.5 : result.scorePercent >= 65 ? 6.0 : 5.5;
+            const prevSkillBand = nextSkillBands.listening || 0;
+            nextSkillBands.listening =
+              prevSkillBand > 0
+                ? roundIeltsBand((prevSkillBand + earned) / 2)
+                : earned;
+          }
+        } else if (!wasAlreadyDone && passedGate) {
+          const earned = result.scorePercent >= 85 ? 6.5 : result.scorePercent >= 65 ? 6.0 : 5.5;
+          const prevSkillBand = nextSkillBands[result.mode] || 0;
+          nextSkillBands[result.mode] =
+            prevSkillBand > 0
+              ? Math.min(9.0, roundIeltsBand((prevSkillBand + earned) / 2))
+              : earned;
+        }
       }
 
       const avgBand = computeOverallBand(nextSkillBands);
-      const nextBand =
-        result.mode === 'checkpoint' && avgBand !== null
-          ? Math.min(9.0, Math.max(avgBand, roundIeltsBand((prev.currentBand || avgBand) + 0.5)))
-          : avgBand;
+      const nextBand = avgBand;
 
       const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(
         prev,
@@ -326,6 +360,13 @@ export default function App() {
     }));
   };
 
+  const handleRecordReadingTrap = (trapType: ReadingTrapType, isCorrect: boolean) => {
+    setUser((prev) => ({
+      ...prev,
+      meta: recordReadingTrapInMeta(prev.meta, trapType, isCorrect),
+    }));
+  };
+
   const handleBonusXpEarned = (xpDelta: number, key: string) => {
     if (xpDelta <= 0 || !key) return;
     setUser((prev) => {
@@ -345,6 +386,43 @@ export default function App() {
           ...baseMeta,
           bonusHits: nextSeen,
         },
+      };
+    });
+  };
+
+  const handleInfiniteSprintComplete = (patch: {
+    ability: ListeningAbilityState;
+    metaPatch: Record<string, unknown>;
+    xpEarned: number;
+    calibratedBand: number | null;
+  }) => {
+    setUser((prev) => {
+      const baseMeta = prev.meta && typeof prev.meta === 'object' ? prev.meta : {};
+      const nextMeta = {
+        ...baseMeta,
+        ...patch.metaPatch,
+        listeningAbility: patch.ability,
+      };
+      const nextSkillBands = { ...prev.skillBands };
+      // Only let adaptive theta_L update visible Listening band after minimum fresh attempts
+      if (patch.calibratedBand !== null) {
+        nextSkillBands.listening = patch.calibratedBand;
+      }
+      const nextOverall = computeOverallBand(nextSkillBands);
+      const xpDelta = Math.max(0, patch.xpEarned);
+      const { patch: streakPatch, justIgnited: ignited } =
+        xpDelta > 0
+          ? applyClientStreakXp(prev, xpDelta)
+          : { patch: {}, justIgnited: false };
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
+
+      return {
+        ...prev,
+        ...streakPatch,
+        xp: prev.xp + xpDelta,
+        skillBands: nextSkillBands,
+        currentBand: nextOverall,
+        meta: nextMeta,
       };
     });
   };
@@ -399,6 +477,15 @@ export default function App() {
                 unit: target,
                 mode: 'listening',
                 initialListeningMode: 'bonus',
+              });
+            }}
+            onPracticeReadingTrap={(unitId) => {
+              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+              setSelectedUnitId(target.id);
+              setActiveLesson({
+                unit: target,
+                mode: 'reading',
+                initialReadingMode: 'bonus',
               });
             }}
           />
@@ -460,18 +547,26 @@ export default function App() {
         const nextId = order.find((s) => s !== activeLesson.mode && (uMap[s] || 0) < 100);
         return (
           <LessonModal
-            key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || 'core'}`}
+            key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}`}
             unit={activeLesson.unit}
             mode={activeLesson.mode}
             initialListeningMode={activeLesson.initialListeningMode}
+            initialReadingMode={activeLesson.initialReadingMode}
             completedSkillsCount={doneCount}
             nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
             srsCards={user.srsCards}
             earnedBonusKeys={
               Array.isArray(user.meta?.bonusHits) ? (user.meta.bonusHits as string[]) : []
             }
+            telegramId={user.telegramUserId || 'local-learner'}
+            userMeta={user.meta}
+            alreadyMastered={Boolean(
+              activeLesson.mode !== 'checkpoint' && (uMap[activeLesson.mode] || 0) >= 100
+            )}
             onRecordTrap={handleRecordListeningTrap}
+            onRecordReadingTrap={handleRecordReadingTrap}
             onBonusXpEarned={handleBonusXpEarned}
+            onInfiniteSprintComplete={handleInfiniteSprintComplete}
             onSaveToSrs={handleSaveToSrs}
             onClose={() => setActiveLesson(null)}
             onComplete={handleLessonComplete}

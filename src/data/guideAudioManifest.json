@@ -1,0 +1,354 @@
+{
+  "unit-1": {
+    "audioUrl": "./audio/guide/guide_u1.mp3",
+    "spriteHash": "ae70ee41",
+    "totalSec": 32.63,
+    "sizeKb": 127.8,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        210,
+        3325
+      ],
+      "use": [
+        3525,
+        7475
+      ],
+      "vocab-0": [
+        7675,
+        14110
+      ],
+      "vocab-1": [
+        14310,
+        19880
+      ],
+      "vocab-2": [
+        20080,
+        26945
+      ],
+      "vocab-3": [
+        27135,
+        32435
+      ]
+    }
+  },
+  "unit-2": {
+    "audioUrl": "./audio/guide/guide_u2.mp3",
+    "spriteHash": "89635a5c",
+    "totalSec": 26.41,
+    "sizeKb": 103.5,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        2875
+      ],
+      "use": [
+        3065,
+        6565
+      ],
+      "vocab-0": [
+        6760,
+        13465
+      ],
+      "vocab-1": [
+        13655,
+        19910
+      ],
+      "vocab-2": [
+        20120,
+        26225
+      ]
+    }
+  },
+  "unit-3": {
+    "audioUrl": "./audio/guide/guide_u3.mp3",
+    "spriteHash": "d13a69d7",
+    "totalSec": 25.94,
+    "sizeKb": 101.7,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        210,
+        2830
+      ],
+      "use": [
+        3025,
+        7585
+      ],
+      "vocab-0": [
+        7800,
+        14080
+      ],
+      "vocab-1": [
+        14275,
+        19580
+      ],
+      "vocab-2": [
+        19780,
+        25750
+      ]
+    }
+  },
+  "unit-4": {
+    "audioUrl": "./audio/guide/guide_u4.mp3",
+    "spriteHash": "16701457",
+    "totalSec": 26.57,
+    "sizeKb": 104.2,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        210,
+        3310
+      ],
+      "use": [
+        3505,
+        7790
+      ],
+      "vocab-0": [
+        7980,
+        13950
+      ],
+      "vocab-1": [
+        14140,
+        20450
+      ],
+      "vocab-2": [
+        20635,
+        26380
+      ]
+    }
+  },
+  "unit-5": {
+    "audioUrl": "./audio/guide/guide_u5.mp3",
+    "spriteHash": "524e6bc5",
+    "totalSec": 26.54,
+    "sizeKb": 104.0,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        220,
+        3535
+      ],
+      "use": [
+        3730,
+        8585
+      ],
+      "vocab-0": [
+        8775,
+        14165
+      ],
+      "vocab-1": [
+        14355,
+        20025
+      ],
+      "vocab-2": [
+        20220,
+        26350
+      ]
+    }
+  },
+  "unit-6": {
+    "audioUrl": "./audio/guide/guide_u6.mp3",
+    "spriteHash": "ca9f8fc6",
+    "totalSec": 25.15,
+    "sizeKb": 98.6,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        2765
+      ],
+      "use": [
+        2955,
+        7260
+      ],
+      "vocab-0": [
+        7455,
+        12810
+      ],
+      "vocab-1": [
+        13015,
+        18785
+      ],
+      "vocab-2": [
+        18970,
+        24965
+      ]
+    }
+  },
+  "unit-7": {
+    "audioUrl": "./audio/guide/guide_u7.mp3",
+    "spriteHash": "d266dc4b",
+    "totalSec": 26.44,
+    "sizeKb": 103.6,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        3260
+      ],
+      "use": [
+        3460,
+        8415
+      ],
+      "vocab-0": [
+        8610,
+        14390
+      ],
+      "vocab-1": [
+        14575,
+        20120
+      ],
+      "vocab-2": [
+        20315,
+        26245
+      ]
+    }
+  },
+  "unit-8": {
+    "audioUrl": "./audio/guide/guide_u8.mp3",
+    "spriteHash": "18aecc94",
+    "totalSec": 27.52,
+    "sizeKb": 107.9,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        3510
+      ],
+      "use": [
+        3715,
+        8395
+      ],
+      "vocab-0": [
+        8580,
+        14555
+      ],
+      "vocab-1": [
+        14755,
+        20515
+      ],
+      "vocab-2": [
+        20705,
+        27335
+      ]
+    }
+  },
+  "unit-9": {
+    "audioUrl": "./audio/guide/guide_u9.mp3",
+    "spriteHash": "14a4c8ed",
+    "totalSec": 27.58,
+    "sizeKb": 108.1,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        3545
+      ],
+      "use": [
+        3750,
+        8270
+      ],
+      "vocab-0": [
+        8485,
+        14660
+      ],
+      "vocab-1": [
+        14845,
+        21080
+      ],
+      "vocab-2": [
+        21270,
+        27400
+      ]
+    }
+  },
+  "unit-10": {
+    "audioUrl": "./audio/guide/guide_u10.mp3",
+    "spriteHash": "c7fc0fc4",
+    "totalSec": 26.07,
+    "sizeKb": 102.2,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        2915
+      ],
+      "use": [
+        3115,
+        7585
+      ],
+      "vocab-0": [
+        7790,
+        13440
+      ],
+      "vocab-1": [
+        13640,
+        19685
+      ],
+      "vocab-2": [
+        19880,
+        25885
+      ]
+    }
+  },
+  "unit-11": {
+    "audioUrl": "./audio/guide/guide_u11.mp3",
+    "spriteHash": "23f3ca5e",
+    "totalSec": 26.63,
+    "sizeKb": 104.4,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        210,
+        3705
+      ],
+      "use": [
+        3895,
+        7965
+      ],
+      "vocab-0": [
+        8155,
+        14345
+      ],
+      "vocab-1": [
+        14540,
+        20235
+      ],
+      "vocab-2": [
+        20420,
+        26445
+      ]
+    }
+  },
+  "unit-12": {
+    "audioUrl": "./audio/guide/guide_u12.mp3",
+    "spriteHash": "bf5274e0",
+    "totalSec": 27.91,
+    "sizeKb": 109.4,
+    "voice": "en-GB-HollieNeural",
+    "clips": {
+      "avoid": [
+        205,
+        3525
+      ],
+      "use": [
+        3720,
+        7975
+      ],
+      "vocab-0": [
+        8170,
+        14675
+      ],
+      "vocab-1": [
+        14870,
+        21425
+      ],
+      "vocab-2": [
+        21605,
+        27720
+      ]
+    }
+  }
+}

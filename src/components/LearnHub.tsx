@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Search, Volume2, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Search, X } from 'lucide-react';
 import { SkillId, UnitModule, UserProgressState } from '../types/ielts';
-import { haptics, speakText } from '../services/tgServerless';
+import { haptics } from '../services/tgServerless';
 import { useTelegramBackButton } from '../lib/telegramNative';
+import { GuidebookSheet } from './GuidebookSheet';
 import {
   Book25DIcon,
   Chest25DIcon,
@@ -157,7 +158,9 @@ export function LearnHub({
 
   const activeStats = getUnitStats(activeUnit.id);
   const allSkillsComplete = activeStats.done === 4;
-  const recommendedSkill = SKILL_ORDER.find((s) => (activeStats.map[s] || 0) < 100) || null;
+  // Recommend START strictly on a fresh 0% skill (never alongside a partial progress arc!)
+  const recommendedZeroSkill =
+    SKILL_ORDER.find((s) => Number(activeStats.map[s] || 0) === 0) || null;
 
   // Clean single-ring geometry (only rendered when 0 < pct < 100)
   const ringRadius = 26;
@@ -208,7 +211,7 @@ export function LearnHub({
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-3.5 pb-nav-safe space-y-3.5">
+    <div className="max-w-3xl mx-auto px-4 py-2.5 pb-nav-safe space-y-2.5">
       {/* ZONE 2A — Optical Liquid Glass Unit Selector Bar (12+ Open Modular IELTS Units) */}
       <div className="flex items-center gap-2.5">
         <button
@@ -260,14 +263,14 @@ export function LearnHub({
         }}
       >
         <div className="flex items-stretch justify-between">
-          <div className="p-4 space-y-1 min-w-0">
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-white/90">
+          <div className="px-4 py-3 space-y-0.5 min-w-0">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-[0.08em] text-white/90">
               UNIT {activeUnit.number} • {activeUnit.categoryLabel}
             </p>
-            <h1 className="text-[20px] font-black leading-tight text-white text-balance">
+            <h1 className="text-[19px] font-black leading-tight text-white text-balance">
               {activeUnit.title}
             </h1>
-            <p className="text-[13px] font-bold text-white/95 leading-snug truncate">
+            <p className="text-[12.5px] font-bold text-white/95 leading-snug truncate">
               {activeUnit.subtitle}
             </p>
           </div>
@@ -288,7 +291,7 @@ export function LearnHub({
         </div>
 
         {/* Bottom Integrated Progress Strip INSIDE the Hero Banner */}
-        <div className="px-4 py-2.5 bg-black/15 border-t border-white/15 flex items-center gap-3">
+        <div className="px-4 py-2 bg-black/15 border-t border-white/15 flex items-center gap-3">
           <span className="text-[11px] font-black text-white/90 uppercase tracking-wider whitespace-nowrap">
             Unit Progress
           </span>
@@ -306,7 +309,7 @@ export function LearnHub({
         </div>
       </section>
 
-      {/* ZONE 3 — Smart 2x2 Skill Grid (ZERO "circles inside circles" clutter!) */}
+      {/* ZONE 3 — Unified Duolingo Soft 2.5D 2x2 Skill Grid (strictly 1 clear badge per state!) */}
       <section aria-label="4-Skill IELTS Modules" className="grid grid-cols-2 gap-3">
         {SKILL_ORDER.map((skillId) => {
           const meta = SKILL_META[skillId];
@@ -314,7 +317,7 @@ export function LearnHub({
           const pct = Math.max(0, Math.min(100, Number(activeStats.map[skillId] || 0)));
           const isMastered = pct >= 100;
           const isInProgress = pct > 0 && pct < 100;
-          const isNext = recommendedSkill === skillId;
+          const isNextStart = !isInProgress && !isMastered && recommendedZeroSkill === skillId;
 
           const dashOffset = circumference - (pct / 100) * circumference;
 
@@ -326,31 +329,34 @@ export function LearnHub({
                 haptics.tap('light');
                 onStartSkill(activeUnit, skillId);
               }}
-              className="card-3d card-3d-interactive relative rounded-[20px] p-3.5 text-left flex flex-col justify-between min-h-[138px] transition-colors"
+              className="tactile-25d tactile-25d-interactive relative rounded-[20px] p-3 text-left flex flex-col justify-between min-h-[112px]"
               style={{
-                backgroundColor: isNext ? meta.activeCardBg : '#FFFFFF',
-                borderColor: isNext
+                backgroundColor: isNextStart ? meta.activeCardBg : '#FFFFFF',
+                borderColor: isNextStart
                   ? meta.bg
+                  : isInProgress
+                  ? meta.softBorder
                   : isMastered
                   ? meta.softBorder
-                  : '#E5E5E5',
-                borderBottomWidth: isNext ? '5px' : '4px',
-                ['--lip-color' as string]: isNext
+                  : '#E2E8F0',
+                ['--lip-color' as string]: isNextStart
                   ? meta.lip
+                  : isInProgress
+                  ? meta.softLip
                   : isMastered
                   ? meta.softLip
-                  : '#D4D4D4',
+                  : '#CBD5E1',
               }}
             >
-              {/* Top Row: Clean 3-State Icon Geometry + Honest Badge */}
+              {/* Top Row: Clean 3-State Icon Geometry + Single Honest Status Pill */}
               <div className="flex items-start justify-between gap-2 w-full">
                 {isInProgress ? (
-                  /* State B: 1..99% -> Single thin outer SVG arc with 4px air gap */
-                  <div className="w-[56px] h-[56px] relative flex items-center justify-center shrink-0">
+                  /* State B (1..99%): Single smooth circular arc + numeric pct pill (NEVER START!) */
+                  <div className="w-[50px] h-[50px] relative flex items-center justify-center shrink-0">
                     <svg
                       viewBox="0 0 56 56"
-                      width="56"
-                      height="56"
+                      width="50"
+                      height="50"
                       className="block -rotate-90"
                       aria-hidden="true"
                     >
@@ -358,15 +364,15 @@ export function LearnHub({
                         cx="28"
                         cy="28"
                         r={ringRadius}
-                        strokeWidth="3"
-                        stroke="#ECECEC"
+                        strokeWidth="3.5"
+                        stroke="#E2E8F0"
                         fill="none"
                       />
                       <circle
                         cx="28"
                         cy="28"
                         r={ringRadius}
-                        strokeWidth="3"
+                        strokeWidth="3.5"
                         stroke={meta.bg}
                         fill="none"
                         strokeLinecap="round"
@@ -375,54 +381,83 @@ export function LearnHub({
                       />
                     </svg>
                     <div
-                      className="absolute w-[40px] h-[40px] rounded-full flex items-center justify-center"
+                      className="absolute w-[36px] h-[36px] rounded-full flex items-center justify-center"
                       style={{ backgroundColor: meta.bg }}
                     >
-                      <Icon className="w-5 h-5" />
+                      <Icon className="w-4.5 h-4.5" />
                     </div>
                   </div>
                 ) : (
-                  /* State A (0%) & State C (100%) -> Clean solid disc, NO outer ring */
-                  <div className="relative w-[44px] h-[44px] shrink-0">
-                    <div
-                      className="w-[44px] h-[44px] rounded-full flex items-center justify-center"
-                      style={{ backgroundColor: meta.bg }}
-                    >
-                      <Icon className="w-5 h-5" />
-                    </div>
-                    {isMastered && (
-                      <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#FFC800] border-2 border-white flex items-center justify-center text-[#704600]">
-                        <Check className="w-3 h-3 stroke-[3.5]" />
-                      </span>
-                    )}
+                  /* State A (0%) & State C (100%): Clean solid disc, NO outer ring, NO duplicate check badge! */
+                  <div
+                    className="w-[42px] h-[42px] rounded-full flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: meta.bg }}
+                  >
+                    <Icon className="w-5 h-5" />
                   </div>
                 )}
 
-                {isNext ? (
+                {isNextStart ? (
                   <span
-                    className="cta-pulse px-2.5 py-1 rounded-full text-white text-[10px] font-black tracking-wider uppercase whitespace-nowrap shrink-0"
-                    style={{ backgroundColor: meta.lip }}
+                    className="cta-pulse h-[26px] px-2.5 rounded-full text-white text-[11px] font-extrabold tracking-wider uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
+                    style={{
+                      backgroundColor: meta.bg,
+                      boxShadow: `0 2.5px 0 ${meta.lip}`,
+                    }}
                   >
                     START
                   </span>
+                ) : isInProgress ? (
+                  <span
+                    className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center gap-1.5"
+                    style={{
+                      backgroundColor: '#F3E8FF',
+                      color: '#6B21A8',
+                      border: '1px solid #D8B4FE',
+                      boxShadow: '0 2px 0 #C084FC',
+                    }}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: meta.lip }}
+                      aria-hidden="true"
+                    />
+                    <span>{pct}%</span>
+                  </span>
                 ) : isMastered ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6FBE0] border border-[#58CC02]/60 text-[#2F6F00] text-[10px] font-black whitespace-nowrap shrink-0">
-                    <Check className="w-3 h-3 stroke-[3]" />
-                    Done
+                  <span
+                    className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                    style={{
+                      backgroundColor: '#DCFCE7',
+                      color: '#15803D',
+                      border: '1px solid #86EFAC',
+                      boxShadow: '0 2px 0 #86EFAC',
+                    }}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[2.75]" />
+                    <span>Done</span>
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-[#F7F7F7] border border-[#E5E5E5] text-[#777777] text-[10px] font-extrabold whitespace-nowrap shrink-0 num-tabular">
-                    {pct}%
+                  <span
+                    className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
+                    style={{
+                      backgroundColor: '#F1F5F9',
+                      color: '#64748B',
+                      border: '1px solid #E2E8F0',
+                      boxShadow: '0 2px 0 #CBD5E1',
+                    }}
+                  >
+                    0%
                   </span>
                 )}
               </div>
 
               {/* Bottom Row: Skill Title + Official IELTS Sub-Skill Technique */}
-              <div className="mt-3 space-y-0.5">
-                <h2 className="text-[15px] sm:text-base font-black text-[#3C3C3C] leading-tight">
+              <div className="mt-2.5 space-y-0.5">
+                <h2 className="text-[14.5px] sm:text-[15.5px] font-black text-[#0F172A] leading-tight">
                   {meta.title}
                 </h2>
-                <p className="text-xs font-bold text-[#777777] leading-tight">
+                <p className="text-[11.5px] font-bold text-[#64748B] leading-tight">
                   {activeUnit.examSkills[skillId]}
                 </p>
               </div>
@@ -733,130 +768,14 @@ export function LearnHub({
         </div>
       )}
 
-      {/* Guidebook Modal Sheet */}
+      {/* Upgraded 4-Section Guidebook Sheet with Per-Unit MP3 AudioArbiter */}
       {guidebookOpen && (
-        <div className="fixed inset-0 z-50 bg-black/45 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="spring-pop w-full sm:max-w-xl max-h-[88vh] bg-white rounded-t-3xl sm:rounded-3xl border-2 border-[#E5E5E5] flex flex-col overflow-hidden pb-safe">
-            <div
-              className="p-4 sm:p-5 text-white flex items-center justify-between"
-              style={{ backgroundColor: bannerColors.bg }}
-            >
-              <div>
-                <p className="eyebrow-track text-white/90">UNIT {activeUnit.number} GUIDEBOOK</p>
-                <h2 className="text-lg font-black">{activeUnit.title}</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap('light');
-                  setGuidebookOpen(false);
-                }}
-                className="w-10 h-10 rounded-xl bg-black/15 hover:bg-black/25 flex items-center justify-center"
-                aria-label="Close guidebook"
-              >
-                <X className="w-5 h-5 stroke-[3]" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
-              <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-4 space-y-1.5">
-                <p className="eyebrow-track text-[#1899D6]">Grammar &amp; Structure</p>
-                <h3 className="text-base font-black text-[#3C3C3C]">{activeUnit.guidebookGrammarTitle}</h3>
-                <p className="text-sm font-bold text-[#555555] leading-relaxed">
-                  {activeUnit.guidebookGrammarRule}
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-[#FFF9DB] border-2 border-[#FFC800] p-4 space-y-2">
-                <p className="eyebrow-track text-[#B97800]">Common IELTS Exam Distractors</p>
-                <ul className="space-y-1.5">
-                  {activeUnit.guidebookDistractors.map((tip) => (
-                    <li key={tip} className="text-xs font-bold text-[#3C3C3C] leading-relaxed">
-                      • {tip}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="space-y-2">
-                <p className="eyebrow-track text-[#A55EEA]">Useful Speaking &amp; Writing Connectors</p>
-                <div className="flex flex-wrap gap-2">
-                  {activeUnit.guidebookConnectors.map((conn) => (
-                    <span
-                      key={conn}
-                      className="px-3 py-1 rounded-xl bg-[#FAF3FF] border border-[#DFB3FF] text-xs font-black text-[#7E3AF2]"
-                    >
-                      {conn}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <p className="eyebrow-track text-[#777777]">Key Academic Word List (AWL)</p>
-                {activeUnit.guidebookVocab.map((item) => {
-                  const isSaved = user.srsCards.some(
-                    (c) => c.word.toLowerCase() === item.word.toLowerCase()
-                  );
-                  return (
-                    <div
-                      key={item.word}
-                      className="rounded-2xl border-2 border-[#E5E5E5] p-3.5 space-y-2 bg-white cv-auto"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-baseline gap-2 flex-wrap">
-                          <span className="text-base font-black text-[#3C3C3C]">{item.word}</span>
-                          <span className="text-xs font-bold text-[#777777]">{item.ipa}</span>
-                          <span className="text-xs font-extrabold text-[#1899D6]">{item.bandLevel}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap('light');
-                              if (!isSaved) {
-                                haptics.success();
-                                onSaveToSrs(item);
-                              }
-                            }}
-                            className={`h-9 px-2.5 rounded-xl text-[11px] font-black whitespace-nowrap border transition-colors ${
-                              isSaved
-                                ? 'bg-[#E6FBE0] border-[#58CC02] text-[#46A302]'
-                                : 'bg-[#F7F7F7] border-[#E5E5E5] hover:border-[#1CB0F6] text-[#3C3C3C]'
-                            }`}
-                          >
-                            {isSaved ? 'Saved' : '+ SRS'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap('light');
-                              speakText(`${item.word}. ${item.example}`, 'en-GB');
-                            }}
-                            className="w-9 h-9 rounded-xl bg-[#DDF4FF] text-[#1899D6] flex items-center justify-center shrink-0 active:scale-95"
-                            aria-label={`Pronounce ${item.word}`}
-                          >
-                            <Volume2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-xs font-bold text-[#555555]">{item.meaningEn}</p>
-                      <p
-                        dir="rtl"
-                        className="text-xs font-bold text-[#1899D6] font-arabic text-right bg-[#F3F8FF] rounded-lg px-2.5 py-1.5"
-                      >
-                        {item.meaningAr}
-                      </p>
-                      <p className="text-xs font-semibold text-[#777777]">
-                        Collocation: <span className="text-[#3C3C3C] font-extrabold">{item.collocation}</span>
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
+        <GuidebookSheet
+          unit={activeUnit}
+          srsCards={user.srsCards}
+          onSaveToSrs={onSaveToSrs}
+          onClose={() => setGuidebookOpen(false)}
+        />
       )}
     </div>
   );

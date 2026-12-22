@@ -55,9 +55,8 @@ export const LISTENING_PACKS: Record<string, ListeningLesson> = {
         hint: 'Listen carefully to the dictated letters.',
         explanation: 'The student spells out M-A-R-C-H-A-N-T clearly.',
         distractorTrap: {
-          decoy: 'twelfth of October',
+          decoy: 'Merchant (wrong vowel)',
           trueValue: 'Marchant',
-          transcriptDecoyPhrase: 'the twelfth',
           transcriptAnswerPhrase: 'Marchant',
         },
       },

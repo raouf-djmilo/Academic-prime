@@ -1,0 +1,1842 @@
+{
+  "abolish": {
+    "lemma": "abolish",
+    "pos": "v",
+    "ipa": "/əˈbɒlɪʃ/",
+    "defSimpleEn": "officially end a rule or fee",
+    "exampleEn": "The council plans to abolish bus fares.",
+    "glossAr": "يلغي"
+  },
+  "absorbent": {
+    "lemma": "absorbent",
+    "pos": "adj",
+    "ipa": "/əbˈzɔːbənt/",
+    "defSimpleEn": "able to soak up liquid",
+    "exampleEn": "Natural soil acts as an absorbent layer.",
+    "glossAr": "ماصّ"
+  },
+  "accessible": {
+    "lemma": "accessible",
+    "pos": "adj",
+    "ipa": "/əkˈsesəbl/",
+    "defSimpleEn": "easy to reach or use",
+    "exampleEn": "Public libraries remain accessible to all.",
+    "glossAr": "متاح"
+  },
+  "accountability": {
+    "lemma": "accountability",
+    "pos": "n",
+    "ipa": "/əˌkaʊntəˈbɪləti/",
+    "defSimpleEn": "duty to explain actions",
+    "exampleEn": "Clear rules strengthen public accountability.",
+    "glossAr": "مساءلة"
+  },
+  "accurate": {
+    "lemma": "accurate",
+    "pos": "adj",
+    "ipa": "/ˈækjərət/",
+    "defSimpleEn": "correct with no errors",
+    "exampleEn": "Accurate subtitles help global viewers.",
+    "glossAr": "دقيق"
+  },
+  "additional": {
+    "lemma": "additional",
+    "pos": "adj",
+    "ipa": "/əˈdɪʃənl/",
+    "defSimpleEn": "extra beyond what exists",
+    "exampleEn": "Wider roads attract additional private cars.",
+    "glossAr": "إضافي"
+  },
+  "affordable": {
+    "lemma": "affordable",
+    "pos": "adj",
+    "ipa": "/əˈfɔːdəbl/",
+    "defSimpleEn": "cheap enough to buy",
+    "exampleEn": "Cities need affordable housing near transit.",
+    "glossAr": "بأسعار معقولة"
+  },
+  "allocate": {
+    "lemma": "allocate",
+    "pos": "v",
+    "ipa": "/ˈæləkeɪt/",
+    "defSimpleEn": "give money for a purpose",
+    "exampleEn": "Councils allocate funds to basic science.",
+    "glossAr": "يخصص"
+  },
+  "alternate": {
+    "lemma": "alternate",
+    "pos": "v",
+    "ipa": "/ˈɔːltəneɪt/",
+    "defSimpleEn": "switch back and forth",
+    "exampleEn": "Courses alternate lectures with small seminars.",
+    "glossAr": "يتناوب"
+  },
+  "alternative": {
+    "lemma": "alternative",
+    "pos": "n",
+    "ipa": "/ɔːlˈtɜːnətɪv/",
+    "defSimpleEn": "another choice instead",
+    "exampleEn": "Trams offer a clean alternative to driving.",
+    "glossAr": "بديل"
+  },
+  "annotate": {
+    "lemma": "annotate",
+    "pos": "v",
+    "ipa": "/ˈænəteɪt/",
+    "defSimpleEn": "add notes to a text",
+    "exampleEn": "Tutors annotate essays with clear feedback.",
+    "glossAr": "يعلّق على"
+  },
+  "anonymise": {
+    "lemma": "anonymise",
+    "pos": "v",
+    "ipa": "/əˈnɒnɪmaɪz/",
+    "defSimpleEn": "remove personal names from data",
+    "exampleEn": "Faculties anonymise essays before peer review.",
+    "glossAr": "يخفي الهوية"
+  },
+  "anticipate": {
+    "lemma": "anticipate",
+    "pos": "v",
+    "ipa": "/ænˈtɪsɪpeɪt/",
+    "defSimpleEn": "expect something to happen",
+    "exampleEn": "Planners anticipate higher summer travel demand.",
+    "glossAr": "يتوقع"
+  },
+  "applicant": {
+    "lemma": "applicant",
+    "pos": "n",
+    "ipa": "/ˈæplɪkənt/",
+    "defSimpleEn": "person applying for a job",
+    "exampleEn": "Twice as many applicants joined the list.",
+    "glossAr": "متقدم"
+  },
+  "architecture": {
+    "lemma": "architecture",
+    "pos": "n",
+    "ipa": "/ˈɑːkɪtektʃə/",
+    "defSimpleEn": "style and design of buildings",
+    "exampleEn": "Good architecture preserves historic city streets.",
+    "glossAr": "عمارة"
+  },
+  "assessment": {
+    "lemma": "assessment",
+    "pos": "n",
+    "ipa": "/əˈsesmənt/",
+    "defSimpleEn": "test or judgment of work",
+    "exampleEn": "Fair assessment guides student progress.",
+    "glossAr": "تقييم"
+  },
+  "authentic": {
+    "lemma": "authentic",
+    "pos": "adj",
+    "ipa": "/ɔːˈθentɪk/",
+    "defSimpleEn": "real and not fake",
+    "exampleEn": "Authentic stories build strong viewer trust.",
+    "glossAr": "أصيل"
+  },
+  "automate": {
+    "lemma": "automate",
+    "pos": "v",
+    "ipa": "/ˈɔːtəmeɪt/",
+    "defSimpleEn": "use software to run tasks",
+    "exampleEn": "Teams automate simple weekly reports.",
+    "glossAr": "يؤتمت"
+  },
+  "barrier": {
+    "lemma": "barrier",
+    "pos": "n",
+    "ipa": "/ˈbæriə/",
+    "defSimpleEn": "thing blocking progress",
+    "exampleEn": "Cost acts as a barrier for families.",
+    "glossAr": "عائق"
+  },
+  "bottleneck": {
+    "lemma": "bottleneck",
+    "pos": "n",
+    "ipa": "/ˈbɒtlnek/",
+    "defSimpleEn": "narrow point causing slow traffic",
+    "exampleEn": "Bridges create bottlenecks at rush hour.",
+    "glossAr": "عنق زجاجة"
+  },
+  "breakthrough": {
+    "lemma": "breakthrough",
+    "pos": "n",
+    "ipa": "/ˈbreɪkθruː/",
+    "defSimpleEn": "major new discovery",
+    "exampleEn": "Breakthrough tools often start in labs.",
+    "glossAr": "اختراق علمي"
+  },
+  "citation": {
+    "lemma": "citation",
+    "pos": "n",
+    "ipa": "/saɪˈteɪʃn/",
+    "defSimpleEn": "note naming a source",
+    "exampleEn": "Digital tools give searchable citations fast.",
+    "glossAr": "توثيق / مرجع"
+  },
+  "classify": {
+    "lemma": "classify",
+    "pos": "v",
+    "ipa": "/ˈklæsɪfaɪ/",
+    "defSimpleEn": "put into clear groups",
+    "exampleEn": "Councils classify footpaths as health assets.",
+    "glossAr": "يصنّف"
+  },
+  "coastal": {
+    "lemma": "coastal",
+    "pos": "adj",
+    "ipa": "/ˈkəʊstl/",
+    "defSimpleEn": "located next to the sea",
+    "exampleEn": "Coastal towns face seasonal storm surges.",
+    "glossAr": "ساحلي"
+  },
+  "cognitive": {
+    "lemma": "cognitive",
+    "pos": "adj",
+    "ipa": "/ˈkɒɡnətɪv/",
+    "defSimpleEn": "related to thinking and memory",
+    "exampleEn": "Studies track cognitive gains over time.",
+    "glossAr": "معرفي"
+  },
+  "cohesion": {
+    "lemma": "cohesion",
+    "pos": "n",
+    "ipa": "/kəʊˈhiːʒn/",
+    "defSimpleEn": "unity and strong social bonds",
+    "exampleEn": "Shared parks build community cohesion.",
+    "glossAr": "تماسك"
+  },
+  "collaboration": {
+    "lemma": "collaboration",
+    "pos": "n",
+    "ipa": "/kəˌlæbəˈreɪʃn/",
+    "defSimpleEn": "joint work among people",
+    "exampleEn": "In-person days spark spontaneous collaboration.",
+    "glossAr": "تعاون"
+  },
+  "collapse": {
+    "lemma": "collapse",
+    "pos": "n",
+    "ipa": "/kəˈlæps/",
+    "defSimpleEn": "sudden sharp drop or failure",
+    "exampleEn": "Critics feared a collapse in car use.",
+    "glossAr": "انهيار"
+  },
+  "commentary": {
+    "lemma": "commentary",
+    "pos": "n",
+    "ipa": "/ˈkɒməntri/",
+    "defSimpleEn": "written opinion or explanation",
+    "exampleEn": "Students compare primary texts and commentary.",
+    "glossAr": "تعليق / شرح"
+  },
+  "commentator": {
+    "lemma": "commentator",
+    "pos": "n",
+    "ipa": "/ˈkɒmənteɪtə/",
+    "defSimpleEn": "person explaining public trends",
+    "exampleEn": "Commentators feared uniform global movie styles.",
+    "glossAr": "معلّق"
+  },
+  "commercial": {
+    "lemma": "commercial",
+    "pos": "adj",
+    "ipa": "/kəˈmɜːʃl/",
+    "defSimpleEn": "related to business and sales",
+    "exampleEn": "Markets favour quick commercial results.",
+    "glossAr": "تجاري"
+  },
+  "commitment": {
+    "lemma": "commitment",
+    "pos": "n",
+    "ipa": "/kəˈmɪtmənt/",
+    "defSimpleEn": "promise or personal duty",
+    "exampleEn": "Flexible hours support family commitments.",
+    "glossAr": "التزام"
+  },
+  "commute": {
+    "lemma": "commute",
+    "pos": "v",
+    "ipa": "/kəˈmjuːt/",
+    "defSimpleEn": "travel regularly to work",
+    "exampleEn": "Many residents commute daily by train.",
+    "glossAr": "يتنقل للعمل"
+  },
+  "commuter": {
+    "lemma": "commuter",
+    "pos": "n",
+    "ipa": "/kəˈmjuːtə/",
+    "defSimpleEn": "person travelling daily to work",
+    "exampleEn": "Commuters value fast and punctual buses.",
+    "glossAr": "متنقل يومياً"
+  },
+  "comprehensive": {
+    "lemma": "comprehensive",
+    "pos": "adj",
+    "ipa": "/ˌkɒmprɪˈhensɪv/",
+    "defSimpleEn": "covering every important part",
+    "exampleEn": "A comprehensive plan links buses and rail.",
+    "glossAr": "شامل"
+  },
+  "compromise": {
+    "lemma": "compromise",
+    "pos": "v",
+    "ipa": "/ˈkɒmprəmaɪz/",
+    "defSimpleEn": "make quality weaker",
+    "exampleEn": "Small bundles need not compromise learning.",
+    "glossAr": "يُضعف / يساوم"
+  },
+  "concentrate": {
+    "lemma": "concentrate",
+    "pos": "v",
+    "ipa": "/ˈkɒnsntreɪt/",
+    "defSimpleEn": "put all effort in one place",
+    "exampleEn": "Firms concentrate grants on quick products.",
+    "glossAr": "يركّز"
+  },
+  "concentration": {
+    "lemma": "concentration",
+    "pos": "n",
+    "ipa": "/ˌkɒnsnˈtreɪʃn/",
+    "defSimpleEn": "deep focused attention",
+    "exampleEn": "Clean screens protect learner concentration.",
+    "glossAr": "تركيز"
+  },
+  "congestion": {
+    "lemma": "congestion",
+    "pos": "n",
+    "ipa": "/kənˈdʒestʃən/",
+    "defSimpleEn": "heavy traffic blocking roads",
+    "exampleEn": "Peak tolls ease city-centre congestion.",
+    "glossAr": "ازدحام"
+  },
+  "consequently": {
+    "lemma": "consequently",
+    "pos": "adv",
+    "ipa": "/ˈkɒnsɪkwəntli/",
+    "defSimpleEn": "as a result of this",
+    "exampleEn": "Consequently, schools redesigned course quizzes.",
+    "glossAr": "ونتيجةً لذلك"
+  },
+  "considerably": {
+    "lemma": "considerably",
+    "pos": "adv",
+    "ipa": "/kənˈsɪdərəbli/",
+    "defSimpleEn": "by a large amount",
+    "exampleEn": "Public doubt softened considerably after launch.",
+    "glossAr": "بشكل ملحوظ"
+  },
+  "consistently": {
+    "lemma": "consistently",
+    "pos": "adv",
+    "ipa": "/kənˈsɪstəntli/",
+    "defSimpleEn": "in the same steady way",
+    "exampleEn": "Teams consistently finished sprints on time.",
+    "glossAr": "باستمرار"
+  },
+  "consolidate": {
+    "lemma": "consolidate",
+    "pos": "v",
+    "ipa": "/kənˈsɒlɪdeɪt/",
+    "defSimpleEn": "make knowledge stronger and firm",
+    "exampleEn": "Checkpoints consolidate skills across the term.",
+    "glossAr": "يرسّخ"
+  },
+  "constraint": {
+    "lemma": "constraint",
+    "pos": "n",
+    "ipa": "/kənˈstreɪnt/",
+    "defSimpleEn": "limit restricting what you do",
+    "exampleEn": "Time constraints limit manual essay marking.",
+    "glossAr": "قيد"
+  },
+  "construction": {
+    "lemma": "construction",
+    "pos": "n",
+    "ipa": "/kənˈstrʌkʃn/",
+    "defSimpleEn": "act of building structures",
+    "exampleEn": "Construction waste fills urban landfills.",
+    "glossAr": "بناء / تشييد"
+  },
+  "continuous": {
+    "lemma": "continuous",
+    "pos": "adj",
+    "ipa": "/kənˈtɪnjuəs/",
+    "defSimpleEn": "going on without stopping",
+    "exampleEn": "Smartphones pull focus through continuous alerts.",
+    "glossAr": "مستمر"
+  },
+  "controlled": {
+    "lemma": "controlled",
+    "pos": "adj",
+    "ipa": "/kənˈtrəʊld/",
+    "defSimpleEn": "carefully tested under limits",
+    "exampleEn": "Controlled studies show strong retention gains.",
+    "glossAr": "مضبوط / محكم"
+  },
+  "convince": {
+    "lemma": "convince",
+    "pos": "v",
+    "ipa": "/kənˈvɪns/",
+    "defSimpleEn": "make someone believe something",
+    "exampleEn": "Free passes alone seldom convince drivers.",
+    "glossAr": "يقنع"
+  },
+  "cooperative": {
+    "lemma": "cooperative",
+    "pos": "n",
+    "ipa": "/kəʊˈɒpərətɪv/",
+    "defSimpleEn": "shared group owned by workers",
+    "exampleEn": "Local food cooperatives grew annual exports.",
+    "glossAr": "تعاونية"
+  },
+  "corridor": {
+    "lemma": "corridor",
+    "pos": "n",
+    "ipa": "/ˈkɒrɪdɔː/",
+    "defSimpleEn": "long route for travel",
+    "exampleEn": "Bus corridors move commuters swiftly downtown.",
+    "glossAr": "ممر"
+  },
+  "cramming": {
+    "lemma": "cramming",
+    "pos": "n",
+    "ipa": "/ˈkræmɪŋ/",
+    "defSimpleEn": "studying intensely right before exams",
+    "exampleEn": "Late cramming fades faster than review.",
+    "glossAr": "حشو قبل الامتحان"
+  },
+  "criterion": {
+    "lemma": "criterion",
+    "pos": "n",
+    "ipa": "/kraɪˈtɪəriən/",
+    "defSimpleEn": "standard used for judging",
+    "exampleEn": "Students grade drafts using objective criteria.",
+    "glossAr": "معيار"
+  },
+  "crucially": {
+    "lemma": "crucially",
+    "pos": "adv",
+    "ipa": "/ˈkruːʃəli/",
+    "defSimpleEn": "most importantly of all",
+    "exampleEn": "Crucially, parks nudge effortless daily exercise.",
+    "glossAr": "بشكل حاسم"
+  },
+  "curiosity": {
+    "lemma": "curiosity",
+    "pos": "n",
+    "ipa": "/ˌkjʊəriˈɒsəti/",
+    "defSimpleEn": "desire to explore and learn",
+    "exampleEn": "Many discoveries began as pure curiosity.",
+    "glossAr": "فضول"
+  },
+  "curriculum": {
+    "lemma": "curriculum",
+    "pos": "n",
+    "ipa": "/kəˈrɪkjələm/",
+    "defSimpleEn": "full plan of school subjects",
+    "exampleEn": "Schools update their curriculum for exams.",
+    "glossAr": "منهج دراسي"
+  },
+  "deadline": {
+    "lemma": "deadline",
+    "pos": "n",
+    "ipa": "/ˈdedlaɪn/",
+    "defSimpleEn": "final time to finish work",
+    "exampleEn": "Tight deadlines increase daily staff stress.",
+    "glossAr": "موعد نهائي"
+  },
+  "dedicated": {
+    "lemma": "dedicated",
+    "pos": "adj",
+    "ipa": "/ˈdedɪkeɪtɪd/",
+    "defSimpleEn": "kept for one special use",
+    "exampleEn": "Dedicated bus lanes stay clear of cars.",
+    "glossAr": "مخصّص"
+  },
+  "demolish": {
+    "lemma": "demolish",
+    "pos": "v",
+    "ipa": "/dɪˈmɒlɪʃ/",
+    "defSimpleEn": "knock down an old building",
+    "exampleEn": "Planners decided to demolish the old hall.",
+    "glossAr": "يهدم"
+  },
+  "dependable": {
+    "lemma": "dependable",
+    "pos": "adj",
+    "ipa": "/dɪˈpendəbl/",
+    "defSimpleEn": "always reliable when needed",
+    "exampleEn": "Commuters switch to dependable rail lines.",
+    "glossAr": "موثوق"
+  },
+  "designate": {
+    "lemma": "designate",
+    "pos": "v",
+    "ipa": "/ˈdezɪɡneɪt/",
+    "defSimpleEn": "officially choose for a role",
+    "exampleEn": "Firms designate Tuesdays for group workshops.",
+    "glossAr": "يخصّص"
+  },
+  "destabilise": {
+    "lemma": "destabilise",
+    "pos": "v",
+    "ipa": "/diːˈsteɪbəlaɪz/",
+    "defSimpleEn": "make a system unsteady",
+    "exampleEn": "Price swings destabilise small rural growers.",
+    "glossAr": "يزعزع الاستقرار"
+  },
+  "determine": {
+    "lemma": "determine",
+    "pos": "v",
+    "ipa": "/dɪˈtɜːmɪn/",
+    "defSimpleEn": "decide or control an outcome",
+    "exampleEn": "App size can determine who can learn.",
+    "glossAr": "يحدّد"
+  },
+  "disparity": {
+    "lemma": "disparity",
+    "pos": "n",
+    "ipa": "/dɪˈspærəti/",
+    "defSimpleEn": "unfair gap between two groups",
+    "exampleEn": "A clear disparity remains in rural access.",
+    "glossAr": "تفاوت"
+  },
+  "disproportionately": {
+    "lemma": "disproportionately",
+    "pos": "adv",
+    "ipa": "/ˌdɪsprəˈpɔːʃənətli/",
+    "defSimpleEn": "much more unfairly to one group",
+    "exampleEn": "Cuts hurt low-income families disproportionately.",
+    "glossAr": "بشكل غير متناسب"
+  },
+  "distribution": {
+    "lemma": "distribution",
+    "pos": "n",
+    "ipa": "/ˌdɪstrɪˈbjuːʃn/",
+    "defSimpleEn": "sharing goods or media widely",
+    "exampleEn": "Online distribution helps smaller filmmakers.",
+    "glossAr": "توزيع"
+  },
+  "drain": {
+    "lemma": "drain",
+    "pos": "v",
+    "ipa": "/dreɪn/",
+    "defSimpleEn": "remove water from an area",
+    "exampleEn": "Builders drained coastal marshes for roads.",
+    "glossAr": "يجفّف / يصرف"
+  },
+  "efficiency": {
+    "lemma": "efficiency",
+    "pos": "n",
+    "ipa": "/ɪˈfɪʃənsi/",
+    "defSimpleEn": "doing work without waste",
+    "exampleEn": "Search tools boost research efficiency.",
+    "glossAr": "كفاءة"
+  },
+  "eliminate": {
+    "lemma": "eliminate",
+    "pos": "v",
+    "ipa": "/ɪˈlɪmɪneɪt/",
+    "defSimpleEn": "remove completely from use",
+    "exampleEn": "Wider roads rarely eliminate traffic jams.",
+    "glossAr": "يزيل"
+  },
+  "emission": {
+    "lemma": "emission",
+    "pos": "n",
+    "ipa": "/ɪˈmɪʃn/",
+    "defSimpleEn": "gas released into the air",
+    "exampleEn": "Reusing brick lowers carbon emissions.",
+    "glossAr": "انبعاث"
+  },
+  "emphasise": {
+    "lemma": "emphasise",
+    "pos": "v",
+    "ipa": "/ˈemfəsaɪz/",
+    "defSimpleEn": "show something is very important",
+    "exampleEn": "Courses emphasise clear structured arguments.",
+    "glossAr": "يؤكد على"
+  },
+  "empirical": {
+    "lemma": "empirical",
+    "pos": "adj",
+    "ipa": "/ɪmˈpɪrɪkl/",
+    "defSimpleEn": "based on real measured evidence",
+    "exampleEn": "Empirical studies show clear study gains.",
+    "glossAr": "تجريبي"
+  },
+  "encounter": {
+    "lemma": "encounter",
+    "pos": "v",
+    "ipa": "/ɪnˈkaʊntə/",
+    "defSimpleEn": "meet or experience something",
+    "exampleEn": "Commuters encounter reliable morning trains.",
+    "glossAr": "يواجه"
+  },
+  "encourage": {
+    "lemma": "encourage",
+    "pos": "v",
+    "ipa": "/ɪnˈkʌrɪdʒ/",
+    "defSimpleEn": "help or motivate someone",
+    "exampleEn": "Lower fares encourage off-peak travel.",
+    "glossAr": "يشجّع"
+  },
+  "endowment": {
+    "lemma": "endowment",
+    "pos": "n",
+    "ipa": "/ɪnˈdaʊmənt/",
+    "defSimpleEn": "long-term fund supporting work",
+    "exampleEn": "Endowments protect independent university labs.",
+    "glossAr": "وقف / تمويل دائم"
+  },
+  "enthusiastic": {
+    "lemma": "enthusiastic",
+    "pos": "adj",
+    "ipa": "/ɪnˌθjuːziˈæstɪk/",
+    "defSimpleEn": "showing strong eager interest",
+    "exampleEn": "Local films find enthusiastic online fans.",
+    "glossAr": "متحمس"
+  },
+  "epidemiologist": {
+    "lemma": "epidemiologist",
+    "pos": "n",
+    "ipa": "/ˌepɪˌdiːmiˈɒlədʒɪst/",
+    "defSimpleEn": "scientist studying public health",
+    "exampleEn": "Epidemiologists link green space to health.",
+    "glossAr": "عالم أوبئة"
+  },
+  "essential": {
+    "lemma": "essential",
+    "pos": "adj",
+    "ipa": "/ɪˈsenʃl/",
+    "defSimpleEn": "needed and impossible to skip",
+    "exampleEn": "Funding protects essential early research.",
+    "glossAr": "ضروري"
+  },
+  "evaluate": {
+    "lemma": "evaluate",
+    "pos": "v",
+    "ipa": "/ɪˈvæljueɪt/",
+    "defSimpleEn": "judge quality using standards",
+    "exampleEn": "Peers evaluate essays using strict rubrics.",
+    "glossAr": "يقيّم"
+  },
+  "evaluation": {
+    "lemma": "evaluation",
+    "pos": "n",
+    "ipa": "/ɪˌvæljuˈeɪʃn/",
+    "defSimpleEn": "careful judgment of quality",
+    "exampleEn": "Tutors check sample peer evaluations.",
+    "glossAr": "تقييم"
+  },
+  "evidence": {
+    "lemma": "evidence",
+    "pos": "n",
+    "ipa": "/ˈevɪdəns/",
+    "defSimpleEn": "facts proving something is true",
+    "exampleEn": "Always check evidence inside the passage.",
+    "glossAr": "دليل"
+  },
+  "expectation": {
+    "lemma": "expectation",
+    "pos": "n",
+    "ipa": "/ˌekspekˈteɪʃn/",
+    "defSimpleEn": "what people believe will happen",
+    "exampleEn": "Remote work reshaped office expectations.",
+    "glossAr": "توقع"
+  },
+  "experimental": {
+    "lemma": "experimental",
+    "pos": "adj",
+    "ipa": "/ɪkˌsperɪˈmentl/",
+    "defSimpleEn": "testing new ideas in trials",
+    "exampleEn": "Experimental work confirms rapid feedback wins.",
+    "glossAr": "تجريبي"
+  },
+  "exposure": {
+    "lemma": "exposure",
+    "pos": "n",
+    "ipa": "/ɪkˈspəʊʒə/",
+    "defSimpleEn": "being open to risk or harm",
+    "exampleEn": "Heavy exposure hurts growers in downturns.",
+    "glossAr": "تعرّض"
+  },
+  "familiarity": {
+    "lemma": "familiarity",
+    "pos": "n",
+    "ipa": "/fəˌmɪliˈærəti/",
+    "defSimpleEn": "feeling that something looks known",
+    "exampleEn": "Familiarity creates an illusion of mastery.",
+    "glossAr": "ألفة / إلمام"
+  },
+  "flexibility": {
+    "lemma": "flexibility",
+    "pos": "n",
+    "ipa": "/ˌfleksəˈbɪləti/",
+    "defSimpleEn": "freedom to adjust schedules",
+    "exampleEn": "Hybrid roles offer welcome daily flexibility.",
+    "glossAr": "مرونة"
+  },
+  "fluctuate": {
+    "lemma": "fluctuate",
+    "pos": "v",
+    "ipa": "/ˈflʌktʃueɪt/",
+    "defSimpleEn": "go up and down unevenly",
+    "exampleEn": "Fuel prices fluctuate during the quarter.",
+    "glossAr": "يتذبذب"
+  },
+  "foundational": {
+    "lemma": "foundational",
+    "pos": "adj",
+    "ipa": "/faʊnˈdeɪʃənl/",
+    "defSimpleEn": "basic starting base for growth",
+    "exampleEn": "Grants must protect foundational lab work.",
+    "glossAr": "تأسيسي"
+  },
+  "framework": {
+    "lemma": "framework",
+    "pos": "n",
+    "ipa": "/ˈfreɪmwɜːk/",
+    "defSimpleEn": "organized structure of ideas",
+    "exampleEn": "Lectures introduce complex theoretical frameworks.",
+    "glossAr": "إطار عمل"
+  },
+  "freshwater": {
+    "lemma": "freshwater",
+    "pos": "n",
+    "ipa": "/ˈfreʃwɔːtə/",
+    "defSimpleEn": "clean water without sea salt",
+    "exampleEn": "Crowds strain island freshwater supplies.",
+    "glossAr": "مياه عذبة"
+  },
+  "frustrate": {
+    "lemma": "frustrate",
+    "pos": "v",
+    "ipa": "/frʌˈstreɪt/",
+    "defSimpleEn": "make someone annoyed or stuck",
+    "exampleEn": "Slow loading frustrates mobile learners daily.",
+    "glossAr": "يُحبط"
+  },
+  "generate": {
+    "lemma": "generate",
+    "pos": "v",
+    "ipa": "/ˈdʒenəreɪt/",
+    "defSimpleEn": "produce or bring in results",
+    "exampleEn": "Tickets generated modest funds for repairs.",
+    "glossAr": "يولّد"
+  },
+  "gradually": {
+    "lemma": "gradually",
+    "pos": "adv",
+    "ipa": "/ˈɡrædʒuəli/",
+    "defSimpleEn": "slowly step by step",
+    "exampleEn": "Cities gradually reshape daily travel habits.",
+    "glossAr": "تدريجياً"
+  },
+  "habitual": {
+    "lemma": "habitual",
+    "pos": "adj",
+    "ipa": "/həˈbɪtʃuəl/",
+    "defSimpleEn": "done automatically by habit",
+    "exampleEn": "Habitual drivers resist changing routes.",
+    "glossAr": "اعتيادي"
+  },
+  "heritage": {
+    "lemma": "heritage",
+    "pos": "n",
+    "ipa": "/ˈherɪtɪdʒ/",
+    "defSimpleEn": "historic buildings and traditions",
+    "exampleEn": "Codes protect urban heritage from overbuilding.",
+    "glossAr": "تراث"
+  },
+  "household": {
+    "lemma": "household",
+    "pos": "n",
+    "ipa": "/ˈhaʊshəʊld/",
+    "defSimpleEn": "family living in one home",
+    "exampleEn": "Low-income households face steep travel bills.",
+    "glossAr": "أسرة / منزل"
+  },
+  "illusion": {
+    "lemma": "illusion",
+    "pos": "n",
+    "ipa": "/ɪˈluːʒn/",
+    "defSimpleEn": "false belief that looks real",
+    "exampleEn": "Rereading gives a false illusion of mastery.",
+    "glossAr": "وهم"
+  },
+  "immediate": {
+    "lemma": "immediate",
+    "pos": "adj",
+    "ipa": "/ɪˈmiːdiət/",
+    "defSimpleEn": "happening right away",
+    "exampleEn": "Alerts pull focus for immediate checks.",
+    "glossAr": "فوري"
+  },
+  "impermeable": {
+    "lemma": "impermeable",
+    "pos": "adj",
+    "ipa": "/ɪmˈpɜːmiəbl/",
+    "defSimpleEn": "not letting water pass through",
+    "exampleEn": "Impermeable concrete worsens winter flooding.",
+    "glossAr": "غير منفذ"
+  },
+  "incentive": {
+    "lemma": "incentive",
+    "pos": "n",
+    "ipa": "/ɪnˈsentɪv/",
+    "defSimpleEn": "reward encouraging an action",
+    "exampleEn": "Tax incentives help regional exporters expand.",
+    "glossAr": "حافز"
+  },
+  "incoming": {
+    "lemma": "incoming",
+    "pos": "adj",
+    "ipa": "/ˈɪnkʌmɪŋ/",
+    "defSimpleEn": "arriving from outside",
+    "exampleEn": "Wetlands slow incoming storm water.",
+    "glossAr": "قادم / داخل"
+  },
+  "increasingly": {
+    "lemma": "increasingly",
+    "pos": "adv",
+    "ipa": "/ɪnˈkriːsɪŋli/",
+    "defSimpleEn": "more and more over time",
+    "exampleEn": "Learners increasingly study on mobile phones.",
+    "glossAr": "بشكل متزايد"
+  },
+  "indicate": {
+    "lemma": "indicate",
+    "pos": "v",
+    "ipa": "/ˈɪndɪkeɪt/",
+    "defSimpleEn": "show or suggest clearly",
+    "exampleEn": "Surveys indicate shifting office expectations.",
+    "glossAr": "يشير إلى"
+  },
+  "inefficient": {
+    "lemma": "inefficient",
+    "pos": "adj",
+    "ipa": "/ˌɪnɪˈfɪʃnt/",
+    "defSimpleEn": "wasting time or energy",
+    "exampleEn": "Teams must fix inefficient old workflows.",
+    "glossAr": "غير فعّال"
+  },
+  "influence": {
+    "lemma": "influence",
+    "pos": "n",
+    "ipa": "/ˈɪnfluəns/",
+    "defSimpleEn": "power to affect results",
+    "exampleEn": "Online platforms hold wide cultural influence.",
+    "glossAr": "تأثير"
+  },
+  "informal": {
+    "lemma": "informal",
+    "pos": "adj",
+    "ipa": "/ɪnˈfɔːml/",
+    "defSimpleEn": "relaxed without strict rules",
+    "exampleEn": "Informal chats teach young staff fast.",
+    "glossAr": "غير رسمي"
+  },
+  "infrastructure": {
+    "lemma": "infrastructure",
+    "pos": "n",
+    "ipa": "/ˈɪnfrəstrʌktʃə/",
+    "defSimpleEn": "basic roads, rail, and pipes",
+    "exampleEn": "Good infrastructure supports reliable buses.",
+    "glossAr": "بنية تحتية"
+  },
+  "initially": {
+    "lemma": "initially",
+    "pos": "adv",
+    "ipa": "/ɪˈnɪʃəli/",
+    "defSimpleEn": "at the very beginning",
+    "exampleEn": "Ridership rose slowly initially then accelerated.",
+    "glossAr": "في البداية"
+  },
+  "innovation": {
+    "lemma": "innovation",
+    "pos": "n",
+    "ipa": "/ˌɪnəˈveɪʃn/",
+    "defSimpleEn": "new useful idea or method",
+    "exampleEn": "Curiosity often sparks lasting innovation.",
+    "glossAr": "ابتكار"
+  },
+  "intensify": {
+    "lemma": "intensify",
+    "pos": "v",
+    "ipa": "/ɪnˈtensɪfaɪ/",
+    "defSimpleEn": "become stronger and worse",
+    "exampleEn": "Narrow drains intensify heavy street floods.",
+    "glossAr": "يشتدّ"
+  },
+  "intentionally": {
+    "lemma": "intentionally",
+    "pos": "adv",
+    "ipa": "/ɪnˈtenʃənəli/",
+    "defSimpleEn": "on purpose by careful choice",
+    "exampleEn": "Firms intentionally redesign meeting habits.",
+    "glossAr": "عمداً"
+  },
+  "internalise": {
+    "lemma": "internalise",
+    "pos": "v",
+    "ipa": "/ɪnˈtɜːnəlaɪz/",
+    "defSimpleEn": "make a rule deeply understood",
+    "exampleEn": "Explaining rules helps students internalise quality.",
+    "glossAr": "يستوعب بعمق"
+  },
+  "interval": {
+    "lemma": "interval",
+    "pos": "n",
+    "ipa": "/ˈɪntəvl/",
+    "defSimpleEn": "time gap between two steps",
+    "exampleEn": "Space quizzes across growing time intervals.",
+    "glossAr": "فاصل زمني"
+  },
+  "intervention": {
+    "lemma": "intervention",
+    "pos": "n",
+    "ipa": "/ˌɪntəˈvenʃn/",
+    "defSimpleEn": "action taken to fix a problem",
+    "exampleEn": "Cities test durable traffic interventions.",
+    "glossAr": "تدخل"
+  },
+  "investigate": {
+    "lemma": "investigate",
+    "pos": "v",
+    "ipa": "/ɪnˈvestɪɡeɪt/",
+    "defSimpleEn": "study something closely",
+    "exampleEn": "Researchers investigate feedback timing effects.",
+    "glossAr": "يحقق / يدرس"
+  },
+  "investment": {
+    "lemma": "investment",
+    "pos": "n",
+    "ipa": "/ɪnˈvestmənt/",
+    "defSimpleEn": "money spent for long-term gain",
+    "exampleEn": "Green investment protects coastal towns.",
+    "glossAr": "استثمار"
+  },
+  "isolation": {
+    "lemma": "isolation",
+    "pos": "n",
+    "ipa": "/ˌaɪsəˈleɪʃn/",
+    "defSimpleEn": "being alone apart from others",
+    "exampleEn": "Libraries help cut urban social isolation.",
+    "glossAr": "عزلة"
+  },
+  "lightweight": {
+    "lemma": "lightweight",
+    "pos": "adj",
+    "ipa": "/ˈlaɪtweɪt/",
+    "defSimpleEn": "small and fast to load",
+    "exampleEn": "Lightweight apps save costly mobile data.",
+    "glossAr": "خفيف الوزن"
+  },
+  "logistics": {
+    "lemma": "logistics",
+    "pos": "n",
+    "ipa": "/ləˈdʒɪstɪks/",
+    "defSimpleEn": "planning delivery and transport",
+    "exampleEn": "Shared logistics lowered shipping costs.",
+    "glossAr": "لوجستيات"
+  },
+  "longitudinal": {
+    "lemma": "longitudinal",
+    "pos": "adj",
+    "ipa": "/ˌlɒndʒɪˈtjuːdɪnl/",
+    "defSimpleEn": "measured over several years",
+    "exampleEn": "Longitudinal studies track real progress.",
+    "glossAr": "طولي (عبر الزمن)"
+  },
+  "manually": {
+    "lemma": "manually",
+    "pos": "adv",
+    "ipa": "/ˈmænjuəli/",
+    "defSimpleEn": "done by hand without software",
+    "exampleEn": "Tutors cannot mark hundreds manually.",
+    "glossAr": "يدوياً"
+  },
+  "markedly": {
+    "lemma": "markedly",
+    "pos": "adv",
+    "ipa": "/ˈmɑːkɪdli/",
+    "defSimpleEn": "in a very noticeable way",
+    "exampleEn": "Transit use grew markedly last year.",
+    "glossAr": "بشكل بارز"
+  },
+  "mentorship": {
+    "lemma": "mentorship",
+    "pos": "n",
+    "ipa": "/ˈmentɔːʃɪp/",
+    "defSimpleEn": "guidance from experienced staff",
+    "exampleEn": "Office days spark informal mentorship.",
+    "glossAr": "توجيه وإرشاد"
+  },
+  "metropolitan": {
+    "lemma": "metropolitan",
+    "pos": "adj",
+    "ipa": "/ˌmetrəˈpɒlɪtən/",
+    "defSimpleEn": "related to a huge city area",
+    "exampleEn": "Metropolitan tolls hit outer suburbs hardest.",
+    "glossAr": "حضري كبير"
+  },
+  "mitigate": {
+    "lemma": "mitigate",
+    "pos": "v",
+    "ipa": "/ˈmɪtɪɡeɪt/",
+    "defSimpleEn": "make harmful damage smaller",
+    "exampleEn": "Wetlands mitigate heavy winter storm floods.",
+    "glossAr": "يخفف من"
+  },
+  "mobility": {
+    "lemma": "mobility",
+    "pos": "n",
+    "ipa": "/məʊˈbɪləti/",
+    "defSimpleEn": "ease of moving around cities",
+    "exampleEn": "Smart transit reshapes daily urban mobility.",
+    "glossAr": "تنقّل"
+  },
+  "monitoring": {
+    "lemma": "monitoring",
+    "pos": "n",
+    "ipa": "/ˈmɒnɪtərɪŋ/",
+    "defSimpleEn": "watching closely over time",
+    "exampleEn": "Long monitoring revealed subtle travel shifts.",
+    "glossAr": "مراقبة"
+  },
+  "municipal": {
+    "lemma": "municipal",
+    "pos": "adj",
+    "ipa": "/mjuːˈnɪsɪpl/",
+    "defSimpleEn": "run by local city council",
+    "exampleEn": "Municipal budgets protect local public parks.",
+    "glossAr": "بلدي"
+  },
+  "municipality": {
+    "lemma": "municipality",
+    "pos": "n",
+    "ipa": "/mjuːˌnɪsɪˈpælɪti/",
+    "defSimpleEn": "local city government body",
+    "exampleEn": "Municipalities spend heavily on flood pumps.",
+    "glossAr": "بلدية"
+  },
+  "navigation": {
+    "lemma": "navigation",
+    "pos": "n",
+    "ipa": "/ˌnævɪˈɡeɪʃn/",
+    "defSimpleEn": "finding the right route forward",
+    "exampleEn": "GPS navigation grew from basic science.",
+    "glossAr": "ملاحة"
+  },
+  "neighbourhood": {
+    "lemma": "neighbourhood",
+    "pos": "n",
+    "ipa": "/ˈneɪbəhʊd/",
+    "defSimpleEn": "local area where people live",
+    "exampleEn": "Calm streets preserve quiet neighbourhood life.",
+    "glossAr": "حي سكني"
+  },
+  "nevertheless": {
+    "lemma": "nevertheless",
+    "pos": "adv",
+    "ipa": "/ˌnevəðəˈles/",
+    "defSimpleEn": "despite what was just said",
+    "exampleEn": "Nevertheless, staff still need shared days.",
+    "glossAr": "مع ذلك"
+  },
+  "nonetheless": {
+    "lemma": "nonetheless",
+    "pos": "adv",
+    "ipa": "/ˌnʌnðəˈles/",
+    "defSimpleEn": "in spite of that fact",
+    "exampleEn": "Nonetheless, clinics still need daily cover.",
+    "glossAr": "رغم ذلك"
+  },
+  "nuanced": {
+    "lemma": "nuanced",
+    "pos": "adj",
+    "ipa": "/ˈnjuːɑːnst/",
+    "defSimpleEn": "showing fine subtle details",
+    "exampleEn": "Nuanced subtitles preserve authentic local tone.",
+    "glossAr": "دقيق / متدرّج"
+  },
+  "nudge": {
+    "lemma": "nudge",
+    "pos": "v",
+    "ipa": "/nʌdʒ/",
+    "defSimpleEn": "gently push toward an action",
+    "exampleEn": "Shaded paths nudge more daily walks.",
+    "glossAr": "يدفع بلطف"
+  },
+  "objective": {
+    "lemma": "objective",
+    "pos": "adj",
+    "ipa": "/əbˈdʒektɪv/",
+    "defSimpleEn": "fair and based on facts",
+    "exampleEn": "Peers mark drafts using objective criteria.",
+    "glossAr": "موضوعي"
+  },
+  "observe": {
+    "lemma": "observe",
+    "pos": "v",
+    "ipa": "/əbˈzɜːv/",
+    "defSimpleEn": "watch carefully to learn",
+    "exampleEn": "Officials observed faster morning commutes.",
+    "glossAr": "يلاحظ"
+  },
+  "occasionally": {
+    "lemma": "occasionally",
+    "pos": "adv",
+    "ipa": "/əˈkeɪʒənəli/",
+    "defSimpleEn": "sometimes but not often",
+    "exampleEn": "Critics occasionally question tiny file sizes.",
+    "glossAr": "أحياناً"
+  },
+  "operation": {
+    "lemma": "operation",
+    "pos": "n",
+    "ipa": "/ˌɒpəˈreɪʃn/",
+    "defSimpleEn": "ongoing daily work process",
+    "exampleEn": "Shift operations demand careful scheduling.",
+    "glossAr": "عملية تشغيلية"
+  },
+  "originate": {
+    "lemma": "originate",
+    "pos": "v",
+    "ipa": "/əˈrɪdʒɪneɪt/",
+    "defSimpleEn": "start or come from first",
+    "exampleEn": "Breakthrough tools originate in open labs.",
+    "glossAr": "ينشأ"
+  },
+  "outright": {
+    "lemma": "outright",
+    "pos": "adv",
+    "ipa": "/ˈaʊtraɪt/",
+    "defSimpleEn": "completely with no exceptions",
+    "exampleEn": "Banning laptops outright ignores real gains.",
+    "glossAr": "كلياً / تماماً"
+  },
+  "outweigh": {
+    "lemma": "outweigh",
+    "pos": "v",
+    "ipa": "/ˌaʊtˈweɪ/",
+    "defSimpleEn": "be more important or larger",
+    "exampleEn": "Social gains outweigh public bus subsidies.",
+    "glossAr": "يفوق"
+  },
+  "overcrowded": {
+    "lemma": "overcrowded",
+    "pos": "adj",
+    "ipa": "/ˌəʊvəˈkraʊdɪd/",
+    "defSimpleEn": "too full of people",
+    "exampleEn": "Overcrowded trains push drivers back.",
+    "glossAr": "مكتظ"
+  },
+  "overreaction": {
+    "lemma": "overreaction",
+    "pos": "n",
+    "ipa": "/ˌəʊvəriˈækʃn/",
+    "defSimpleEn": "stronger response than needed",
+    "exampleEn": "Total device bans seem an overreaction.",
+    "glossAr": "رد فعل مبالغ"
+  },
+  "oversight": {
+    "lemma": "oversight",
+    "pos": "n",
+    "ipa": "/ˈəʊvəsaɪt/",
+    "defSimpleEn": "careful checking by leaders",
+    "exampleEn": "Tutor oversight keeps peer grading fair.",
+    "glossAr": "إشراف"
+  },
+  "ownership": {
+    "lemma": "ownership",
+    "pos": "n",
+    "ipa": "/ˈəʊnəʃɪp/",
+    "defSimpleEn": "having something as your own",
+    "exampleEn": "Car ownership fell slightly among residents.",
+    "glossAr": "ملكية"
+  },
+  "pandemic": {
+    "lemma": "pandemic",
+    "pos": "n",
+    "ipa": "/pænˈdemɪk/",
+    "defSimpleEn": "disease spreading across countries",
+    "exampleEn": "Post-pandemic habits reshaped office demand.",
+    "glossAr": "جائحة"
+  },
+  "participation": {
+    "lemma": "participation",
+    "pos": "n",
+    "ipa": "/pɑːˌtɪsɪˈpeɪʃn/",
+    "defSimpleEn": "taking part in an activity",
+    "exampleEn": "Free parks widen adult health participation.",
+    "glossAr": "مشاركة"
+  },
+  "partnership": {
+    "lemma": "partnership",
+    "pos": "n",
+    "ipa": "/ˈpɑːtnəʃɪp/",
+    "defSimpleEn": "working jointly for a goal",
+    "exampleEn": "Labs blend grants with firm partnerships.",
+    "glossAr": "شراكة"
+  },
+  "pedagogical": {
+    "lemma": "pedagogical",
+    "pos": "adj",
+    "ipa": "/ˌpedəˈɡɒdʒɪkl/",
+    "defSimpleEn": "related to effective teaching",
+    "exampleEn": "Lighter apps keep pedagogical richness.",
+    "glossAr": "تربوي"
+  },
+  "pedestrian": {
+    "lemma": "pedestrian",
+    "pos": "n",
+    "ipa": "/pəˈdestriən/",
+    "defSimpleEn": "person walking on foot",
+    "exampleEn": "More pedestrians walk to local shops.",
+    "glossAr": "مشاة"
+  },
+  "phenomenon": {
+    "lemma": "phenomenon",
+    "pos": "n",
+    "ipa": "/fəˈnɒmɪnən/",
+    "defSimpleEn": "real event noticed repeatedly",
+    "exampleEn": "Induced demand is a known phenomenon.",
+    "glossAr": "ظاهرة"
+  },
+  "plumbing": {
+    "lemma": "plumbing",
+    "pos": "n",
+    "ipa": "/ˈplʌmɪŋ/",
+    "defSimpleEn": "pipes for water in buildings",
+    "exampleEn": "Older sites need new plumbing systems.",
+    "glossAr": "سباكة"
+  },
+  "pollutant": {
+    "lemma": "pollutant",
+    "pos": "n",
+    "ipa": "/pəˈluːtənt/",
+    "defSimpleEn": "harmful substance in air or water",
+    "exampleEn": "Marshes filter pollutants from runoff.",
+    "glossAr": "ملوّث"
+  },
+  "predominantly": {
+    "lemma": "predominantly",
+    "pos": "adv",
+    "ipa": "/prɪˈdɒmɪnəntli/",
+    "defSimpleEn": "mostly or mainly in share",
+    "exampleEn": "Drivers predominantly chose punctual buses.",
+    "glossAr": "بشكل غالب"
+  },
+  "preserve": {
+    "lemma": "preserve",
+    "pos": "v",
+    "ipa": "/prɪˈzɜːv/",
+    "defSimpleEn": "keep safe without losing quality",
+    "exampleEn": "Reuse preserves historic city character.",
+    "glossAr": "يحفظ / يصون"
+  },
+  "preventative": {
+    "lemma": "preventative",
+    "pos": "adj",
+    "ipa": "/prɪˈventətɪv/",
+    "defSimpleEn": "stopping trouble before it starts",
+    "exampleEn": "Parks act as preventative healthcare.",
+    "glossAr": "وقائي"
+  },
+  "productivity": {
+    "lemma": "productivity",
+    "pos": "n",
+    "ipa": "/ˌprɒdʌkˈtɪvəti/",
+    "defSimpleEn": "amount of useful work done",
+    "exampleEn": "Clear focus protects daily productivity.",
+    "glossAr": "إنتاجية"
+  },
+  "progressive": {
+    "lemma": "progressive",
+    "pos": "adj",
+    "ipa": "/prəˈɡresɪv/",
+    "defSimpleEn": "open to modern new ideas",
+    "exampleEn": "Progressive colleges blend lectures and quizzes.",
+    "glossAr": "تقدمي"
+  },
+  "prosperity": {
+    "lemma": "prosperity",
+    "pos": "n",
+    "ipa": "/prɒˈsperəti/",
+    "defSimpleEn": "wealth and steady economic success",
+    "exampleEn": "Exports help build rural prosperity.",
+    "glossAr": "ازدهار"
+  },
+  "psychologist": {
+    "lemma": "psychologist",
+    "pos": "n",
+    "ipa": "/saɪˈkɒlədʒɪst/",
+    "defSimpleEn": "expert studying human minds",
+    "exampleEn": "Psychologists study deep reading habits.",
+    "glossAr": "عالم نفس"
+  },
+  "punctual": {
+    "lemma": "punctual",
+    "pos": "adj",
+    "ipa": "/ˈpʌŋktʃuəl/",
+    "defSimpleEn": "arriving strictly on time",
+    "exampleEn": "Bus lanes keep routes punctual daily.",
+    "glossAr": "دقيق الموعد"
+  },
+  "qualified": {
+    "lemma": "qualified",
+    "pos": "adj",
+    "ipa": "/ˈkwɒlɪfaɪd/",
+    "defSimpleEn": "having skills for a job",
+    "exampleEn": "Qualified applicants doubled after reforms.",
+    "glossAr": "مؤهّل"
+  },
+  "quarterly": {
+    "lemma": "quarterly",
+    "pos": "adj",
+    "ipa": "/ˈkwɔːtəli/",
+    "defSimpleEn": "happening every three months",
+    "exampleEn": "Firms track quarterly profit goals.",
+    "glossAr": "ربع سنوي"
+  },
+  "rapidly": {
+    "lemma": "rapidly",
+    "pos": "adv",
+    "ipa": "/ˈræpɪdli/",
+    "defSimpleEn": "moving at a high speed",
+    "exampleEn": "Digital tools spread rapidly worldwide.",
+    "glossAr": "بسرعة"
+  },
+  "recall": {
+    "lemma": "recall",
+    "pos": "n",
+    "ipa": "/ˈriːkɔːl/",
+    "defSimpleEn": "remembering facts from memory",
+    "exampleEn": "Active recall beats passive review.",
+    "glossAr": "استرجاع"
+  },
+  "recognise": {
+    "lemma": "recognise",
+    "pos": "v",
+    "ipa": "/ˈrekəɡnaɪz/",
+    "defSimpleEn": "know something seen before",
+    "exampleEn": "Familiar words look recognisable quickly.",
+    "glossAr": "يتعرّف على"
+  },
+  "reconnect": {
+    "lemma": "reconnect",
+    "pos": "v",
+    "ipa": "/ˌriːkəˈnekt/",
+    "defSimpleEn": "link two ideas back together",
+    "exampleEn": "Fast notes reconnect feedback to errors.",
+    "glossAr": "يربط مجدداً"
+  },
+  "recruitment": {
+    "lemma": "recruitment",
+    "pos": "n",
+    "ipa": "/rɪˈkruːtmənt/",
+    "defSimpleEn": "finding and hiring new staff",
+    "exampleEn": "Recruitment logs showed stronger interest.",
+    "glossAr": "توظيف"
+  },
+  "recurring": {
+    "lemma": "recurring",
+    "pos": "adj",
+    "ipa": "/rɪˈkɜːrɪŋ/",
+    "defSimpleEn": "happening again and again",
+    "exampleEn": "Traffic rebound is a recurring trend.",
+    "glossAr": "متكرر"
+  },
+  "redesign": {
+    "lemma": "redesign",
+    "pos": "v",
+    "ipa": "/ˌriːdɪˈzaɪn/",
+    "defSimpleEn": "change the structure or plan",
+    "exampleEn": "Colleges redesign curricula around quizzes.",
+    "glossAr": "يعيد تصميم"
+  },
+  "reduction": {
+    "lemma": "reduction",
+    "pos": "n",
+    "ipa": "/rɪˈdʌkʃn/",
+    "defSimpleEn": "act of becoming smaller",
+    "exampleEn": "A small reduction cut staff stress.",
+    "glossAr": "تخفيض"
+  },
+  "redundant": {
+    "lemma": "redundant",
+    "pos": "adj",
+    "ipa": "/rɪˈdʌndənt/",
+    "defSimpleEn": "not needed and repeating work",
+    "exampleEn": "Teams cut redundant weekly meetings.",
+    "glossAr": "زائد عن الحاجة"
+  },
+  "referencing": {
+    "lemma": "referencing",
+    "pos": "n",
+    "ipa": "/ˈrefrənsɪŋ/",
+    "defSimpleEn": "naming sources in writing",
+    "exampleEn": "Digital tools speed up referencing.",
+    "glossAr": "توثيق المراجع"
+  },
+  "reflection": {
+    "lemma": "reflection",
+    "pos": "n",
+    "ipa": "/rɪˈflekʃn/",
+    "defSimpleEn": "quiet deep thinking over ideas",
+    "exampleEn": "Paper supports sustained reflection.",
+    "glossAr": "تأمل"
+  },
+  "reliability": {
+    "lemma": "reliability",
+    "pos": "n",
+    "ipa": "/rɪˌlaɪəˈbɪləti/",
+    "defSimpleEn": "steady dependable performance",
+    "exampleEn": "Tolls need tangible bus reliability.",
+    "glossAr": "موثوقية"
+  },
+  "reliable": {
+    "lemma": "reliable",
+    "pos": "adj",
+    "ipa": "/rɪˈlaɪəbl/",
+    "defSimpleEn": "working well every single time",
+    "exampleEn": "Drivers want reliable morning trains.",
+    "glossAr": "موثوق"
+  },
+  "reliably": {
+    "lemma": "reliably",
+    "pos": "adv",
+    "ipa": "/rɪˈlaɪəbli/",
+    "defSimpleEn": "in a steady trusted way",
+    "exampleEn": "Rubrics score drafts more reliably.",
+    "glossAr": "بموثوقية"
+  },
+  "relinquish": {
+    "lemma": "relinquish",
+    "pos": "v",
+    "ipa": "/rɪˈlɪŋkwɪʃ/",
+    "defSimpleEn": "give up using something",
+    "exampleEn": "Commuters relinquish cars for fast rail.",
+    "glossAr": "يتخلى عن"
+  },
+  "renovate": {
+    "lemma": "renovate",
+    "pos": "v",
+    "ipa": "/ˈrenəveɪt/",
+    "defSimpleEn": "repair and modernize an old site",
+    "exampleEn": "Cities renovate old brick libraries.",
+    "glossAr": "يجدّد / يرمّم"
+  },
+  "repetitive": {
+    "lemma": "repetitive",
+    "pos": "adj",
+    "ipa": "/rɪˈpetətɪv/",
+    "defSimpleEn": "boring and repeating same step",
+    "exampleEn": "Tools automate repetitive weekly sheets.",
+    "glossAr": "متكرر"
+  },
+  "residential": {
+    "lemma": "residential",
+    "pos": "adj",
+    "ipa": "/ˌrezɪˈdenʃl/",
+    "defSimpleEn": "filled with homes not factories",
+    "exampleEn": "Calm streets protect residential areas.",
+    "glossAr": "سكني"
+  },
+  "resilient": {
+    "lemma": "resilient",
+    "pos": "adj",
+    "ipa": "/rɪˈzɪliənt/",
+    "defSimpleEn": "strong enough to keep working",
+    "exampleEn": "Offline apps are far more resilient.",
+    "glossAr": "مرن / متين"
+  },
+  "retention": {
+    "lemma": "retention",
+    "pos": "n",
+    "ipa": "/rɪˈtenʃn/",
+    "defSimpleEn": "keeping learned facts in memory",
+    "exampleEn": "Spaced quizzes boost long-term retention.",
+    "glossAr": "استبقاء / حفظ"
+  },
+  "retrieval": {
+    "lemma": "retrieval",
+    "pos": "n",
+    "ipa": "/rɪˈtriːvl/",
+    "defSimpleEn": "pulling memories back out",
+    "exampleEn": "Retrieval quizzes lock ideas in mind.",
+    "glossAr": "استرجاع"
+  },
+  "retrofit": {
+    "lemma": "retrofit",
+    "pos": "v",
+    "ipa": "/ˈretrəʊfɪt/",
+    "defSimpleEn": "fit new parts into old sites",
+    "exampleEn": "Builders retrofit old pipes carefully.",
+    "glossAr": "تحديث هيكلي"
+  },
+  "revenue": {
+    "lemma": "revenue",
+    "pos": "n",
+    "ipa": "/ˈrevənjuː/",
+    "defSimpleEn": "total money earned or collected",
+    "exampleEn": "Toll revenue funds rail upgrades.",
+    "glossAr": "إيرادات"
+  },
+  "revision": {
+    "lemma": "revision",
+    "pos": "n",
+    "ipa": "/rɪˈvɪʒn/",
+    "defSimpleEn": "studying notes before an exam",
+    "exampleEn": "Weekly revision improves exam confidence.",
+    "glossAr": "مراجعة"
+  },
+  "ridership": {
+    "lemma": "ridership",
+    "pos": "n",
+    "ipa": "/ˈraɪdəʃɪp/",
+    "defSimpleEn": "total people using public transit",
+    "exampleEn": "Bus ridership climbed twenty percent.",
+    "glossAr": "عدد الركاب"
+  },
+  "rubric": {
+    "lemma": "rubric",
+    "pos": "n",
+    "ipa": "/ˈruːbrɪk/",
+    "defSimpleEn": "clear list of grading rules",
+    "exampleEn": "Clear rubrics improve scoring trust.",
+    "glossAr": "سلم تقييم"
+  },
+  "rural": {
+    "lemma": "rural",
+    "pos": "adj",
+    "ipa": "/ˈrʊərəl/",
+    "defSimpleEn": "in the countryside far from cities",
+    "exampleEn": "Rural areas face transit gaps.",
+    "glossAr": "ريفي"
+  },
+  "satisfaction": {
+    "lemma": "satisfaction",
+    "pos": "n",
+    "ipa": "/ˌsætɪsˈfækʃn/",
+    "defSimpleEn": "feeling pleased with a service",
+    "exampleEn": "Transit satisfaction rose over time.",
+    "glossAr": "رضا"
+  },
+  "scepticism": {
+    "lemma": "scepticism",
+    "pos": "n",
+    "ipa": "/ˈskeptɪsɪzm/",
+    "defSimpleEn": "doubt about a new idea",
+    "exampleEn": "Public scepticism faded over time.",
+    "glossAr": "تشكيك"
+  },
+  "scheduling": {
+    "lemma": "scheduling",
+    "pos": "n",
+    "ipa": "/ˈʃedjuːlɪŋ/",
+    "defSimpleEn": "planning times and work shifts",
+    "exampleEn": "Clinic scheduling requires careful cover.",
+    "glossAr": "جدولة"
+  },
+  "searchable": {
+    "lemma": "searchable",
+    "pos": "adj",
+    "ipa": "/ˈsɜːtʃəbl/",
+    "defSimpleEn": "easy to find using keywords",
+    "exampleEn": "Digital notes are quickly searchable.",
+    "glossAr": "قابل للبحث"
+  },
+  "secondary": {
+    "lemma": "secondary",
+    "pos": "adj",
+    "ipa": "/ˈsekəndri/",
+    "defSimpleEn": "less central than the main",
+    "exampleEn": "Paper stays secondary in some tasks.",
+    "glossAr": "ثانوي"
+  },
+  "sedentary": {
+    "lemma": "sedentary",
+    "pos": "adj",
+    "ipa": "/ˈsedntri/",
+    "defSimpleEn": "sitting for long daily periods",
+    "exampleEn": "Desk work promotes sedentary lifestyles.",
+    "glossAr": "خامل / كثير الجلوس"
+  },
+  "seldom": {
+    "lemma": "seldom",
+    "pos": "adv",
+    "ipa": "/ˈseldəm/",
+    "defSimpleEn": "very rarely or almost never",
+    "exampleEn": "Drivers seldom change habits alone.",
+    "glossAr": "نادراً"
+  },
+  "signalling": {
+    "lemma": "signalling",
+    "pos": "n",
+    "ipa": "/ˈsɪɡnəlɪŋ/",
+    "defSimpleEn": "lights guiding safe rail traffic",
+    "exampleEn": "Upgraded signalling boosts train speed.",
+    "glossAr": "إشارات السكك"
+  },
+  "silently": {
+    "lemma": "silently",
+    "pos": "adv",
+    "ipa": "/ˈsaɪləntli/",
+    "defSimpleEn": "quietly without speaking aloud",
+    "exampleEn": "Platforms reshape tastes silently worldwide.",
+    "glossAr": "بصمت"
+  },
+  "sociologist": {
+    "lemma": "sociologist",
+    "pos": "n",
+    "ipa": "/ˌsəʊsiˈɒlədʒɪst/",
+    "defSimpleEn": "expert studying human society",
+    "exampleEn": "Sociologists value free public libraries.",
+    "glossAr": "عالم اجتماع"
+  },
+  "spontaneous": {
+    "lemma": "spontaneous",
+    "pos": "adj",
+    "ipa": "/spɒnˈteɪniəs/",
+    "defSimpleEn": "happening naturally without plan",
+    "exampleEn": "Office days spark spontaneous ideas.",
+    "glossAr": "عفوي"
+  },
+  "staggered": {
+    "lemma": "staggered",
+    "pos": "adj",
+    "ipa": "/ˈstæɡəd/",
+    "defSimpleEn": "starting at different times",
+    "exampleEn": "Staggered shifts keep clinics open.",
+    "glossAr": "متدرّج زمنياً"
+  },
+  "storytelling": {
+    "lemma": "storytelling",
+    "pos": "n",
+    "ipa": "/ˈstɔːritelɪŋ/",
+    "defSimpleEn": "sharing events as engaging stories",
+    "exampleEn": "Honest storytelling earns viewer trust.",
+    "glossAr": "سرد القصص"
+  },
+  "strategy": {
+    "lemma": "strategy",
+    "pos": "n",
+    "ipa": "/ˈstrætədʒi/",
+    "defSimpleEn": "planned method to reach goals",
+    "exampleEn": "Reuse offers a green strategy.",
+    "glossAr": "استراتيجية"
+  },
+  "structured": {
+    "lemma": "structured",
+    "pos": "adj",
+    "ipa": "/ˈstrʌktʃəd/",
+    "defSimpleEn": "well organized in clear steps",
+    "exampleEn": "Structured reviews boost editing skill.",
+    "glossAr": "منظّم"
+  },
+  "submission": {
+    "lemma": "submission",
+    "pos": "n",
+    "ipa": "/səbˈmɪʃn/",
+    "defSimpleEn": "handing in finished work",
+    "exampleEn": "Feedback arrives weeks after submission.",
+    "glossAr": "تسليم"
+  },
+  "substantial": {
+    "lemma": "substantial",
+    "pos": "adj",
+    "ipa": "/səbˈstænʃl/",
+    "defSimpleEn": "large in size or value",
+    "exampleEn": "Trials showed substantial memory gains.",
+    "glossAr": "كبير / جوهري"
+  },
+  "substantially": {
+    "lemma": "substantially",
+    "pos": "adv",
+    "ipa": "/səbˈstænʃəli/",
+    "defSimpleEn": "by a large important amount",
+    "exampleEn": "Recall rose substantially with testing.",
+    "glossAr": "بشكل جوهري"
+  },
+  "subtitling": {
+    "lemma": "subtitling",
+    "pos": "n",
+    "ipa": "/ˈsʌbtaɪtlɪŋ/",
+    "defSimpleEn": "adding translated screen text",
+    "exampleEn": "Good subtitling keeps cultural nuance.",
+    "glossAr": "ترجمة مرئية"
+  },
+  "subtle": {
+    "lemma": "subtle",
+    "pos": "adj",
+    "ipa": "/ˈsʌtl/",
+    "defSimpleEn": "small and easy to miss",
+    "exampleEn": "Data caught subtle commuter shifts.",
+    "glossAr": "دقيق / خفي"
+  },
+  "surprisingly": {
+    "lemma": "surprisingly",
+    "pos": "adv",
+    "ipa": "/səˈpraɪzɪŋli/",
+    "defSimpleEn": "in an unexpected way",
+    "exampleEn": "Local films grew surprisingly fast.",
+    "glossAr": "بشكل مفاجئ"
+  },
+  "sustainable": {
+    "lemma": "sustainable",
+    "pos": "adj",
+    "ipa": "/səˈsteɪnəbl/",
+    "defSimpleEn": "able to last without harm",
+    "exampleEn": "Rail offers sustainable urban travel.",
+    "glossAr": "مستدام"
+  },
+  "sustained": {
+    "lemma": "sustained",
+    "pos": "adj",
+    "ipa": "/səˈsteɪnd/",
+    "defSimpleEn": "continuing steadily for long",
+    "exampleEn": "Paper supports sustained deep thinking.",
+    "glossAr": "متواصل"
+  },
+  "synchronise": {
+    "lemma": "synchronise",
+    "pos": "v",
+    "ipa": "/ˈsɪŋkrənaɪz/",
+    "defSimpleEn": "match data across devices",
+    "exampleEn": "Apps synchronise completed lessons automatically.",
+    "glossAr": "يزامن"
+  },
+  "thoughtfully": {
+    "lemma": "thoughtfully",
+    "pos": "adv",
+    "ipa": "/ˈθɔːtfəli/",
+    "defSimpleEn": "with careful smart planning",
+    "exampleEn": "Use peer notes thoughtfully in class.",
+    "glossAr": "بعناية"
+  },
+  "timetable": {
+    "lemma": "timetable",
+    "pos": "n",
+    "ipa": "/ˈtaɪmteɪbl/",
+    "defSimpleEn": "list of bus or train times",
+    "exampleEn": "Clear timetables build rider trust.",
+    "glossAr": "جدول مواعيد"
+  },
+  "toll": {
+    "lemma": "toll",
+    "pos": "n",
+    "ipa": "/təʊl/",
+    "defSimpleEn": "fee paid to use a bridge",
+    "exampleEn": "Tolls fund upgraded bike paths.",
+    "glossAr": "رسوم عبور"
+  },
+  "transform": {
+    "lemma": "transform",
+    "pos": "v",
+    "ipa": "/trænsˈfɔːm/",
+    "defSimpleEn": "change completely in form",
+    "exampleEn": "Reuse transforms old factories fast.",
+    "glossAr": "يحوّل"
+  },
+  "transit": {
+    "lemma": "transit",
+    "pos": "n",
+    "ipa": "/ˈtrænzɪt/",
+    "defSimpleEn": "shared public transport system",
+    "exampleEn": "Public transit serves registered residents.",
+    "glossAr": "نقل عام"
+  },
+  "traveller": {
+    "lemma": "traveller",
+    "pos": "n",
+    "ipa": "/ˈtrævələ/",
+    "defSimpleEn": "person making a trip",
+    "exampleEn": "Smart caps guide off-peak travellers.",
+    "glossAr": "مسافر"
+  },
+  "ubiquitous": {
+    "lemma": "ubiquitous",
+    "pos": "adj",
+    "ipa": "/juːˈbɪkwɪtəs/",
+    "defSimpleEn": "seen everywhere around you",
+    "exampleEn": "Laptops are ubiquitous on campus.",
+    "glossAr": "منتشر في كل مكان"
+  },
+  "unchecked": {
+    "lemma": "unchecked",
+    "pos": "adj",
+    "ipa": "/ʌnˈtʃekt/",
+    "defSimpleEn": "growing with no strict limit",
+    "exampleEn": "Unchecked crowds harm historic streets.",
+    "glossAr": "غير مضبوط"
+  },
+  "undergraduate": {
+    "lemma": "undergraduate",
+    "pos": "n",
+    "ipa": "/ˌʌndəˈɡrædʒuət/",
+    "defSimpleEn": "student in first university degree",
+    "exampleEn": "Undergraduates favour active exam review.",
+    "glossAr": "طالب جامعي"
+  },
+  "underlying": {
+    "lemma": "underlying",
+    "pos": "adj",
+    "ipa": "/ˌʌndəˈlaɪɪŋ/",
+    "defSimpleEn": "hidden beneath the main surface",
+    "exampleEn": "Revisions target underlying essay flaws.",
+    "glossAr": "كامن / أساسي"
+  },
+  "understandably": {
+    "lemma": "understandably",
+    "pos": "adv",
+    "ipa": "/ˌʌndəˈstændəbli/",
+    "defSimpleEn": "in a way easy to accept",
+    "exampleEn": "Firms understandably prefer low risks.",
+    "glossAr": "بشكل مفهوم"
+  },
+  "uninterrupted": {
+    "lemma": "uninterrupted",
+    "pos": "adj",
+    "ipa": "/ˌʌnɪntəˈrʌptɪd/",
+    "defSimpleEn": "with zero breaks or alerts",
+    "exampleEn": "Deep focus needs uninterrupted time.",
+    "glossAr": "متواصل / بلا انقطاع"
+  },
+  "unplanned": {
+    "lemma": "unplanned",
+    "pos": "adj",
+    "ipa": "/ʌnˈplænd/",
+    "defSimpleEn": "happening without being expected",
+    "exampleEn": "Burnout drives unplanned sick leave.",
+    "glossAr": "غير مخطط"
+  },
+  "unprecedented": {
+    "lemma": "unprecedented",
+    "pos": "adj",
+    "ipa": "/ʌnˈpresɪdentɪd/",
+    "defSimpleEn": "never seen or done before",
+    "exampleEn": "Apps give unprecedented global reach.",
+    "glossAr": "غير مسبوق"
+  },
+  "upkeep": {
+    "lemma": "upkeep",
+    "pos": "n",
+    "ipa": "/ˈʌpkiːp/",
+    "defSimpleEn": "daily care keeping things working",
+    "exampleEn": "Fees pay for footpath upkeep.",
+    "glossAr": "صيانة"
+  },
+  "viability": {
+    "lemma": "viability",
+    "pos": "n",
+    "ipa": "/ˌvaɪəˈbɪləti/",
+    "defSimpleEn": "ability to succeed long-term",
+    "exampleEn": "Subsidies keep rural buses viable.",
+    "glossAr": "جدوى / قابلية استمرار"
+  }
+}

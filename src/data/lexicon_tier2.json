@@ -1,0 +1,1983 @@
+{
+  "abandon": {
+    "lemma": "abandon",
+    "pos": "v",
+    "ipa": "/əˈbændən/",
+    "defSimpleEn": "leave something permanently",
+    "glossAr": "يتخلى عن"
+  },
+  "absorb": {
+    "lemma": "absorb",
+    "pos": "v",
+    "ipa": "/əbˈzɔːb/",
+    "defSimpleEn": "take in liquid or information",
+    "glossAr": "يمتص"
+  },
+  "accelerate": {
+    "lemma": "accelerate",
+    "pos": "v",
+    "ipa": "/əkˈseləreɪt/",
+    "defSimpleEn": "happen or move faster",
+    "glossAr": "يسرّع"
+  },
+  "access": {
+    "lemma": "access",
+    "pos": "n",
+    "ipa": "/ˈækses/",
+    "defSimpleEn": "ability to enter or use",
+    "glossAr": "وصول"
+  },
+  "adaptive": {
+    "lemma": "adaptive",
+    "pos": "adj",
+    "ipa": "/əˈdæptɪv/",
+    "defSimpleEn": "able to adjust to needs",
+    "glossAr": "تكيّفي"
+  },
+  "adopt": {
+    "lemma": "adopt",
+    "pos": "v",
+    "ipa": "/əˈdɒpt/",
+    "defSimpleEn": "start using a new idea",
+    "glossAr": "يتبنّى"
+  },
+  "alleviate": {
+    "lemma": "alleviate",
+    "pos": "v",
+    "ipa": "/əˈliːvieɪt/",
+    "defSimpleEn": "make a problem less severe",
+    "glossAr": "يخفف"
+  },
+  "anchor": {
+    "lemma": "anchor",
+    "pos": "adj",
+    "ipa": "/ˈæŋkə/",
+    "defSimpleEn": "main fixed day or base",
+    "glossAr": "رئيسي"
+  },
+  "annual": {
+    "lemma": "annual",
+    "pos": "adj",
+    "ipa": "/ˈænjuəl/",
+    "defSimpleEn": "happening once each year",
+    "glossAr": "سنوي"
+  },
+  "applaud": {
+    "lemma": "applaud",
+    "pos": "v",
+    "ipa": "/əˈplɔːd/",
+    "defSimpleEn": "praise something strongly",
+    "glossAr": "يشيد بـ"
+  },
+  "applied": {
+    "lemma": "applied",
+    "pos": "adj",
+    "ipa": "/əˈplaɪd/",
+    "defSimpleEn": "used for practical results",
+    "glossAr": "تطبيقي"
+  },
+  "appreciate": {
+    "lemma": "appreciate",
+    "pos": "v",
+    "ipa": "/əˈpriːʃieɪt/",
+    "defSimpleEn": "value or understand fully",
+    "glossAr": "يقدّر"
+  },
+  "architect": {
+    "lemma": "architect",
+    "pos": "n",
+    "ipa": "/ˈɑːkɪtekt/",
+    "defSimpleEn": "person who designs buildings",
+    "glossAr": "مهندس معماري"
+  },
+  "archive": {
+    "lemma": "archive",
+    "pos": "n",
+    "ipa": "/ˈɑːkaɪv/",
+    "defSimpleEn": "collection of stored records",
+    "glossAr": "أرشيف"
+  },
+  "asset": {
+    "lemma": "asset",
+    "pos": "n",
+    "ipa": "/ˈæset/",
+    "defSimpleEn": "useful item or resource",
+    "glossAr": "أصل / مورد"
+  },
+  "assume": {
+    "lemma": "assume",
+    "pos": "v",
+    "ipa": "/əˈsjuːm/",
+    "defSimpleEn": "accept without checking first",
+    "glossAr": "يفترض"
+  },
+  "awareness": {
+    "lemma": "awareness",
+    "pos": "n",
+    "ipa": "/əˈweənəs/",
+    "defSimpleEn": "knowledge of a topic",
+    "glossAr": "وعي"
+  },
+  "balanced": {
+    "lemma": "balanced",
+    "pos": "adj",
+    "ipa": "/ˈbælənst/",
+    "defSimpleEn": "fair and including all sides",
+    "glossAr": "متوازن"
+  },
+  "battery": {
+    "lemma": "battery",
+    "pos": "n",
+    "ipa": "/ˈbætəri/",
+    "defSimpleEn": "device that stores power",
+    "glossAr": "بطارية"
+  },
+  "biodegradable": {
+    "lemma": "biodegradable",
+    "pos": "adj",
+    "ipa": "/ˌbaɪəʊdɪˈɡreɪdəbl/",
+    "defSimpleEn": "breaks down safely in nature",
+    "glossAr": "قابل للتحلل"
+  },
+  "biology": {
+    "lemma": "biology",
+    "pos": "n",
+    "ipa": "/baɪˈɒlədʒi/",
+    "defSimpleEn": "science of living things",
+    "glossAr": "أحياء"
+  },
+  "blockbuster": {
+    "lemma": "blockbuster",
+    "pos": "n",
+    "ipa": "/ˈblɒkbʌstə/",
+    "defSimpleEn": "huge expensive hit movie",
+    "glossAr": "فيلم ضخم"
+  },
+  "blueprint": {
+    "lemma": "blueprint",
+    "pos": "n",
+    "ipa": "/ˈbluːprɪnt/",
+    "defSimpleEn": "detailed plan to follow",
+    "glossAr": "مخطط"
+  },
+  "boost": {
+    "lemma": "boost",
+    "pos": "v",
+    "ipa": "/buːst/",
+    "defSimpleEn": "increase or improve quickly",
+    "glossAr": "يعزّز"
+  },
+  "brick": {
+    "lemma": "brick",
+    "pos": "n",
+    "ipa": "/brɪk/",
+    "defSimpleEn": "hard block used for walls",
+    "glossAr": "طوب"
+  },
+  "bridge": {
+    "lemma": "bridge",
+    "pos": "n",
+    "ipa": "/brɪdʒ/",
+    "defSimpleEn": "road crossing over water",
+    "glossAr": "جسر"
+  },
+  "broadband": {
+    "lemma": "broadband",
+    "pos": "n",
+    "ipa": "/ˈbrɔːdbænd/",
+    "defSimpleEn": "fast internet connection",
+    "glossAr": "إنترنت سريع"
+  },
+  "browser": {
+    "lemma": "browser",
+    "pos": "n",
+    "ipa": "/ˈbraʊzə/",
+    "defSimpleEn": "app for viewing web pages",
+    "glossAr": "متصفح"
+  },
+  "budget": {
+    "lemma": "budget",
+    "pos": "n",
+    "ipa": "/ˈbʌdʒɪt/",
+    "defSimpleEn": "planned amount of money",
+    "glossAr": "ميزانية"
+  },
+  "buffering": {
+    "lemma": "buffering",
+    "pos": "n",
+    "ipa": "/ˈbʌfərɪŋ/",
+    "defSimpleEn": "pause while media loads",
+    "glossAr": "تقطيع التحميل"
+  },
+  "bundle": {
+    "lemma": "bundle",
+    "pos": "n",
+    "ipa": "/ˈbʌndl/",
+    "defSimpleEn": "group of files sent together",
+    "glossAr": "حزمة"
+  },
+  "burnout": {
+    "lemma": "burnout",
+    "pos": "n",
+    "ipa": "/ˈbɜːnaʊt/",
+    "defSimpleEn": "extreme tiredness from work",
+    "glossAr": "إرهاق"
+  },
+  "caching": {
+    "lemma": "caching",
+    "pos": "n",
+    "ipa": "/ˈkæʃɪŋ/",
+    "defSimpleEn": "saving files locally for speed",
+    "glossAr": "تخزين مؤقت"
+  },
+  "carbon": {
+    "lemma": "carbon",
+    "pos": "n",
+    "ipa": "/ˈkɑːbən/",
+    "defSimpleEn": "gas linked to climate warming",
+    "glossAr": "كربون"
+  },
+  "caution": {
+    "lemma": "caution",
+    "pos": "v",
+    "ipa": "/ˈkɔːʃn/",
+    "defSimpleEn": "warn someone to be careful",
+    "glossAr": "يحذّر"
+  },
+  "cement": {
+    "lemma": "cement",
+    "pos": "n",
+    "ipa": "/sɪˈment/",
+    "defSimpleEn": "grey powder used in concrete",
+    "glossAr": "إسمنت"
+  },
+  "central": {
+    "lemma": "central",
+    "pos": "adj",
+    "ipa": "/ˈsentrəl/",
+    "defSimpleEn": "in the middle or main",
+    "glossAr": "مركزي"
+  },
+  "channel": {
+    "lemma": "channel",
+    "pos": "v",
+    "ipa": "/ˈtʃænl/",
+    "defSimpleEn": "direct money or effort into",
+    "glossAr": "يوجّه"
+  },
+  "character": {
+    "lemma": "character",
+    "pos": "n",
+    "ipa": "/ˈkærəktə/",
+    "defSimpleEn": "unique style and feeling",
+    "glossAr": "طابع"
+  },
+  "checkpoint": {
+    "lemma": "checkpoint",
+    "pos": "n",
+    "ipa": "/ˈtʃekpɔɪnt/",
+    "defSimpleEn": "short stop to test progress",
+    "glossAr": "نقطة فحص"
+  },
+  "clinic": {
+    "lemma": "clinic",
+    "pos": "n",
+    "ipa": "/ˈklɪnɪk/",
+    "defSimpleEn": "small medical care centre",
+    "glossAr": "عيادة"
+  },
+  "clutter": {
+    "lemma": "clutter",
+    "pos": "n",
+    "ipa": "/ˈklʌtə/",
+    "defSimpleEn": "messy extra items on screen",
+    "glossAr": "فوضى بصرية"
+  },
+  "cohort": {
+    "lemma": "cohort",
+    "pos": "n",
+    "ipa": "/ˈkəʊhɔːt/",
+    "defSimpleEn": "group studied at one time",
+    "glossAr": "مجموعة دراسية"
+  },
+  "collaborate": {
+    "lemma": "collaborate",
+    "pos": "v",
+    "ipa": "/kəˈlæbəreɪt/",
+    "defSimpleEn": "work together on a task",
+    "glossAr": "يتعاون"
+  },
+  "combine": {
+    "lemma": "combine",
+    "pos": "v",
+    "ipa": "/kəmˈbaɪn/",
+    "defSimpleEn": "join two things together",
+    "glossAr": "يدمج"
+  },
+  "compact": {
+    "lemma": "compact",
+    "pos": "adj",
+    "ipa": "/kəmˈpækt/",
+    "defSimpleEn": "small and neatly packed",
+    "glossAr": "مدمج"
+  },
+  "complaint": {
+    "lemma": "complaint",
+    "pos": "n",
+    "ipa": "/kəmˈpleɪnt/",
+    "defSimpleEn": "report of a problem",
+    "glossAr": "شكوى"
+  },
+  "compressed": {
+    "lemma": "compressed",
+    "pos": "adj",
+    "ipa": "/kəmˈprest/",
+    "defSimpleEn": "made smaller in file size",
+    "glossAr": "مضغوط"
+  },
+  "concept": {
+    "lemma": "concept",
+    "pos": "n",
+    "ipa": "/ˈkɒnsept/",
+    "defSimpleEn": "key idea or principle",
+    "glossAr": "مفهوم"
+  },
+  "concise": {
+    "lemma": "concise",
+    "pos": "adj",
+    "ipa": "/kənˈsaɪs/",
+    "defSimpleEn": "short and clear in words",
+    "glossAr": "مختصر"
+  },
+  "concrete": {
+    "lemma": "concrete",
+    "pos": "n",
+    "ipa": "/ˈkɒŋkriːt/",
+    "defSimpleEn": "hard grey building material",
+    "glossAr": "خرسانة"
+  },
+  "consume": {
+    "lemma": "consume",
+    "pos": "v",
+    "ipa": "/kənˈsjuːm/",
+    "defSimpleEn": "use, watch, or eat up",
+    "glossAr": "يستهلك"
+  },
+  "contend": {
+    "lemma": "contend",
+    "pos": "v",
+    "ipa": "/kənˈtend/",
+    "defSimpleEn": "argue firmly about a view",
+    "glossAr": "يؤكد / يجادل"
+  },
+  "core": {
+    "lemma": "core",
+    "pos": "adj",
+    "ipa": "/kɔː/",
+    "defSimpleEn": "central and most important",
+    "glossAr": "أساسي"
+  },
+  "corporate": {
+    "lemma": "corporate",
+    "pos": "adj",
+    "ipa": "/ˈkɔːpərət/",
+    "defSimpleEn": "linked to large businesses",
+    "glossAr": "خاص بالشركات"
+  },
+  "correction": {
+    "lemma": "correction",
+    "pos": "n",
+    "ipa": "/kəˈrekʃn/",
+    "defSimpleEn": "fix made to a mistake",
+    "glossAr": "تصحيح"
+  },
+  "corrective": {
+    "lemma": "corrective",
+    "pos": "adj",
+    "ipa": "/kəˈrektɪv/",
+    "defSimpleEn": "intended to fix an error",
+    "glossAr": "تصحيحي"
+  },
+  "costly": {
+    "lemma": "costly",
+    "pos": "adj",
+    "ipa": "/ˈkɒstli/",
+    "defSimpleEn": "very expensive to buy",
+    "glossAr": "مكلّف"
+  },
+  "coverage": {
+    "lemma": "coverage",
+    "pos": "n",
+    "ipa": "/ˈkʌvərɪdʒ/",
+    "defSimpleEn": "reach of mobile or service",
+    "glossAr": "تغطية"
+  },
+  "crossing": {
+    "lemma": "crossing",
+    "pos": "n",
+    "ipa": "/ˈkrɒsɪŋ/",
+    "defSimpleEn": "place to travel across",
+    "glossAr": "معبر"
+  },
+  "cultural": {
+    "lemma": "cultural",
+    "pos": "adj",
+    "ipa": "/ˈkʌltʃərəl/",
+    "defSimpleEn": "related to arts and traditions",
+    "glossAr": "ثقافي"
+  },
+  "curb": {
+    "lemma": "curb",
+    "pos": "v",
+    "ipa": "/kɜːb/",
+    "defSimpleEn": "limit or reduce something",
+    "glossAr": "يكبح / يحدّ"
+  },
+  "customer": {
+    "lemma": "customer",
+    "pos": "n",
+    "ipa": "/ˈkʌstəmə/",
+    "defSimpleEn": "person buying goods or help",
+    "glossAr": "عميل"
+  },
+  "customs": {
+    "lemma": "customs",
+    "pos": "n",
+    "ipa": "/ˈkʌstəmz/",
+    "defSimpleEn": "border office checking trade",
+    "glossAr": "جمارك"
+  },
+  "deck": {
+    "lemma": "deck",
+    "pos": "n",
+    "ipa": "/dek/",
+    "defSimpleEn": "flat level on a bridge",
+    "glossAr": "سطح / طابق"
+  },
+  "delayed": {
+    "lemma": "delayed",
+    "pos": "adj",
+    "ipa": "/dɪˈleɪd/",
+    "defSimpleEn": "happening later than expected",
+    "glossAr": "متأخر"
+  },
+  "departure": {
+    "lemma": "departure",
+    "pos": "n",
+    "ipa": "/dɪˈpɑːtʃə/",
+    "defSimpleEn": "leaving time of transport",
+    "glossAr": "مغادرة"
+  },
+  "dependency": {
+    "lemma": "dependency",
+    "pos": "n",
+    "ipa": "/dɪˈpendənsi/",
+    "defSimpleEn": "relying heavily on one thing",
+    "glossAr": "اعتماد"
+  },
+  "design": {
+    "lemma": "design",
+    "pos": "n",
+    "ipa": "/dɪˈzaɪn/",
+    "defSimpleEn": "plan for how something works",
+    "glossAr": "تصميم"
+  },
+  "discovery": {
+    "lemma": "discovery",
+    "pos": "n",
+    "ipa": "/dɪˈskʌvəri/",
+    "defSimpleEn": "important new thing found",
+    "glossAr": "اكتشاف"
+  },
+  "disused": {
+    "lemma": "disused",
+    "pos": "adj",
+    "ipa": "/dɪsˈjuːzd/",
+    "defSimpleEn": "no longer being used",
+    "glossAr": "مهجور"
+  },
+  "diverse": {
+    "lemma": "diverse",
+    "pos": "adj",
+    "ipa": "/daɪˈvɜːs/",
+    "defSimpleEn": "containing many different kinds",
+    "glossAr": "متنوّع"
+  },
+  "divert": {
+    "lemma": "divert",
+    "pos": "v",
+    "ipa": "/daɪˈvɜːt/",
+    "defSimpleEn": "move something away from path",
+    "glossAr": "يحوّل مسار"
+  },
+  "documentary": {
+    "lemma": "documentary",
+    "pos": "n",
+    "ipa": "/ˌdɒkjʊˈmentri/",
+    "defSimpleEn": "film about real-life facts",
+    "glossAr": "فيلم وثائقي"
+  },
+  "drama": {
+    "lemma": "drama",
+    "pos": "n",
+    "ipa": "/ˈdrɑːmə/",
+    "defSimpleEn": "serious story film or play",
+    "glossAr": "دراما"
+  },
+  "drill": {
+    "lemma": "drill",
+    "pos": "n",
+    "ipa": "/drɪl/",
+    "defSimpleEn": "short focused practice exercise",
+    "glossAr": "تمرين"
+  },
+  "driven": {
+    "lemma": "driven",
+    "pos": "adj",
+    "ipa": "/ˈdrɪvn/",
+    "defSimpleEn": "powered or guided by something",
+    "glossAr": "مدفوع بـ"
+  },
+  "durable": {
+    "lemma": "durable",
+    "pos": "adj",
+    "ipa": "/ˈdjʊərəbl/",
+    "defSimpleEn": "lasting for a long time",
+    "glossAr": "مستدام / متين"
+  },
+  "dweller": {
+    "lemma": "dweller",
+    "pos": "n",
+    "ipa": "/ˈdwelə/",
+    "defSimpleEn": "person living in a place",
+    "glossAr": "ساكن"
+  },
+  "eager": {
+    "lemma": "eager",
+    "pos": "adj",
+    "ipa": "/ˈiːɡə/",
+    "defSimpleEn": "very excited to do something",
+    "glossAr": "متحمس"
+  },
+  "economics": {
+    "lemma": "economics",
+    "pos": "n",
+    "ipa": "/ˌiːkəˈnɒmɪks/",
+    "defSimpleEn": "study of money and trade",
+    "glossAr": "اقتصاد"
+  },
+  "economist": {
+    "lemma": "economist",
+    "pos": "n",
+    "ipa": "/ɪˈkɒnəmɪst/",
+    "defSimpleEn": "expert in money and markets",
+    "glossAr": "اقتصادي"
+  },
+  "editing": {
+    "lemma": "editing",
+    "pos": "n",
+    "ipa": "/ˈedɪtɪŋ/",
+    "defSimpleEn": "checking and fixing written text",
+    "glossAr": "تحرير"
+  },
+  "effective": {
+    "lemma": "effective",
+    "pos": "adj",
+    "ipa": "/ɪˈfektɪv/",
+    "defSimpleEn": "producing the desired result",
+    "glossAr": "فعّال"
+  },
+  "elevate": {
+    "lemma": "elevate",
+    "pos": "v",
+    "ipa": "/ˈelɪveɪt/",
+    "defSimpleEn": "raise to a higher level",
+    "glossAr": "يرفع"
+  },
+  "emerge": {
+    "lemma": "emerge",
+    "pos": "v",
+    "ipa": "/ɪˈmɜːdʒ/",
+    "defSimpleEn": "appear or develop over time",
+    "glossAr": "يظهر / ينبثق"
+  },
+  "emergency": {
+    "lemma": "emergency",
+    "pos": "n",
+    "ipa": "/ɪˈmɜːdʒənsi/",
+    "defSimpleEn": "urgent dangerous situation",
+    "glossAr": "طوارئ"
+  },
+  "employer": {
+    "lemma": "employer",
+    "pos": "n",
+    "ipa": "/ɪmˈplɔɪə/",
+    "defSimpleEn": "company that hires workers",
+    "glossAr": "صاحب عمل"
+  },
+  "employment": {
+    "lemma": "employment",
+    "pos": "n",
+    "ipa": "/ɪmˈplɔɪmənt/",
+    "defSimpleEn": "having paid work or jobs",
+    "glossAr": "توظيف"
+  },
+  "enhance": {
+    "lemma": "enhance",
+    "pos": "v",
+    "ipa": "/ɪnˈhɑːns/",
+    "defSimpleEn": "improve quality or strength",
+    "glossAr": "يعزّز"
+  },
+  "ensure": {
+    "lemma": "ensure",
+    "pos": "v",
+    "ipa": "/ɪnˈʃʊə/",
+    "defSimpleEn": "make sure something happens",
+    "glossAr": "يضمن"
+  },
+  "equipment": {
+    "lemma": "equipment",
+    "pos": "n",
+    "ipa": "/ɪˈkwɪpmənt/",
+    "defSimpleEn": "tools needed for a job",
+    "glossAr": "معدات"
+  },
+  "equity": {
+    "lemma": "equity",
+    "pos": "n",
+    "ipa": "/ˈekwəti/",
+    "defSimpleEn": "fairness and equal opportunity",
+    "glossAr": "عدالة / إنصاف"
+  },
+  "erase": {
+    "lemma": "erase",
+    "pos": "v",
+    "ipa": "/ɪˈreɪz/",
+    "defSimpleEn": "wipe out or remove fully",
+    "glossAr": "يمحو"
+  },
+  "exchange": {
+    "lemma": "exchange",
+    "pos": "n",
+    "ipa": "/ɪksˈtʃeɪndʒ/",
+    "defSimpleEn": "sharing skills or items mutually",
+    "glossAr": "تبادل"
+  },
+  "expansion": {
+    "lemma": "expansion",
+    "pos": "n",
+    "ipa": "/ɪkˈspænʃn/",
+    "defSimpleEn": "act of growing bigger",
+    "glossAr": "توسّع"
+  },
+  "experienced": {
+    "lemma": "experienced",
+    "pos": "adj",
+    "ipa": "/ɪkˈspɪəriənst/",
+    "defSimpleEn": "skilled from long practice",
+    "glossAr": "ذو خبرة"
+  },
+  "exporter": {
+    "lemma": "exporter",
+    "pos": "n",
+    "ipa": "/ekˈspɔːtə/",
+    "defSimpleEn": "person or firm selling abroad",
+    "glossAr": "مصدّر"
+  },
+  "faculty": {
+    "lemma": "faculty",
+    "pos": "n",
+    "ipa": "/ˈfæklti/",
+    "defSimpleEn": "university department of teachers",
+    "glossAr": "كلية"
+  },
+  "farming": {
+    "lemma": "farming",
+    "pos": "n",
+    "ipa": "/ˈfɑːmɪŋ/",
+    "defSimpleEn": "growing crops or raising animals",
+    "glossAr": "زراعة"
+  },
+  "favour": {
+    "lemma": "favour",
+    "pos": "v",
+    "ipa": "/ˈfeɪvə/",
+    "defSimpleEn": "prefer one option over others",
+    "glossAr": "يفضّل"
+  },
+  "feedback": {
+    "lemma": "feedback",
+    "pos": "n",
+    "ipa": "/ˈfiːdbæk/",
+    "defSimpleEn": "helpful advice on your work",
+    "glossAr": "تغذية راجعة"
+  },
+  "ferry": {
+    "lemma": "ferry",
+    "pos": "n",
+    "ipa": "/ˈferi/",
+    "defSimpleEn": "boat carrying people across water",
+    "glossAr": "عبّارة"
+  },
+  "fertility": {
+    "lemma": "fertility",
+    "pos": "n",
+    "ipa": "/fəˈtɪləti/",
+    "defSimpleEn": "ability of soil to grow crops",
+    "glossAr": "خصوبة"
+  },
+  "fibre": {
+    "lemma": "fibre",
+    "pos": "n",
+    "ipa": "/ˈfaɪbə/",
+    "defSimpleEn": "ultra-fast optical internet cable",
+    "glossAr": "ألياف بصرية"
+  },
+  "filter": {
+    "lemma": "filter",
+    "pos": "v",
+    "ipa": "/ˈfɪltə/",
+    "defSimpleEn": "clean harmful items out",
+    "glossAr": "يصفّي"
+  },
+  "financial": {
+    "lemma": "financial",
+    "pos": "adj",
+    "ipa": "/faɪˈnænʃl/",
+    "defSimpleEn": "related to money and costs",
+    "glossAr": "مالي"
+  },
+  "finding": {
+    "lemma": "finding",
+    "pos": "n",
+    "ipa": "/ˈfaɪndɪŋ/",
+    "defSimpleEn": "result discovered in research",
+    "glossAr": "نتيجة بحثية"
+  },
+  "fiscal": {
+    "lemma": "fiscal",
+    "pos": "adj",
+    "ipa": "/ˈfɪskl/",
+    "defSimpleEn": "linked to public taxes or budgets",
+    "glossAr": "مالي حكومي"
+  },
+  "fitness": {
+    "lemma": "fitness",
+    "pos": "n",
+    "ipa": "/ˈfɪtnəs/",
+    "defSimpleEn": "being physically strong and healthy",
+    "glossAr": "لياقة"
+  },
+  "flashcard": {
+    "lemma": "flashcard",
+    "pos": "n",
+    "ipa": "/ˈflæʃkɑːd/",
+    "defSimpleEn": "study card for active recall",
+    "glossAr": "بطاقة مراجعة"
+  },
+  "flatten": {
+    "lemma": "flatten",
+    "pos": "v",
+    "ipa": "/ˈflætn/",
+    "defSimpleEn": "make flat or all alike",
+    "glossAr": "يطمس التنوع"
+  },
+  "fleet": {
+    "lemma": "fleet",
+    "pos": "n",
+    "ipa": "/fliːt/",
+    "defSimpleEn": "group of buses or vehicles",
+    "glossAr": "أسطول"
+  },
+  "flood": {
+    "lemma": "flood",
+    "pos": "n",
+    "ipa": "/flʌd/",
+    "defSimpleEn": "water covering dry land",
+    "glossAr": "فيضان"
+  },
+  "flooding": {
+    "lemma": "flooding",
+    "pos": "n",
+    "ipa": "/ˈflʌdɪŋ/",
+    "defSimpleEn": "water overflowing streets or homes",
+    "glossAr": "فيضانات"
+  },
+  "following": {
+    "lemma": "following",
+    "pos": "n",
+    "ipa": "/ˈfɒləʊɪŋ/",
+    "defSimpleEn": "group of loyal fans",
+    "glossAr": "قاعدة متابعين"
+  },
+  "footpath": {
+    "lemma": "footpath",
+    "pos": "n",
+    "ipa": "/ˈfʊtpɑːθ/",
+    "defSimpleEn": "path used only by walkers",
+    "glossAr": "ممر مشاة"
+  },
+  "formula": {
+    "lemma": "formula",
+    "pos": "n",
+    "ipa": "/ˈfɔːmjələ/",
+    "defSimpleEn": "repeated pattern or recipe",
+    "glossAr": "صيغة تقليدية"
+  },
+  "foster": {
+    "lemma": "foster",
+    "pos": "v",
+    "ipa": "/ˈfɒstə/",
+    "defSimpleEn": "help something grow steadily",
+    "glossAr": "ينمّي"
+  },
+  "fragile": {
+    "lemma": "fragile",
+    "pos": "adj",
+    "ipa": "/ˈfrædʒaɪl/",
+    "defSimpleEn": "easy to break or damage",
+    "glossAr": "هشّ"
+  },
+  "frequently": {
+    "lemma": "frequently",
+    "pos": "adv",
+    "ipa": "/ˈfriːkwəntli/",
+    "defSimpleEn": "very often or regularly",
+    "glossAr": "بشكل متكرر"
+  },
+  "funding": {
+    "lemma": "funding",
+    "pos": "n",
+    "ipa": "/ˈfʌndɪŋ/",
+    "defSimpleEn": "money provided for a project",
+    "glossAr": "تمويل"
+  },
+  "generic": {
+    "lemma": "generic",
+    "pos": "adj",
+    "ipa": "/dʒəˈnerɪk/",
+    "defSimpleEn": "plain with no unique style",
+    "glossAr": "تقليدي / عام"
+  },
+  "genuine": {
+    "lemma": "genuine",
+    "pos": "adj",
+    "ipa": "/ˈdʒenjuɪn/",
+    "defSimpleEn": "real and truly honest",
+    "glossAr": "حقيقي"
+  },
+  "graduate": {
+    "lemma": "graduate",
+    "pos": "n",
+    "ipa": "/ˈɡrædʒuət/",
+    "defSimpleEn": "person who finished university",
+    "glossAr": "خرّيج"
+  },
+  "grant": {
+    "lemma": "grant",
+    "pos": "n",
+    "ipa": "/ɡrɑːnt/",
+    "defSimpleEn": "money given for research",
+    "glossAr": "منحة مالية"
+  },
+  "grower": {
+    "lemma": "grower",
+    "pos": "n",
+    "ipa": "/ˈɡrəʊə/",
+    "defSimpleEn": "farmer growing crops for sale",
+    "glossAr": "مزارع"
+  },
+  "handoff": {
+    "lemma": "handoff",
+    "pos": "n",
+    "ipa": "/ˈhændɒf/",
+    "defSimpleEn": "passing work to another team",
+    "glossAr": "تسليم مهام"
+  },
+  "harvest": {
+    "lemma": "harvest",
+    "pos": "n",
+    "ipa": "/ˈhɑːvɪst/",
+    "defSimpleEn": "crops gathered each season",
+    "glossAr": "حصاد"
+  },
+  "healthcare": {
+    "lemma": "healthcare",
+    "pos": "n",
+    "ipa": "/ˈhelθkeə/",
+    "defSimpleEn": "medical services for people",
+    "glossAr": "رعاية صحية"
+  },
+  "heavily": {
+    "lemma": "heavily",
+    "pos": "adv",
+    "ipa": "/ˈhevɪli/",
+    "defSimpleEn": "to a very large degree",
+    "glossAr": "بكثافة"
+  },
+  "helpline": {
+    "lemma": "helpline",
+    "pos": "n",
+    "ipa": "/ˈhelplaɪn/",
+    "defSimpleEn": "phone service helping callers",
+    "glossAr": "خط مساعدة"
+  },
+  "highway": {
+    "lemma": "highway",
+    "pos": "n",
+    "ipa": "/ˈhaɪweɪ/",
+    "defSimpleEn": "wide fast road for cars",
+    "glossAr": "طريق سريع"
+  },
+  "historic": {
+    "lemma": "historic",
+    "pos": "adj",
+    "ipa": "/hɪˈstɒrɪk/",
+    "defSimpleEn": "old and historically important",
+    "glossAr": "تاريخي"
+  },
+  "horizon": {
+    "lemma": "horizon",
+    "pos": "n",
+    "ipa": "/həˈraɪzn/",
+    "defSimpleEn": "range of future time planned",
+    "glossAr": "أفق"
+  },
+  "hurdle": {
+    "lemma": "hurdle",
+    "pos": "n",
+    "ipa": "/ˈhɜːdl/",
+    "defSimpleEn": "difficulty blocking easy progress",
+    "glossAr": "عقبة"
+  },
+  "hybrid": {
+    "lemma": "hybrid",
+    "pos": "adj",
+    "ipa": "/ˈhaɪbrɪd/",
+    "defSimpleEn": "mixing office and remote work",
+    "glossAr": "هجين"
+  },
+  "identity": {
+    "lemma": "identity",
+    "pos": "n",
+    "ipa": "/aɪˈdentəti/",
+    "defSimpleEn": "traits defining a culture",
+    "glossAr": "هوية"
+  },
+  "ignore": {
+    "lemma": "ignore",
+    "pos": "v",
+    "ipa": "/ɪɡˈnɔː/",
+    "defSimpleEn": "pay no attention to something",
+    "glossAr": "يتجاهل"
+  },
+  "impact": {
+    "lemma": "impact",
+    "pos": "n",
+    "ipa": "/ˈɪmpækt/",
+    "defSimpleEn": "strong effect on something",
+    "glossAr": "تأثير"
+  },
+  "independent": {
+    "lemma": "independent",
+    "pos": "adj",
+    "ipa": "/ˌɪndɪˈpendənt/",
+    "defSimpleEn": "free from outside control",
+    "glossAr": "مستقل"
+  },
+  "induce": {
+    "lemma": "induce",
+    "pos": "v",
+    "ipa": "/ɪnˈdjuːs/",
+    "defSimpleEn": "cause something extra to occur",
+    "glossAr": "يستحثّ / يولّد"
+  },
+  "industry": {
+    "lemma": "industry",
+    "pos": "n",
+    "ipa": "/ˈɪndəstri/",
+    "defSimpleEn": "sector making goods or films",
+    "glossAr": "صناعة"
+  },
+  "inner": {
+    "lemma": "inner",
+    "pos": "adj",
+    "ipa": "/ˈɪnə/",
+    "defSimpleEn": "close to the city centre",
+    "glossAr": "داخلي"
+  },
+  "inquiry": {
+    "lemma": "inquiry",
+    "pos": "n",
+    "ipa": "/ɪnˈkwaɪəri/",
+    "defSimpleEn": "careful asking and research",
+    "glossAr": "بحث / تقصٍّ"
+  },
+  "international": {
+    "lemma": "international",
+    "pos": "adj",
+    "ipa": "/ˌɪntəˈnæʃənl/",
+    "defSimpleEn": "involving many different countries",
+    "glossAr": "دولي"
+  },
+  "introduce": {
+    "lemma": "introduce",
+    "pos": "v",
+    "ipa": "/ˌɪntrəˈdjuːs/",
+    "defSimpleEn": "bring in for the first time",
+    "glossAr": "يطرح / يدخل"
+  },
+  "investor": {
+    "lemma": "investor",
+    "pos": "n",
+    "ipa": "/ɪnˈvestə/",
+    "defSimpleEn": "person putting money into firms",
+    "glossAr": "مستثمر"
+  },
+  "journal": {
+    "lemma": "journal",
+    "pos": "n",
+    "ipa": "/ˈdʒɜːnl/",
+    "defSimpleEn": "academic magazine with studies",
+    "glossAr": "مجلة علمية"
+  },
+  "landfill": {
+    "lemma": "landfill",
+    "pos": "n",
+    "ipa": "/ˈlændfɪl/",
+    "defSimpleEn": "site where waste is buried",
+    "glossAr": "مكب نفايات"
+  },
+  "lane": {
+    "lemma": "lane",
+    "pos": "n",
+    "ipa": "/leɪn/",
+    "defSimpleEn": "marked strip for vehicles",
+    "glossAr": "مسار"
+  },
+  "latency": {
+    "lemma": "latency",
+    "pos": "n",
+    "ipa": "/ˈleɪtənsi/",
+    "defSimpleEn": "delay time before response",
+    "glossAr": "زمن التأخير"
+  },
+  "lengthy": {
+    "lemma": "lengthy",
+    "pos": "adj",
+    "ipa": "/ˈleŋθi/",
+    "defSimpleEn": "lasting a very long time",
+    "glossAr": "مطوّل"
+  },
+  "loft": {
+    "lemma": "loft",
+    "pos": "n",
+    "ipa": "/lɒft/",
+    "defSimpleEn": "large open upstairs apartment",
+    "glossAr": "شقة علوية"
+  },
+  "log": {
+    "lemma": "log",
+    "pos": "n",
+    "ipa": "/lɒɡ/",
+    "defSimpleEn": "written record of events",
+    "glossAr": "سجل"
+  },
+  "loyalty": {
+    "lemma": "loyalty",
+    "pos": "n",
+    "ipa": "/ˈlɔɪəlti/",
+    "defSimpleEn": "strong steady support over time",
+    "glossAr": "ولاء"
+  },
+  "luxury": {
+    "lemma": "luxury",
+    "pos": "n",
+    "ipa": "/ˈlʌkʃəri/",
+    "defSimpleEn": "nice extra that is optional",
+    "glossAr": "رفاهية"
+  },
+  "magnify": {
+    "lemma": "magnify",
+    "pos": "v",
+    "ipa": "/ˈmæɡnɪfaɪ/",
+    "defSimpleEn": "make a problem seem bigger",
+    "glossAr": "يضخّم"
+  },
+  "manufacturing": {
+    "lemma": "manufacturing",
+    "pos": "n",
+    "ipa": "/ˌmænjuˈfæktʃərɪŋ/",
+    "defSimpleEn": "making goods inside factories",
+    "glossAr": "تصنيع"
+  },
+  "margin": {
+    "lemma": "margin",
+    "pos": "n",
+    "ipa": "/ˈmɑːdʒɪn/",
+    "defSimpleEn": "blank edge beside text",
+    "glossAr": "هامش"
+  },
+  "marsh": {
+    "lemma": "marsh",
+    "pos": "n",
+    "ipa": "/mɑːʃ/",
+    "defSimpleEn": "wet grassy land near water",
+    "glossAr": "مستنقع"
+  },
+  "mastery": {
+    "lemma": "mastery",
+    "pos": "n",
+    "ipa": "/ˈmɑːstəri/",
+    "defSimpleEn": "full deep skill in a subject",
+    "glossAr": "إتقان"
+  },
+  "megabyte": {
+    "lemma": "megabyte",
+    "pos": "n",
+    "ipa": "/ˈmeɡəbaɪt/",
+    "defSimpleEn": "unit measuring digital file size",
+    "glossAr": "ميجابايت"
+  },
+  "membership": {
+    "lemma": "membership",
+    "pos": "n",
+    "ipa": "/ˈmembəʃɪp/",
+    "defSimpleEn": "paid right to join a club",
+    "glossAr": "عضوية"
+  },
+  "merely": {
+    "lemma": "merely",
+    "pos": "adv",
+    "ipa": "/ˈmɪəli/",
+    "defSimpleEn": "only and nothing more",
+    "glossAr": "مجرد"
+  },
+  "ministry": {
+    "lemma": "ministry",
+    "pos": "n",
+    "ipa": "/ˈmɪnɪstri/",
+    "defSimpleEn": "government office or department",
+    "glossAr": "وزارة"
+  },
+  "modernise": {
+    "lemma": "modernise",
+    "pos": "v",
+    "ipa": "/ˈmɒdənaɪz/",
+    "defSimpleEn": "update to newer standards",
+    "glossAr": "يحدّث"
+  },
+  "modest": {
+    "lemma": "modest",
+    "pos": "adj",
+    "ipa": "/ˈmɒdɪst/",
+    "defSimpleEn": "small and not extreme",
+    "glossAr": "متواضع / بسيط"
+  },
+  "modestly": {
+    "lemma": "modestly",
+    "pos": "adv",
+    "ipa": "/ˈmɒdɪstli/",
+    "defSimpleEn": "by only a small amount",
+    "glossAr": "بشكل طفيف"
+  },
+  "motorway": {
+    "lemma": "motorway",
+    "pos": "n",
+    "ipa": "/ˈməʊtəweɪ/",
+    "defSimpleEn": "fast major road between cities",
+    "glossAr": "طريق سيار"
+  },
+  "opportunity": {
+    "lemma": "opportunity",
+    "pos": "n",
+    "ipa": "/ˌɒpəˈtjuːnəti/",
+    "defSimpleEn": "good chance to do something",
+    "glossAr": "فرصة"
+  },
+  "overdevelopment": {
+    "lemma": "overdevelopment",
+    "pos": "n",
+    "ipa": "/ˌəʊvədɪˈveləpmənt/",
+    "defSimpleEn": "too much new building",
+    "glossAr": "عمران مفرط"
+  },
+  "overnight": {
+    "lemma": "overnight",
+    "pos": "adv",
+    "ipa": "/ˌəʊvəˈnaɪt/",
+    "defSimpleEn": "during the night hours",
+    "glossAr": "ليلاً"
+  },
+  "packaging": {
+    "lemma": "packaging",
+    "pos": "n",
+    "ipa": "/ˈpækɪdʒɪŋ/",
+    "defSimpleEn": "box or wrap around goods",
+    "glossAr": "تغليف"
+  },
+  "passive": {
+    "lemma": "passive",
+    "pos": "adj",
+    "ipa": "/ˈpæsɪv/",
+    "defSimpleEn": "reading without active thinking",
+    "glossAr": "سلبي"
+  },
+  "pavement": {
+    "lemma": "pavement",
+    "pos": "n",
+    "ipa": "/ˈpeɪvmənt/",
+    "defSimpleEn": "side path beside a street",
+    "glossAr": "رصيف"
+  },
+  "peer": {
+    "lemma": "peer",
+    "pos": "n",
+    "ipa": "/pɪə/",
+    "defSimpleEn": "student at the same level",
+    "glossAr": "زميل / قرين"
+  },
+  "pillar": {
+    "lemma": "pillar",
+    "pos": "n",
+    "ipa": "/ˈpɪlə/",
+    "defSimpleEn": "strong core support of a plan",
+    "glossAr": "ركيزة"
+  },
+  "pilot": {
+    "lemma": "pilot",
+    "pos": "v",
+    "ipa": "/ˈpaɪlət/",
+    "defSimpleEn": "test a new idea first",
+    "glossAr": "يجرّب"
+  },
+  "policy": {
+    "lemma": "policy",
+    "pos": "n",
+    "ipa": "/ˈpɒləsi/",
+    "defSimpleEn": "official rule or plan",
+    "glossAr": "سياسة"
+  },
+  "political": {
+    "lemma": "political",
+    "pos": "adj",
+    "ipa": "/pəˈlɪtɪkl/",
+    "defSimpleEn": "linked to government or voters",
+    "glossAr": "سياسي"
+  },
+  "portal": {
+    "lemma": "portal",
+    "pos": "n",
+    "ipa": "/ˈpɔːtl/",
+    "defSimpleEn": "online entry gate for services",
+    "glossAr": "بوابة إلكترونية"
+  },
+  "precede": {
+    "lemma": "precede",
+    "pos": "v",
+    "ipa": "/prɪˈsiːd/",
+    "defSimpleEn": "happen right before another",
+    "glossAr": "يسبق"
+  },
+  "predictable": {
+    "lemma": "predictable",
+    "pos": "adj",
+    "ipa": "/prɪˈdɪktəbl/",
+    "defSimpleEn": "easy to expect in advance",
+    "glossAr": "متوقّع"
+  },
+  "pricing": {
+    "lemma": "pricing",
+    "pos": "n",
+    "ipa": "/ˈpraɪsɪŋ/",
+    "defSimpleEn": "way prices or fees are set",
+    "glossAr": "تسعير"
+  },
+  "primary": {
+    "lemma": "primary",
+    "pos": "adj",
+    "ipa": "/ˈpraɪməri/",
+    "defSimpleEn": "main or original first source",
+    "glossAr": "أساسي / أولي"
+  },
+  "production": {
+    "lemma": "production",
+    "pos": "n",
+    "ipa": "/prəˈdʌkʃn/",
+    "defSimpleEn": "making goods or client work",
+    "glossAr": "إنتاج"
+  },
+  "profit": {
+    "lemma": "profit",
+    "pos": "n",
+    "ipa": "/ˈprɒfɪt/",
+    "defSimpleEn": "money kept after paying costs",
+    "glossAr": "ربح"
+  },
+  "prompt": {
+    "lemma": "prompt",
+    "pos": "adj",
+    "ipa": "/prɒmpt/",
+    "defSimpleEn": "done quickly with no delay",
+    "glossAr": "فوري / سريع"
+  },
+  "proportion": {
+    "lemma": "proportion",
+    "pos": "n",
+    "ipa": "/prəˈpɔːʃn/",
+    "defSimpleEn": "part compared to the whole",
+    "glossAr": "نسبة"
+  },
+  "pump": {
+    "lemma": "pump",
+    "pos": "v",
+    "ipa": "/pʌmp/",
+    "defSimpleEn": "push water out with machines",
+    "glossAr": "يضخّ"
+  },
+  "railway": {
+    "lemma": "railway",
+    "pos": "n",
+    "ipa": "/ˈreɪlweɪ/",
+    "defSimpleEn": "track system used by trains",
+    "glossAr": "سكة حديد"
+  },
+  "rainwater": {
+    "lemma": "rainwater",
+    "pos": "n",
+    "ipa": "/ˈreɪnwɔːtə/",
+    "defSimpleEn": "water falling from the sky",
+    "glossAr": "مياه الأمطار"
+  },
+  "reform": {
+    "lemma": "reform",
+    "pos": "n",
+    "ipa": "/rɪˈfɔːm/",
+    "defSimpleEn": "major change improving a system",
+    "glossAr": "إصلاح"
+  },
+  "repetition": {
+    "lemma": "repetition",
+    "pos": "n",
+    "ipa": "/ˌrepəˈtɪʃn/",
+    "defSimpleEn": "doing something many times",
+    "glossAr": "تكرار"
+  },
+  "reread": {
+    "lemma": "reread",
+    "pos": "v",
+    "ipa": "/ˌriːˈriːd/",
+    "defSimpleEn": "read the same text again",
+    "glossAr": "يعيد القراءة"
+  },
+  "researcher": {
+    "lemma": "researcher",
+    "pos": "n",
+    "ipa": "/rɪˈsɜːtʃə/",
+    "defSimpleEn": "person conducting scientific studies",
+    "glossAr": "باحث"
+  },
+  "reserve": {
+    "lemma": "reserve",
+    "pos": "v",
+    "ipa": "/rɪˈzɜːv/",
+    "defSimpleEn": "keep safely for one purpose",
+    "glossAr": "يخصّص / يحجز"
+  },
+  "reshape": {
+    "lemma": "reshape",
+    "pos": "v",
+    "ipa": "/ˌriːˈʃeɪp/",
+    "defSimpleEn": "change the shape or habits",
+    "glossAr": "يعيد تشكيل"
+  },
+  "respondent": {
+    "lemma": "respondent",
+    "pos": "n",
+    "ipa": "/rɪˈspɒndənt/",
+    "defSimpleEn": "person answering a survey",
+    "glossAr": "مشارك في استبيان"
+  },
+  "responsible": {
+    "lemma": "responsible",
+    "pos": "adj",
+    "ipa": "/rɪˈspɒnsəbl/",
+    "defSimpleEn": "caring and acting with duty",
+    "glossAr": "مسؤول"
+  },
+  "restoration": {
+    "lemma": "restoration",
+    "pos": "n",
+    "ipa": "/ˌrestəˈreɪʃn/",
+    "defSimpleEn": "bringing back to good state",
+    "glossAr": "ترميم"
+  },
+  "restore": {
+    "lemma": "restore",
+    "pos": "v",
+    "ipa": "/rɪˈstɔː/",
+    "defSimpleEn": "bring back to earlier shape",
+    "glossAr": "يستعيد / يرمّم"
+  },
+  "retail": {
+    "lemma": "retail",
+    "pos": "n",
+    "ipa": "/ˈriːteɪl/",
+    "defSimpleEn": "selling goods to everyday buyers",
+    "glossAr": "تجارة التجزئة"
+  },
+  "retain": {
+    "lemma": "retain",
+    "pos": "v",
+    "ipa": "/rɪˈteɪn/",
+    "defSimpleEn": "keep inside without losing",
+    "glossAr": "يحتفظ بـ"
+  },
+  "retiree": {
+    "lemma": "retiree",
+    "pos": "n",
+    "ipa": "/rɪˌtaɪəˈriː/",
+    "defSimpleEn": "person stopped working after career",
+    "glossAr": "متقاعد"
+  },
+  "reuse": {
+    "lemma": "reuse",
+    "pos": "n",
+    "ipa": "/ˌriːˈjuːz/",
+    "defSimpleEn": "using an old thing again",
+    "glossAr": "إعادة استخدام"
+  },
+  "reveal": {
+    "lemma": "reveal",
+    "pos": "v",
+    "ipa": "/rɪˈviːl/",
+    "defSimpleEn": "show clearly what was hidden",
+    "glossAr": "يكشف"
+  },
+  "reverse": {
+    "lemma": "reverse",
+    "pos": "v",
+    "ipa": "/rɪˈvɜːs/",
+    "defSimpleEn": "turn completely back around",
+    "glossAr": "يعكس"
+  },
+  "reviewer": {
+    "lemma": "reviewer",
+    "pos": "n",
+    "ipa": "/rɪˈvjuːə/",
+    "defSimpleEn": "person checking someone else work",
+    "glossAr": "مراجع"
+  },
+  "richness": {
+    "lemma": "richness",
+    "pos": "n",
+    "ipa": "/ˈrɪtʃnəs/",
+    "defSimpleEn": "depth and quality of content",
+    "glossAr": "ثراء"
+  },
+  "roster": {
+    "lemma": "roster",
+    "pos": "n",
+    "ipa": "/ˈrɒstə/",
+    "defSimpleEn": "list showing staff work shifts",
+    "glossAr": "جدول مناوبات"
+  },
+  "rotate": {
+    "lemma": "rotate",
+    "pos": "v",
+    "ipa": "/rəʊˈteɪt/",
+    "defSimpleEn": "take turns in regular order",
+    "glossAr": "يتناوب"
+  },
+  "routine": {
+    "lemma": "routine",
+    "pos": "n",
+    "ipa": "/ruːˈtiːn/",
+    "defSimpleEn": "normal repeated daily habits",
+    "glossAr": "روتين"
+  },
+  "runoff": {
+    "lemma": "runoff",
+    "pos": "n",
+    "ipa": "/ˈrʌnɒf/",
+    "defSimpleEn": "rainwater flowing over hard ground",
+    "glossAr": "جريان سطحي"
+  },
+  "rush": {
+    "lemma": "rush",
+    "pos": "n",
+    "ipa": "/rʌʃ/",
+    "defSimpleEn": "busy peak travel period",
+    "glossAr": "ذروة"
+  },
+  "sceptical": {
+    "lemma": "sceptical",
+    "pos": "adj",
+    "ipa": "/ˈskeptɪkl/",
+    "defSimpleEn": "doubting whether something works",
+    "glossAr": "متشكك"
+  },
+  "scripted": {
+    "lemma": "scripted",
+    "pos": "adj",
+    "ipa": "/ˈskrɪptɪd/",
+    "defSimpleEn": "planned out rather than natural",
+    "glossAr": "مصطنع / معدّ مسبقاً"
+  },
+  "scroll": {
+    "lemma": "scroll",
+    "pos": "v",
+    "ipa": "/skrəʊl/",
+    "defSimpleEn": "slide text up on a screen",
+    "glossAr": "يمرّر الشاشة"
+  },
+  "seasonal": {
+    "lemma": "seasonal",
+    "pos": "adj",
+    "ipa": "/ˈsiːzənl/",
+    "defSimpleEn": "happening in a certain season",
+    "glossAr": "موسمي"
+  },
+  "segment": {
+    "lemma": "segment",
+    "pos": "v",
+    "ipa": "/ˈseɡmənt/",
+    "defSimpleEn": "split people into separate groups",
+    "glossAr": "يقسّم"
+  },
+  "semester": {
+    "lemma": "semester",
+    "pos": "n",
+    "ipa": "/sɪˈmestə/",
+    "defSimpleEn": "half of an academic year",
+    "glossAr": "فصل دراسي"
+  },
+  "seminar": {
+    "lemma": "seminar",
+    "pos": "n",
+    "ipa": "/ˈsemɪnɑː/",
+    "defSimpleEn": "small class discussing ideas",
+    "glossAr": "حلقة نقاش"
+  },
+  "severe": {
+    "lemma": "severe",
+    "pos": "adj",
+    "ipa": "/sɪˈvɪə/",
+    "defSimpleEn": "very serious or extreme",
+    "glossAr": "شديد"
+  },
+  "shaded": {
+    "lemma": "shaded",
+    "pos": "adj",
+    "ipa": "/ˈʃeɪdɪd/",
+    "defSimpleEn": "kept cool out of strong sun",
+    "glossAr": "مظلّل"
+  },
+  "sharpen": {
+    "lemma": "sharpen",
+    "pos": "v",
+    "ipa": "/ˈʃɑːpn/",
+    "defSimpleEn": "make a skill keener",
+    "glossAr": "يشحذ / يصقل"
+  },
+  "sidewalk": {
+    "lemma": "sidewalk",
+    "pos": "n",
+    "ipa": "/ˈsaɪdwɔːk/",
+    "defSimpleEn": "paved path beside a road",
+    "glossAr": "رصيف"
+  },
+  "significantly": {
+    "lemma": "significantly",
+    "pos": "adv",
+    "ipa": "/sɪɡˈnɪfɪkəntli/",
+    "defSimpleEn": "by a large clear amount",
+    "glossAr": "بشكل كبير"
+  },
+  "skimming": {
+    "lemma": "skimming",
+    "pos": "n",
+    "ipa": "/ˈskɪmɪŋ/",
+    "defSimpleEn": "reading fast for main points",
+    "glossAr": "قراءة سريعة"
+  },
+  "snappily": {
+    "lemma": "snappily",
+    "pos": "adv",
+    "ipa": "/ˈsnæpɪli/",
+    "defSimpleEn": "very quickly and cleanly",
+    "glossAr": "بسرعة فائقة"
+  },
+  "soften": {
+    "lemma": "soften",
+    "pos": "v",
+    "ipa": "/ˈsɒfn/",
+    "defSimpleEn": "become weaker or less strict",
+    "glossAr": "يتراجع / يلين"
+  },
+  "solely": {
+    "lemma": "solely",
+    "pos": "adv",
+    "ipa": "/ˈsəʊlli/",
+    "defSimpleEn": "only with nothing else included",
+    "glossAr": "فقط / حصراً"
+  },
+  "spinner": {
+    "lemma": "spinner",
+    "pos": "n",
+    "ipa": "/ˈspɪnə/",
+    "defSimpleEn": "loading circle shown on screen",
+    "glossAr": "مؤشر تحميل"
+  },
+  "sponge": {
+    "lemma": "sponge",
+    "pos": "n",
+    "ipa": "/spʌndʒ/",
+    "defSimpleEn": "soft mass soaking up liquid",
+    "glossAr": "إسفنجة"
+  },
+  "spreadsheet": {
+    "lemma": "spreadsheet",
+    "pos": "n",
+    "ipa": "/ˈspredʃiːt/",
+    "defSimpleEn": "grid file tracking table data",
+    "glossAr": "جدول بيانات"
+  },
+  "sprint": {
+    "lemma": "sprint",
+    "pos": "n",
+    "ipa": "/sprɪnt/",
+    "defSimpleEn": "short focused burst of work",
+    "glossAr": "دفعة عمل قصيرة"
+  },
+  "sprite": {
+    "lemma": "sprite",
+    "pos": "n",
+    "ipa": "/spraɪt/",
+    "defSimpleEn": "one file bundling short sounds",
+    "glossAr": "ملف صوتي مجمّع"
+  },
+  "squeeze": {
+    "lemma": "squeeze",
+    "pos": "v",
+    "ipa": "/skwiːz/",
+    "defSimpleEn": "push into less time or space",
+    "glossAr": "يضغط"
+  },
+  "stakes": {
+    "lemma": "stakes",
+    "pos": "n",
+    "ipa": "/steɪks/",
+    "defSimpleEn": "risk or value resting on result",
+    "glossAr": "رهان / أهمية"
+  },
+  "starve": {
+    "lemma": "starve",
+    "pos": "v",
+    "ipa": "/stɑːv/",
+    "defSimpleEn": "deny essential food or funds",
+    "glossAr": "يحرم"
+  },
+  "steadily": {
+    "lemma": "steadily",
+    "pos": "adv",
+    "ipa": "/ˈstedɪli/",
+    "defSimpleEn": "slowly at an even rate",
+    "glossAr": "بثبات"
+  },
+  "steep": {
+    "lemma": "steep",
+    "pos": "adj",
+    "ipa": "/stiːp/",
+    "defSimpleEn": "very sharp rise or drop",
+    "glossAr": "حادّ"
+  },
+  "strain": {
+    "lemma": "strain",
+    "pos": "v",
+    "ipa": "/streɪn/",
+    "defSimpleEn": "put heavy pressure on systems",
+    "glossAr": "يُرهق / يضغط"
+  },
+  "streaming": {
+    "lemma": "streaming",
+    "pos": "n",
+    "ipa": "/ˈstriːmɪŋ/",
+    "defSimpleEn": "playing media live online",
+    "glossAr": "بثّ مباشر"
+  },
+  "strengthen": {
+    "lemma": "strengthen",
+    "pos": "v",
+    "ipa": "/ˈstreŋθn/",
+    "defSimpleEn": "make stronger and firmer",
+    "glossAr": "يعزّز"
+  },
+  "subsidy": {
+    "lemma": "subsidy",
+    "pos": "n",
+    "ipa": "/ˈsʌbsədi/",
+    "defSimpleEn": "public money lowering prices",
+    "glossAr": "دعم مالي"
+  },
+  "suburban": {
+    "lemma": "suburban",
+    "pos": "adj",
+    "ipa": "/səˈbɜːbən/",
+    "defSimpleEn": "in housing areas outside centre",
+    "glossAr": "بالضواحي"
+  },
+  "subway": {
+    "lemma": "subway",
+    "pos": "n",
+    "ipa": "/ˈsʌbweɪ/",
+    "defSimpleEn": "underground city train line",
+    "glossAr": "مترو"
+  },
+  "succeed": {
+    "lemma": "succeed",
+    "pos": "v",
+    "ipa": "/səkˈsiːd/",
+    "defSimpleEn": "reach the desired goal",
+    "glossAr": "ينجح"
+  },
+  "surge": {
+    "lemma": "surge",
+    "pos": "n",
+    "ipa": "/sɜːdʒ/",
+    "defSimpleEn": "sudden strong rush or wave",
+    "glossAr": "موجة / ارتفاع مفاجئ"
+  },
+  "sustain": {
+    "lemma": "sustain",
+    "pos": "v",
+    "ipa": "/səˈsteɪn/",
+    "defSimpleEn": "keep going over time",
+    "glossAr": "يستدام"
+  },
+  "swiftly": {
+    "lemma": "swiftly",
+    "pos": "adv",
+    "ipa": "/ˈswɪftli/",
+    "defSimpleEn": "quickly without long pauses",
+    "glossAr": "بسرعة"
+  },
+  "swing": {
+    "lemma": "swing",
+    "pos": "n",
+    "ipa": "/swɪŋ/",
+    "defSimpleEn": "sudden shift up or down",
+    "glossAr": "تقلّب"
+  },
+  "tangible": {
+    "lemma": "tangible",
+    "pos": "adj",
+    "ipa": "/ˈtændʒəbl/",
+    "defSimpleEn": "real and easy to notice",
+    "glossAr": "ملموس"
+  },
+  "targeted": {
+    "lemma": "targeted",
+    "pos": "adj",
+    "ipa": "/ˈtɑːɡɪtɪd/",
+    "defSimpleEn": "focused on one exact goal",
+    "glossAr": "موجّه"
+  },
+  "tariff": {
+    "lemma": "tariff",
+    "pos": "n",
+    "ipa": "/ˈtærɪf/",
+    "defSimpleEn": "official fee or bridge tax",
+    "glossAr": "تعرفة"
+  },
+  "technological": {
+    "lemma": "technological",
+    "pos": "adj",
+    "ipa": "/ˌteknəˈlɒdʒɪkl/",
+    "defSimpleEn": "related to modern devices",
+    "glossAr": "تكنولوجي"
+  },
+  "template": {
+    "lemma": "template",
+    "pos": "n",
+    "ipa": "/ˈtempleɪt/",
+    "defSimpleEn": "ready model copied repeatedly",
+    "glossAr": "قالب"
+  },
+  "tenant": {
+    "lemma": "tenant",
+    "pos": "n",
+    "ipa": "/ˈtenənt/",
+    "defSimpleEn": "person renting a home or studio",
+    "glossAr": "مستأجر"
+  },
+  "terminal": {
+    "lemma": "terminal",
+    "pos": "n",
+    "ipa": "/ˈtɜːmɪnl/",
+    "defSimpleEn": "public computer desk or station",
+    "glossAr": "محطة / حاسوب"
+  },
+  "tidal": {
+    "lemma": "tidal",
+    "pos": "adj",
+    "ipa": "/ˈtaɪdl/",
+    "defSimpleEn": "affected by rising sea tides",
+    "glossAr": "مدّي (بحري)"
+  },
+  "timber": {
+    "lemma": "timber",
+    "pos": "n",
+    "ipa": "/ˈtɪmbə/",
+    "defSimpleEn": "wood prepared for buildings",
+    "glossAr": "خشب بناء"
+  },
+  "tracker": {
+    "lemma": "tracker",
+    "pos": "n",
+    "ipa": "/ˈtrækə/",
+    "defSimpleEn": "tool recording live progress",
+    "glossAr": "متتبّع"
+  },
+  "translation": {
+    "lemma": "translation",
+    "pos": "n",
+    "ipa": "/trænsˈleɪʃn/",
+    "defSimpleEn": "text turned into another language",
+    "glossAr": "ترجمة"
+  },
+  "trigger": {
+    "lemma": "trigger",
+    "pos": "v",
+    "ipa": "/ˈtrɪɡə/",
+    "defSimpleEn": "cause something to start fast",
+    "glossAr": "يحفّز / يثير"
+  },
+  "tweak": {
+    "lemma": "tweak",
+    "pos": "n",
+    "ipa": "/twiːk/",
+    "defSimpleEn": "small minor change or fix",
+    "glossAr": "تعديل بسيط"
+  },
+  "twentieth": {
+    "lemma": "twentieth",
+    "pos": "adj",
+    "ipa": "/ˈtwentiəθ/",
+    "defSimpleEn": "number twenty in a sequence",
+    "glossAr": "عشرون / العشرين"
+  },
+  "unequal": {
+    "lemma": "unequal",
+    "pos": "adj",
+    "ipa": "/ʌnˈiːkwəl/",
+    "defSimpleEn": "not fair or balanced evenly",
+    "glossAr": "غير متكافئ"
+  },
+  "uniform": {
+    "lemma": "uniform",
+    "pos": "adj",
+    "ipa": "/ˈjuːnɪfɔːm/",
+    "defSimpleEn": "all looking the exact same",
+    "glossAr": "موحّد"
+  },
+  "uniformly": {
+    "lemma": "uniformly",
+    "pos": "adv",
+    "ipa": "/ˈjuːnɪfɔːmli/",
+    "defSimpleEn": "all in the same way",
+    "glossAr": "بشكل موحّد"
+  },
+  "uptake": {
+    "lemma": "uptake",
+    "pos": "n",
+    "ipa": "/ˈʌpteɪk/",
+    "defSimpleEn": "rate of using something new",
+    "glossAr": "تبنّي / إقبال"
+  },
+  "upward": {
+    "lemma": "upward",
+    "pos": "adj",
+    "ipa": "/ˈʌpwəd/",
+    "defSimpleEn": "moving steadily higher up",
+    "glossAr": "صاعد"
+  },
+  "vacancy": {
+    "lemma": "vacancy",
+    "pos": "n",
+    "ipa": "/ˈveɪkənsi/",
+    "defSimpleEn": "open job waiting to fill",
+    "glossAr": "وظيفة شاغرة"
+  },
+  "variable": {
+    "lemma": "variable",
+    "pos": "adj",
+    "ipa": "/ˈveəriəbl/",
+    "defSimpleEn": "changing based on the time",
+    "glossAr": "متغيّر"
+  },
+  "verdict": {
+    "lemma": "verdict",
+    "pos": "n",
+    "ipa": "/ˈvɜːdɪkt/",
+    "defSimpleEn": "final judgment or grade given",
+    "glossAr": "حكم / نتيجة"
+  },
+  "vertical": {
+    "lemma": "vertical",
+    "pos": "adj",
+    "ipa": "/ˈvɜːtɪkl/",
+    "defSimpleEn": "pointing straight up and down",
+    "glossAr": "عمودي"
+  },
+  "vital": {
+    "lemma": "vital",
+    "pos": "adj",
+    "ipa": "/ˈvaɪtl/",
+    "defSimpleEn": "needed urgently for success",
+    "glossAr": "حيوي"
+  },
+  "volume": {
+    "lemma": "volume",
+    "pos": "n",
+    "ipa": "/ˈvɒljuːm/",
+    "defSimpleEn": "total amount of goods or sound",
+    "glossAr": "حجم / كمية"
+  },
+  "warehouse": {
+    "lemma": "warehouse",
+    "pos": "n",
+    "ipa": "/ˈweəhaʊs/",
+    "defSimpleEn": "large store building for goods",
+    "glossAr": "مستودع"
+  },
+  "wary": {
+    "lemma": "wary",
+    "pos": "adj",
+    "ipa": "/ˈweəri/",
+    "defSimpleEn": "careful because of possible risk",
+    "glossAr": "حذر"
+  },
+  "wetland": {
+    "lemma": "wetland",
+    "pos": "n",
+    "ipa": "/ˈwetlənd/",
+    "defSimpleEn": "natural wet land absorbing rain",
+    "glossAr": "أرض رطبة"
+  },
+  "workflow": {
+    "lemma": "workflow",
+    "pos": "n",
+    "ipa": "/ˈwɜːkfləʊ/",
+    "defSimpleEn": "ordered steps finishing work",
+    "glossAr": "سير العمل"
+  },
+  "workload": {
+    "lemma": "workload",
+    "pos": "n",
+    "ipa": "/ˈwɜːkləʊd/",
+    "defSimpleEn": "total work given to staff",
+    "glossAr": "عبء العمل"
+  }
+}

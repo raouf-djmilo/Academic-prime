@@ -66,12 +66,15 @@ export function TopHud({
     user.currentBand !== null &&
     user.currentBand > 0;
 
+  const visualFlameState: StreakFlameState =
+    flameState === 'extinguished' && user.streakDays >= 1 ? 'pending' : flameState;
+
   const streakGlassExtra =
-    flameState === 'lit'
+    visualFlameState === 'lit'
       ? 'streak-glass-lit text-[#C2410C]'
-      : flameState === 'at_risk'
+      : visualFlameState === 'at_risk'
       ? 'streak-glass-at-risk text-[#B45309]'
-      : flameState === 'pending'
+      : visualFlameState === 'pending'
       ? 'streak-glass-pending text-[#92400E]'
       : 'text-[#64748B]';
 
@@ -214,7 +217,7 @@ export function TopHud({
           aria-label={`Daily streak ${user.streakDays} days`}
         >
           <span className="relative z-10 flex items-center gap-1.5">
-            <StreakFlame3D state={flameState} size={20} justIgnited={justIgnited} />
+            <StreakFlame3D state={visualFlameState} size={20} justIgnited={justIgnited} />
             <span className="text-[13px] font-black num-tabular leading-none">
               {user.streakDays}
             </span>

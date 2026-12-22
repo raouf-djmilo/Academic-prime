@@ -9,6 +9,7 @@ import {
   parseStreakHistory,
   sanitizeTimeZone,
 } from './streakEngine.js';
+import { mergeUserMeta } from './metaMerge.js';
 
 export function requireAuthUser(ctx) {
   const authUser = ctx?.initData?.user;
@@ -235,7 +236,7 @@ export async function runProfileSync(ctx, payload = {}) {
 
   const prevMeta = safeParseJson(existing?.metaJson, {});
   const incomingMeta = payload?.meta && typeof payload.meta === 'object' ? payload.meta : {};
-  const mergedMeta = JSON.stringify({ ...prevMeta, ...incomingMeta });
+  const mergedMeta = JSON.stringify(mergeUserMeta(prevMeta, incomingMeta, now));
 
   const prevParsedHistory = parseStreakHistory(existing?.streakHistoryJson);
   const mergedLit = Array.isArray(payload.streakHistory)

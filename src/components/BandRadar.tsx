@@ -2,11 +2,13 @@ import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { SkillId, UserProgressState } from '../types/ielts';
 import { getWeakestTrap } from '../lib/trapAnalytics';
+import { getWeakestReadingTrap } from '../lib/readingAnalytics';
 import { haptics } from '../services/tgServerless';
 
 interface BandRadarProps {
   user: UserProgressState;
   onPracticeListeningTrap?: (unitId: string) => void;
+  onPracticeReadingTrap?: (unitId: string) => void;
 }
 
 const SKILLS: { id: SkillId; label: string; color: string }[] = [
@@ -16,7 +18,7 @@ const SKILLS: { id: SkillId; label: string; color: string }[] = [
   { id: 'speaking', label: 'Speaking', color: '#FF5C8D' },
 ];
 
-export function BandRadar({ user, onPracticeListeningTrap }: BandRadarProps) {
+export function BandRadar({ user, onPracticeListeningTrap, onPracticeReadingTrap }: BandRadarProps) {
   // 4-axis SVG Radar math (center 130, 130; radius 90)
   const cx = 130;
   const cy = 130;
@@ -44,6 +46,7 @@ export function BandRadar({ user, onPracticeListeningTrap }: BandRadarProps) {
 
   const mistakes = Object.entries(user.mistakeTags).sort((a, b) => b[1] - a[1]);
   const weakestTrap = getWeakestTrap(user.meta);
+  const weakestReadingTrap = getWeakestReadingTrap(user.meta);
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-5">
@@ -178,6 +181,36 @@ export function BandRadar({ user, onPracticeListeningTrap }: BandRadarProps) {
                   }}
                   className="btn-3d h-9 px-3.5 rounded-xl bg-[#1CB0F6] text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
                   style={{ ['--lip-color' as string]: '#1899D6', ['--lip-height' as string]: '3px' }}
+                >
+                  <span>Practice</span>
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />
+                </button>
+              )}
+            </div>
+          )}
+
+          {weakestReadingTrap && (
+            <div className="tactile-25d rounded-[20px] px-4 py-3 flex items-center justify-between gap-3" style={{ backgroundColor: '#F7FFF2', borderColor: '#BBF7D0', ['--lip-color' as string]: '#86EFAC' }}>
+              <div className="min-w-0">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#059669]">
+                  Reading Focus
+                </p>
+                <p className="text-sm font-black text-[#0F172A] truncate">
+                  {weakestReadingTrap.label}
+                </p>
+                <p className="text-[11px] font-semibold text-[#64748B] num-tabular">
+                  {weakestReadingTrap.misses} missed of {weakestReadingTrap.attempts}
+                </p>
+              </div>
+              {onPracticeReadingTrap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap('light');
+                    onPracticeReadingTrap(weakestReadingTrap.recommendedUnitId);
+                  }}
+                  className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
+                  style={{ backgroundColor: '#58CC02', borderColor: '#46A302', ['--lip-color' as string]: '#46A302' }}
                 >
                   <span>Practice</span>
                   <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />

@@ -1,0 +1,270 @@
+{
+  "unit-1": [
+    {
+      "key": "avoid",
+      "text": "Many people drive cars and this makes big traffic."
+    },
+    {
+      "key": "use",
+      "text": "Private vehicle dependency creates severe peak-hour congestion."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Congestion. Dedicated bus lanes significantly alleviate peak-hour traffic congestion."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Commute. Over 60% of residents commute to the city centre by rail."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Infrastructure. Modernising railway infrastructure encourages drivers to abandon private cars."
+    },
+    {
+      "key": "vocab-3",
+      "text": "Reliable. Punctual departure times make the tram a reliable alternative."
+    }
+  ],
+  "unit-2": [
+    {
+      "key": "avoid",
+      "text": "Re-reading books many times is good for memory."
+    },
+    {
+      "key": "use",
+      "text": "Spaced active recall doubles long-term knowledge retention."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Curriculum. Universities are updating the curriculum to emphasise practical research skills."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Retention. Spaced repetition substantially improves long-term vocabulary retention."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Accessible. Digital libraries make peer-reviewed journals accessible to remote learners."
+    }
+  ],
+  "unit-3": [
+    {
+      "key": "avoid",
+      "text": "Working from home is nice because no bus."
+    },
+    {
+      "key": "use",
+      "text": "Hybrid schedules enhance flexibility by eliminating lengthy commutes."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Flexibility. Workplace flexibility improves retention among experienced staff."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Productivity. Clear goals boost team productivity during remote sprints."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Disparity. Remote opportunities can reduce regional wage disparity over time."
+    }
+  ],
+  "unit-4": [
+    {
+      "key": "avoid",
+      "text": "Laptops are bad so schools should stop all of them."
+    },
+    {
+      "key": "use",
+      "text": "Banning laptops outright ignores the efficiency of searchable citations."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Ubiquitous. Smartphones have become ubiquitous across higher education campuses."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Disparity. Rural broadband investment helps close the digital disparity in schools."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Innovation. Technological innovation transforms how remote teams collaborate."
+    }
+  ],
+  "unit-5": [
+    {
+      "key": "avoid",
+      "text": "Cities put concrete everywhere so water made floods."
+    },
+    {
+      "key": "use",
+      "text": "Impermeable concrete accelerated runoff, intensifying seasonal flooding."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Mitigate. Coastal wetlands help mitigate severe storm surges naturally."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Emissions. Electric rail fleets substantially curb urban carbon emissions."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Sustainable. Sustainable farming practices protect soil fertility for decades."
+    }
+  ],
+  "unit-6": [
+    {
+      "key": "avoid",
+      "text": "People who sit a lot get sick more easily."
+    },
+    {
+      "key": "use",
+      "text": "Sedentary lifestyles significantly elevate long-term health risks."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Sedentary. Remote desk jobs have encouraged a more sedentary lifestyle."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Preventative. Investing in preventative healthcare lowers long-term hospital costs."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Substantial. A substantial proportion of respondents preferred walking over gyms."
+    }
+  ],
+  "unit-7": [
+    {
+      "key": "avoid",
+      "text": "They fixed old buildings instead of breaking them down."
+    },
+    {
+      "key": "use",
+      "text": "Adaptive reuse preserves heritage architecture while diverting landfill waste."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Demolish. The disused factory was demolished to make way for affordable apartments."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Residential. Traffic calming measures protect quiet residential neighbourhoods."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Renovate. The council renovated the century-old library instead of replacing it."
+    }
+  ],
+  "unit-8": [
+    {
+      "key": "avoid",
+      "text": "Investors only want fast money so labs suffer."
+    },
+    {
+      "key": "use",
+      "text": "Short-term profit horizons risk starving foundational empirical research."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Empirical. Policy makers demanded empirical findings before scaling the trial."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Allocate. Governments must allocate funding to long-term clean energy science."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Viability. Lab tests confirm the technical viability of biodegradable batteries."
+    }
+  ],
+  "unit-9": [
+    {
+      "key": "avoid",
+      "text": "People like reading movie words so small films grew."
+    },
+    {
+      "key": "use",
+      "text": "Accurate subtitling opened global audiences to regional storytelling."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Predominantly. Younger audiences now consume news predominantly through short videos."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Influence. Independent documentaries strongly influence public awareness of heritage."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Authentic. Audiences appreciate authentic storytelling over heavily scripted ads."
+    }
+  ],
+  "unit-10": [
+    {
+      "key": "avoid",
+      "text": "The chart shows numbers went up a bit and down."
+    },
+    {
+      "key": "use",
+      "text": "Northern port volume climbed by 13,000 tonnes while rail dipped."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Fluctuate. Fuel prices fluctuated modestly throughout the second quarter."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Incentive. Tax incentives encouraged small exporters to adopt green packaging."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Substantial. Online retail recorded substantial growth across coastal regions."
+    }
+  ],
+  "unit-11": [
+    {
+      "key": "avoid",
+      "text": "Too many tourists break water things and make rents big."
+    },
+    {
+      "key": "use",
+      "text": "Unchecked visitor volume strains freshwater supply and raises rents."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Heritage. Responsible tourism funds the restoration of fragile cultural heritage."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Preserve. Strict building codes preserve historic quarters from overdevelopment."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Affordable. Off-season rail passes keep regional travel affordable for students."
+    }
+  ],
+  "unit-12": [
+    {
+      "key": "avoid",
+      "text": "Libraries are not only books but good places to sit."
+    },
+    {
+      "key": "use",
+      "text": "Municipal libraries function as vital pillars of social cohesion."
+    },
+    {
+      "key": "vocab-0",
+      "text": "Cohesion. Shared public libraries strengthen social cohesion across diverse districts."
+    },
+    {
+      "key": "vocab-1",
+      "text": "Accountability. Open municipal budgets improve public accountability and citizen trust."
+    },
+    {
+      "key": "vocab-2",
+      "text": "Comprehensive. Reducing youth isolation requires comprehensive community programmes."
+    }
+  ]
+}

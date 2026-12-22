@@ -15,6 +15,7 @@ import {
   LISTENING_DICTATION_PACKS,
 } from './listeningBonusPacks';
 import { READING_PACKS } from './readingPacks';
+import { CORE_READING_META, READING_BONUS_PACKS } from './readingBonusPacks';
 
 const UNIT_ONE: UnitModule[] = [
   {
@@ -257,7 +258,26 @@ export const UNIT_MODULES: UnitModule[] = [
       bonusQuestions: LISTENING_BONUS_PACKS[unit.id] || [],
       dictationItems: LISTENING_DICTATION_PACKS[unit.id] || [],
     },
-    reading: READING_PACKS[unit.id] || unit.reading,
+    reading: (() => {
+      const baseReading = READING_PACKS[unit.id] || unit.reading;
+      return {
+        ...baseReading,
+        questions: baseReading.questions.map((q) => {
+          const meta = CORE_READING_META[q.id];
+          return meta
+            ? {
+                ...q,
+                trapType: meta.trapType,
+                testedFactKey: meta.testedFactKey,
+                nearestPara: q.nearestPara || meta.nearestPara,
+                missingDetailNote: q.missingDetailNote || meta.missingDetailNote,
+                contrastPair: q.contrastPair || meta.contrastPair,
+              }
+            : q;
+        }),
+        bonusQuestions: READING_BONUS_PACKS[unit.id] || [],
+      };
+    })(),
   };
 });
 

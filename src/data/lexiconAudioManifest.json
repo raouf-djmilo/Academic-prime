@@ -1,0 +1,932 @@
+{
+  "audioUrl": "./audio/guide/lexicon_uk_tier1.mp3",
+  "spriteHash": "46e5fdff",
+  "voice": "en-GB-HollieNeural",
+  "bitrate": "24k",
+  "sampleRate": 24000,
+  "totalSec": 237.45,
+  "sizeKb": 696.0,
+  "wordCount": 230,
+  "clips": {
+    "abolish": [
+      185,
+      935
+    ],
+    "absorbent": [
+      1115,
+      1970
+    ],
+    "accessible": [
+      2155,
+      3040
+    ],
+    "accountability": [
+      3215,
+      4300
+    ],
+    "accurate": [
+      4485,
+      5210
+    ],
+    "additional": [
+      5395,
+      6200
+    ],
+    "affordable": [
+      6370,
+      7205
+    ],
+    "allocate": [
+      7385,
+      8155
+    ],
+    "alternate": [
+      8330,
+      9110
+    ],
+    "alternative": [
+      9285,
+      10205
+    ],
+    "annotate": [
+      10380,
+      11115
+    ],
+    "anonymise": [
+      11290,
+      12210
+    ],
+    "anticipate": [
+      12380,
+      13310
+    ],
+    "applicant": [
+      13485,
+      14260
+    ],
+    "architecture": [
+      14430,
+      15360
+    ],
+    "assessment": [
+      15535,
+      16380
+    ],
+    "authentic": [
+      16550,
+      17330
+    ],
+    "automate": [
+      17510,
+      18250
+    ],
+    "barrier": [
+      18420,
+      19045
+    ],
+    "bottleneck": [
+      19230,
+      20020
+    ],
+    "breakthrough": [
+      20195,
+      20920
+    ],
+    "citation": [
+      21110,
+      21985
+    ],
+    "classify": [
+      22155,
+      23010
+    ],
+    "coastal": [
+      23180,
+      23885
+    ],
+    "cognitive": [
+      24055,
+      24815
+    ],
+    "cohesion": [
+      25000,
+      25870
+    ],
+    "collaboration": [
+      26045,
+      27080
+    ],
+    "collapse": [
+      27245,
+      27910
+    ],
+    "commentary": [
+      28115,
+      28925
+    ],
+    "commentator": [
+      29095,
+      29980
+    ],
+    "commercial": [
+      30180,
+      30965
+    ],
+    "commitment": [
+      31140,
+      31890
+    ],
+    "commute": [
+      32070,
+      32760
+    ],
+    "commuter": [
+      32930,
+      33645
+    ],
+    "comprehensive": [
+      33815,
+      34795
+    ],
+    "compromise": [
+      34990,
+      35840
+    ],
+    "concentrate": [
+      36025,
+      36905
+    ],
+    "concentration": [
+      37085,
+      38175
+    ],
+    "congestion": [
+      38350,
+      39270
+    ],
+    "consequently": [
+      39435,
+      40435
+    ],
+    "considerably": [
+      40600,
+      41540
+    ],
+    "consistently": [
+      41705,
+      42660
+    ],
+    "consolidate": [
+      42825,
+      43745
+    ],
+    "constraint": [
+      43920,
+      44765
+    ],
+    "construction": [
+      44935,
+      45885
+    ],
+    "continuous": [
+      46055,
+      46935
+    ],
+    "controlled": [
+      47140,
+      47865
+    ],
+    "convince": [
+      48040,
+      48795
+    ],
+    "cooperative": [
+      48985,
+      49895
+    ],
+    "corridor": [
+      50085,
+      50765
+    ],
+    "cramming": [
+      50930,
+      51565
+    ],
+    "criterion": [
+      51735,
+      52640
+    ],
+    "crucially": [
+      52805,
+      53560
+    ],
+    "curiosity": [
+      53730,
+      54735
+    ],
+    "curriculum": [
+      54905,
+      55715
+    ],
+    "deadline": [
+      55885,
+      56575
+    ],
+    "dedicated": [
+      56745,
+      57590
+    ],
+    "demolish": [
+      57760,
+      58490
+    ],
+    "dependable": [
+      58665,
+      59480
+    ],
+    "designate": [
+      59660,
+      60460
+    ],
+    "destabilise": [
+      60640,
+      61705
+    ],
+    "determine": [
+      61875,
+      62655
+    ],
+    "disparity": [
+      62830,
+      63700
+    ],
+    "disproportionately": [
+      63865,
+      65100
+    ],
+    "distribution": [
+      65270,
+      66245
+    ],
+    "drain": [
+      66415,
+      66990
+    ],
+    "efficiency": [
+      67170,
+      68020
+    ],
+    "eliminate": [
+      68190,
+      69000
+    ],
+    "emission": [
+      69180,
+      69850
+    ],
+    "emphasise": [
+      70020,
+      70870
+    ],
+    "empirical": [
+      71050,
+      71895
+    ],
+    "encounter": [
+      72075,
+      72880
+    ],
+    "encourage": [
+      73050,
+      73815
+    ],
+    "endowment": [
+      73985,
+      74805
+    ],
+    "enthusiastic": [
+      74985,
+      76190
+    ],
+    "epidemiologist": [
+      76360,
+      77705
+    ],
+    "essential": [
+      77880,
+      78650
+    ],
+    "evaluate": [
+      78825,
+      79670
+    ],
+    "evaluation": [
+      79840,
+      80905
+    ],
+    "evidence": [
+      81070,
+      81825
+    ],
+    "expectation": [
+      82000,
+      83095
+    ],
+    "experimental": [
+      83275,
+      84415
+    ],
+    "exposure": [
+      84590,
+      85435
+    ],
+    "familiarity": [
+      85645,
+      86685
+    ],
+    "flexibility": [
+      86880,
+      87965
+    ],
+    "fluctuate": [
+      88160,
+      89025
+    ],
+    "foundational": [
+      89240,
+      90175
+    ],
+    "framework": [
+      90395,
+      91205
+    ],
+    "freshwater": [
+      91400,
+      92240
+    ],
+    "frustrate": [
+      92465,
+      93275
+    ],
+    "generate": [
+      93450,
+      94175
+    ],
+    "gradually": [
+      94345,
+      95055
+    ],
+    "habitual": [
+      95225,
+      96005
+    ],
+    "heritage": [
+      96190,
+      96890
+    ],
+    "household": [
+      97065,
+      97825
+    ],
+    "illusion": [
+      98000,
+      98715
+    ],
+    "immediate": [
+      98885,
+      99655
+    ],
+    "impermeable": [
+      99825,
+      100790
+    ],
+    "incentive": [
+      100975,
+      101845
+    ],
+    "incoming": [
+      102015,
+      102765
+    ],
+    "increasingly": [
+      102930,
+      103915
+    ],
+    "indicate": [
+      104080,
+      104865
+    ],
+    "inefficient": [
+      105040,
+      105855
+    ],
+    "influence": [
+      106030,
+      106815
+    ],
+    "informal": [
+      107000,
+      107810
+    ],
+    "infrastructure": [
+      107980,
+      109000
+    ],
+    "initially": [
+      109170,
+      109930
+    ],
+    "innovation": [
+      110095,
+      110955
+    ],
+    "intensify": [
+      111125,
+      112105
+    ],
+    "intentionally": [
+      112275,
+      113290
+    ],
+    "internalise": [
+      113460,
+      114445
+    ],
+    "interval": [
+      114645,
+      115350
+    ],
+    "intervention": [
+      115530,
+      116500
+    ],
+    "investigate": [
+      116670,
+      117625
+    ],
+    "investment": [
+      117795,
+      118640
+    ],
+    "isolation": [
+      118815,
+      119740
+    ],
+    "lightweight": [
+      119910,
+      120710
+    ],
+    "logistics": [
+      120915,
+      121820
+    ],
+    "longitudinal": [
+      122020,
+      123135
+    ],
+    "manually": [
+      123305,
+      124010
+    ],
+    "markedly": [
+      124175,
+      124985
+    ],
+    "mentorship": [
+      125150,
+      125930
+    ],
+    "metropolitan": [
+      126110,
+      127155
+    ],
+    "mitigate": [
+      127325,
+      128045
+    ],
+    "mobility": [
+      128225,
+      129070
+    ],
+    "monitoring": [
+      129230,
+      130085
+    ],
+    "municipal": [
+      130255,
+      131145
+    ],
+    "municipality": [
+      131325,
+      132495
+    ],
+    "navigation": [
+      132665,
+      133635
+    ],
+    "neighbourhood": [
+      133805,
+      134565
+    ],
+    "nevertheless": [
+      134755,
+      135710
+    ],
+    "nonetheless": [
+      135920,
+      136800
+    ],
+    "nuanced": [
+      136995,
+      137755
+    ],
+    "nudge": [
+      137925,
+      138455
+    ],
+    "objective": [
+      138625,
+      139410
+    ],
+    "observe": [
+      139585,
+      140320
+    ],
+    "occasionally": [
+      140520,
+      141400
+    ],
+    "operation": [
+      141565,
+      142445
+    ],
+    "originate": [
+      142610,
+      143440
+    ],
+    "outright": [
+      143625,
+      144330
+    ],
+    "outweigh": [
+      144515,
+      145205
+    ],
+    "overcrowded": [
+      145385,
+      146265
+    ],
+    "overreaction": [
+      146435,
+      147530
+    ],
+    "oversight": [
+      147705,
+      148560
+    ],
+    "ownership": [
+      148735,
+      149450
+    ],
+    "pandemic": [
+      149620,
+      150380
+    ],
+    "participation": [
+      150560,
+      151630
+    ],
+    "partnership": [
+      151795,
+      152565
+    ],
+    "pedagogical": [
+      152745,
+      153705
+    ],
+    "pedestrian": [
+      153880,
+      154740
+    ],
+    "phenomenon": [
+      154945,
+      155750
+    ],
+    "plumbing": [
+      155920,
+      156565
+    ],
+    "pollutant": [
+      156735,
+      157470
+    ],
+    "predominantly": [
+      157645,
+      158655
+    ],
+    "preserve": [
+      158820,
+      159475
+    ],
+    "preventative": [
+      159670,
+      160565
+    ],
+    "productivity": [
+      160750,
+      161750
+    ],
+    "progressive": [
+      161900,
+      162720
+    ],
+    "prosperity": [
+      162910,
+      163845
+    ],
+    "psychologist": [
+      164040,
+      165115
+    ],
+    "punctual": [
+      165290,
+      165980
+    ],
+    "qualified": [
+      166160,
+      166895
+    ],
+    "quarterly": [
+      167090,
+      167795
+    ],
+    "rapidly": [
+      167960,
+      168715
+    ],
+    "recall": [
+      168885,
+      169530
+    ],
+    "recognise": [
+      169715,
+      170565
+    ],
+    "reconnect": [
+      170760,
+      171600
+    ],
+    "recruitment": [
+      171770,
+      172620
+    ],
+    "recurring": [
+      172800,
+      173585
+    ],
+    "redesign": [
+      173755,
+      174575
+    ],
+    "reduction": [
+      174755,
+      175585
+    ],
+    "redundant": [
+      175750,
+      176610
+    ],
+    "referencing": [
+      176790,
+      177730
+    ],
+    "reflection": [
+      177900,
+      178805
+    ],
+    "reliability": [
+      178975,
+      180105
+    ],
+    "reliable": [
+      180275,
+      181100
+    ],
+    "reliably": [
+      181280,
+      182135
+    ],
+    "relinquish": [
+      182300,
+      183215
+    ],
+    "renovate": [
+      183395,
+      184145
+    ],
+    "repetitive": [
+      184325,
+      185190
+    ],
+    "residential": [
+      185380,
+      186320
+    ],
+    "resilient": [
+      186505,
+      187330
+    ],
+    "retention": [
+      187520,
+      188325
+    ],
+    "retrieval": [
+      188495,
+      189320
+    ],
+    "retrofit": [
+      189505,
+      190380
+    ],
+    "revenue": [
+      190560,
+      191305
+    ],
+    "revision": [
+      191480,
+      192180
+    ],
+    "ridership": [
+      192350,
+      193125
+    ],
+    "rubric": [
+      193305,
+      193990
+    ],
+    "rural": [
+      194170,
+      194815
+    ],
+    "satisfaction": [
+      195005,
+      196075
+    ],
+    "scepticism": [
+      196255,
+      197275
+    ],
+    "scheduling": [
+      197465,
+      198255
+    ],
+    "searchable": [
+      198440,
+      199220
+    ],
+    "secondary": [
+      199405,
+      200230
+    ],
+    "sedentary": [
+      200420,
+      201265
+    ],
+    "seldom": [
+      201460,
+      202180
+    ],
+    "signalling": [
+      202375,
+      203180
+    ],
+    "silently": [
+      203370,
+      204240
+    ],
+    "sociologist": [
+      204415,
+      205595
+    ],
+    "spontaneous": [
+      205795,
+      206830
+    ],
+    "staggered": [
+      207035,
+      207690
+    ],
+    "storytelling": [
+      207875,
+      208920
+    ],
+    "strategy": [
+      209100,
+      209930
+    ],
+    "structured": [
+      210095,
+      210885
+    ],
+    "submission": [
+      211090,
+      211895
+    ],
+    "substantial": [
+      212075,
+      213095
+    ],
+    "substantially": [
+      213285,
+      214365
+    ],
+    "subtitling": [
+      214545,
+      215570
+    ],
+    "subtle": [
+      215760,
+      216415
+    ],
+    "surprisingly": [
+      216595,
+      217595
+    ],
+    "sustainable": [
+      217770,
+      218720
+    ],
+    "sustained": [
+      218895,
+      219690
+    ],
+    "synchronise": [
+      219875,
+      220830
+    ],
+    "thoughtfully": [
+      221055,
+      221840
+    ],
+    "timetable": [
+      222010,
+      222905
+    ],
+    "toll": [
+      223080,
+      223625
+    ],
+    "transform": [
+      223790,
+      224640
+    ],
+    "transit": [
+      224810,
+      225545
+    ],
+    "traveller": [
+      225715,
+      226410
+    ],
+    "ubiquitous": [
+      226580,
+      227505
+    ],
+    "unchecked": [
+      227685,
+      228400
+    ],
+    "undergraduate": [
+      228585,
+      229580
+    ],
+    "underlying": [
+      229755,
+      230620
+    ],
+    "understandably": [
+      230800,
+      231905
+    ],
+    "uninterrupted": [
+      232070,
+      233120
+    ],
+    "unplanned": [
+      233295,
+      234040
+    ],
+    "unprecedented": [
+      234205,
+      235340
+    ],
+    "upkeep": [
+      235525,
+      236130
+    ],
+    "viability": [
+      236320,
+      237285
+    ]
+  }
+}

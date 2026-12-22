@@ -1,0 +1,616 @@
+// Automated verification suite for Enhanced Phase A:
+// - Audio sprite manifest integrity + SHA-256 spriteHash match + zero overlaps
+// - Mulberry32 determinism, 200 unique surnames, Fisher-Yates A-D balance
+// - Exact RMS-normalized SNR gain equation
+// - Canonical listeningGrader checks (price, phone, postcode, date, UK/US text, map pin)
+// - Procedural sprint generation across all 12 units (incl. Unit 7 map_pin)
+// - IRT-lite update, memory attenuation, and freshAttempts >= 10 band gate
+// - CRDT-lite semantic metaMerge (Math.max traps, bounded LRU union, LWW ability, proto guard)
+// - Zero Unicode emojis across all Phase A files
+
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import manifestRaw from '../src/data/audioSpriteManifest.json';
+import { computeNoiseGain, getSpriteUrl } from '../src/lib/audioSpriteEngine';
+import {
+  canonicalizeDate,
+  canonicalizePhone,
+  canonicalizePrice,
+  countIeltsWords,
+  gradeListeningAnswer,
+  isListeningAnswerCorrect,
+  isPlausibleEnglishWord,
+} from '../src/lib/listeningGrader';
+import { computeDynamicXp, resolvePaceTag } from '../src/components/LessonFinishView';
+import { LISTENING_PACKS } from '../src/data/listeningPacks';
+import {
+  computeFleschKincaid,
+  computeReadingPace,
+  getOrderedReadingOptions,
+  getWeakestReadingTrap,
+  guessingCorrectedAccuracy,
+  recordReadingTrapInMeta,
+} from '../src/lib/readingAnalytics';
+import { READING_PACKS } from '../src/data/readingPacks';
+import guideManifestRaw from '../src/data/guideAudioManifest.json';
+import tier1Raw from '../src/data/lexicon_tier1.json';
+import tier2Raw from '../src/data/lexicon_tier2.json';
+import {
+  LexiconEntry,
+  allowGloss,
+  buildSpoilerSet,
+  computeLookupEta,
+  computePopoverGeometry,
+  isExamValid,
+  normalizeLemma,
+} from '../src/lib/lexiconEngine';
+
+const TEST_LEXICON: Record<string, LexiconEntry> = (() => {
+  const out: Record<string, LexiconEntry> = {};
+  for (const [k, v] of Object.entries(tier2Raw as Record<string, Omit<LexiconEntry, 'tier'>>)) {
+    out[k] = { ...v, tier: 2 };
+  }
+  for (const [k, v] of Object.entries(tier1Raw as Record<string, Omit<LexiconEntry, 'tier'>>)) {
+    out[k] = { ...v, tier: 1 };
+  }
+  return out;
+})();
+import {
+  FRESH_ATTEMPTS_FOR_BAND_GATE,
+  INITIAL_LISTENING_ABILITY,
+  SURNAME_POOL,
+  createMulberry32,
+  generateInfiniteSprint,
+  getCalibratedListeningBand,
+  hashSeedString,
+  recordLruInMeta,
+  seededShuffle,
+  selectAcousticProfile,
+  updateListeningAbility,
+} from '../src/lib/proceduralListening';
+// @ts-ignore JS shared server module
+import { mergeUserMeta, SEEN_ITEMS_LIMIT, SEEN_SURNAMES_LIMIT } from '../tgcloud/lib/metaMerge.js';
+
+const ROOT = process.cwd();
+
+function testSpriteManifest(): void {
+  const mp3Path = path.join(ROOT, 'public/audio/listening/sprite_uk_a.mp3');
+  assert.ok(fs.existsSync(mp3Path), 'sprite_uk_a.mp3 must exist');
+  const bytes = fs.readFileSync(mp3Path);
+  const actualHash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+  assert.equal(manifestRaw.spriteHash, actualHash, 'spriteHash must match SHA-256[:8]');
+  assert.ok(getSpriteUrl().includes(`?v=${actualHash}`), 'Sprite URL must include ?v=<hash>');
+  assert.ok(manifestRaw.speechRms > 0 && manifestRaw.speechRms < 1, 'speechRms must be normalized in (0,1)');
+
+  const entries = Object.entries(manifestRaw.shards as unknown as Record<string, [number, number]>);
+  assert.ok(entries.length >= 120, `Expected >=120 shards, got ${entries.length}`);
+
+  const sorted = entries.map(([k, [s, e]]) => ({ k, s, e })).sort((a, b) => a.s - b.s);
+  for (let i = 0; i < sorted.length; i++) {
+    assert.ok(sorted[i].e > sorted[i].s, `Shard ${sorted[i].k} must have positive duration`);
+    if (i > 0) {
+      assert.ok(
+        sorted[i].s >= sorted[i - 1].e,
+        `Overlap between ${sorted[i - 1].k} (${sorted[i - 1].e}) and ${sorted[i].k} (${sorted[i].s})`
+      );
+    }
+  }
+
+  // Ensure every surname letter a..z is present
+  for (const ch of 'abcdefghijklmnopqrstuvwxyz') {
+    assert.ok(ch in manifestRaw.shards, `Missing letter shard: ${ch}`);
+  }
+  console.log(
+    `PASS sprite manifest: ${entries.length} shards, ${manifestRaw.sizeKb} KB, hash=${actualHash}, speechRms=${manifestRaw.speechRms}`
+  );
+}
+
+function testPrngAndDistribution(): void {
+  assert.equal(SURNAME_POOL.length, 200, 'SURNAME_POOL must contain exactly 200 surnames');
+  assert.equal(new Set(SURNAME_POOL.map((s) => s.toLowerCase())).size, 200, 'All 200 surnames must be unique');
+  for (const s of SURNAME_POOL) {
+    assert.match(s, /^[A-Za-z]+$/, `Surname ${s} must be pure A-Z`);
+  }
+
+  const r1 = createMulberry32(hashSeedString('tg-123:unit-1:1'));
+  const r2 = createMulberry32(hashSeedString('tg-123:unit-1:1'));
+  const r3 = createMulberry32(hashSeedString('tg-123:unit-1:2'));
+  assert.equal(r1(), r2(), 'Mulberry32 must be deterministic for same seed');
+  assert.notEqual(r1(), r3(), 'Different seeds must produce different sequences');
+
+  // Verify balanced Fisher-Yates slot placement for the target option across 2,000 draws
+  const counts = [0, 0, 0, 0];
+  const distRng = createMulberry32(424242);
+  for (let i = 0; i < 2000; i++) {
+    const shuffled = seededShuffle(['TARGET', 'D1', 'D2', 'D3'], distRng);
+    counts[shuffled.indexOf('TARGET')] += 1;
+  }
+  for (let i = 0; i < 4; i++) {
+    const pct = counts[i] / 2000;
+    assert.ok(pct > 0.21 && pct < 0.29, `Option slot ${i} skewed: ${(pct * 100).toFixed(1)}%`);
+  }
+  console.log(`PASS PRNG & Fisher-Yates balance: [${counts.map((c) => `${((c / 2000) * 100).toFixed(1)}%`).join(', ')}]`);
+}
+
+function testSnrMath(): void {
+  const gEqual24 = computeNoiseGain(0.1, 0.1, 24);
+  const gEqual15 = computeNoiseGain(0.1, 0.1, 15);
+  const gEqual10 = computeNoiseGain(0.1, 0.1, 10);
+  assert.ok(Math.abs(gEqual24 - Math.pow(10, -24 / 20)) < 1e-6);
+  assert.ok(Math.abs(gEqual15 - Math.pow(10, -15 / 20)) < 1e-6);
+  assert.ok(Math.abs(gEqual10 - Math.pow(10, -10 / 20)) < 1e-6);
+
+  // Unequal RMS test: speech=-18 dBFS (~0.125), noise=-6 dBFS (~0.5) => must scale down by 0.25x
+  const gScaled = computeNoiseGain(0.125, 0.5, 15);
+  const expected = 0.25 * Math.pow(10, -15 / 20);
+  assert.ok(Math.abs(gScaled - expected) < 1e-6, 'SNR must normalize by RMS_speech / RMS_noise');
+  assert.equal(computeNoiseGain(0, 0.1, 15), 0);
+  console.log(`PASS RMS-normalized SNR math: +24dB=${gEqual24.toFixed(4)}, +15dB=${gEqual15.toFixed(4)}, unequal=${gScaled.toFixed(4)}`);
+}
+
+function testListeningGrader(): void {
+  assert.equal(canonicalizePrice('£68'), '68');
+  assert.equal(canonicalizePrice('68 pounds'), '68');
+  assert.equal(canonicalizePrice('fifty pounds'), '50');
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: '£68', gradeKind: 'price' }, '68 pounds'));
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: '£50', gradeKind: 'price' }, 'fifty'));
+  assert.ok(!isListeningAnswerCorrect({ correctAnswer: '£50', gradeKind: 'price' }, '15'));
+
+  assert.equal(canonicalizePhone('07449 201'), '07449201');
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: '07449 201', gradeKind: 'phone' }, '07449201'));
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: '07440 901', gradeKind: 'phone' }, 'oh 7440 901'));
+
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: 'SW14 8BT', gradeKind: 'postcode' }, 'sw148bt'));
+
+  assert.equal(canonicalizeDate('October 15th'), '10-15');
+  assert.equal(canonicalizeDate('15 October'), '10-15');
+  assert.equal(canonicalizeDate('Oct 15'), '10-15');
+  assert.equal(canonicalizeDate('the fifteenth of October'), '10-15');
+  assert.equal(canonicalizeDate('15/10'), '10-15');
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: 'October 15th', gradeKind: 'date' }, '15 oct'));
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: 'centre', gradeKind: 'text' }, 'center'));
+  assert.ok(isListeningAnswerCorrect({ correctAnswer: 'B', gradeKind: 'map_pin' }, 'b'));
+
+  // Advanced IELTS grader rules (generalized phonotactics — zero word allowlist!)
+  assert.equal(isPlausibleEnglishWord('lsjfjafljdf'), false, 'Keyboard gibberish must be rejected');
+  assert.equal(isPlausibleEnglishWord('qzxcvbnm'), false, 'Random consonant string must be rejected');
+  assert.equal(isPlausibleEnglishWord('strengths'), true, 'strengths must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('twelfths'), true, 'twelfths must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('rhythms'), true, 'rhythms must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('lengths'), true, 'lengths must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('sixths'), true, 'sixths must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('nymphs'), true, 'nymphs must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('depths'), true, 'depths must pass phonotactics');
+  assert.equal(isPlausibleEnglishWord('widths'), true, 'widths must pass phonotactics');
+
+  // Verify Unit 1 Q2 date trap bug is fixed
+  const u1q2 = LISTENING_PACKS['unit-1'].questions.find((q) => q.id === 'u1-l2');
+  assert.ok(u1q2 && !/october|twelfth/i.test(u1q2.distractorTrap?.decoy || ''), 'u1-l2 must not carry date decoy');
+
+  // Dynamic XP & Honest Mastery pace gate checks
+  assert.equal(computeDynamicXp({ accuracyPercent: 100, examMode: false }).total, 25);
+  assert.equal(computeDynamicXp({ accuracyPercent: 100, examMode: true }).total, 35);
+  assert.equal(computeDynamicXp({ accuracyPercent: 100, examMode: true, isRepeatMastery: true }).total, 5);
+  assert.equal(resolvePaceTag(18, 56), 'Quick Recall');
+  assert.equal(resolvePaceTag(60, 56), 'Exam Pace');
+  assert.equal(resolvePaceTag(180, 56), 'Deep Study');
+  const gib = gradeListeningAnswer({ correctAnswer: 'Marchant', gradeKind: 'text' }, 'lsjfjafljdf');
+  assert.equal(gib.verdict, 'gibberish');
+
+  assert.equal(countIeltsWords('part-time'), 1, 'Hyphenated word counts as 1 IELTS word');
+  assert.equal(countIeltsWords('old clock tower'), 3);
+
+  const artWarn = gradeListeningAnswer({ correctAnswer: 'month', gradeKind: 'text', wordLimit: 'ONE WORD ONLY' }, 'the month');
+  assert.equal(artWarn.verdict, 'article_warning');
+  assert.equal(artWarn.burnAttempt, false, 'Extra article must NOT burn an attempt');
+
+  const teenTy1 = gradeListeningAnswer({ correctAnswer: '£50', gradeKind: 'price' }, '15');
+  assert.equal(teenTy1.verdict, 'wrong', '15 vs 50 must NEVER be near_miss');
+  const teenTy2 = gradeListeningAnswer({ correctAnswer: 'fifteen', gradeKind: 'text' }, 'fifty');
+  assert.equal(teenTy2.verdict, 'wrong', 'fifteen vs fifty must NEVER be near_miss');
+
+  const pluralErr = gradeListeningAnswer({ correctAnswer: 'month', gradeKind: 'text' }, 'months');
+  assert.equal(pluralErr.verdict, 'plural_mismatch', 'month vs months must flag plural_mismatch');
+
+  const closeSpell = gradeListeningAnswer({ correctAnswer: 'projector', gradeKind: 'text' }, 'projecter');
+  assert.equal(closeSpell.verdict, 'near_miss', 'Ordinary 1-letter typo flags near_miss');
+
+  console.log('PASS listeningGrader canonical + advanced rules (bigram/hyphen/article/teen-ty/plural)');
+}
+
+function testProceduralSprintsAndIrt(): void {
+  const shards = manifestRaw.shards as unknown as Record<string, [number, number]>;
+  let unit7MapCount = 0;
+
+  for (let u = 1; u <= 12; u++) {
+    const unitId = `unit-${u}`;
+    const sprint = generateInfiniteSprint({
+      telegramId: 'tg-999',
+      unitId,
+      sessionIndex: 1,
+      count: 5,
+    });
+    assert.equal(sprint.length, 5, `${unitId} must generate 5 drills`);
+    for (const q of sprint) {
+      for (const tok of q.tokens) {
+        assert.ok(tok.shard in shards, `Missing shard ${tok.shard} used in ${q.id}`);
+      }
+      if (q.inputKind === 'mcq') {
+        assert.equal(q.options?.length, 4, `MCQ ${q.id} must have 4 options`);
+        assert.ok(q.options?.includes(q.correctAnswer), `MCQ ${q.id} options must include answer`);
+        assert.equal(new Set(q.options).size, 4, `MCQ ${q.id} options must be unique`);
+      }
+      if (unitId === 'unit-7' && q.family === 'map_direction') unit7MapCount += 1;
+    }
+  }
+  assert.ok(unit7MapCount >= 2, `Unit 7 must prioritize map_direction drills (got ${unit7MapCount})`);
+
+  // Verify revised date uses natural "i_meant -> on_the -> ordinal",
+  // and phone (11 digits, no booking_ref) vs booking_ref (alphanumeric) are separated
+  let sawDateWithOnThe = false;
+  let sawPhone11 = false;
+  let sawBookingRef = false;
+  for (let s = 1; s <= 25; s++) {
+    const items = generateInfiniteSprint({ telegramId: 'check', unitId: 'unit-1', sessionIndex: s, count: 5 });
+    for (const q of items) {
+      if (q.family === 'revised_date') {
+        const seq = q.tokens.map((t) => t.shard);
+        const im = seq.indexOf('i_meant');
+        if (im !== -1 && seq[im + 1] === 'on_the') sawDateWithOnThe = true;
+      }
+      if (q.gradeKind === 'phone') {
+        assert.ok(!q.tokens.some((t) => t.shard === 'booking_ref'), 'Phone must NOT say booking_ref');
+        assert.equal(canonicalizePhone(q.correctAnswer).length, 11, 'UK phone must be 11 digits');
+        sawPhone11 = true;
+      }
+      if (q.gradeKind === 'code') {
+        assert.ok(q.tokens.some((t) => t.shard === 'booking_ref'), 'Alphanumeric booking ref uses booking_ref shard');
+        sawBookingRef = true;
+      }
+    }
+  }
+  assert.ok(sawDateWithOnThe, 'Revised date must include "on_the" after "i_meant"');
+  assert.ok(sawPhone11, 'Must generate 11-digit UK phone drills');
+  assert.ok(sawBookingRef, 'Must generate alphanumeric booking ref drills');
+
+  // IRT-lite checks: fresh update vs repeated static skip + band gate
+  let ab = { ...INITIAL_LISTENING_ABILITY };
+  assert.equal(getCalibratedListeningBand(ab), null, 'Band must stay gated before 10 fresh items');
+
+  const afterFreshRight = updateListeningAbility(ab, {
+    difficultyB: 5.5,
+    acousticStress: 0,
+    isCorrectFirstTry: true,
+    seenCount: 0,
+    isProceduralFresh: true,
+    nowMs: 1000,
+  });
+  assert.ok(afterFreshRight.theta > ab.theta && afterFreshRight.freshAttempts === 1);
+
+  const afterRepeatStatic = updateListeningAbility(afterFreshRight, {
+    difficultyB: 5.5,
+    acousticStress: 0,
+    isCorrectFirstTry: true,
+    seenCount: 2,
+    isProceduralFresh: false,
+    nowMs: 2000,
+  });
+  assert.equal(afterRepeatStatic.theta, afterFreshRight.theta, 'Repeated static items must NOT inflate theta');
+  assert.equal(afterRepeatStatic.freshAttempts, afterFreshRight.freshAttempts);
+
+  for (let i = 0; i < FRESH_ATTEMPTS_FOR_BAND_GATE; i++) {
+    ab = updateListeningAbility(ab, {
+      difficultyB: 5.5,
+      acousticStress: 0.1,
+      isCorrectFirstTry: true,
+      seenCount: 0,
+      isProceduralFresh: true,
+      nowMs: 3000 + i,
+    });
+  }
+  const unlocked = getCalibratedListeningBand(ab);
+  assert.ok(unlocked !== null && unlocked >= 5.5 && unlocked <= 9.0, 'Band unlocks after 10 fresh attempts');
+
+  const lowProf = selectAcousticProfile(5.2, 'auto');
+  const midProf = selectAcousticProfile(6.2, 'auto');
+  const highProf = selectAcousticProfile(7.6, 'auto');
+  assert.ok(lowProf.playbackRate >= 0.96 && lowProf.playbackRate <= 1.05);
+  assert.ok(highProf.playbackRate >= 0.96 && highProf.playbackRate <= 1.05);
+  assert.ok(lowProf.gapScale > midProf.gapScale && midProf.gapScale > highProf.gapScale);
+
+  const meta = recordLruInMeta({}, 'price:unit-1:15:50', 'abbott', 1234);
+  assert.equal((meta.seenItems as Record<string, number>)['price:unit-1:15:50'], 1234);
+  assert.equal((meta.seenSurnames as Record<string, number>)['abbott'], 1234);
+
+  console.log(`PASS procedural sprints (all 12 units, Unit 7 maps=${unit7MapCount}), IRT gate & gap pacing`);
+}
+
+function testSemanticMetaMerge(): void {
+  const prevSeen: Record<string, number> = {};
+  const nextSeen: Record<string, number> = {};
+  for (let i = 0; i < 45; i++) prevSeen[`old-${i}`] = 100 + i;
+  for (let i = 0; i < 45; i++) nextSeen[`new-${i}`] = 500 + i;
+
+  const prevSurnames: Record<string, number> = {};
+  const nextSurnames: Record<string, number> = {};
+  for (let i = 0; i < 150; i++) prevSurnames[`a-${i}`] = 100 + i;
+  for (let i = 0; i < 150; i++) nextSurnames[`b-${i}`] = 500 + i;
+
+  const merged = mergeUserMeta(
+    {
+      listeningTraps: {
+        price_number: { attempts: 8, misses: 3 },
+        spelling: { attempts: 5, misses: 1 },
+      },
+      readingTraps: {
+        tfng_ng_confusion: { attempts: 5, misses: 2 },
+      },
+      seenItems: prevSeen,
+      seenSurnames: prevSurnames,
+      listeningAbility: { theta: 6.4, freshAttempts: 12, updatedAt: 2000 },
+      bonusHits: ['u1-b1', 'u1-b2'],
+    },
+    JSON.parse(
+      JSON.stringify({
+        listeningTraps: {
+          price_number: { attempts: 4, misses: 5 },
+          map_direction: { attempts: 2, misses: 1 },
+        },
+        readingTraps: {
+          tfng_ng_confusion: { attempts: 3, misses: 4 },
+          qualifier_flip: { attempts: 2, misses: 1 },
+        },
+        seenItems: nextSeen,
+        seenSurnames: nextSurnames,
+        listeningAbility: { theta: 5.9, freshAttempts: 4, updatedAt: 1000 },
+        bonusHits: ['u1-b2', 'u1-b3'],
+        __proto__: { polluted: true },
+      })
+    )
+  );
+
+  // Math.max per counter (listeningTraps + readingTraps)
+  assert.deepEqual(merged.listeningTraps.price_number, { attempts: 8, misses: 5 });
+  assert.deepEqual(merged.readingTraps.tfng_ng_confusion, { attempts: 5, misses: 4 });
+  assert.deepEqual(merged.readingTraps.qualifier_flip, { attempts: 2, misses: 1 });
+  assert.deepEqual(merged.listeningTraps.spelling, { attempts: 5, misses: 1 });
+  assert.deepEqual(merged.listeningTraps.map_direction, { attempts: 2, misses: 1 });
+  // Bounded LRU caps
+  assert.equal(Object.keys(merged.seenItems).length, SEEN_ITEMS_LIMIT);
+  assert.ok('new-44' in merged.seenItems && !('old-0' in merged.seenItems));
+  assert.equal(Object.keys(merged.seenSurnames).length, SEEN_SURNAMES_LIMIT);
+  // LWW by updatedAt (2000 > 1000) + future-clock clamp by serverNowMs
+  assert.equal(merged.listeningAbility.theta, 6.4);
+  assert.equal(merged.listeningAbility.updatedAt, 2000);
+
+  const clamped = mergeUserMeta(
+    { listeningAbility: { theta: 6.2, freshAttempts: 11, updatedAt: 5000 } },
+    { listeningAbility: { theta: 8.5, freshAttempts: 2, updatedAt: 999999999 } },
+    6000
+  );
+  assert.equal(clamped.listeningAbility.updatedAt, 6000, 'Future clock updatedAt must be clamped to server now');
+
+  // Set union for bonusHits
+  assert.deepEqual(merged.bonusHits, ['u1-b1', 'u1-b2', 'u1-b3']);
+  // No prototype pollution
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  console.log('PASS CRDT-lite metaMerge (Math.max traps, LRU cap, LWW + future-clock clamp, proto guard)');
+}
+
+function testReadingLabRules(): void {
+  // Dual-factor WPM pace gate (minSecPerQ >= 8 & WPM <= 420, Deep Read < 65 WPM)
+  const fast1 = computeReadingPace(178, 18, 3);
+  assert.equal(fast1.isQuickRecall, true);
+  assert.equal(fast1.paceTag, 'Quick Recall');
+  const fast2 = computeReadingPace(400, 30, 3); // 800 WPM > 420
+  assert.equal(fast2.isQuickRecall, true);
+  const normal = computeReadingPace(178, 90, 3); // ~119 WPM
+  assert.equal(normal.isQuickRecall, false);
+  assert.equal(normal.paceTag, 'Exam Pace');
+  const deep = computeReadingPace(178, 200, 3); // ~53 WPM
+  assert.equal(deep.paceTag, 'Deep Study');
+
+  // FKGL & guessing-corrected accuracy (TFNG k=3: 1/3 -> 0, 2/3 -> 0.5, 3/3 -> 1.0)
+  const fk = computeFleschKincaid(READING_PACKS['unit-1'].paragraphs.join(' '));
+  assert.ok(fk >= 8 && fk <= 20, `Expected academic FKGL in [8,20], got ${fk}`);
+  assert.equal(guessingCorrectedAccuracy(1, 2, 3, 3), 0);
+  assert.equal(guessingCorrectedAccuracy(2, 1, 3, 3), 0.5);
+  assert.equal(guessingCorrectedAccuracy(3, 0, 3, 3), 1);
+
+  // Verify focusLabel spoiler guard across Core
+  for (const [uid, pack] of Object.entries(READING_PACKS)) {
+    for (const q of pack.questions) {
+      assert.ok(
+        !/\(ng\)|missing\s+(info|detail|claim)|true\s+vs\s+false|\bflip\b/i.test(q.focusLabel || ''),
+        `Spoiler focusLabel in ${uid} ${q.id}: ${q.focusLabel}`
+      );
+    }
+  }
+
+  // Guidebook MP3 sprites integrity & SHA-256 verification
+  const gEntries = Object.entries(
+    guideManifestRaw as unknown as Record<
+      string,
+      { audioUrl: string; spriteHash: string; clips: Record<string, [number, number]> }
+    >
+  );
+  assert.equal(gEntries.length, 12, 'Guidebook audio manifest must cover all 12 units');
+  for (const [uid, entry] of gEntries) {
+    const filePath = path.join(ROOT, 'public', entry.audioUrl.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(filePath), `Missing guide MP3: ${filePath}`);
+    const h8 = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').slice(0, 8);
+    assert.equal(entry.spriteHash, h8, `Hash mismatch for ${uid} guide sprite`);
+    const clips = Object.entries(entry.clips).sort((a, b) => a[1][0] - b[1][0]);
+    assert.ok(clips.length >= 5, `${uid} must contain avoid/use + vocab clips`);
+    for (let i = 0; i < clips.length; i++) {
+      assert.ok(clips[i][1][1] > clips[i][1][0], `Invalid bounds ${uid} ${clips[i][0]}`);
+      if (i > 0) assert.ok(clips[i][1][0] >= clips[i - 1][1][1], `Overlap in ${uid} guide sprite`);
+    }
+  }
+
+  // TFNG/YNNG MUST stay official fixed order; MCQ shuffles deterministically
+  const tfngQ = READING_PACKS['unit-1'].questions[0];
+  assert.deepEqual(getOrderedReadingOptions(tfngQ, 'seed-1'), ['TRUE', 'FALSE', 'NOT GIVEN']);
+  const mcqQ = READING_PACKS['unit-2'].questions[0];
+  assert.deepEqual(getOrderedReadingOptions(mcqQ, 'seed-abc'), getOrderedReadingOptions(mcqQ, 'seed-abc'));
+  assert.equal(getOrderedReadingOptions(mcqQ, 'seed-abc').length, 4);
+
+  // Beta(1,3) readingTraps weakest selection
+  let meta = recordReadingTrapInMeta({}, 'qualifier_flip', false);
+  meta = recordReadingTrapInMeta(meta, 'qualifier_flip', false);
+  meta = recordReadingTrapInMeta(meta, 'paraphrase_miss', true);
+  meta = recordReadingTrapInMeta(meta, 'paraphrase_miss', false);
+  const weakest = getWeakestReadingTrap(meta);
+  assert.ok(weakest && weakest.trapType === 'qualifier_flip');
+  assert.ok(Math.abs(weakest.smoothedRisk - (2 + 1) / (2 + 4)) < 1e-6);
+
+  console.log(`PASS Reading Lab + Guidebook (FKGL U1=${fk}, 12 guide sprites verified, spoiler guard, Beta(1,3))`);
+}
+
+function testLexiconEngine(): void {
+  // Deterministic lexicon-guided lemmatization (Tier-1 + Tier-2 + general suffixes)
+  assert.equal(normalizeLemma('commuters', TEST_LEXICON), 'commuter');
+  assert.equal(normalizeLemma('outweighs', TEST_LEXICON), 'outweigh');
+  assert.equal(normalizeLemma('abolished', TEST_LEXICON), 'abolish');
+  assert.equal(normalizeLemma('buses', TEST_LEXICON), 'bus');
+  assert.equal(normalizeLemma('studies', TEST_LEXICON), 'study');
+  assert.equal(normalizeLemma('grew', TEST_LEXICON), 'grow');
+  assert.equal(normalizeLemma('quizzes', TEST_LEXICON), 'quiz');
+  assert.equal(normalizeLemma('curricula', TEST_LEXICON), 'curriculum');
+
+  // Formal AllowGloss policy
+  const u1q1 = READING_PACKS['unit-1'].questions[0];
+  const u1Spoiler = buildSpoilerSet(u1q1, TEST_LEXICON);
+  assert.equal(allowGloss('congestion', 'review', u1Spoiler, TEST_LEXICON), 'full');
+  assert.equal(allowGloss('congestion', 'guide', u1Spoiler, TEST_LEXICON), 'full');
+  assert.equal(allowGloss('congestion', 'transcript', u1Spoiler, TEST_LEXICON), 'full');
+  assert.equal(allowGloss('congestion', 'vocab_intro', u1Spoiler, TEST_LEXICON), 'full');
+  assert.equal(allowGloss('congestion', 'exam_sim', u1Spoiler, TEST_LEXICON), 'locked');
+  assert.equal(allowGloss('zzzznotaword', 'review', u1Spoiler, TEST_LEXICON), 'locked');
+
+  const u3Gap = READING_PACKS['unit-3'].questions.find((q) => q.type === 'gap_fill')!;
+  const u3Spoiler = buildSpoilerSet(u3Gap, TEST_LEXICON);
+  const gapToken = (u3Gap.correctAnswer.match(/[A-Za-z]{3,}/) || [''])[0];
+  assert.ok(gapToken.length >= 3);
+  assert.equal(allowGloss(gapToken, 'practice', u3Spoiler, TEST_LEXICON), 'ipa_only');
+  assert.equal(allowGloss('wetlands', 'practice', u3Spoiler, TEST_LEXICON), 'full');
+
+  // Lookup Budget penalty eta(k)
+  assert.equal(computeLookupEta(0), 1.0);
+  assert.equal(computeLookupEta(1), 1.0);
+  assert.equal(computeLookupEta(2), 1.0);
+  assert.equal(computeLookupEta(3), 0.9);
+  assert.equal(computeLookupEta(4), 0.8);
+  assert.equal(computeLookupEta(5), 0.7);
+  assert.equal(computeLookupEta(6), 0.65);
+  assert.equal(computeLookupEta(10), 0.65);
+
+  // Exam Integrity Law
+  assert.equal(isExamValid({ examMode: true, totalLookups: 0, hintPeeks: 0, paceOk: true }), true);
+  assert.equal(isExamValid({ examMode: false, totalLookups: 0, hintPeeks: 0, paceOk: true }), false);
+  assert.equal(isExamValid({ examMode: true, totalLookups: 1, hintPeeks: 0, paceOk: true }), false);
+  assert.equal(isExamValid({ examMode: true, totalLookups: 0, hintPeeks: 1, paceOk: true }), false);
+  assert.equal(isExamValid({ examMode: true, totalLookups: 0, hintPeeks: 0, paceOk: false }), false);
+
+  // Decoupled popover + caret clamp geometry (left edge "Boxes", right edge, flip above)
+  const leftEdge = computePopoverGeometry({
+    anchorLeft: 14,
+    anchorRight: 58,
+    anchorTop: 180,
+    anchorBottom: 202,
+    vpWidth: 360,
+    vpHeight: 740,
+    bubbleWidth: 268,
+    bubbleHeight: 146,
+  });
+  assert.equal(leftEdge.boxLeft, 12);
+  assert.ok(leftEdge.arrowLeft >= 22 && leftEdge.arrowLeft <= 36, `Caret should track left anchor: ${leftEdge.arrowLeft}`);
+  assert.equal(leftEdge.placement, 'below');
+
+  const rightEdge = computePopoverGeometry({
+    anchorLeft: 300,
+    anchorRight: 348,
+    anchorTop: 220,
+    anchorBottom: 242,
+    vpWidth: 360,
+    vpHeight: 740,
+    bubbleWidth: 268,
+    bubbleHeight: 146,
+  });
+  assert.equal(rightEdge.boxLeft + rightEdge.bubbleWidth, 348);
+  assert.ok(rightEdge.arrowLeft >= 230 && rightEdge.arrowLeft <= 246, `Caret should track right anchor: ${rightEdge.arrowLeft}`);
+
+  const bottomFlip = computePopoverGeometry({
+    anchorLeft: 120,
+    anchorRight: 180,
+    anchorTop: 560,
+    anchorBottom: 584,
+    vpWidth: 360,
+    vpHeight: 740,
+    bubbleWidth: 268,
+    bubbleHeight: 146,
+    bottomSafe: 92,
+  });
+  assert.equal(bottomFlip.placement, 'above');
+  assert.ok(bottomFlip.boxTop < 560);
+
+  console.log('PASS Lexicon Engine (lemma, AllowGloss, eta_lookup, Exam Integrity, Popover clamp)');
+}
+
+function testZeroEmojis(): void {
+  const files = [
+    'src/lib/listeningGrader.ts',
+    'src/lib/audioSpriteEngine.ts',
+    'src/lib/proceduralListening.ts',
+    'src/lib/readingAnalytics.ts',
+    'src/lib/lexiconEngine.ts',
+    'src/lib/lexiconLoader.ts',
+    'src/components/WordTapPopover.tsx',
+    'src/data/lexicon_tier1.json',
+    'src/data/lexicon_tier2.json',
+    'src/components/InfiniteDrillPanel.tsx',
+    'src/components/LessonFinishView.tsx',
+    'src/components/BlindDictationPanel.tsx',
+    'src/components/GuidebookSheet.tsx',
+    'src/lib/guideAudioPlayer.ts',
+    'src/data/guidebookContent.ts',
+    'src/data/readingExamPassages.ts',
+    'src/components/ReadingLabView.tsx',
+    'src/components/ReadingSubModes.tsx',
+    'src/components/BandRadar.tsx',
+    'src/components/LearnHub.tsx',
+    'src/components/TopHud.tsx',
+    'src/components/StreakFlame3D.tsx',
+    'src/components/Icons3D.tsx',
+    'src/components/LessonModal.tsx',
+    'src/App.tsx',
+    'src/data/readingBonusPacks.ts',
+    'tgcloud/lib/metaMerge.js',
+    'tgcloud/lib/profileSync.js',
+  ];
+  const emojiRegex = /\p{Extended_Pictographic}/gu;
+  let total = 0;
+  for (const rel of files) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const matches = content.match(emojiRegex) || [];
+    if (matches.length > 0) {
+      throw new Error(`Emoji found in ${rel}: ${matches.join(' ')}`);
+    }
+    total += matches.length;
+  }
+  console.log(`PASS TOTAL_EMOJIS: ${total}`);
+}
+
+testSpriteManifest();
+testPrngAndDistribution();
+testSnrMath();
+testListeningGrader();
+testProceduralSprintsAndIrt();
+testSemanticMetaMerge();
+testReadingLabRules();
+testLexiconEngine();
+testZeroEmojis();
+console.log('ALL PHASE A VERIFICATION CHECKS PASSED');

@@ -95,6 +95,22 @@ body {
   border-bottom-width: 2px;
 }
 
+/* Duolingo Soft Tactile 2.5D Surface (NO blur, solid crisp #FFFFFF, uniform 1px border + soft 3px lip) */
+.tactile-25d {
+  --lip-color: #CBD5E1;
+  background-color: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 3px 0 var(--lip-color);
+  transition: transform 90ms ease, box-shadow 90ms ease, border-color 120ms ease, background-color 120ms ease;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.tactile-25d-interactive:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--lip-color);
+}
+
 /* Eyebrow typography */
 .eyebrow-track {
   font-size: 11px;
@@ -184,7 +200,18 @@ body {
 }
 
 .pb-nav-safe {
-  padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+}
+
+/* GPU-safe playing equalizer bars for Guidebook Audio Player */
+@keyframes guide-bar-pulse {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.72; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+.guide-bar-anim {
+  transform-origin: bottom center;
+  animation: guide-bar-pulse 0.72s ease-in-out infinite;
 }
 
 /* ============================================================================

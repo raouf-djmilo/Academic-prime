@@ -25,20 +25,32 @@ import {
 import {
   ListeningQuestion,
   ListeningTrapType,
+  ReadingLesson,
   ReadingQuestion,
+  ReadingTrapType,
   SkillId,
   SrsCard,
   UnitModule,
 } from '../types/ielts';
 import { ReadingLabView } from './ReadingLabView';
+import { ReadingPassageReview, ReadingVocabMode } from './ReadingSubModes';
 import { ListeningMapSvg } from './ListeningMapSvg';
 import { ListeningTipsSheet } from './ListeningTipsSheet';
 import { BlindDictationPanel } from './BlindDictationPanel';
-import { getTopSessionMissedTrap } from '../lib/trapAnalytics';
-import { isPhraseMatchUkUs } from '../lib/spellingNormalize';
+import { InfiniteDrillPanel } from './InfiniteDrillPanel';
 import {
-  BonusSpark3D,
-  DictationMic3D,
+  LessonFinishView,
+  computeDynamicXp,
+  resolvePaceTag,
+} from './LessonFinishView';
+import { getTopSessionMissedTrap } from '../lib/trapAnalytics';
+import { computeReadingPace, getTopReadingMissedTrap } from '../lib/readingAnalytics';
+import { computeLookupEta, isExamValid, LexiconEntry } from '../lib/lexiconEngine';
+import { getCachedLexicon, loadIeltsLexicon } from '../lib/lexiconLoader';
+import { ActiveWordTap, LexiconText, WordTapPopover } from './WordTapPopover';
+import { gradeListeningAnswer } from '../lib/listeningGrader';
+import type { ListeningAbilityState } from '../lib/proceduralListening';
+import {
   Headphones3D,
   LoopBadgeIcon,
   Notepad3D,
@@ -66,13 +78,24 @@ export interface LessonCompletionResult {
 interface LessonModalProps {
   unit: UnitModule;
   mode: SkillId | 'checkpoint';
-  initialListeningMode?: 'core' | 'bonus' | 'dictation';
+  initialListeningMode?: 'core' | 'bonus' | 'dictation' | 'infinite';
+  initialReadingMode?: 'core' | 'bonus' | 'vocab' | 'passage_review';
   completedSkillsCount?: number;
   nextSkill?: { id: SkillId; label: string } | null;
   srsCards?: SrsCard[];
   earnedBonusKeys?: string[];
+  telegramId?: string;
+  userMeta?: Record<string, unknown>;
+  alreadyMastered?: boolean;
   onRecordTrap?: (trapType: ListeningTrapType, isCorrect: boolean) => void;
+  onRecordReadingTrap?: (trapType: ReadingTrapType, isCorrect: boolean) => void;
   onBonusXpEarned?: (xpDelta: number, key: string) => void;
+  onInfiniteSprintComplete?: (patch: {
+    ability: ListeningAbilityState;
+    metaPatch: Record<string, unknown>;
+    xpEarned: number;
+    calibratedBand: number | null;
+  }) => void;
   onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
   onClose: () => void;
   onComplete: (result: LessonCompletionResult, openNextSkillId?: SkillId) => void;
@@ -90,29 +113,6 @@ interface ListeningManifestEntry {
 }
 
 const LISTENING_MANIFEST = listeningManifestRaw as Record<string, ListeningManifestEntry>;
-
-function normalizeListeningAnswer(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[£$€,%]/g, '')
-    .replace(/[.,!?;:'"()-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function isListeningAnswerCorrect(q: ListeningQuestion, userInput: string): boolean {
-  const norm = normalizeListeningAnswer(userInput);
-  if (!norm) return false;
-  if (norm === normalizeListeningAnswer(q.correctAnswer)) return true;
-  if (isPhraseMatchUkUs(userInput, q.correctAnswer)) return true;
-  if (Array.isArray(q.acceptedAnswers)) {
-    return q.acceptedAnswers.some(
-      (acc) => normalizeListeningAnswer(acc) === norm || isPhraseMatchUkUs(userInput, acc)
-    );
-  }
-  return false;
-}
 
 const SPECK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
 const SPECK_COLORS = ['#22C55E', '#38BDF8', '#FBBF24', '#4ADE80'];
@@ -207,17 +207,24 @@ export function LessonModal({
   unit,
   mode,
   initialListeningMode = 'core',
+  initialReadingMode = 'core',
   completedSkillsCount = 0,
   nextSkill = null,
   srsCards = [],
   earnedBonusKeys = [],
+  telegramId = 'local-learner',
+  userMeta,
+  alreadyMastered = false,
   onRecordTrap,
+  onRecordReadingTrap,
   onBonusXpEarned,
+  onInfiniteSprintComplete,
   onSaveToSrs,
   onClose,
   onComplete,
 }: LessonModalProps) {
   const startedAtRef = useRef(Date.now());
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [feedbackState, setFeedbackState] = useState<'idle' | 'correct' | 'wrong'>('idle');
@@ -226,8 +233,7 @@ export function LessonModal({
   const [missedStepIndices, setMissedStepIndices] = useState<number[]>([]);
   const [lessonDurationSec, setLessonDurationSec] = useState(0);
   const [examMode, setExamMode] = useState(false);
-  const [countUpPct, setCountUpPct] = useState(0);
-  const [countUpXp, setCountUpXp] = useState(0);
+  const [subModeFinished, setSubModeFinished] = useState(false);
   const [showConfetti, setShowConfetti] = useState(false);
   const [finishedSummary, setFinishedSummary] = useState<LessonCompletionResult | null>(null);
 
@@ -239,6 +245,7 @@ export function LessonModal({
   const [showOfficialTips, setShowOfficialTips] = useState(false);
   const [transcriptLockToast, setTranscriptLockToast] = useState(false);
   const [gapInput, setGapInput] = useState('');
+  const [gapWarning, setGapWarning] = useState<string | null>(null);
   const [audioElapsedSec, setAudioElapsedSec] = useState(0);
   const audioElapsedRef = useRef(0);
   const scrubberTimeRef = useRef<HTMLSpanElement | null>(null);
@@ -250,9 +257,58 @@ export function LessonModal({
   const [unlockedTranscriptAny, setUnlockedTranscriptAny] = useState(false);
   const [questionAttempts, setQuestionAttempts] = useState(0);
   const [showFullScriptConfirm, setShowFullScriptConfirm] = useState(false);
-  const [listeningSet, setListeningSet] = useState<'core' | 'bonus' | 'dictation'>(
+  const [listeningSet, setListeningSet] = useState<'core' | 'bonus' | 'dictation' | 'infinite'>(
     mode === 'listening' ? initialListeningMode : 'core'
   );
+  const [readingMode, setReadingMode] = useState<'core' | 'bonus' | 'vocab' | 'passage_review'>(
+    mode === 'reading' ? initialReadingMode : 'core'
+  );
+  const [passageLength, setPassageLength] = useState<'short' | 'long'>('short');
+  const [longPassageData, setLongPassageData] = useState<ReadingLesson | null>(null);
+  const [readingBonusFinished, setReadingBonusFinished] = useState<{ hits: number; total: number } | null>(null);
+  const [sessionMissedReadingTraps, setSessionMissedReadingTraps] = useState<ReadingTrapType[]>([]);
+  const [returnToFinishAfterReview, setReturnToFinishAfterReview] = useState(false);
+  const [readingExamMode, setReadingExamMode] = useState(false);
+  const [readingHintPeeks, setReadingHintPeeks] = useState(0);
+  const [readingTotalLookups, setReadingTotalLookups] = useState(0);
+  const readingLookupsRef = useRef<Map<number, Set<string>>>(new Map());
+  const [transcriptLexicon, setTranscriptLexicon] = useState<Record<string, LexiconEntry> | null>(() =>
+    getCachedLexicon()
+  );
+  const [activeTranscriptTap, setActiveTranscriptTap] = useState<ActiveWordTap | null>(null);
+
+  const hasLongPassage = mode === 'reading' && ['unit-1', 'unit-2', 'unit-3', 'unit-4'].includes(unit.id);
+
+  // Lazy-load Exam-length Passage B chunk ONLY when toggled (0 bytes on initial app boot!)
+  useEffect(() => {
+    if (mode !== 'reading' || passageLength !== 'long' || !hasLongPassage) return;
+    let active = true;
+    import('../data/readingExamPassages').then((mod) => {
+      if (active) {
+        setLongPassageData(mod.READING_EXAM_PASSAGES[unit.id] || null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [mode, passageLength, hasLongPassage, unit.id]);
+
+  // Lazy-load IELTS lexicon when Listening Transcript Review is opened
+  useEffect(() => {
+    if (mode !== 'listening' || !showTranscript || transcriptLexicon) return;
+    let active = true;
+    loadIeltsLexicon()
+      .then((dict) => {
+        if (active) setTranscriptLexicon(dict);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [mode, showTranscript, transcriptLexicon]);
+
+  const activeReading: ReadingLesson =
+    passageLength === 'long' && longPassageData ? longPassageData : unit.reading;
   const [bonusFinished, setBonusFinished] = useState<{ hits: number; total: number } | null>(null);
   const [sessionMissedTraps, setSessionMissedTraps] = useState<ListeningTrapType[]>([]);
   const [preReadLeft, setPreReadLeft] = useState(0);
@@ -262,9 +318,8 @@ export function LessonModal({
   const loopPollRef = useRef<number | null>(null);
   const lastLoopSeekRef = useRef<number>(0);
 
-  // Reading highlight & auto-scroll evidence ref
+  // Reading highlight & auto-scroll evidence ref (handled container-locally inside ReadingLabView)
   const [highlightedSentences, setHighlightedSentences] = useState<Record<string, boolean>>({});
-  const evidenceMarkRef = useRef<HTMLElement | null>(null);
 
   // Writing Clinic state
   const [writingDraft, setWritingDraft] = useState('');
@@ -343,6 +398,27 @@ export function LessonModal({
     }
   }, [playbackSpeed]);
 
+  // Smooth 120ms scrubber timer fallback while HTMLAudioElement plays (prevents 0:00 freeze on iOS WKWebView)
+  useEffect(() => {
+    if (!isPlayingAudio || !audioElRef.current) return;
+    const id = window.setInterval(() => {
+      const el = audioElRef.current;
+      if (!el || el.paused || document.hidden) return;
+      const cur = el.currentTime;
+      updateScrubberDom(cur);
+      const lineIdx = listeningTimeline.segments.findIndex(
+        (seg) => cur >= seg.start && cur <= seg.end
+      );
+      if (lineIdx !== -1) setActiveTranscriptLine(lineIdx);
+    }, 120);
+    return () => window.clearInterval(id);
+  }, [isPlayingAudio, listeningTimeline.segments]);
+
+  // Reset scroll position on step change so Q • FOCUS never clips under sticky audio card
+  useEffect(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [stepIdx, listeningSet, finishedSummary, bonusFinished]);
+
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) {
@@ -377,16 +453,6 @@ export function LessonModal({
       }
     };
   }, []);
-
-  // Auto-scroll to evidence quote in Reading Lab after Check Answer
-  useEffect(() => {
-    if (mode === 'reading' && feedbackState !== 'idle') {
-      const id = window.setTimeout(() => {
-        evidenceMarkRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 120);
-      return () => window.clearTimeout(id);
-    }
-  }, [mode, feedbackState, stepIdx]);
 
   // Draw idle waveform initially in Speaking Arena
   useEffect(() => {
@@ -880,6 +946,12 @@ export function LessonModal({
   const dictationItems = unit.listening.dictationItems || [];
   const isBonusListening = mode === 'listening' && listeningSet === 'bonus';
   const isDictationListening = mode === 'listening' && listeningSet === 'dictation';
+  const isInfiniteListening = mode === 'listening' && listeningSet === 'infinite';
+  const readingBonusQuestions = activeReading.bonusQuestions || [];
+  const readingVocabSpots = activeReading.vocabSpots || [];
+  const isBonusReading = mode === 'reading' && readingMode === 'bonus';
+  const isVocabReading = mode === 'reading' && readingMode === 'vocab';
+  const isReviewReading = mode === 'reading' && readingMode === 'passage_review';
 
   const questionsList =
     mode === 'listening'
@@ -887,19 +959,22 @@ export function LessonModal({
         ? bonusQuestions
         : unit.listening.questions
       : mode === 'reading'
-      ? unit.reading.questions
+      ? isBonusReading
+        ? readingBonusQuestions
+        : activeReading.questions
       : mode === 'checkpoint'
       ? unit.checkpointQuestions
       : [];
 
   const totalSteps = mode === 'writing' || mode === 'speaking' ? 1 : questionsList.length;
-  const progressPct = finishedSummary
-    ? 100
-    : mode === 'writing'
-    ? writingSubmitted
+  const progressPct =
+    finishedSummary || bonusFinished || readingBonusFinished || subModeFinished || isReviewReading
       ? 100
-      : Math.max(12, Math.min(90, Math.round(((writingDraft.trim().split(/\s+/).filter(Boolean).length) / unit.writing.minWords) * 85)))
-    : Math.max(10, Math.round(((stepIdx + (feedbackState === 'correct' ? 1 : 0)) / totalSteps) * 100));
+      : mode === 'writing'
+      ? writingSubmitted
+        ? 100
+        : Math.max(12, Math.min(90, Math.round(((writingDraft.trim().split(/\s+/).filter(Boolean).length) / unit.writing.minWords) * 85)))
+      : Math.max(10, Math.round(((stepIdx + (feedbackState === 'correct' ? 1 : 0)) / Math.max(1, totalSteps)) * 100));
 
   const currentQuestion = questionsList[stepIdx];
 
@@ -920,31 +995,6 @@ export function LessonModal({
     }
   };
 
-  // Count-up tween (600ms, GPU/rAF safe with clean cancellation) for Finish Screen
-  useEffect(() => {
-    if (!finishedSummary) return;
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      setCountUpPct(finishedSummary.scorePercent);
-      setCountUpXp(finishedSummary.xpEarned);
-      return;
-    }
-    const start = performance.now();
-    const duration = 600;
-    let rafId = 0;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      setCountUpPct(Math.round(finishedSummary.scorePercent * eased));
-      setCountUpXp(Math.round(finishedSummary.xpEarned * eased));
-      if (t < 1) rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [finishedSummary]);
-
   const handleCheckMcq = () => {
     if (!currentQuestion) return;
     if (mode === 'listening') {
@@ -953,12 +1003,22 @@ export function LessonModal({
     const isGap =
       (mode === 'listening' || mode === 'reading') &&
       (currentQuestion as ListeningQuestion | ReadingQuestion).type === 'gap_fill';
-    const isRight = isGap
-      ? Boolean(gapInput.trim()) &&
-        isListeningAnswerCorrect(currentQuestion as ListeningQuestion, gapInput)
-      : Boolean(selectedOption) && selectedOption === currentQuestion.correctAnswer;
-
     if (isGap ? !gapInput.trim() : !selectedOption) return;
+
+    let isRight = false;
+    if (isGap) {
+      const graded = gradeListeningAnswer(currentQuestion as ListeningQuestion, gapInput);
+      if (!graded.matched && !graded.burnAttempt) {
+        haptics.tap('light');
+        setGapWarning(graded.message || 'Check formatting and try again.');
+        return;
+      }
+      isRight = graded.matched;
+      setGapWarning(!isRight ? graded.message || null : null);
+    } else {
+      isRight = Boolean(selectedOption) && selectedOption === currentQuestion.correctAnswer;
+      setGapWarning(null);
+    }
 
     if (isRight) {
       haptics.success();
@@ -970,6 +1030,12 @@ export function LessonModal({
           if (lq.trapType) onRecordTrap?.(lq.trapType, true);
           if (isBonusListening && !earnedBonusKeys.includes(lq.id)) {
             onBonusXpEarned?.(5, lq.id);
+          }
+        } else if (mode === 'reading') {
+          const rq = currentQuestion as ReadingQuestion;
+          if (rq.trapType) onRecordReadingTrap?.(rq.trapType, true);
+          if (isBonusReading && !earnedBonusKeys.includes(rq.id)) {
+            onBonusXpEarned?.(5, rq.id);
           }
         }
       }
@@ -989,6 +1055,12 @@ export function LessonModal({
             onRecordTrap?.(lq.trapType, false);
             setSessionMissedTraps((prev) => [...prev, lq.trapType!]);
           }
+        } else if (mode === 'reading') {
+          const rq = currentQuestion as ReadingQuestion;
+          if (rq.trapType) {
+            onRecordReadingTrap?.(rq.trapType, false);
+            setSessionMissedReadingTraps((prev) => [...prev, rq.trapType!]);
+          }
         }
       }
       if (mode === 'listening' && nextAttempts >= 2 && stepIdx === totalSteps - 1) {
@@ -999,12 +1071,14 @@ export function LessonModal({
     }
   };
 
-  const openListeningMode = (target: 'core' | 'bonus' | 'dictation') => {
+  const openListeningMode = (target: 'core' | 'bonus' | 'dictation' | 'infinite') => {
     stopAudioPlayback();
     haptics.tap('light');
     setFinishedSummary(null);
     setBonusFinished(null);
+    setSubModeFinished(false);
     setListeningSet(target);
+    setGapWarning(null);
     setStepIdx(0);
     setSelectedOption(null);
     setGapInput('');
@@ -1016,6 +1090,65 @@ export function LessonModal({
     setShowTranscript(false);
     setShowFullScriptConfirm(false);
     setUnlockedTranscriptAny(target === 'bonus');
+  };
+
+  const openReadingMode = (target: 'core' | 'bonus' | 'vocab' | 'passage_review') => {
+    haptics.tap('light');
+    if (target === 'passage_review') {
+      setReturnToFinishAfterReview(Boolean(finishedSummary));
+      setReadingMode('passage_review');
+      return;
+    }
+    setFinishedSummary(null);
+    setReadingBonusFinished(null);
+    setSubModeFinished(false);
+    setReturnToFinishAfterReview(false);
+    setReadingMode(target);
+    setGapWarning(null);
+    setStepIdx(0);
+    setSelectedOption(null);
+    setGapInput('');
+    setFeedbackState('idle');
+    setQuestionAttempts(0);
+    setFirstTryCorrectCount(0);
+    setMissedStepIndices([]);
+    setSessionMissedReadingTraps([]);
+    readingLookupsRef.current = new Map();
+    setReadingTotalLookups(0);
+    setReadingHintPeeks(0);
+    if (target === 'bonus' || target === 'vocab') setReadingExamMode(false);
+    startedAtRef.current = Date.now();
+  };
+
+  const resetReadingSessionTracking = () => {
+    readingLookupsRef.current = new Map();
+    setReadingTotalLookups(0);
+    setReadingHintPeeks(0);
+    setStepIdx(0);
+    setSelectedOption(null);
+    setGapInput('');
+    setGapWarning(null);
+    setFeedbackState('idle');
+    setQuestionAttempts(0);
+    setFirstTryCorrectCount(0);
+    setMissedStepIndices([]);
+    setSessionMissedReadingTraps([]);
+    startedAtRef.current = Date.now();
+  };
+
+  const handleReadingWordLookup = (lemma: string) => {
+    const clean = lemma.toLowerCase();
+    if (!clean) return;
+    const perQ = readingLookupsRef.current.get(stepIdx) || new Set<string>();
+    if (!perQ.has(clean)) {
+      perQ.add(clean);
+      readingLookupsRef.current.set(stepIdx, perQ);
+      let sum = 0;
+      readingLookupsRef.current.forEach((s) => {
+        sum += s.size;
+      });
+      setReadingTotalLookups(sum);
+    }
   };
 
   const handleAdvanceMcq = () => {
@@ -1043,16 +1176,27 @@ export function LessonModal({
         window.setTimeout(() => setShowConfetti(false), 1100);
         return;
       }
+      if (isBonusReading) {
+        setReadingBonusFinished({ hits: firstTryCorrectCount, total: totalSteps });
+        setShowConfetti(true);
+        window.setTimeout(() => setShowConfetti(false), 1100);
+        return;
+      }
       const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
       setLessonDurationSec(elapsed);
       // Honest accuracy from first-attempt correct / total questions (NO fake Math.max floor!)
       const scorePercent = Math.round((firstTryCorrectCount / Math.max(1, totalSteps)) * 100);
+      const dynamicXp = computeDynamicXp({
+        accuracyPercent: scorePercent,
+        examMode: mode === 'listening' ? examMode : false,
+        isRepeatMastery: mode === 'checkpoint' ? false : alreadyMastered,
+      });
       const result: LessonCompletionResult = {
         unitId: unit.id,
         mode,
         scorePercent,
-        xpEarned: mode === 'checkpoint' ? 60 : 30,
-        estimatedBandDelta: mode === 'checkpoint' ? 0.5 : 0.0,
+        xpEarned: mode === 'checkpoint' ? Math.max(30, dynamicXp.total + 25) : dynamicXp.total,
+        estimatedBandDelta: 0.0,
       };
       setShowConfetti(true);
       window.setTimeout(() => setShowConfetti(false), 1250);
@@ -1198,7 +1342,7 @@ export function LessonModal({
       : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-white flex flex-col pt-safe">
+    <div className="fixed inset-0 z-50 bg-white flex flex-col pt-safe overflow-x-clip">
       <ConfettiBurst active={showConfetti} />
 
       {/* Top Lesson Progress Bar */}
@@ -1228,21 +1372,25 @@ export function LessonModal({
         </span>
       </div>
 
-      {/* Main Lesson Content (extra bottom clearance for mobile Listening + Official Guides) */}
+      {/* Main Lesson Content (extra bottom clearance for mobile Listening + Reading) */}
       <div
+        ref={scrollContainerRef}
         className="flex-1 overflow-y-auto px-4"
         style={{
           paddingBottom:
             mode === 'listening'
               ? 'calc(124px + env(safe-area-inset-bottom, 0px))'
+              : mode === 'reading'
+              ? '28px'
               : '24px',
         }}
       >
         <div className={`max-w-3xl mx-auto pt-1 ${mode === 'listening' ? 'space-y-2.5' : 'space-y-4'}`}>
-          {finishedSummary ? (() => {
+          {finishedSummary && !isReviewReading ? (() => {
             const isMcqMode = mode === 'listening' || mode === 'reading' || mode === 'checkpoint';
+            // Fix 3/4 vs 2/4 mismatch: only add +1 if this skill was NOT already mastered (>=100)!
             const projectedCount =
-              mode === 'checkpoint'
+              mode === 'checkpoint' || alreadyMastered
                 ? completedSkillsCount
                 : Math.min(4, completedSkillsCount + 1);
             const allFourDone = projectedCount >= 4;
@@ -1256,140 +1404,151 @@ export function LessonModal({
                 : mode === 'speaking'
                 ? 'Speaking'
                 : 'Checkpoint';
-            const finishHeading =
-              finishedSummary.scorePercent >= 90
-                ? `${shortModeTitle} Mastered`
-                : `${shortModeTitle} Complete`;
-            const accuracyTone =
-              finishedSummary.scorePercent >= 80
-                ? { bg: '#E6FBE0', border: '#58CC02', text: '#2F6F00' }
-                : finishedSummary.scorePercent >= 50
-                ? { bg: '#FFF9DB', border: '#FFC800', text: '#8C5A00' }
-                : { bg: '#F0FAFF', border: '#1CB0F6', text: '#1899D6' };
+            const readingPace =
+              mode === 'reading'
+                ? computeReadingPace(activeReading.wordCount, lessonDurationSec, totalSteps)
+                : null;
+            const readingEtaWeightedPct =
+              mode === 'reading'
+                ? Math.round(
+                    (Array.from({ length: totalSteps }).reduce<number>((sum, _, qIdx) => {
+                      const hitFirstTry = !missedStepIndices.includes(qIdx) ? 1 : 0;
+                      const qLookups = readingLookupsRef.current.get(qIdx)?.size || 0;
+                      return sum + hitFirstTry * computeLookupEta(qLookups);
+                    }, 0) /
+                      Math.max(1, totalSteps)) *
+                      100
+                  )
+                : finishedSummary.scorePercent;
+            const readingExamOk =
+              mode === 'reading' && readingExamMode
+                ? isExamValid({
+                    examMode: true,
+                    totalLookups: readingTotalLookups,
+                    hintPeeks: readingHintPeeks,
+                    paceOk: !readingPace?.isQuickRecall,
+                  })
+                : true;
+            const shouldRetryReadingFirst =
+              mode === 'reading' && !alreadyMastered && finishedSummary.scorePercent < 50;
+            const paceTag = readingPace
+              ? readingPace.paceTag
+              : resolvePaceTag(
+                  lessonDurationSec,
+                  mode === 'listening' ? listeningTimeline.totalSec : undefined
+                );
+            // Honest Mastery Gate: never award Mastered on Quick Recall, heavy lookups, or failed Exam integrity!
+            const isHonestMastery =
+              finishedSummary.scorePercent >= 90 &&
+              !(
+                (mode === 'listening' || mode === 'reading') &&
+                paceTag === 'Quick Recall'
+              ) &&
+              (mode !== 'reading' || (readingEtaWeightedPct >= 90 && readingExamOk));
+            const finishHeading = isHonestMastery
+              ? `${shortModeTitle} Mastered`
+              : `${shortModeTitle} Complete`;
+            const readingMetaLine = readingPace
+              ? readingExamMode
+                ? `${readingPace.wpm} WPM • ${readingExamOk ? 'Exam Verified' : 'Exam Unverified'}`
+                : readingTotalLookups > 0
+                ? `${readingPace.wpm} WPM • ${readingTotalLookups} lookup${readingTotalLookups === 1 ? '' : 's'}`
+                : `${readingPace.wpm} WPM est. • ${activeReading.wordCount} words`
+              : null;
+            const xpObj =
+              mode === 'checkpoint'
+                ? { total: finishedSummary.xpEarned, subLabel: 'Mock bonus' }
+                : computeDynamicXp({
+                    accuracyPercent: finishedSummary.scorePercent,
+                    examMode: mode === 'listening' ? examMode : false,
+                    isRepeatMastery: alreadyMastered,
+                  });
+            const topMissed =
+              mode === 'listening'
+                ? getTopSessionMissedTrap(sessionMissedTraps)
+                : mode === 'reading'
+                ? getTopReadingMissedTrap(sessionMissedReadingTraps)
+                : null;
 
             return (
-              <div
-                className="spring-pop card-3d rounded-3xl bg-white p-6 sm:p-7 text-center space-y-5 mt-6"
-                style={{ ['--lip-color' as string]: '#D4D4D4', borderColor: '#E5E5E5' }}
-              >
-                {/* GPU-safe SVG Stroke-Draw Checkmark Badge */}
-                <div className="spring-pop w-20 h-20 rounded-full bg-[#58CC02] border-b-4 border-[#46A302] mx-auto flex items-center justify-center">
-                  <svg viewBox="0 0 40 40" className="w-10 h-10" fill="none" aria-hidden="true">
-                    <path
-                      d="M10 21 L17 28 L31 13"
-                      stroke="#FFFFFF"
-                      strokeWidth="4.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="check-draw-path"
-                    />
-                  </svg>
-                </div>
-
-                <div className="space-y-1">
-                  <p className="eyebrow-track text-[#1899D6]">
-                    {allFourDone
-                      ? `UNIT ${unit.number} COMPLETE`
-                      : `UNIT ${unit.number} • ${projectedCount} / 4 DONE`}
-                  </p>
-                  <h2 className="text-2xl font-black text-[#3C3C3C]">{finishHeading}</h2>
-                </div>
-
-                {/* Clean 2x2 Metrics Grid */}
-                <div className="grid grid-cols-2 gap-2.5 max-w-sm mx-auto">
-                  <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-3">
-                    <p className="eyebrow-track text-[#777777]">Score</p>
-                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
-                      {isMcqMode ? `${firstTryCorrectCount} / ${totalSteps}` : '1 / 1'}
-                    </p>
-                  </div>
-                  <div
-                    className="rounded-2xl border-2 p-3"
-                    style={{
-                      backgroundColor: accuracyTone.bg,
-                      borderColor: accuracyTone.border,
-                    }}
-                  >
-                    <p className="eyebrow-track" style={{ color: accuracyTone.text }}>
-                      Accuracy
-                    </p>
-                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
-                      {countUpPct}%
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#F0FAFF] border-2 border-[#84D8FF] p-3">
-                    <p className="eyebrow-track text-[#1899D6]">Time</p>
-                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
-                      {formatClock(lessonDurationSec)}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#FFF9DB] border-2 border-[#FFC800] p-3">
-                    <p className="eyebrow-track text-[#8C5A00]">XP</p>
-                    <p className="text-2xl font-black text-[#3C3C3C] num-tabular">
-                      +{countUpXp}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Quiet Single-Line Trap Review Badge (only when a trap was missed) */}
-                {mode === 'listening' && (() => {
-                  const topMissed = getTopSessionMissedTrap(sessionMissedTraps);
-                  if (!topMissed) return null;
-                  return (
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#64748B]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#F97316]" aria-hidden="true" />
-                      <span>Review focus: {topMissed.label}</span>
-                    </div>
-                  );
-                })()}
-
-                {/* Smart Action Buttons */}
-                <div className="space-y-2 max-w-sm mx-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.success();
-                      onComplete(finishedSummary, nextSkill?.id);
-                    }}
-                    className="btn-3d w-full py-3.5 px-6 rounded-2xl bg-[#58CC02] text-white text-base font-black outline-none"
-                    style={{ ['--lip-color' as string]: '#46A302' }}
-                  >
-                    {nextSkill ? `Next: ${nextSkill.label}` : 'Back to Unit'}
-                  </button>
-
-                  {mode === 'listening' && bonusQuestions.length > 0 && (
-                    <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => openListeningMode('bonus')}
-                        className="btn-3d w-full py-3 px-3 rounded-2xl bg-[#FFFBEB] border-2 border-[#FDE68A] text-[#92400E] outline-none flex flex-col items-center gap-1"
-                        style={{ ['--lip-color' as string]: '#F59E0B', ['--lip-height' as string]: '3px' }}
-                      >
-                        <BonusSpark3D size={28} />
-                        <span className="text-xs font-black leading-none">
-                          Bonus Drill (+{bonusQuestions.length})
-                        </span>
-                      </button>
-                      {dictationItems.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openListeningMode('dictation')}
-                          className="btn-3d w-full py-3 px-3 rounded-2xl bg-[#F0F9FF] border-2 border-[#BAE6FD] text-[#0369A1] outline-none flex flex-col items-center gap-1"
-                          style={{ ['--lip-color' as string]: '#38BDF8', ['--lip-height' as string]: '3px' }}
-                        >
-                          <DictationMic3D size={28} />
-                          <span className="text-xs font-black leading-none">
-                            Dictation ({dictationItems.length})
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {mode === 'listening' && (missedStepIndices.length > 0 || Boolean(manifestEntry)) && (
-                    <button
-                      type="button"
-                      onClick={() => {
+              <LessonFinishView
+                eyebrow={
+                  allFourDone
+                    ? `UNIT ${unit.number} COMPLETE`
+                    : `UNIT ${unit.number} • ${projectedCount} / 4 DONE`
+                }
+                title={finishHeading}
+                accuracyPercent={finishedSummary.scorePercent}
+                hits={isMcqMode ? firstTryCorrectCount : 1}
+                total={isMcqMode ? totalSteps : 1}
+                elapsedSec={lessonDurationSec}
+                xp={xpObj}
+                paceTag={paceTag}
+                reviewFocusLabel={topMissed?.label || null}
+                secondaryMetaLine={readingMetaLine}
+                primaryCtaLabel={
+                  shouldRetryReadingFirst
+                    ? 'Retry Reading'
+                    : nextSkill
+                    ? `Next: ${nextSkill.label}`
+                    : 'Back to Unit'
+                }
+                onPrimaryCta={() =>
+                  shouldRetryReadingFirst
+                    ? openReadingMode('core')
+                    : onComplete(finishedSummary, nextSkill?.id)
+                }
+                secondaryBtnLabel={
+                  shouldRetryReadingFirst && nextSkill ? `Next: ${nextSkill.label}` : null
+                }
+                onSecondaryBtn={
+                  shouldRetryReadingFirst && nextSkill
+                    ? () => onComplete(finishedSummary, nextSkill.id)
+                    : undefined
+                }
+                bonusCount={
+                  mode === 'listening'
+                    ? bonusQuestions.length
+                    : mode === 'reading'
+                    ? readingBonusQuestions.length
+                    : 0
+                }
+                onOpenBonus={
+                  mode === 'listening' && bonusQuestions.length > 0
+                    ? () => openListeningMode('bonus')
+                    : mode === 'reading' && readingBonusQuestions.length > 0
+                    ? () => openReadingMode('bonus')
+                    : undefined
+                }
+                dictationCount={mode === 'listening' ? dictationItems.length : 0}
+                onOpenDictation={
+                  mode === 'listening' && dictationItems.length > 0
+                    ? () => openListeningMode('dictation')
+                    : undefined
+                }
+                vocabCount={mode === 'reading' ? readingVocabSpots.length : 0}
+                onOpenVocab={
+                  mode === 'reading' && readingVocabSpots.length > 0
+                    ? () => openReadingMode('vocab')
+                    : undefined
+                }
+                onOpenInfinite={
+                  mode === 'listening' ? () => openListeningMode('infinite') : undefined
+                }
+                reviewBtnLabel={
+                  mode === 'reading'
+                    ? 'Review Passage'
+                    : mode === 'listening' && (missedStepIndices.length > 0 || Boolean(manifestEntry))
+                    ? missedStepIndices.length > 0
+                      ? 'Review Mistakes'
+                      : 'View Script'
+                    : null
+                }
+                onReviewBtn={
+                  mode === 'reading'
+                    ? () => openReadingMode('passage_review')
+                    : mode === 'listening' && (missedStepIndices.length > 0 || Boolean(manifestEntry))
+                    ? () => {
                         haptics.tap('light');
                         setFinishedSummary(null);
                         setListeningSet('core');
@@ -1400,19 +1559,26 @@ export function LessonModal({
                         setQuestionAttempts(0);
                         setUnlockedTranscriptAny(true);
                         setShowTranscript(true);
-                      }}
-                      className="btn-3d w-full py-2.5 px-5 rounded-2xl bg-white border-2 border-[#E5E5E5] text-[#1899D6] text-sm font-black outline-none"
-                      style={{ ['--lip-color' as string]: '#D4D4D4', ['--lip-height' as string]: '3px' }}
-                    >
-                      {missedStepIndices.length > 0 ? 'Review Mistakes' : 'View Script'}
-                    </button>
-                  )}
-                </div>
-              </div>
+                      }
+                    : undefined
+                }
+              />
             );
           })() : (
             <>
-              {/* ================= LISTENING STUDIO (Compact Sticky Deck + Bonus + Map + Dictation) ================= */}
+              {/* ================= LISTENING STUDIO (Compact Audio Deck + Bonus + Infinite + Dictation) ================= */}
+              {mode === 'listening' && isInfiniteListening && (
+                <InfiniteDrillPanel
+                  unitId={unit.id}
+                  telegramId={telegramId}
+                  userMeta={userMeta}
+                  onRecordTrap={onRecordTrap}
+                  onSprintStateChange={onInfiniteSprintComplete}
+                  onFinishChange={setSubModeFinished}
+                  onClose={() => openListeningMode('core')}
+                />
+              )}
+
               {mode === 'listening' && isDictationListening && (
                 <BlindDictationPanel
                   audioUrl={manifestEntry?.audioUrl}
@@ -1420,6 +1586,7 @@ export function LessonModal({
                   transcript={unit.listening.transcript}
                   segments={listeningTimeline.segments}
                   items={dictationItems}
+                  onFinishChange={setSubModeFinished}
                   onClose={() => openListeningMode('core')}
                   onComplete={(hits, total) => {
                     if (hits > 0 && total > 0) {
@@ -1429,74 +1596,48 @@ export function LessonModal({
                 />
               )}
 
-              {mode === 'listening' && isBonusListening && bonusFinished && (
-                <div className="spring-pop rounded-3xl bg-white border-2 border-[#E2E8F0] p-6 text-center space-y-4">
-                  <div className="w-14 h-14 mx-auto rounded-full bg-[#E0F2FE] border-2 border-[#7DD3FC] flex items-center justify-center text-[#0284C7]">
-                    <CheckCircle2 className="w-7 h-7" strokeWidth={2.5} />
-                  </div>
-                  <div className="space-y-1">
-                    <h2 className="text-xl font-black text-[#0F172A]">Bonus Complete</h2>
-                    <p className="text-xs font-bold text-[#64748B] num-tabular">
-                      {bonusFinished.hits} / {bonusFinished.total} first-try hits
-                    </p>
-                  </div>
-                  {(() => {
-                    const topMissed = getTopSessionMissedTrap(sessionMissedTraps);
-                    if (!topMissed) return null;
-                    return (
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#64748B]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#F97316]" aria-hidden="true" />
-                        <span>Review focus: {topMissed.label}</span>
-                      </div>
-                    );
-                  })()}
-                  <div className="space-y-2 max-w-xs mx-auto">
-                    {dictationItems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => openListeningMode('dictation')}
-                        className="btn-3d w-full py-3 rounded-2xl bg-[#1CB0F6] text-white text-sm font-black"
-                        style={{ ['--lip-color' as string]: '#1899D6' }}
-                      >
-                        Try Blind Dictation
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onClose()}
-                      className="btn-3d w-full py-2.5 rounded-2xl bg-white border-2 border-[#E2E8F0] text-[#334155] text-sm font-black"
-                      style={{ ['--lip-color' as string]: '#CBD5E1', ['--lip-height' as string]: '3px' }}
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-              )}
+              {mode === 'listening' && isBonusListening && bonusFinished && (() => {
+                const bAcc = Math.round((bonusFinished.hits / Math.max(1, bonusFinished.total)) * 100);
+                const bElapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+                const bPace = resolvePaceTag(bElapsed, listeningTimeline.totalSec);
+                const bTopMissed = getTopSessionMissedTrap(sessionMissedTraps);
+                const bXp = computeDynamicXp({ accuracyPercent: bAcc, examMode: false });
+                return (
+                  <LessonFinishView
+                    eyebrow={`UNIT ${unit.number} BONUS DRILL`}
+                    title={bAcc >= 90 && bPace !== 'Quick Recall' ? 'Bonus Mastered' : 'Bonus Complete'}
+                    accuracyPercent={bAcc}
+                    hits={bonusFinished.hits}
+                    total={bonusFinished.total}
+                    elapsedSec={bElapsed}
+                    xp={bXp}
+                    paceTag={bPace}
+                    reviewFocusLabel={bTopMissed?.label || null}
+                    primaryCtaLabel="Done"
+                    onPrimaryCta={() => onClose()}
+                    dictationCount={dictationItems.length}
+                    onOpenDictation={
+                      dictationItems.length > 0 ? () => openListeningMode('dictation') : undefined
+                    }
+                    onOpenInfinite={() => openListeningMode('infinite')}
+                  />
+                );
+              })()}
 
-              {mode === 'listening' && !isDictationListening && !bonusFinished && listeningQuestion && (
+              {mode === 'listening' && !isDictationListening && !isInfiniteListening && !bonusFinished && listeningQuestion && (
                 <div className="space-y-2">
                   {/* Compact Sticky Audio Deck (~96px max — keeps Q + all A-D visible above footer!) */}
                   <div
                     className="sticky top-0 z-20 card-3d rounded-2xl bg-[#F0FAFF] border-[#84D8FF] px-3 py-2 space-y-1.5"
                     style={{ ['--lip-color' as string]: '#1899D6', borderBottomWidth: '3px' }}
                   >
-                    {/* Row 1: Single non-wrapping control row */}
+                    {/* Row 1: Single non-wrapping control row (zero 360px overflow) */}
                     <div className="flex items-center justify-between gap-1.5 flex-nowrap">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
                         <span className="px-2 py-0.5 rounded-lg bg-white border border-[#84D8FF] text-[10px] font-black text-[#1899D6] uppercase tracking-wider whitespace-nowrap shrink-0">
                           {isBonusListening ? 'Bonus • ' : ''}
                           {unit.listening.partLabel || 'Part 1'} • {unit.listening.accentCode || 'UK'}
                         </span>
-                        {bonusQuestions.length > 0 && !isBonusListening && !examMode && (
-                          <button
-                            type="button"
-                            onClick={() => openListeningMode('bonus')}
-                            className="h-6 px-2 rounded-full bg-white border border-[#BAE6FD] text-[10px] font-extrabold text-[#0284C7] whitespace-nowrap shrink-0"
-                            title="Optional extra questions"
-                          >
-                            +{bonusQuestions.length} Bonus
-                          </button>
-                        )}
                         {isBonusListening && (
                           <button
                             type="button"
@@ -1730,12 +1871,43 @@ export function LessonModal({
                         Script unlocks after Q{totalSteps}.
                       </p>
                     )}
+
+                    {/* Calm single-line optional drill pills (mobile-safe, hidden in Exam Mode) */}
+                    {!isBonusListening && !examMode && (
+                      <div className="flex items-center gap-1.5 pt-0.5 overflow-x-auto no-scrollbar">
+                        <button
+                          type="button"
+                          onClick={() => openListeningMode('infinite')}
+                          className="h-6 px-2.5 rounded-full bg-[#0284C7] text-white text-[10px] font-extrabold whitespace-nowrap shrink-0"
+                        >
+                          Infinite Drills
+                        </button>
+                        {bonusQuestions.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openListeningMode('bonus')}
+                            className="h-6 px-2.5 rounded-full bg-white border border-[#BAE6FD] text-[10px] font-extrabold text-[#0284C7] whitespace-nowrap shrink-0"
+                          >
+                            +{bonusQuestions.length} Bonus
+                          </button>
+                        )}
+                        {dictationItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openListeningMode('dictation')}
+                            className="h-6 px-2.5 rounded-full bg-white border border-[#BAE6FD] text-[10px] font-extrabold text-[#0284C7] whitespace-nowrap shrink-0"
+                          >
+                            Dictation ({dictationItems.length})
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Distraction-Free Micro Focus Label + Directional Slide-Fade Transition */}
                   <div
                     key={`lq-${listeningSet}-${stepIdx}`}
-                    className={`q-slide-in space-y-2 pt-0.5 ${shakeCard ? 'shake-error' : ''}`}
+                    className={`q-slide-in space-y-2 pt-2 scroll-mt-36 ${shakeCard ? 'shake-error' : ''}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 eyebrow-track text-[#1899D6]">
@@ -1791,6 +1963,7 @@ export function LessonModal({
                           disabled={answerRevealed}
                           onChange={(e) => {
                             setGapInput(e.target.value);
+                            setGapWarning(null);
                             if (feedbackState === 'wrong' && questionAttempts < 2) {
                               setFeedbackState('idle');
                             }
@@ -1808,9 +1981,16 @@ export function LessonModal({
                                 ? '#58CC02'
                                 : feedbackState === 'wrong'
                                 ? '#FF4B4B'
+                                : gapWarning
+                                ? '#F59E0B'
                                 : '#84D8FF',
                           }}
                         />
+                        {gapWarning && feedbackState === 'idle' && (
+                          <p className="text-[11px] font-extrabold text-[#92400E] bg-[#FFFBEB] border border-[#F59E0B] px-2.5 py-1.5 rounded-xl">
+                            {gapWarning}
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 gap-1.5">
@@ -1974,38 +2154,88 @@ export function LessonModal({
                                   </button>
                                 </div>
                               </div>
-                              <button
-                                type="button"
+                              <div
+                                role="button"
+                                tabIndex={0}
                                 onClick={() => {
                                   haptics.tap('light');
                                   stopSentenceLoop();
                                   seekAndPlayAudio(seg.start, idx);
                                 }}
-                                className="w-full text-left text-xs font-semibold text-[#3C3C3C] leading-relaxed"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    stopSentenceLoop();
+                                    seekAndPlayAudio(seg.start, idx);
+                                  }
+                                }}
+                                className="w-full text-left text-xs font-semibold text-[#3C3C3C] leading-relaxed cursor-pointer"
                               >
-                                {renderHighlightedTranscriptLine(
-                                  item.line,
-                                  listeningQuestion.distractorTrap?.transcriptDecoyPhrase,
-                                  listeningQuestion.distractorTrap?.transcriptAnswerPhrase,
-                                  answerRevealed
+                                {transcriptLexicon && !listeningQuestion.distractorTrap?.transcriptAnswerPhrase && !listeningQuestion.distractorTrap?.transcriptDecoyPhrase ? (
+                                  <LexiconText
+                                    text={item.line}
+                                    lexicon={transcriptLexicon}
+                                    mode="transcript"
+                                    onTapWord={setActiveTranscriptTap}
+                                  />
+                                ) : transcriptLexicon ? (
+                                  (() => {
+                                    const patterns: { phrase: string; kind: 'decoy' | 'answer' }[] = [];
+                                    if (listeningQuestion.distractorTrap?.transcriptDecoyPhrase) {
+                                      patterns.push({ phrase: listeningQuestion.distractorTrap.transcriptDecoyPhrase, kind: 'decoy' });
+                                    }
+                                    if (listeningQuestion.distractorTrap?.transcriptAnswerPhrase) {
+                                      patterns.push({ phrase: listeningQuestion.distractorTrap.transcriptAnswerPhrase, kind: 'answer' });
+                                    }
+                                    const rx = new RegExp(`(${patterns.map((p) => escapeRegex(p.phrase)).join('|')})`, 'gi');
+                                    const parts = item.line.split(rx);
+                                    return parts.map((part, pi) => {
+                                      const matched = patterns.find((p) => p.phrase.toLowerCase() === part.toLowerCase());
+                                      if (!matched) {
+                                        return (
+                                          <LexiconText
+                                            key={pi}
+                                            text={part}
+                                            lexicon={transcriptLexicon}
+                                            mode="transcript"
+                                            onTapWord={setActiveTranscriptTap}
+                                          />
+                                        );
+                                      }
+                                      return (
+                                        <span
+                                          key={pi}
+                                          className={
+                                            matched.kind === 'decoy'
+                                              ? 'px-1 py-0.5 rounded bg-[#FFDFE0] text-[#EA2B2B] line-through font-extrabold'
+                                              : 'px-1.5 py-0.5 rounded bg-[#E6FBE0] text-[#2F6F00] font-black border border-[#58CC02]/40'
+                                          }
+                                        >
+                                          <LexiconText
+                                            text={part}
+                                            lexicon={transcriptLexicon}
+                                            mode="transcript"
+                                            onTapWord={setActiveTranscriptTap}
+                                          />
+                                        </span>
+                                      );
+                                    });
+                                  })()
+                                ) : (
+                                  renderHighlightedTranscriptLine(
+                                    item.line,
+                                    listeningQuestion.distractorTrap?.transcriptDecoyPhrase,
+                                    listeningQuestion.distractorTrap?.transcriptAnswerPhrase,
+                                    answerRevealed
+                                  )
                                 )}
-                              </button>
+                              </div>
                             </div>
                           );
                         })}
                       </div>
 
-                      {dictationItems.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openListeningMode('dictation')}
-                          className="w-full h-9 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] text-[#0284C7] text-xs font-extrabold flex items-center justify-center gap-1.5"
-                        >
-                          <span>Practice Blind Dictation ({dictationItems.length} turns)</span>
-                        </button>
-                      )}
-
-                      {/* Paraphrase Bridge (clean 1 pair per row with hairline divider) */}
+                      {/* Paraphrase Bridge (clean 1 pair per row with crisp aligned arrow) */}
                       {unit.listening.paraphraseBridges && unit.listening.paraphraseBridges.length > 0 && (
                         <div className="rounded-xl bg-[#F3F8FF] border border-[#BDE8FF] p-2.5">
                           <p className="eyebrow-track text-[#1899D6] mb-1">PARAPHRASE BRIDGE</p>
@@ -2013,13 +2243,13 @@ export function LessonModal({
                             {unit.listening.paraphraseBridges.map((pb, i) => (
                               <div
                                 key={i}
-                                className="flex items-center flex-wrap gap-1.5 py-1.5 text-[11px] font-bold text-[#3C3C3C]"
+                                className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 py-1.5 text-[11px] font-bold text-[#3C3C3C]"
                               >
-                                <span className="px-2 py-0.5 rounded-md bg-white border border-[#D4EAFB]">
+                                <span className="px-2 py-0.5 rounded-md bg-white border border-[#D4EAFB] leading-snug break-words">
                                   {pb.questionPhrase}
                                 </span>
-                                <ArrowLeftRight className="w-3 h-3 text-[#1899D6] shrink-0" strokeWidth={2.5} />
-                                <span className="px-2 py-0.5 rounded-md bg-[#E6FBE0] text-[#2F6F00]">
+                                <ArrowLeftRight className="w-3.5 h-3.5 text-[#1899D6] shrink-0" strokeWidth={2.5} />
+                                <span className="px-2 py-0.5 rounded-md bg-[#E6FBE0] text-[#2F6F00] leading-snug break-words">
                                   “{pb.audioPhrase}”
                                 </span>
                               </div>
@@ -2032,18 +2262,84 @@ export function LessonModal({
                 </div>
               )}
 
-              {/* ================= READING LAB (12-Unit Modular Reader + Evidence Autopsy) ================= */}
-              {mode === 'reading' && readingQuestion && (
+              {/* ================= READING LAB (4 Isolated Modes: Core | Bonus | Vocab | Review) ================= */}
+              {mode === 'reading' && isReviewReading && (
+                <ReadingPassageReview
+                  unit={unit}
+                  reading={activeReading}
+                  srsCards={srsCards}
+                  onSaveToSrs={onSaveToSrs}
+                  onClose={() => {
+                    if (returnToFinishAfterReview) {
+                      setReadingMode('core');
+                    } else {
+                      openReadingMode('core');
+                    }
+                  }}
+                />
+              )}
+
+              {mode === 'reading' && isVocabReading && (
+                <ReadingVocabMode
+                  unit={unit}
+                  reading={activeReading}
+                  telegramId={telegramId}
+                  srsCards={srsCards}
+                  onSaveVocab={onSaveToSrs}
+                  onFinishChange={setSubModeFinished}
+                  onBonusXpEarned={onBonusXpEarned}
+                  onClose={() => openReadingMode('core')}
+                />
+              )}
+
+              {mode === 'reading' && isBonusReading && readingBonusFinished && (() => {
+                const rbAcc = Math.round((readingBonusFinished.hits / Math.max(1, readingBonusFinished.total)) * 100);
+                const rbElapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+                const rbPace = computeReadingPace(activeReading.wordCount, rbElapsed, readingBonusFinished.total);
+                const rbMissed = getTopReadingMissedTrap(sessionMissedReadingTraps);
+                return (
+                  <LessonFinishView
+                    eyebrow={`UNIT ${unit.number} BONUS READING`}
+                    title={rbAcc >= 90 && !rbPace.isQuickRecall ? 'Bonus Mastered' : 'Bonus Complete'}
+                    accuracyPercent={rbAcc}
+                    hits={readingBonusFinished.hits}
+                    total={readingBonusFinished.total}
+                    elapsedSec={rbElapsed}
+                    xp={computeDynamicXp({ accuracyPercent: rbAcc })}
+                    paceTag={rbPace.paceTag}
+                    reviewFocusLabel={rbMissed?.label || null}
+                    secondaryMetaLine={`${rbPace.wpm} WPM est. • ${activeReading.wordCount} words`}
+                    primaryCtaLabel="Done"
+                    onPrimaryCta={() => onClose()}
+                    vocabCount={readingVocabSpots.length}
+                    onOpenVocab={
+                      readingVocabSpots.length > 0 ? () => openReadingMode('vocab') : undefined
+                    }
+                    reviewBtnLabel="Review Passage"
+                    onReviewBtn={() => openReadingMode('passage_review')}
+                  />
+                );
+              })()}
+
+              {mode === 'reading' && !isVocabReading && !isReviewReading && !readingBonusFinished && readingQuestion && (
                 <ReadingLabView
                   unit={unit}
-                  reading={unit.reading}
+                  reading={activeReading}
                   question={readingQuestion}
                   stepIdx={stepIdx}
                   totalSteps={totalSteps}
+                  isBonus={isBonusReading}
+                  bonusCount={readingBonusQuestions.length}
+                  vocabCount={readingVocabSpots.length}
+                  hasLongPassage={hasLongPassage}
+                  passageLength={passageLength}
+                  examMode={readingExamMode}
+                  seedKey={`${telegramId}:${unit.id}:${readingMode}:${passageLength}`}
                   selectedOption={selectedOption}
                   gapInput={gapInput}
                   feedbackState={feedbackState}
                   answerRevealed={answerRevealed}
+                  gapWarning={gapWarning}
                   shakeCard={shakeCard}
                   srsCards={srsCards}
                   onSelectOption={(opt) => {
@@ -2054,11 +2350,23 @@ export function LessonModal({
                   }}
                   onChangeGapInput={(val) => {
                     setGapInput(val);
+                    setGapWarning(null);
                     if (feedbackState === 'wrong' && questionAttempts < 2) {
                       setFeedbackState('idle');
                     }
                   }}
                   onEnterGapSubmit={handleCheckMcq}
+                  onSwitchMode={(nextMode) => openReadingMode(nextMode)}
+                  onTogglePassageLength={(len) => {
+                    setPassageLength(len);
+                    resetReadingSessionTracking();
+                  }}
+                  onToggleExamMode={() => {
+                    setReadingExamMode((prev) => !prev);
+                    resetReadingSessionTracking();
+                  }}
+                  onParaJump={() => setReadingHintPeeks((c) => c + 1)}
+                  onWordLookup={(lemma) => handleReadingWordLookup(lemma)}
                   onSaveVocab={onSaveToSrs}
                 />
               )}
@@ -2603,8 +2911,14 @@ export function LessonModal({
         </div>
       </div>
 
-      {/* Bottom Sticky Action Dock + Duolingo-style Feedback Sheet */}
-      {!finishedSummary && !isDictationListening && !bonusFinished && (
+      {/* Bottom Sticky Action Dock + Compact Tactile Feedback Sheet */}
+      {!finishedSummary &&
+        !isDictationListening &&
+        !isInfiniteListening &&
+        !isVocabReading &&
+        !isReviewReading &&
+        !bonusFinished &&
+        !readingBonusFinished && (
         <div
           className="lesson-footer-dock border-t border-[#EFEFEF] bg-white px-4 pt-2.5"
           style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}
@@ -2637,7 +2951,13 @@ export function LessonModal({
                     ) : (
                       <>
                         <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>Not quite — listen for the revised detail after the trap!</span>
+                        <span>
+                          {mode === 'reading'
+                            ? gapWarning || 'Not quite — check the passage and try again.'
+                            : gapWarning ||
+                              listeningQuestion?.hint ||
+                              'Not quite — listen closely and try once more.'}
+                        </span>
                       </>
                     )}
                   </p>
@@ -2655,51 +2975,56 @@ export function LessonModal({
                       <span>Replay Clue ({formatClock(clueStartSec)})</span>
                     </button>
                   )}
-
-                  {mode === 'listening' && transcriptUnlocked && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.tap('light');
-                        setShowTranscript(true);
-                      }}
-                      className="text-[11px] font-black text-[#1899D6] underline shrink-0"
-                    >
-                      View Script
-                    </button>
-                  )}
                 </div>
 
-                {/* Listening Distractor Trap Expose — Compact 1-line proof strip with 3D Shield */}
+                {/* Listening Distractor Trap Expose — Crisp single-row aligned proof strip */}
                 {answerRevealed && listeningQuestion?.distractorTrap && (
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 text-xs font-extrabold border border-black/5">
+                  <div className="flex items-center flex-wrap gap-1.5 rounded-xl bg-white/95 px-2.5 py-1.5 text-[11px] font-extrabold border border-slate-200/80">
                     <TrapShield3D size={16} />
                     <span className="eyebrow-track text-[#92400E]">Trap:</span>
-                    <span className="px-1.5 py-0.5 rounded bg-[#FFDFE0] text-[#EA2B2B] line-through">
-                      {listeningQuestion.distractorTrap.decoy}
-                    </span>
-                    <ArrowLeftRight className="w-3 h-3 text-[#94A3B8] shrink-0" />
-                    <span className="px-1.5 py-0.5 rounded bg-[#E6FBE0] text-[#2F6F00]">
-                      {listeningQuestion.distractorTrap.trueValue}
+                    <span className="inline-flex items-center flex-wrap gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-[#FFDFE0] text-[#B91C1C] line-through leading-snug">
+                        {listeningQuestion.distractorTrap.decoy}
+                      </span>
+                      <ArrowLeftRight className="w-3 h-3 text-[#94A3B8] shrink-0" />
+                      <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#047857] leading-snug">
+                        {listeningQuestion.distractorTrap.trueValue}
+                      </span>
                     </span>
                   </div>
                 )}
 
-                {/* Reading 2-line proof strip (only after reveal) */}
+                {/* Reading compact proof strip (only after reveal, semantic ⇄ / ≠ / ?) */}
                 {answerRevealed && readingQuestion && (
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 text-[11px] font-extrabold border border-black/5">
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-white/95 px-2.5 py-1 text-[11px] font-extrabold border border-slate-200/80 leading-snug">
                     {readingQuestion.correctAnswer === 'NOT GIVEN' ? (
-                      <span className="text-[#555555]">Not stated in the passage</span>
+                      <span className="text-[#92400E] inline-flex items-center gap-1">
+                        <span className="w-4 h-4 rounded-full bg-[#FEF3C7] text-[#B45309] text-[10px] font-black inline-flex items-center justify-center shrink-0">?</span>
+                        <span>
+                          Para {readingQuestion.nearestPara || readingQuestion.evidence?.paragraph || 'A'}:{' '}
+                          {readingQuestion.missingDetailNote || 'Not stated in the passage.'}
+                        </span>
+                      </span>
+                    ) : readingQuestion.contrastPair ? (
+                      <>
+                        <span className="px-1.5 py-0.5 rounded bg-[#FFE4E6] text-[#9F1239] line-through">
+                          {readingQuestion.contrastPair.claim}
+                        </span>
+                        <span className="w-4 h-4 rounded-full bg-[#FFE4E6] text-[#BE123C] text-[11px] font-black inline-flex items-center justify-center shrink-0">≠</span>
+                        <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#047857]">
+                          {readingQuestion.contrastPair.passage}
+                        </span>
+                      </>
                     ) : readingQuestion.paraphrasePair ? (
                       <>
-                        <span className="text-[#777777]">Q:</span>
-                        <span className="text-[#3C3C3C]">“{readingQuestion.paraphrasePair.question}”</span>
-                        <span className="text-[#46A302]">-&gt;</span>
-                        <span className="text-[#2F6F00]">“{readingQuestion.paraphrasePair.passage}”</span>
+                        <span className="text-[#64748B]">Q:</span>
+                        <span className="text-[#0F172A]">“{readingQuestion.paraphrasePair.question}”</span>
+                        <ArrowLeftRight className="w-3 h-3 text-[#059669] shrink-0" />
+                        <span className="text-[#047857]">“{readingQuestion.paraphrasePair.passage}”</span>
                       </>
                     ) : (
                       readingQuestion.evidenceQuote && (
-                        <span className="text-[#2F6F00]">“{readingQuestion.evidenceQuote}”</span>
+                        <span className="text-[#047857]">“{readingQuestion.evidenceQuote}”</span>
                       )
                     )}
                   </div>
@@ -2832,6 +3157,13 @@ export function LessonModal({
       <ListeningTipsSheet
         open={showOfficialTips}
         onClose={() => setShowOfficialTips(false)}
+      />
+
+      <WordTapPopover
+        active={activeTranscriptTap}
+        srsCards={srsCards}
+        onSaveToSrs={onSaveToSrs}
+        onDismiss={() => setActiveTranscriptTap(null)}
       />
     </div>
   );

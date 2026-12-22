@@ -702,22 +702,56 @@ export function roundIeltsBand(score: number): number {
   return Math.round(score * 2) / 2;
 }
 
-export function speakText(text: string, lang: 'en-GB' | 'en-AU' | 'en-US' = 'en-GB', rate = 0.96): Promise<void> {
+function pickPreferredVoice(lang: 'en-GB' | 'en-AU' | 'en-US'): SpeechSynthesisVoice | undefined {
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return undefined;
+  return (
+    voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase())) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith('en-gb')) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith('en'))
+  );
+}
+
+/**
+ * Hardened SpeechSynthesis fallback: waits briefly for voiceschanged on iOS WKWebView
+ * so cold tabs do not drop into missing/wrong-accent voices.
+ */
+export function speakText(text: string, lang: 'en-GB' | 'en-AU' | 'en-US' = 'en-GB', rate = 0.92): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       resolve();
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = lang;
-    utterance.rate = rate;
-    const voices = window.speechSynthesis.getVoices();
-    const matched = voices.find((v) => v.lang.toLowerCase().startsWith(lang.toLowerCase())) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith('en'));
-    if (matched) utterance.voice = matched;
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
-    window.speechSynthesis.speak(utterance);
+    let started = false;
+    const run = () => {
+      if (started) return;
+      started = true;
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = lang;
+        utterance.rate = rate;
+        const matched = pickPreferredVoice(lang);
+        if (matched) utterance.voice = matched;
+        utterance.onend = () => resolve();
+        utterance.onerror = () => resolve();
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        resolve();
+      }
+    };
+
+    if (window.speechSynthesis.getVoices().length > 0) {
+      run();
+      return;
+    }
+    const timer = window.setTimeout(run, 250);
+    const onVoices = () => {
+      window.clearTimeout(timer);
+      window.speechSynthesis.removeEventListener('voiceschanged', onVoices);
+      run();
+    };
+    window.speechSynthesis.addEventListener('voiceschanged', onVoices);
   });
 }

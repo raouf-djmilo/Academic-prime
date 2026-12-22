@@ -73,9 +73,23 @@ export interface ReadingVocabSpot {
   example?: string;
 }
 
+export type ReadingTrapType =
+  | 'tfng_ng_confusion'
+  | 'qualifier_flip'
+  | 'paraphrase_miss'
+  | 'heading_detail_trap'
+  | 'word_limit_error'
+  | 'fact_vs_opinion'
+  | 'inference_overreach';
+
+export type ReadingParagraphLabel = 'A' | 'B' | 'C' | 'D' | 'E';
+
 export interface ReadingQuestion {
   id: string;
   type: 'tfng' | 'ynng' | 'mcq' | 'paragraph_pick' | 'gap_fill' | 'fact_opinion';
+  trapType?: ReadingTrapType;
+  testedFactKey?: string;
+  isBonus?: boolean;
   focusLabel?: string;
   prompt: string;
   options?: string[];
@@ -86,8 +100,14 @@ export interface ReadingQuestion {
   hint?: string;
   evidenceQuote: string;
   evidence?: {
-    paragraph: 'A' | 'B' | 'C';
+    paragraph: ReadingParagraphLabel;
     quote: string | null;
+  };
+  nearestPara?: ReadingParagraphLabel;
+  missingDetailNote?: string;
+  contrastPair?: {
+    claim: string;
+    passage: string;
   };
   paraphrasePair?: {
     question: string;
@@ -101,9 +121,10 @@ export interface ReadingLesson {
   sourceLabel: string;
   wordCount: number;
   paragraphs: string[];
-  labeledParagraphs?: { label: 'A' | 'B' | 'C'; text: string }[];
+  labeledParagraphs?: { label: ReadingParagraphLabel; text: string }[];
   vocabSpots?: ReadingVocabSpot[];
   questions: ReadingQuestion[];
+  bonusQuestions?: ReadingQuestion[];
 }
 
 export interface WritingChallenge {

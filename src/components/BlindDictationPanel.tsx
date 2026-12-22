@@ -3,7 +3,8 @@ import { Check, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { BlindDictationItem } from '../types/ielts';
 import { haptics, speakText } from '../services/tgServerless';
 import { isWordMatch, normalizeSpellingToken } from '../lib/spellingNormalize';
-import { DictationMic3D } from './Icons3D';
+import { DictationType3D } from './Icons3D';
+import { LessonFinishView, computeDynamicXp, resolvePaceTag } from './LessonFinishView';
 
 interface BlindDictationPanelProps {
   audioUrl?: string;
@@ -12,6 +13,7 @@ interface BlindDictationPanelProps {
   segments: { start: number; end: number }[];
   items: BlindDictationItem[];
   onClose: () => void;
+  onFinishChange?: (finished: boolean) => void;
   onComplete?: (hits: number, total: number) => void;
 }
 
@@ -82,8 +84,11 @@ export function BlindDictationPanel({
   segments,
   items,
   onClose,
+  onFinishChange,
   onComplete,
 }: BlindDictationPanelProps) {
+  const startedAtRef = useRef(Date.now());
+  const [dictationFinished, setDictationFinished] = useState(false);
   const [itemIdx, setItemIdx] = useState(0);
   const [guesses, setGuesses] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
@@ -201,16 +206,49 @@ export function BlindDictationPanel({
       setItemIdx((i) => i + 1);
     } else {
       onComplete?.(totalHits, totalBlanks);
-      onClose();
+      setDictationFinished(true);
+      onFinishChange?.(true);
     }
   };
+
+  if (dictationFinished) {
+    const acc = totalBlanks > 0 ? Math.round((totalHits / totalBlanks) * 100) : 0;
+    const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+    const xpObj = computeDynamicXp({ accuracyPercent: acc });
+    return (
+      <LessonFinishView
+        eyebrow="BLIND DICTATION"
+        title={acc >= 90 ? 'Dictation Mastered' : 'Dictation Complete'}
+        accuracyPercent={acc}
+        hits={totalHits}
+        total={Math.max(1, totalBlanks)}
+        elapsedSec={elapsed}
+        xp={xpObj}
+        paceTag={resolvePaceTag(elapsed)}
+        primaryCtaLabel="Back to Unit"
+        onPrimaryCta={() => {
+          onFinishChange?.(false);
+          onClose();
+        }}
+        secondaryBtnLabel="Practice Again"
+        onSecondaryBtn={() => {
+          startedAtRef.current = Date.now();
+          setItemIdx(0);
+          setTotalHits(0);
+          setTotalBlanks(0);
+          setDictationFinished(false);
+          onFinishChange?.(false);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="spring-pop rounded-2xl bg-white border-2 border-[#E2E8F0] p-3.5 space-y-3">
       {/* Compact Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <DictationMic3D size={28} />
+          <DictationType3D size={28} />
           <div className="min-w-0">
             <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#0284C7]">
               Blind Dictation • {itemIdx + 1} / {items.length}

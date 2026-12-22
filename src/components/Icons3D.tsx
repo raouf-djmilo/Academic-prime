@@ -177,6 +177,50 @@ export function Signpost3D({ size = 24, className = '' }: Icon3DProps) {
   );
 }
 
+/**
+ * Listen & Type icon for Blind Dictation (headphones + keyboard/typing lines)
+ * so learners instantly distinguish typing dictation from Speaking mic tasks.
+ */
+export function DictationType3D({ size = 28, className = '' }: Icon3DProps) {
+  const uid = useId().replace(/:/g, '');
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      width={size}
+      height={size}
+      className={`inline-block shrink-0 ${className}`}
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`dt-band-${uid}`} x1="12" y1="6" x2="36" y2="26" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#7DD3FC" />
+          <stop offset="55%" stopColor="#0EA5E9" />
+          <stop offset="100%" stopColor="#0369A1" />
+        </linearGradient>
+        <linearGradient id={`dt-key-${uid}`} x1="10" y1="26" x2="38" y2="42" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="100%" stopColor="#E0F2FE" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="24" cy="43" rx="14" ry="2.6" fill="rgba(2,132,199,0.20)" />
+      <path
+        d="M12 22V19C12 12.4 17.4 7 24 7C30.6 7 36 12.4 36 19V22"
+        stroke={`url(#dt-band-${uid})`}
+        strokeWidth="4.2"
+        strokeLinecap="round"
+      />
+      <rect x="8" y="18.5" width="7.2" height="10.5" rx="3.4" fill="#0284C7" stroke="#0369A1" strokeWidth="1" />
+      <rect x="32.8" y="18.5" width="7.2" height="10.5" rx="3.4" fill="#0284C7" stroke="#0369A1" strokeWidth="1" />
+      <rect x="11" y="29" width="26" height="12.5" rx="4" fill={`url(#dt-key-${uid})`} stroke="#7DD3FC" strokeWidth="1.5" />
+      <rect x="15" y="32.5" width="4" height="2.4" rx="1" fill="#0284C7" />
+      <rect x="20.5" y="32.5" width="4" height="2.4" rx="1" fill="#38BDF8" />
+      <rect x="26" y="32.5" width="7" height="2.4" rx="1" fill="#0284C7" />
+      <rect x="17" y="36.8" width="14" height="2.2" rx="1.1" fill="#94A3B8" />
+    </svg>
+  );
+}
+
 export function DictationMic3D({ size = 28, className = '' }: Icon3DProps) {
   const uid = useId().replace(/:/g, '');
   return (

@@ -15,6 +15,7 @@ import { gradeWritingDraft, InlineSegment } from '../lib/writingGrader';
 import { createMulberry32, hashSeedString, seededShuffle } from '../lib/proceduralListening';
 import { Task1Visuals } from './Task1Visuals';
 import { haptics } from '../services/tgServerless';
+import { getActiveUserPrefs } from '../lib/userPrefs';
 
 interface WritingClinicViewProps {
   unit: UnitModule;
@@ -129,7 +130,7 @@ export function WritingClinicView({
   const [mcqFeedback, setMcqFeedback] = useState<'idle' | 'correct' | 'wrong'>('idle');
 
   // Step 3 draft state
-  const [examMode, setExamMode] = useState(false);
+  const [examMode, setExamMode] = useState(() => getActiveUserPrefs().defaultPracticeMode === 'exam');
   const [showChart, setShowChart] = useState(true);
   const [draft, setDraft] = useState('');
   const [submitted, setSubmitted] = useState(false);

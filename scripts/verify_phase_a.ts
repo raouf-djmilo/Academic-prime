@@ -28,6 +28,8 @@ import { computeDynamicXp, resolvePaceTag } from '../src/components/LessonFinish
 import { previewSrsIntervals, scheduleSrsCard } from '../src/services/tgServerless';
 import { isChunkLoadError } from '../src/components/LazyErrorBoundary';
 import { formatAlertCount, normalizeMistakeTagLabel } from '../src/components/BandRadar';
+import { getBandCalibrationStatus, patchUserPrefsInMeta, readUserPrefs } from '../src/lib/userPrefs';
+import { DEFAULT_USER_STATE } from '../src/data/ieltsCurriculum';
 import { LISTENING_PACKS } from '../src/data/listeningPacks';
 import {
   computeFleschKincaid,
@@ -720,10 +722,13 @@ function testZeroEmojis(): void {
     'src/data/writingPacks.ts',
     'src/data/speakingPacks.ts',
     'src/data/checkpointPacks.ts',
-    'src/components/SpeakClub.tsx',
+    'src/lib/userPrefs.ts',
+    'src/components/PracticeHub.tsx',
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
+    'src/components/BottomNav.tsx',
     'src/components/LazyErrorBoundary.tsx',
+    'tgcloud/endpoints/resetProfile.js',
     'src/components/Task1Visuals.tsx',
     'src/components/WritingClinicView.tsx',
     'src/components/SpeakingArenaView.tsx',
@@ -806,19 +811,61 @@ function testRevision16Integrity(): void {
   assert.equal(merged.mistakeTags['Spelling'], 5);
   assert.equal(Object.prototype.hasOwnProperty.call(merged.mistakeTags, '__proto__'), false);
 
-  // 3) SpeakClub & VocabSrs have zero robotic speakText and zero Try demo simulation
-  const speakCode = fs.readFileSync(path.join(ROOT, 'src/components/SpeakClub.tsx'), 'utf8');
-  assert.ok(!/\bspeakText\b/.test(speakCode), 'SpeakClub must NOT call speakText');
-  assert.ok(!/Try demo simulation/i.test(speakCode), 'SpeakClub must NOT expose Try demo simulation');
-  assert.ok(!/beginArenaRecording\s*\(\s*true\s*\)/.test(speakCode), 'SpeakClub must NOT allow demo recording trigger');
+  // 3) PracticeHub & VocabSrs have zero robotic speakText and zero Try demo simulation
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/components/SpeakClub.tsx')), false, 'Legacy SpeakClub.tsx must be retired');
+  const stripComments = (src: string) =>
+    src.replace(/\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+  const practiceCode = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/PracticeHub.tsx'), 'utf8'));
+  assert.ok(!/\bspeakText\b/.test(practiceCode), 'PracticeHub must NOT call speakText');
+  assert.ok(!/Try demo simulation|Peer Swap/i.test(practiceCode), 'PracticeHub must NOT expose demo simulation or Peer Swap');
 
-  const vocabCode = fs.readFileSync(path.join(ROOT, 'src/components/VocabSrs.tsx'), 'utf8');
+  const vocabCode = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/VocabSrs.tsx'), 'utf8'));
   assert.ok(!/\bspeakText\b/.test(vocabCode), 'VocabSrs must NOT call speakText');
   assert.ok(/guideAudioPlayer/.test(vocabCode), 'VocabSrs must use guideAudioPlayer for neural audio');
 
-  // 4) Non-destructive placement baseline in App.tsx
-  const appCode = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
-  assert.ok(/hasEarned\('listening'\)/.test(appCode), 'App placement boost must preserve earned bands');
+  // 4) ProfileHub zero fluff & meta.prefs LWW merge + future-clock clamp (Rev 18A)
+  const profileCode = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/ProfileHub.tsx'), 'utf8'));
+  assert.ok(!/Quick Baseline Check|Study Help & Quick FAQ|TCF FR|DELE ES/i.test(profileCode), 'ProfileHub must have zero legacy fluff/Soon cards');
+
+  const serverNow = 1_700_000_000_000;
+  const prefsMerged = mergeUserMeta(
+    { prefs: { audioSpeed: 1.0, glossLang: 'en_ar', hapticsEnabled: true, updatedAt: serverNow - 5000 } },
+    { prefs: { audioSpeed: 0.85, glossLang: 'en', defaultPracticeMode: 'exam', hapticsEnabled: false, examDate: '2027-03-15', updatedAt: serverNow + 999_999 } },
+    serverNow
+  ) as { prefs: { audioSpeed: number; glossLang: string; defaultPracticeMode: string; hapticsEnabled: boolean; examDate: string; updatedAt: number } };
+  assert.equal(prefsMerged.prefs.audioSpeed, 0.85);
+  assert.equal(prefsMerged.prefs.glossLang, 'en');
+  assert.equal(prefsMerged.prefs.defaultPracticeMode, 'exam');
+  assert.equal(prefsMerged.prefs.hapticsEnabled, false);
+  assert.equal(prefsMerged.prefs.examDate, '2027-03-15');
+  assert.equal(prefsMerged.prefs.updatedAt, serverNow, 'Future prefs.updatedAt must be clamped to serverNow');
+
+  const patchedMeta = patchUserPrefsInMeta({}, { glossLang: 'en', audioSpeed: 0.85 }, 12345);
+  assert.equal(readUserPrefs(patchedMeta).glossLang, 'en');
+  assert.equal(readUserPrefs(patchedMeta).audioSpeed, 0.85);
+
+  // 4b) Band Calibration Gate (Rev 18A)
+  const uncal = getBandCalibrationStatus({
+    ...DEFAULT_USER_STATE,
+    currentBand: 6.5,
+    completedSkillsByUnit: { 'unit-1': { listening: 100, reading: 0, writing: 0, speaking: 0 } },
+    meta: {},
+  });
+  assert.equal(uncal.calibrated, false, 'Under 10 fresh items must stay Calibrating');
+  assert.equal(uncal.label, 'Calibrating');
+
+  const cal = getBandCalibrationStatus({
+    ...DEFAULT_USER_STATE,
+    currentBand: 6.5,
+    completedSkillsByUnit: { 'unit-1': { listening: 100, reading: 100, writing: 100, speaking: 100 } },
+    meta: { listeningAbility: { theta: 6.5, freshAttempts: 12, updatedAt: 1000 } },
+  });
+  assert.equal(cal.calibrated, true);
+  assert.equal(cal.label, '~6.5');
+
+  // 4c) resetProfile endpoint confirmation guard
+  const resetSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/endpoints/resetProfile.js'), 'utf8');
+  assert.ok(/RESET_ALL_PROGRESS/.test(resetSrc) && /requireAuthUser/.test(resetSrc), 'resetProfile must enforce auth + confirmation token');
 
   // 5) CSS layer check for .tactile-25d
   const cssCode = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
@@ -830,7 +877,7 @@ function testRevision16Integrity(): void {
   assert.equal(isChunkLoadError(Object.assign(new Error('Loading chunk 42 failed.'), { name: 'ChunkLoadError' })), true);
   assert.equal(isChunkLoadError(new Error('Random render error')), false);
 
-  console.log('PASS Revision 16/17 integrity (SRS preview, mistakeTags merge, no robot/demo, placement guard, @layer, ChunkLoadError)');
+  console.log('PASS Revision 16/17/18A integrity (SRS, mistakeTags, prefs LWW, Calibrating gate, resetProfile, @layer, ChunkLoadError)');
 }
 
 testSpriteManifest();

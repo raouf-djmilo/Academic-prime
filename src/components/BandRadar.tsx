@@ -9,6 +9,7 @@ import { haptics } from '../services/tgServerless';
 
 interface BandRadarProps {
   user: UserProgressState;
+  embedded?: boolean;
   onPracticeListeningTrap?: (unitId: string) => void;
   onPracticeReadingTrap?: (unitId: string) => void;
   onPracticeWritingTrap?: (unitId: string) => void;
@@ -32,6 +33,7 @@ export function normalizeMistakeTagLabel(tag: string): string {
 
 export function BandRadar({
   user,
+  embedded = false,
   onPracticeListeningTrap,
   onPracticeReadingTrap,
   onPracticeWritingTrap,
@@ -69,11 +71,13 @@ export function BandRadar({
   const weakestSpeakingTrap = getWeakestSpeakingTrap(user.meta);
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-5">
-      <div>
-        <p className="eyebrow-track text-[#1899D6]">4-SKILL ANALYTICS</p>
-        <h1 className="text-2xl font-black text-[#3C3C3C]">Band Radar</h1>
-      </div>
+    <div className={embedded ? 'space-y-4' : 'max-w-5xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-5'}>
+      {!embedded && (
+        <div>
+          <p className="eyebrow-track text-[#1899D6]">4-SKILL ANALYTICS</p>
+          <h1 className="text-2xl font-black text-[#3C3C3C]">Band Radar</h1>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* SVG 4-Skill Radar Chart */}

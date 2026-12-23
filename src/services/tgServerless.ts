@@ -76,7 +76,14 @@ export function initTelegramMiniApp(): void {
   }
 }
 
+let hapticsEnabledFlag = true;
+
+export function setHapticsEnabled(enabled: boolean): void {
+  hapticsEnabledFlag = enabled;
+}
+
 function canUseHaptics(): TelegramWebApp | undefined {
+  if (!hapticsEnabledFlag) return undefined;
   const tg = getTelegramWebApp();
   if (!tg?.HapticFeedback) return undefined;
   if (tg.isVersionAtLeast && !tg.isVersionAtLeast('6.1')) return undefined;
@@ -267,6 +274,7 @@ export interface ProfileBootstrapResponse {
     meta?: Record<string, unknown>;
     schemaVersion?: number;
     lastActiveDate?: string;
+    createdAt?: number;
   };
   skillBands?: UserProgressState['skillBands'];
   completedLessons?: { unit_id: string; skill_id: string; score_percent: number }[];
@@ -386,6 +394,7 @@ export function mergeBootstrapIntoState(
     completedCheckpoints: hasRemoteHistory ? nextCheckpoints : {},
     srsCards: hasRemoteHistory ? Array.from(mergedCardsMap.values()) : [],
     lastActiveDate: rUser.lastActiveDate || local.lastActiveDate,
+    createdAt: rUser.createdAt || local.createdAt,
     lastSyncedAt: remote.syncedAt || Date.now(),
     syncSource: 'tgcloud',
     meta: { ...(local.meta || {}), ...(rUser.meta || {}) },
@@ -479,6 +488,75 @@ export function flushPendingProfileSync(): void {
   if (toSync && isTelegramServerlessLive()) {
     dispatchProfileSync(toSync).catch(() => {});
   }
+}
+
+export function cancelPendingProfileSync(): void {
+  if (syncDebounceTimer !== null) {
+    window.clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = null;
+  }
+  latestPendingSyncState = null;
+}
+
+export function clearUserStateLocal(): void {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    const tg = getTelegramWebApp();
+    if (tg?.CloudStorage?.setItem) {
+      tg.CloudStorage.setItem(STORAGE_KEY, '');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function syncProfileNow(
+  state: UserProgressState
+): Promise<{ synced: boolean; syncedAt?: number }> {
+  cancelPendingProfileSync();
+  if (!isTelegramServerlessLive()) {
+    saveUserStateLocal(state);
+    return { synced: false };
+  }
+  const res = await callServerlessEndpoint<{ ok: boolean; syncedAt?: number }>('syncProfile', {
+    nativeLang: state.nativeLang,
+    targetTrack: state.targetTrack,
+    currentBand: state.currentBand,
+    targetBand: state.targetBand,
+    streakDays: state.streakDays,
+    longestStreak: state.longestStreak ?? 0,
+    streakFreezes: state.streakFreezes ?? 1,
+    dailyXpGoal: state.dailyXpGoal ?? 20,
+    todayXp: state.todayXp ?? 0,
+    lastCompletedDate: state.lastCompletedDate ?? '',
+    streakHistory: state.streakHistory ?? [],
+    frozenDates: state.frozenDates ?? [],
+    timezone: state.timezone || getBrowserTimeZone(),
+    reminderEnabled: state.reminderEnabled !== false,
+    reminderHour: state.reminderHour ?? 19,
+    mutedUntilTs: state.mutedUntilTs ?? 0,
+    xp: state.xp,
+    skillBands: state.skillBands,
+    completedSkillsByUnit: state.completedSkillsByUnit,
+    completedCheckpoints: state.completedCheckpoints,
+    srsCards: state.srsCards,
+    meta: state.meta || {},
+  });
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return { synced: true, syncedAt: res.data.syncedAt || Date.now() };
+  }
+  return { synced: false };
+}
+
+export async function resetRemoteProfile(): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview' }> {
+  cancelPendingProfileSync();
+  const res = await callServerlessEndpoint<{ ok: boolean }>('resetProfile', {
+    confirm: 'RESET_ALL_PROGRESS',
+  });
+  if (res.source === 'tgcloud') {
+    return { ok: Boolean(res.ok && res.data?.ok), source: 'tgcloud' };
+  }
+  return { ok: true, source: 'local-preview' };
 }
 
 /* ============================================================================

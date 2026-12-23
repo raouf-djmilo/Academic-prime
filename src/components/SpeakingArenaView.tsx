@@ -27,6 +27,7 @@ import {
 } from '../lib/speakingAcousticEngine';
 import { examinerAudioPlayer } from '../lib/examinerAudioPlayer';
 import { guideAudioPlayer } from '../lib/guideAudioPlayer';
+import { getActiveUserPrefs } from '../lib/userPrefs';
 import { isPlausibleEnglishWord } from '../lib/listeningGrader';
 import { createMulberry32, hashSeedString, seededShuffle } from '../lib/proceduralListening';
 import { LexiconEntry, lookupLexiconEntry } from '../lib/lexiconEngine';
@@ -129,7 +130,7 @@ export function SpeakingArenaView({
     key: null,
     status: 'idle',
   });
-  const [modelSpeed, setModelSpeed] = useState<0.85 | 1.0>(1.0);
+  const [modelSpeed, setModelSpeed] = useState<0.85 | 1.0>(() => getActiveUserPrefs().audioSpeed);
 
   // Lexicon for clickable Step 2 chips
   const [lexicon, setLexicon] = useState<Record<string, LexiconEntry> | null>(() => getCachedLexicon());

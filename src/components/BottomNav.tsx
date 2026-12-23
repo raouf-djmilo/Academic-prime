@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Compass, Home, Mic, UserCircle } from 'lucide-react';
+import { BookOpen, Home, Target, UserCircle } from 'lucide-react';
 import { TabId } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 
@@ -15,9 +15,8 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }[] = [
   { id: 'learn', label: 'Learn', icon: Home },
-  { id: 'speak', label: 'Speak Club', icon: Mic },
-  { id: 'vocab', label: 'Vocab SRS', icon: BookOpen },
-  { id: 'radar', label: 'Band Radar', icon: Compass },
+  { id: 'practice', label: 'Practice', icon: Target },
+  { id: 'vocab', label: 'Words', icon: BookOpen },
   { id: 'profile', label: 'Profile', icon: UserCircle },
 ];
 
@@ -32,14 +31,14 @@ export function BottomNav({ activeTab, onSelectTab, dueVocabCount }: BottomNavPr
     >
       <div className="liquid-glass-bar h-[58px] p-[5px] flex items-center">
         <div
-          className="relative flex items-center gap-[2px] h-full"
+          className="relative flex items-center gap-[4px] h-full"
           style={{ ['--active-idx' as string]: activeIdx }}
         >
-          {/* Raised optical liquid glass sliding lens */}
+          {/* Raised optical liquid glass sliding lens (60px wide + 4px gap = 64px stride) */}
           <div
             aria-hidden="true"
-            className="liquid-glass-lens pointer-events-none absolute top-0 left-0 w-[56px] h-[48px]"
-            style={{ transform: 'translateX(calc(var(--active-idx) * 58px))' }}
+            className="liquid-glass-lens pointer-events-none absolute top-0 left-0 w-[60px] h-[48px]"
+            style={{ transform: 'translateX(calc(var(--active-idx) * 64px))' }}
           />
 
           {NAV_ITEMS.map((item) => {
@@ -57,7 +56,7 @@ export function BottomNav({ activeTab, onSelectTab, dueVocabCount }: BottomNavPr
                   haptics.select();
                   onSelectTab(item.id);
                 }}
-                className={`relative z-10 w-[56px] h-[48px] rounded-full flex items-center justify-center outline-none focus:outline-none focus-visible:outline-none liquid-glass-press ${
+                className={`relative z-10 w-[60px] h-[48px] rounded-full flex items-center justify-center outline-none focus:outline-none focus-visible:outline-none liquid-glass-press ${
                   isActive ? 'text-[#0F172A]' : 'text-[#64748B] hover:text-[#334155]'
                 }`}
               >

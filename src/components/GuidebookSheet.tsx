@@ -3,6 +3,7 @@ import { Check, Loader2, Play, Square, X } from 'lucide-react';
 import { SrsCard, UnitModule } from '../types/ielts';
 import { GUIDEBOOK_EXTRAS } from '../data/guidebookContent';
 import { GuideClipPlayState, guideAudioPlayer } from '../lib/guideAudioPlayer';
+import { getActiveUserPrefs } from '../lib/userPrefs';
 import type { LexiconEntry } from '../lib/lexiconEngine';
 import { getCachedLexicon, loadIeltsLexicon } from '../lib/lexiconLoader';
 import { ActiveWordTap, LexiconText, WordTapPopover } from './WordTapPopover';
@@ -69,7 +70,7 @@ export function GuidebookSheet({
   onClose,
 }: GuidebookSheetProps) {
   const [tab, setTab] = useState<GuideTab>('rules');
-  const [speed, setSpeed] = useState<0.85 | 1.0>(1.0);
+  const [speed, setSpeed] = useState<0.85 | 1.0>(() => getActiveUserPrefs().audioSpeed);
   const [playInfo, setPlayInfo] = useState<{ key: string | null; state: GuideClipPlayState }>({
     key: null,
     state: 'idle',

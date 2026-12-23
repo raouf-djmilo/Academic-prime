@@ -19,6 +19,7 @@ import {
   lookupLexiconEntry,
 } from '../lib/lexiconEngine';
 import { GuideClipPlayState, PlayerSnapshot, guideAudioPlayer } from '../lib/guideAudioPlayer';
+import { getActiveUserPrefs } from '../lib/userPrefs';
 import { haptics } from '../services/tgServerless';
 
 const TAP_MOVE_CANCEL_PX = 6;
@@ -340,12 +341,14 @@ export function WordTapPopover({
                     {isLoadingSlow ? 'Loading...' : activeSpeedLabel}
                   </button>
                 )}
-                <span
-                  dir="rtl"
-                  className="text-[12px] font-bold text-[#0284C7] font-arabic truncate"
-                >
-                  {isLoadingSlow ? 'Loading slow...' : entry.glossAr}
-                </span>
+                {getActiveUserPrefs().glossLang !== 'en' && (
+                  <span
+                    dir="rtl"
+                    className="text-[12px] font-bold text-[#0284C7] font-arabic truncate"
+                  >
+                    {isLoadingSlow ? 'Loading slow...' : entry.glossAr}
+                  </span>
+                )}
               </div>
 
               {onSaveToSrs && (

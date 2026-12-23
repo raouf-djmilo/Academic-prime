@@ -62,6 +62,7 @@ import { getTopSessionMissedTrap } from '../lib/trapAnalytics';
 import { computeReadingPace, getTopReadingMissedTrap } from '../lib/readingAnalytics';
 import { computeLookupEta, isExamValid, LexiconEntry } from '../lib/lexiconEngine';
 import { getCachedLexicon, loadIeltsLexicon } from '../lib/lexiconLoader';
+import { getActiveUserPrefs } from '../lib/userPrefs';
 import { ActiveWordTap, LexiconText, WordTapPopover } from './WordTapPopover';
 import { gradeListeningAnswer } from '../lib/listeningGrader';
 import type { ListeningAbilityState } from '../lib/proceduralListening';
@@ -95,6 +96,7 @@ interface LessonModalProps {
   mode: SkillId | 'checkpoint';
   initialListeningMode?: 'core' | 'bonus' | 'dictation' | 'infinite';
   initialReadingMode?: 'core' | 'bonus' | 'vocab' | 'passage_review';
+  initialPassageLength?: 'short' | 'long';
   completedSkillsCount?: number;
   nextSkill?: { id: SkillId; label: string } | null;
   srsCards?: SrsCard[];
@@ -225,6 +227,7 @@ export function LessonModal({
   mode,
   initialListeningMode = 'core',
   initialReadingMode = 'core',
+  initialPassageLength = 'short',
   completedSkillsCount = 0,
   nextSkill = null,
   srsCards = [],
@@ -282,12 +285,14 @@ export function LessonModal({
   const [readingMode, setReadingMode] = useState<'core' | 'bonus' | 'vocab' | 'passage_review'>(
     mode === 'reading' ? initialReadingMode : 'core'
   );
-  const [passageLength, setPassageLength] = useState<'short' | 'long'>('short');
+  const [passageLength, setPassageLength] = useState<'short' | 'long'>(initialPassageLength);
   const [longPassageData, setLongPassageData] = useState<ReadingLesson | null>(null);
   const [readingBonusFinished, setReadingBonusFinished] = useState<{ hits: number; total: number } | null>(null);
   const [sessionMissedReadingTraps, setSessionMissedReadingTraps] = useState<ReadingTrapType[]>([]);
   const [returnToFinishAfterReview, setReturnToFinishAfterReview] = useState(false);
-  const [readingExamMode, setReadingExamMode] = useState(false);
+  const [readingExamMode, setReadingExamMode] = useState(
+    () => getActiveUserPrefs().defaultPracticeMode === 'exam'
+  );
   const [readingHintPeeks, setReadingHintPeeks] = useState(0);
   const [readingTotalLookups, setReadingTotalLookups] = useState(0);
   const readingLookupsRef = useRef<Map<number, Set<string>>>(new Map());

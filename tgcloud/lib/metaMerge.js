@@ -125,6 +125,30 @@ function mergeCounterMap(prevRaw, nextRaw) {
   return merged;
 }
 
+function sanitizePrefs(raw, serverNowMs = 0) {
+  const audioSpeed = Number(raw.audioSpeed) === 0.85 ? 0.85 : 1.0;
+  const glossLang = raw.glossLang === 'en' ? 'en' : 'en_ar';
+  const defaultPracticeMode = raw.defaultPracticeMode === 'exam' ? 'exam' : 'guided';
+  const hapticsEnabled = raw.hapticsEnabled !== false;
+  const rawDate = typeof raw.examDate === 'string' ? raw.examDate.trim() : '';
+  const examDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
+  const rawTs = Math.max(0, Math.floor(Number(raw.updatedAt || 0)));
+  const updatedAt = serverNowMs > 0 ? Math.min(rawTs, Math.floor(serverNowMs)) : rawTs;
+  return { audioSpeed, glossLang, defaultPracticeMode, hapticsEnabled, examDate, updatedAt };
+}
+
+function mergeUserPrefs(prevRaw, nextRaw, serverNowMs = 0) {
+  const p = isPlainObject(prevRaw) ? prevRaw : null;
+  const n = isPlainObject(nextRaw) ? nextRaw : null;
+  if (!p && !n) return undefined;
+  if (p && !n) return sanitizePrefs(p, serverNowMs);
+  if (!p && n) return sanitizePrefs(n, serverNowMs);
+
+  const pSafe = sanitizePrefs(p, serverNowMs);
+  const nSafe = sanitizePrefs(n, serverNowMs);
+  return nSafe.updatedAt >= pSafe.updatedAt ? nSafe : pSafe;
+}
+
 export function mergeUserMeta(prevRaw, incomingRaw, serverNowMs = 0) {
   const prev = isPlainObject(prevRaw) ? prevRaw : {};
   const incoming = isPlainObject(incomingRaw) ? incomingRaw : {};
@@ -165,6 +189,11 @@ export function mergeUserMeta(prevRaw, incomingRaw, serverNowMs = 0) {
   if (prev.listeningAbility !== undefined || incoming.listeningAbility !== undefined) {
     const ability = mergeListeningAbility(prev.listeningAbility, incoming.listeningAbility, serverNowMs);
     if (ability) merged.listeningAbility = ability;
+  }
+
+  if (prev.prefs !== undefined || incoming.prefs !== undefined) {
+    const prefs = mergeUserPrefs(prev.prefs, incoming.prefs, serverNowMs);
+    if (prefs) merged.prefs = prefs;
   }
 
   return merged;

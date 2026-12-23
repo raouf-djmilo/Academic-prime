@@ -194,6 +194,7 @@ export async function runProfileBootstrap(ctx, payload = {}) {
       meta: safeParseJson(drifted.metaJson, {}),
       schemaVersion: Number(drifted.schemaVersion || 3),
       lastActiveDate: drifted.lastActiveDate,
+      createdAt: Number(drifted.createdAt || now),
     },
     skillBands: hasRealProgress
       ? {
@@ -247,7 +248,7 @@ export async function runProfileSync(ctx, payload = {}) {
     : prevParsedHistory.frozenDates;
 
   const incomingGoal = Number(payload.dailyXpGoal);
-  const validGoal = [10, 20, 40, 60].includes(incomingGoal)
+  const validGoal = [10, 20, 30, 40, 50, 60].includes(incomingGoal)
     ? incomingGoal
     : Number(existing?.dailyXpGoal ?? 20);
 

@@ -1,6 +1,6 @@
 export type SkillId = 'listening' | 'reading' | 'writing' | 'speaking';
 
-export type TabId = 'learn' | 'speak' | 'vocab' | 'radar' | 'profile';
+export type TabId = 'learn' | 'practice' | 'vocab' | 'profile';
 
 export type NativeLang = 'ar' | 'en' | 'fr';
 export type TargetTrack = 'en-ielts' | 'fr-tcf' | 'es-dele';
@@ -284,6 +284,7 @@ export interface UserProgressState {
   srsCards: SrsCard[];
   peerSubmissions: PeerSpeakingSubmission[];
   lastActiveDate: string;
+  createdAt?: number;
   lastSyncedAt?: number;
   syncSource?: 'tgcloud' | 'local-preview';
   meta?: Record<string, unknown>;

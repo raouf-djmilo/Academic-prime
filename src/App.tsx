@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
 import {
   ListeningTrapType,
-  PeerSpeakingSubmission,
   ReadingTrapType,
   SkillId,
   SrsCard,
@@ -13,13 +12,18 @@ import {
 import {
   bootstrapTelegramProfile,
   callServerlessEndpoint,
+  cancelPendingProfileSync,
+  clearUserStateLocal,
   flushPendingProfileSync,
   isDemoPreviewEnabled,
   loadUserStateLocal,
+  resetRemoteProfile,
   roundIeltsBand,
   saveUserStateLocal,
   scheduleDebouncedProfileSync,
   scheduleSrsCard,
+  setHapticsEnabled,
+  syncProfileNow,
 } from './services/tgServerless';
 import {
   initTelegramNative,
@@ -42,6 +46,12 @@ import {
   getCalibratedListeningBand,
   readListeningAbility,
 } from './lib/proceduralListening';
+import {
+  UserPrefs,
+  patchUserPrefsInMeta,
+  readUserPrefs,
+  setActiveUserPrefs,
+} from './lib/userPrefs';
 import { TopHud } from './components/TopHud';
 import { BottomNav } from './components/BottomNav';
 import { LearnHub } from './components/LearnHub';
@@ -52,14 +62,11 @@ import { ConfettiBurst } from './components/TactileIcons';
 const LessonModal = lazy(() =>
   import('./components/LessonModal').then((m) => ({ default: m.LessonModal }))
 );
-const SpeakClub = lazy(() =>
-  import('./components/SpeakClub').then((m) => ({ default: m.SpeakClub }))
+const PracticeHub = lazy(() =>
+  import('./components/PracticeHub').then((m) => ({ default: m.PracticeHub }))
 );
 const VocabSrs = lazy(() =>
   import('./components/VocabSrs').then((m) => ({ default: m.VocabSrs }))
-);
-const BandRadar = lazy(() =>
-  import('./components/BandRadar').then((m) => ({ default: m.BandRadar }))
 );
 const ProfileHub = lazy(() =>
   import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
@@ -78,11 +85,20 @@ export default function App() {
     mode: SkillId | 'checkpoint';
     initialListeningMode?: 'core' | 'bonus' | 'dictation' | 'infinite';
     initialReadingMode?: 'core' | 'bonus' | 'vocab' | 'passage_review';
+    initialPassageLength?: 'short' | 'long';
   } | null>(null);
+  const [autoExpandRadar, setAutoExpandRadar] = useState(false);
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
   const [justIgnited, setJustIgnited] = useState(false);
   const skipFirstSyncRef = useRef(true);
+
+  // Sync live learning preferences (audio speed, gloss language, exam mode, haptics)
+  useEffect(() => {
+    const prefs = readUserPrefs(user.meta);
+    setActiveUserPrefs(prefs);
+    setHapticsEnabled(prefs.hapticsEnabled);
+  }, [user.meta]);
 
   useTelegramBackButton(Boolean(activeLesson), () => setActiveLesson(null));
 
@@ -308,69 +324,41 @@ export default function App() {
     }).catch(() => {});
   };
 
-  const handlePublishPeerSubmission = (sub: PeerSpeakingSubmission) => {
-    setUser((prev) => {
-      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 25);
-      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
-      return {
-        ...prev,
-        ...streakPatch,
-        xp: prev.xp + 25,
-        peerSubmissions: [sub, ...prev.peerSubmissions],
-      };
-    });
-    callServerlessEndpoint('publishSpeakingPeer', {
-      topic: sub.topic,
-      prompt: sub.prompt,
-      durationSec: sub.durationSec,
-      wpm: sub.wpm,
-      pauseRatio: sub.pauseRatio,
-      snippet: sub.transcriptSnippet,
-      timezone: user.timezone || getBrowserTimeZone(),
-    }).catch(() => {});
-    triggerCelebration();
+  const handleUpdatePrefs = (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => {
+    setUser((prev) => ({
+      ...prev,
+      meta: patchUserPrefsInMeta(prev.meta, patch, Date.now()),
+    }));
   };
 
-  const handleSubmitPeerRating = (submissionId: string, score: number) => {
-    setUser((prev) => {
-      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 15);
-      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
-      return {
-        ...prev,
-        ...streakPatch,
-        xp: prev.xp + 15,
-        peerSubmissions: prev.peerSubmissions.map((s) =>
-          s.id === submissionId
-            ? {
-                ...s,
-                ratingsCount: s.ratingsCount + 1,
-                avgScore: roundIeltsBand((s.avgScore * s.ratingsCount + score) / (s.ratingsCount + 1)),
-              }
-            : s
-        ),
-      };
-    });
-    callServerlessEndpoint('submitPeerReview', {
-      submissionId,
-      score,
-      timezone: user.timezone || getBrowserTimeZone(),
-    }).catch(() => {});
+  const handleSyncNow = async (): Promise<boolean> => {
+    const res = await syncProfileNow(user);
+    if (res.synced && res.syncedAt) {
+      setUser((prev) => ({ ...prev, lastSyncedAt: res.syncedAt, syncSource: 'tgcloud' }));
+      return true;
+    }
+    return false;
   };
 
-  const handleSpeakingPracticeDone = (estimatedBand: number) => {
-    setUser((prev) => {
-      const nextSpeaking = Math.max(prev.skillBands.speaking || 0, estimatedBand);
-      const nextSkills = { ...prev.skillBands, speaking: nextSpeaking };
-      const overall = computeOverallBand(nextSkills);
-      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, 15);
-      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
-      return {
-        ...prev,
-        ...streakPatch,
-        skillBands: nextSkills,
-        currentBand: overall,
-      };
-    });
+  const handleResetProgress = async (): Promise<boolean> => {
+    cancelPendingProfileSync();
+    const res = await resetRemoteProfile();
+    if (!res.ok) return false;
+    clearUserStateLocal();
+    skipFirstSyncRef.current = true;
+    setActiveLesson(null);
+    setUser((prev) => ({
+      ...DEFAULT_USER_STATE,
+      telegramUserId: prev.telegramUserId,
+      displayName: prev.displayName,
+      username: prev.username,
+      photoUrl: prev.photoUrl,
+      createdAt: prev.createdAt,
+      timezone: prev.timezone || getBrowserTimeZone(),
+      syncSource: res.source,
+      lastSyncedAt: Date.now(),
+    }));
+    return true;
   };
 
   const handleRecordListeningTrap = (trapType: ListeningTrapType, isCorrect: boolean) => {
@@ -472,7 +460,10 @@ export default function App() {
         user={user}
         flameState={flameState}
         justIgnited={justIgnited}
-        onOpenBandRadar={() => setActiveTab('radar')}
+        onOpenBandRadar={() => {
+          setAutoExpandRadar(true);
+          setActiveTab('profile');
+        }}
         onOpenProfile={() => setActiveTab('profile')}
         onOpenStreak={() => setStreakOpen(true)}
       />
@@ -490,14 +481,31 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'speak' && (
+        {activeTab === 'practice' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <SpeakClub
-                user={user}
-                onPublishPeerSubmission={handlePublishPeerSubmission}
-                onSubmitPeerRating={handleSubmitPeerRating}
-                onSpeakingPracticeDone={handleSpeakingPracticeDone}
+              <PracticeHub
+                units={UNIT_MODULES}
+                selectedUnitId={selectedUnitId}
+                onOpenInfiniteListening={(unitId) => {
+                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+                  setSelectedUnitId(target.id);
+                  setActiveLesson({
+                    unit: target,
+                    mode: 'listening',
+                    initialListeningMode: 'infinite',
+                  });
+                }}
+                onOpenLongReading={(unitId) => {
+                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+                  setSelectedUnitId(target.id);
+                  setActiveLesson({
+                    unit: target,
+                    mode: 'reading',
+                    initialReadingMode: 'core',
+                    initialPassageLength: 'long',
+                  });
+                }}
               />
             </Suspense>
           </LazyErrorBoundary>
@@ -515,11 +523,19 @@ export default function App() {
           </LazyErrorBoundary>
         )}
 
-        {activeTab === 'radar' && (
+        {activeTab === 'profile' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <BandRadar
+              <ProfileHub
                 user={user}
+                units={UNIT_MODULES}
+                selectedUnitId={selectedUnitId}
+                autoExpandRadar={autoExpandRadar}
+                onRadarAutoExpanded={() => setAutoExpandRadar(false)}
+                onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
+                onUpdatePrefs={handleUpdatePrefs}
+                onSyncNow={handleSyncNow}
+                onResetProgress={handleResetProgress}
                 onPracticeListeningTrap={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
@@ -553,36 +569,6 @@ export default function App() {
                     unit: target,
                     mode: 'speaking',
                   });
-                }}
-              />
-            </Suspense>
-          </LazyErrorBoundary>
-        )}
-
-        {activeTab === 'profile' && (
-          <LazyErrorBoundary>
-            <Suspense fallback={<LazyLoadingFallback />}>
-              <ProfileHub
-                user={user}
-                onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
-                onRunPlacementBoost={(calibratedBand) => {
-                  setUser((prev) => {
-                    const hasEarned = (skill: SkillId) =>
-                      prev.skillBands[skill] > 0 ||
-                      Object.values(prev.completedSkillsByUnit).some((u) => (u?.[skill] || 0) > 0);
-                    const nextBands: UserProgressState['skillBands'] = {
-                      listening: hasEarned('listening') ? prev.skillBands.listening : calibratedBand,
-                      reading: hasEarned('reading') ? prev.skillBands.reading : calibratedBand,
-                      writing: hasEarned('writing') ? prev.skillBands.writing : Math.max(5.0, calibratedBand - 0.5),
-                      speaking: hasEarned('speaking') ? prev.skillBands.speaking : calibratedBand,
-                    };
-                    return {
-                      ...prev,
-                      skillBands: nextBands,
-                      currentBand: computeOverallBand(nextBands),
-                    };
-                  });
-                  triggerCelebration();
                 }}
               />
             </Suspense>
@@ -633,11 +619,12 @@ export default function App() {
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
               <LessonModal
-                key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}`}
+                key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}-${activeLesson.initialPassageLength || 'short'}`}
                 unit={activeLesson.unit}
                 mode={activeLesson.mode}
                 initialListeningMode={activeLesson.initialListeningMode}
                 initialReadingMode={activeLesson.initialReadingMode}
+                initialPassageLength={activeLesson.initialPassageLength}
                 completedSkillsCount={doneCount}
                 nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
                 srsCards={user.srsCards}

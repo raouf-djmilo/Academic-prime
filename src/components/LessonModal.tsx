@@ -40,6 +40,7 @@ import { BlindDictationPanel } from './BlindDictationPanel';
 import { InfiniteDrillPanel } from './InfiniteDrillPanel';
 import { WritingClinicView } from './WritingClinicView';
 import { SpeakingArenaView } from './SpeakingArenaView';
+import { CHECKPOINT_PACKS } from '../data/checkpointPacks';
 import type { WritingTrapType } from '../data/writingPacks';
 import type { SpeakingTrapType } from '../data/speakingPacks';
 import {
@@ -985,7 +986,7 @@ export function LessonModal({
         ? readingBonusQuestions
         : activeReading.questions
       : mode === 'checkpoint'
-      ? unit.checkpointQuestions
+      ? (CHECKPOINT_PACKS[unit.id] || unit.checkpointQuestions)
       : [];
 
   const totalSteps = mode === 'writing' || mode === 'speaking' ? 1 : questionsList.length;
@@ -2430,14 +2431,20 @@ export function LessonModal({
               {mode === 'checkpoint' && currentQuestion && (
                 <div className={`space-y-4 ${shakeCard ? 'shake-error' : ''}`}>
                   <div
-                    className="card-3d rounded-3xl bg-[#FFF9DB] border-[#FFC800] p-4 sm:p-5 space-y-1"
-                    style={{ ['--lip-color' as string]: '#E5A400' }}
+                    className="tactile-25d rounded-3xl bg-[#FFFBEB] border-[#FDE68A] p-4 sm:p-5 space-y-1.5"
+                    style={{ ['--lip-color' as string]: '#FCD34D' }}
                   >
-                    <p className="eyebrow-track text-[#B97800]">
-                      UNIT {unit.number} CHECKPOINT · QUESTION {stepIdx + 1} OF{' '}
-                      {totalSteps}
-                    </p>
-                    <h2 className="text-lg font-black text-[#3C3C3C]">{currentQuestion.prompt}</h2>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <p className="eyebrow-track text-[#B45309]">
+                        UNIT {unit.number} CHECKPOINT · QUESTION {stepIdx + 1} OF {totalSteps}
+                      </p>
+                      {'skill' in currentQuestion && currentQuestion.skill && (
+                        <span className="px-2 py-0.5 rounded-full bg-white border border-[#FDE68A] text-[10px] font-black uppercase tracking-wider text-[#92400E]">
+                          {String(currentQuestion.skill)}
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="text-lg font-black text-[#0F172A] leading-snug">{currentQuestion.prompt}</h2>
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5">
@@ -2460,45 +2467,45 @@ export function LessonModal({
                             setSelectedOption(opt);
                             if (feedbackState === 'wrong') setFeedbackState('idle');
                           }}
-                          className="card-3d card-3d-interactive w-full p-3.5 rounded-2xl text-left font-extrabold text-sm sm:text-base flex items-center gap-3"
+                          className="tactile-25d tactile-25d-interactive w-full p-3.5 rounded-2xl text-left font-extrabold text-sm sm:text-base flex items-center gap-3"
                           style={{
                             backgroundColor: showCorrect
-                              ? '#E6FBE0'
+                              ? '#ECFDF5'
                               : showWrong
-                              ? '#FFDFE0'
+                              ? '#FFF1F2'
                               : isPicked
-                              ? '#FFF9DB'
+                              ? '#FFFBEB'
                               : '#FFFFFF',
                             borderColor: showCorrect
-                              ? '#58CC02'
+                              ? '#10B981'
                               : showWrong
-                              ? '#FF4B4B'
+                              ? '#F43F5E'
                               : isPicked
-                              ? '#FFC800'
-                              : '#E5E5E5',
+                              ? '#F59E0B'
+                              : '#E2E8F0',
                             ['--lip-color' as string]: showCorrect
-                              ? '#46A302'
+                              ? '#059669'
                               : showWrong
-                              ? '#EA2B2B'
+                              ? '#E11D48'
                               : isPicked
-                              ? '#E5A400'
-                              : '#D4D4D4',
+                              ? '#D97706'
+                              : '#CBD5E1',
                           }}
                         >
                           <span
-                            className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 border-2 ${
+                            className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 border ${
                               showCorrect
-                                ? 'bg-[#58CC02] border-[#46A302] text-white'
+                                ? 'bg-[#10B981] border-[#059669] text-white'
                                 : showWrong
-                                ? 'bg-[#FF4B4B] border-[#EA2B2B] text-white'
+                                ? 'bg-[#F43F5E] border-[#E11D48] text-white'
                                 : isPicked
-                                ? 'bg-[#FFC800] border-[#E5A400] text-white'
-                                : 'bg-[#F7F7F7] border-[#E5E5E5] text-[#777777]'
+                                ? 'bg-[#F59E0B] border-[#D97706] text-white'
+                                : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B]'
                             }`}
                           >
                             {letter}
                           </span>
-                          <span className="flex-1">{opt}</span>
+                          <span className="flex-1 text-[#0F172A] leading-snug">{opt}</span>
                         </button>
                       );
                     })}
@@ -2623,6 +2630,11 @@ export function LessonModal({
                         <span>
                           {mode === 'reading'
                             ? gapWarning || 'Not quite — check the passage and try again.'
+                            : mode === 'checkpoint'
+                            ? (currentQuestion as { hint?: string })?.hint ||
+                              ('skill' in currentQuestion && currentQuestion.skill === 'listening'
+                                ? 'Not quite — listen closely to the clue and try again.'
+                                : 'Not quite — check the detail and try again.')
                             : gapWarning ||
                               listeningQuestion?.hint ||
                               'Not quite — listen closely and try once more.'}

@@ -25,6 +25,7 @@ import {
   isPlausibleEnglishWord,
 } from '../src/lib/listeningGrader';
 import { computeDynamicXp, resolvePaceTag } from '../src/components/LessonFinishView';
+import { previewSrsIntervals, scheduleSrsCard } from '../src/services/tgServerless';
 import { LISTENING_PACKS } from '../src/data/listeningPacks';
 import {
   computeFleschKincaid,
@@ -716,6 +717,10 @@ function testZeroEmojis(): void {
     'src/lib/examinerAudioPlayer.ts',
     'src/data/writingPacks.ts',
     'src/data/speakingPacks.ts',
+    'src/data/checkpointPacks.ts',
+    'src/components/SpeakClub.tsx',
+    'src/components/VocabSrs.tsx',
+    'src/components/ProfileHub.tsx',
     'src/components/Task1Visuals.tsx',
     'src/components/WritingClinicView.tsx',
     'src/components/SpeakingArenaView.tsx',
@@ -755,6 +760,61 @@ function testZeroEmojis(): void {
   console.log(`PASS TOTAL_EMOJIS: ${total}`);
 }
 
+function testRevision16Integrity(): void {
+  // 1) Pure SRS interval preview matches scheduleSrsCard exactly
+  const baseCard = {
+    id: 'test-srs',
+    word: 'mitigate',
+    ipa: '/ˈmɪt.ɪ.ɡeɪt/',
+    bandLevel: 'Band 7.5',
+    meaningEn: 'make less severe',
+    meaningAr: 'يخفف',
+    example: 'Trees mitigate urban heat.',
+    collocations: ['mitigate risk'],
+    intervalDays: 0,
+    easeFactor: 2.5,
+    reps: 0,
+    dueAt: 0,
+  };
+  const p0 = previewSrsIntervals(baseCard);
+  assert.equal(p0.again, scheduleSrsCard(baseCard, 'again').intervalDays);
+  assert.equal(p0.good, scheduleSrsCard(baseCard, 'good').intervalDays);
+  assert.equal(p0.easy, scheduleSrsCard(baseCard, 'easy').intervalDays);
+  assert.equal(p0.good, 1);
+  assert.equal(p0.easy, 3);
+  const rep1 = scheduleSrsCard(baseCard, 'good');
+  assert.equal(previewSrsIntervals(rep1).good, 3);
+
+  // 2) metaMerge merges mistakeTags with Math.max + blocks __proto__
+  const merged = mergeUserMeta(
+    { mistakeTags: { 'Distractor traps': 3, Spelling: 1 } },
+    JSON.parse('{"mistakeTags":{"Distractor traps":2,"Spelling":5,"__proto__":99}}')
+  ) as { mistakeTags: Record<string, number> };
+  assert.equal(merged.mistakeTags['Distractor traps'], 3);
+  assert.equal(merged.mistakeTags['Spelling'], 5);
+  assert.equal(Object.prototype.hasOwnProperty.call(merged.mistakeTags, '__proto__'), false);
+
+  // 3) SpeakClub & VocabSrs have zero robotic speakText and zero Try demo simulation
+  const speakCode = fs.readFileSync(path.join(ROOT, 'src/components/SpeakClub.tsx'), 'utf8');
+  assert.ok(!/\bspeakText\b/.test(speakCode), 'SpeakClub must NOT call speakText');
+  assert.ok(!/Try demo simulation/i.test(speakCode), 'SpeakClub must NOT expose Try demo simulation');
+  assert.ok(!/beginArenaRecording\s*\(\s*true\s*\)/.test(speakCode), 'SpeakClub must NOT allow demo recording trigger');
+
+  const vocabCode = fs.readFileSync(path.join(ROOT, 'src/components/VocabSrs.tsx'), 'utf8');
+  assert.ok(!/\bspeakText\b/.test(vocabCode), 'VocabSrs must NOT call speakText');
+  assert.ok(/guideAudioPlayer/.test(vocabCode), 'VocabSrs must use guideAudioPlayer for neural audio');
+
+  // 4) Non-destructive placement baseline in App.tsx
+  const appCode = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  assert.ok(/hasEarned\('listening'\)/.test(appCode), 'App placement boost must preserve earned bands');
+
+  // 5) CSS layer check for .tactile-25d
+  const cssCode = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
+  assert.ok(/@layer components\s*\{[\s\S]*\.tactile-25d\s*\{/.test(cssCode), '.tactile-25d must live inside @layer components');
+
+  console.log('PASS Revision 16 integrity (SRS preview, mistakeTags merge, no robot/demo, placement guard, @layer)');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -765,5 +825,6 @@ testReadingLabRules();
 testLexiconEngine();
 testWritingClinic();
 testSpeakingArena();
+testRevision16Integrity();
 testZeroEmojis();
 console.log('ALL PHASE A VERIFICATION CHECKS PASSED');

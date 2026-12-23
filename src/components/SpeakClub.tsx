@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { SHADOWING_SENTENCES, SPEAKING_CUE_CARDS } from '../data/ieltsCurriculum';
 import { PeerSpeakingSubmission, UserProgressState } from '../types/ielts';
-import { analyzeSpeakingDeterministic, haptics, speakText } from '../services/tgServerless';
+import { analyzeSpeakingDeterministic, haptics } from '../services/tgServerless';
 import { ConfettiBurst } from './TactileIcons';
 
 interface SpeakClubProps {
@@ -299,11 +299,10 @@ export function SpeakClub({
     animFrameRef.current = requestAnimationFrame(draw);
   };
 
-  const beginArenaRecording = async (useDemo = false) => {
+  const beginArenaRecording = async () => {
     stopAllTimersAndAudio();
     haptics.tap('medium');
     setPrepRunning(false);
-    setArenaStage('recording');
     arenaMetricsRef.current = {
       elapsedMs: 0,
       speechFrames: 0,
@@ -326,54 +325,60 @@ export function SpeakClub({
     setArenaAudioError(false);
     setSubmittedToPeer(false);
     setMicFallbackNotice(false);
+    setDemoSimActive(false);
     consecutiveSilentMsRef.current = 0;
     waveBarsRef.current = Array(32).fill(0.08);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setMicFallbackNotice(true);
+      return;
+    }
 
     let analyser: AnalyserNode | null = null;
     let timeData: Float32Array<ArrayBuffer> | null = null;
 
-    if (!useDemo) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const preferredMime = pickSupportedAudioMimeType();
-        const recorder = createCompatibleMediaRecorder(stream, preferredMime);
-        const chunks: BlobPart[] = [];
-        recorder.ondataavailable = (e) => {
-          if (e.data.size > 0) chunks.push(e.data);
-        };
-        recorder.onstop = () => {
-          const blobType = recorder.mimeType || preferredMime || 'audio/mp4';
-          const blob = new Blob(chunks, { type: blobType });
-          if (blob.size > 0) {
-            setAudioUrl(URL.createObjectURL(blob));
-          }
-          stream.getTracks().forEach((t) => t.stop());
-          if (mediaStreamRef.current === stream) mediaStreamRef.current = null;
-        };
-        mediaRecRef.current = recorder;
-        recorder.start();
-
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        if (ctx.state === 'suspended') {
-          await ctx.resume();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const preferredMime = pickSupportedAudioMimeType();
+      const recorder = createCompatibleMediaRecorder(stream, preferredMime);
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        const blobType = recorder.mimeType || preferredMime || 'audio/mp4';
+        const blob = new Blob(chunks, { type: blobType });
+        if (blob.size > 0) {
+          setAudioUrl(URL.createObjectURL(blob));
         }
-        audioCtxRef.current = ctx;
-        const src = ctx.createMediaStreamSource(stream);
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 512;
-        src.connect(analyser);
-        timeData = new Float32Array(analyser.fftSize);
-        setDemoSimActive(false);
-      } catch {
-        setDemoSimActive(true);
-        setMicFallbackNotice(true);
+        stream.getTracks().forEach((t) => t.stop());
+        if (mediaStreamRef.current === stream) mediaStreamRef.current = null;
+      };
+      mediaRecRef.current = recorder;
+      recorder.start();
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
       }
-    } else {
-      setDemoSimActive(true);
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+      timeData = new Float32Array(analyser.fftSize);
+      setArenaStage('recording');
+    } catch {
+      setMicFallbackNotice(true);
+      return;
     }
 
     // Progressive SpeechRecognition (zero error if unavailable on iOS WKWebView)
@@ -382,7 +387,7 @@ export function SpeakClub({
         .SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
 
-    if (!useDemo && SpeechRec) {
+    if (SpeechRec) {
       try {
         const sr = new SpeechRec() as {
           continuous: boolean;
@@ -410,23 +415,14 @@ export function SpeakClub({
     }
 
     // 100ms RMS Acoustic Analyzer Loop — updates DOM refs directly (0 React re-renders during recording)
-    let tick = 0;
     rmsIntervalRef.current = window.setInterval(() => {
-      if (document.hidden) return;
-      tick += 1;
-      let rms = 0;
-      if (analyser && timeData) {
-        analyser.getFloatTimeDomainData(timeData);
-        let sumSq = 0;
-        for (let i = 0; i < timeData.length; i++) {
-          sumSq += timeData[i] * timeData[i];
-        }
-        rms = Math.sqrt(sumSq / timeData.length);
-      } else {
-        // Realistic speech cadence simulation in Demo Preview mode
-        const inPause = tick % 37 >= 30;
-        rms = inPause ? 0.008 : 0.055 + Math.random() * 0.095;
+      if (document.hidden || !analyser || !timeData) return;
+      analyser.getFloatTimeDomainData(timeData);
+      let sumSq = 0;
+      for (let i = 0; i < timeData.length; i++) {
+        sumSq += timeData[i] * timeData[i];
       }
+      const rms = Math.sqrt(sumSq / timeData.length);
 
       currentRmsRef.current = rms;
       const m = arenaMetricsRef.current;
@@ -633,23 +629,20 @@ export function SpeakClub({
       if (document.hidden || shadowSessionRef.current !== sessionId) return;
       idx += 1;
       if (idx >= shadowWords.length) {
-        if (shadowTickerRef.current) window.clearInterval(shadowTickerRef.current);
+        if (shadowSessionRef.current === sessionId) {
+          stopNativeShadowPlayback();
+        }
       } else {
         setKaraokeWordIdx(idx);
       }
     }, stepMs);
 
-    // Watchdog prevents iOS Safari from ever leaving Playing Native stuck if onend fails to fire
+    // Watchdog stops visual karaoke pace guide cleanly without robotic TTS
     shadowWatchdogRef.current = window.setTimeout(() => {
       if (shadowSessionRef.current === sessionId) {
         stopNativeShadowPlayback();
       }
-    }, Math.round(dynamicNativeSec * 1000) + 1500);
-
-    await speakText(currentShadow.text, currentShadow.accent, shadowSpeed);
-    if (shadowSessionRef.current === sessionId) {
-      stopNativeShadowPlayback();
-    }
+    }, Math.round(dynamicNativeSec * 1000) + 400);
   };
 
   const toggleShadowRecord = async () => {
@@ -764,16 +757,10 @@ export function SpeakClub({
   const peerQueue = user.peerSubmissions.filter((s) => !s.isMine);
   const currentPeer = peerQueue[peerIdx % Math.max(1, peerQueue.length)] || user.peerSubmissions[0];
 
-  const handlePlayPeerPreview = async () => {
+  const handlePlayPeerPreview = () => {
     if (!currentPeer) return;
     haptics.tap('light');
-    if (isPlayingPeerAudio) {
-      window.speechSynthesis?.cancel();
-      setIsPlayingPeerAudio(false);
-      return;
-    }
-    setIsPlayingPeerAudio(true);
-    await speakText(currentPeer.transcriptSnippet, 'en-GB', 0.96);
+    // No robotic TTS fallback for peer submissions without a real voice file
     setIsPlayingPeerAudio(false);
   };
 
@@ -885,23 +872,13 @@ export function SpeakClub({
 
           {/* Tactile Cue Card */}
           <div
-            className="card-3d rounded-[20px] bg-[#FFF2F6] border-[#FFB8CE] p-4 space-y-2.5"
-            style={{ ['--lip-color' as string]: '#D9386A' }}
+            className="tactile-25d rounded-[20px] bg-[#FFF2F6] border-[#FFB8CE] p-4 space-y-2.5"
+            style={{ ['--lip-color' as string]: '#F9A8D4' }}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="eyebrow-track text-[#D9386A]">
                 {activeCard.part} · {activeCard.bandTarget}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap('light');
-                  speakText(activeCard.prompt, 'en-GB');
-                }}
-                className="h-8 px-2.5 rounded-xl bg-white border border-[#FFB8CE] text-[11px] font-black text-[#D9386A] flex items-center gap-1"
-              >
-                <Volume2 className="w-3.5 h-3.5" /> Hear Examiner
-              </button>
             </div>
 
             <h2 className="text-[17px] font-black text-[#3C3C3C] leading-snug">
@@ -975,23 +952,19 @@ export function SpeakClub({
 
               <button
                 type="button"
-                onClick={() => beginArenaRecording(false)}
-                className="btn-3d w-full py-3.5 px-4 rounded-2xl bg-[#FF5C8D] text-white text-sm font-black flex items-center justify-center gap-2"
+                onClick={() => beginArenaRecording()}
+                className="tactile-25d tactile-25d-interactive w-full py-3.5 px-4 rounded-2xl bg-[#FF5C8D] border-[#D9386A] text-white text-sm font-black flex items-center justify-center gap-2"
                 style={{ ['--lip-color' as string]: '#D9386A' }}
               >
                 <Mic className="w-4 h-4" />
                 <span>Start Speaking Now</span>
               </button>
 
-              <div className="flex justify-end pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => beginArenaRecording(true)}
-                  className="text-[11px] font-bold text-[#AFAFAF] hover:text-[#1899D6] underline"
-                >
-                  Try demo simulation
-                </button>
-              </div>
+              {micFallbackNotice && (
+                <div className="rounded-xl bg-[#FFF1F2] border border-[#FDA4AF] px-3 py-2 text-xs font-bold text-[#BE123C]">
+                  Microphone access is required for real speaking scoring. Enable microphone permissions in Telegram settings and try again.
+                </div>
+              )}
             </div>
           )}
 
@@ -1228,7 +1201,7 @@ export function SpeakClub({
               </div>
 
               {/* Expandable Band 8.5 Model Answer Drawer */}
-              <div className="card-3d rounded-[20px] bg-white p-4 space-y-2" style={{ ['--lip-color' as string]: '#E5A400', borderColor: '#FFC800' }}>
+              <div className="tactile-25d rounded-[20px] bg-white border-[#FDE68A] p-4 space-y-2" style={{ ['--lip-color' as string]: '#FCD34D' }}>
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
@@ -1239,13 +1212,6 @@ export function SpeakClub({
                     className="text-xs font-black text-[#B97800] uppercase tracking-wider"
                   >
                     {showModelDrawer ? 'Hide Band 8.5 Model Answer ▲' : 'Show Band 8.5 Model Answer ▼'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => speakText(activeCard.band8ModelText, 'en-GB')}
-                    className="px-2.5 py-1 rounded-xl bg-[#FFF9DB] text-xs font-black text-[#B97800] flex items-center gap-1"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" /> Play Model
                   </button>
                 </div>
 
@@ -1272,8 +1238,9 @@ export function SpeakClub({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  disabled={submittedToPeer || isTooShortOrQuiet}
+                  disabled={submittedToPeer || isTooShortOrQuiet || demoSimActive}
                   onClick={() => {
+                    if (demoSimActive) return;
                     haptics.success();
                     onPublishPeerSubmission({
                       id: `peer-${Date.now()}`,
@@ -1296,15 +1263,15 @@ export function SpeakClub({
                     setShowConfetti(true);
                     window.setTimeout(() => setShowConfetti(false), 1100);
                   }}
-                  className={`btn-3d py-3 px-4 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 ${
-                    submittedToPeer || isTooShortOrQuiet
-                      ? 'bg-[#E5E5E5] text-[#AFAFAF] cursor-not-allowed'
-                      : 'bg-[#1CB0F6] text-white'
+                  className={`tactile-25d tactile-25d-interactive py-3 px-4 rounded-2xl text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 ${
+                    submittedToPeer || isTooShortOrQuiet || demoSimActive
+                      ? 'bg-[#E5E5E5] border-[#D1D5DB] text-[#94A3B8] cursor-not-allowed'
+                      : 'bg-[#1CB0F6] border-[#1899D6] text-white'
                   }`}
                   style={{
                     ['--lip-color' as string]:
-                      submittedToPeer || isTooShortOrQuiet
-                        ? '#D4D4D4'
+                      submittedToPeer || isTooShortOrQuiet || demoSimActive
+                        ? '#CBD5E1'
                         : '#1899D6',
                   }}
                 >
@@ -1431,11 +1398,11 @@ export function SpeakClub({
                 type="button"
                 disabled={isPlayingNative}
                 onClick={playNativeShadow}
-                className="btn-3d py-3 px-4 rounded-2xl bg-[#1CB0F6] text-white text-sm font-black flex items-center justify-center gap-2 disabled:opacity-60"
+                className="tactile-25d tactile-25d-interactive py-3 px-4 rounded-2xl bg-[#1CB0F6] border-[#1899D6] text-white text-sm font-black flex items-center justify-center gap-2 disabled:opacity-60"
                 style={{ ['--lip-color' as string]: '#1899D6' }}
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>{isPlayingNative ? 'Playing Native...' : 'Play Native Rhythm'}</span>
+                <span>{isPlayingNative ? 'Guiding Rhythm...' : 'Start Rhythm Guide'}</span>
               </button>
 
               <button
@@ -1574,25 +1541,14 @@ export function SpeakClub({
                 </span>
               </div>
 
-              {/* 3D Audio Player Bar */}
-              <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-3 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handlePlayPeerPreview}
-                  className="btn-3d w-11 h-11 rounded-xl bg-[#FF5C8D] text-white flex items-center justify-center shrink-0"
-                  style={{ ['--lip-color' as string]: '#D9386A', ['--lip-height' as string]: '3px' }}
-                  aria-label="Play peer speaking audio"
-                >
-                  {isPlayingPeerAudio ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 fill-current" />}
-                </button>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-black text-[#3C3C3C]">
-                    {isPlayingPeerAudio ? 'Playing learner audio...' : 'Tap Play to listen before rating'}
-                  </p>
-                  <p className="text-[11px] font-bold text-[#777777] truncate">
-                    "{currentPeer.transcriptSnippet}"
-                  </p>
-                </div>
+              {/* Written Peer Transcript Card (No fake TTS playback) */}
+              <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 space-y-1.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#64748B]">
+                  Learner Transcript Sample · {currentPeer.wpm} WPM
+                </p>
+                <p className="text-xs font-bold text-[#334155] leading-relaxed">
+                  “{currentPeer.transcriptSnippet}”
+                </p>
               </div>
 
               {/* 4 Tactile 1-5 Star Rating Rows */}

@@ -69,7 +69,7 @@ export function BandRadar({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* SVG 4-Skill Radar Chart */}
-        <div className="lg:col-span-6 card-3d rounded-[24px] bg-white p-5 flex flex-col items-center space-y-3" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+        <div className="lg:col-span-6 tactile-25d rounded-[24px] bg-white p-5 flex flex-col items-center space-y-3" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
           <div className="flex items-center justify-between w-full">
             <span className="eyebrow-track text-[#777777]">CURRENT VS TARGET ({user.targetBand.toFixed(1)})</span>
             <span className="text-base font-black text-[#1899D6] num-tabular">
@@ -147,7 +147,7 @@ export function BandRadar({
 
         {/* Right Side: Skill Breakdown + Mistake Pattern Tracker */}
         <div className="lg:col-span-6 space-y-4">
-          <div className="card-3d rounded-[24px] bg-white p-5 space-y-3" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+          <div className="tactile-25d rounded-[24px] bg-white p-5 space-y-3" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
             <p className="eyebrow-track text-[#777777]">SKILL-BY-SKILL BAND TRACKER</p>
             {SKILLS.map((s) => {
               const val = user.skillBands[s.id];
@@ -172,7 +172,7 @@ export function BandRadar({
           </div>
 
           {weakestTrap && (
-            <div className="rounded-[20px] bg-[#F0F9FF] border border-[#BAE6FD] px-4 py-3 flex items-center justify-between gap-3">
+            <div className="tactile-25d rounded-[20px] bg-[#F0F9FF] border-[#BAE6FD] px-4 py-3 flex items-center justify-between gap-3" style={{ ['--lip-color' as string]: '#7DD3FC' }}>
               <div className="min-w-0">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#0284C7]">
                   Listening Focus
@@ -191,8 +191,8 @@ export function BandRadar({
                     haptics.tap('light');
                     onPracticeListeningTrap(weakestTrap.recommendedUnitId);
                   }}
-                  className="btn-3d h-9 px-3.5 rounded-xl bg-[#1CB0F6] text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
-                  style={{ ['--lip-color' as string]: '#1899D6', ['--lip-height' as string]: '3px' }}
+                  className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl bg-[#1CB0F6] border-[#1899D6] text-white text-xs font-black flex items-center gap-1 shrink-0 whitespace-nowrap"
+                  style={{ ['--lip-color' as string]: '#1899D6' }}
                 >
                   <span>Practice</span>
                   <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />
@@ -291,7 +291,7 @@ export function BandRadar({
             </div>
           )}
 
-          <div className="card-3d rounded-[24px] bg-white p-5 space-y-2.5" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+          <div className="tactile-25d rounded-[24px] bg-white p-5 space-y-2.5" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
             <p className="eyebrow-track text-[#D9386A]">FOCUS AREAS FROM YOUR HISTORY</p>
             {mistakes.length === 0 ? (
               <div className="rounded-xl bg-[#F7F7F7] px-3.5 py-3 text-xs font-bold text-[#777777]">

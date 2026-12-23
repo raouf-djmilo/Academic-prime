@@ -113,6 +113,18 @@ function deepMergeGeneric(prevObj, nextObj, depth = 0) {
   return out;
 }
 
+function mergeCounterMap(prevRaw, nextRaw) {
+  const prev = isPlainObject(prevRaw) ? prevRaw : {};
+  const next = isPlainObject(nextRaw) ? nextRaw : {};
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  const merged = {};
+  for (const k of keys) {
+    if (FORBIDDEN_KEYS.has(k)) continue;
+    merged[k] = Math.max(0, Math.floor(Number(prev[k] || 0)), Math.floor(Number(next[k] || 0)));
+  }
+  return merged;
+}
+
 export function mergeUserMeta(prevRaw, incomingRaw, serverNowMs = 0) {
   const prev = isPlainObject(prevRaw) ? prevRaw : {};
   const incoming = isPlainObject(incomingRaw) ? incomingRaw : {};
@@ -132,6 +144,10 @@ export function mergeUserMeta(prevRaw, incomingRaw, serverNowMs = 0) {
 
   if (prev.speakingTraps !== undefined || incoming.speakingTraps !== undefined) {
     merged.speakingTraps = mergeListeningTraps(prev.speakingTraps, incoming.speakingTraps);
+  }
+
+  if (prev.mistakeTags !== undefined || incoming.mistakeTags !== undefined) {
+    merged.mistakeTags = mergeCounterMap(prev.mistakeTags, incoming.mistakeTags);
   }
 
   if (prev.seenItems !== undefined || incoming.seenItems !== undefined) {

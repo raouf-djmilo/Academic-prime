@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bot, CheckCircle2, Globe, Send, Sparkles } from 'lucide-react';
+import { Bot, CheckCircle2, Globe, Sparkles } from 'lucide-react';
 import { NativeLang, TargetTrack, UserProgressState } from '../types/ielts';
 import { haptics, isTelegramServerlessLive } from '../services/tgServerless';
 import { TargetFlagIcon } from './TactileIcons';
@@ -36,36 +36,33 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
     setAvatarBroken(false);
   }, [user.photoUrl]);
 
-  const [botInput, setBotInput] = useState('');
-  const [botLog, setBotLog] = useState<{ from: 'bot' | 'user'; text: string }[]>([
-    {
-      from: 'bot',
-      text: 'Welcome to BandQuest Bot! Use /drill for a 30-second Band 8.0 micro-drill, /speak for a Cue Card, /stats for your saved progress, or /help anytime.',
+  const [faqTopic, setFaqTopic] = useState<'daily' | 'speak' | 'vocab' | 'sync'>('daily');
+
+  const FAQ_ITEMS: Record<'daily' | 'speak' | 'vocab' | 'sync', { label: string; title: string; body: string }> = {
+    daily: {
+      label: 'Daily Plan',
+      title: 'How to hit Band 7+ efficiently',
+      body: 'Aim for 20 XP/day across the 4 skills: complete Core Listening & Reading first, then Writing Clinic and Speaking Arena for each unit before attempting the Checkpoint Mock.',
     },
-  ]);
+    speak: {
+      label: 'Speaking',
+      title: 'How Speaking scoring works',
+      body: 'Speaking Arena measures active speech duration, long pauses, and pace locally on your device with real neural Examiner/Model audio. Use Telegram voice notes in chat anytime for extra fluency reps.',
+    },
+    vocab: {
+      label: 'Vocab SRS',
+      title: 'Building your spaced deck',
+      body: 'Tap any highlighted academic word in Reading Lab or Guidebook to hear UK studio pronunciation and tap + SRS. Review due words in the Vocab tab as intervals adapt.',
+    },
+    sync: {
+      label: 'Cloud Sync',
+      title: 'How your progress is saved',
+      body: 'All XP, completed units, SRS intervals, and skill focus stats sync automatically to your Telegram ID on tgcloud and merge safely across devices.',
+    },
+  };
 
   const isCloudSynced = user.syncSource === 'tgcloud' || isTelegramServerlessLive();
   const showPhoto = Boolean(user.photoUrl && !avatarBroken);
-
-  const handleBotSend = (commandText?: string) => {
-    const cmd = (commandText ?? botInput).trim();
-    if (!cmd) return;
-    haptics.tap('light');
-    let reply =
-      'Try /drill, /speak, /stats, /app, or /help to keep your IELTS streak alive.';
-    if (cmd.toLowerCase().startsWith('/drill') || cmd.toLowerCase().startsWith('/daily')) {
-      reply =
-        'Daily Micro-Drill: Replace "very big problem" with a Band 8 collocation -> "severe infrastructure bottleneck". Streak synced!';
-    } else if (cmd.toLowerCase().startsWith('/speak')) {
-      reply =
-        'Part 2 Cue Card: Describe a reliable public transport journey. Record a voice note right here or open Speak Club for WPM & Pause analysis!';
-    } else if (cmd.toLowerCase().startsWith('/vocab')) {
-      reply =
-        'AWL Review: "Mitigate" /ˈmɪt.ɪ.ɡeɪt/ — to make something severe less intense. Example: "Tree canopies mitigate urban heat."';
-    }
-    setBotLog((prev) => [...prev, { from: 'user', text: cmd }, { from: 'bot', text: reply }]);
-    if (!commandText) setBotInput('');
-  };
 
   const handlePlacementPick = (opt: string) => {
     const correct = opt === PLACEMENT_QUESTIONS[qIdx].answer;
@@ -130,7 +127,7 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Placement, Target Band & Multi-Language Schema */}
         <div className="lg:col-span-6 space-y-4">
-          <div className="card-3d rounded-[22px] bg-white p-5 space-y-4" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+          <div className="tactile-25d rounded-[22px] bg-white p-5 space-y-4" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
             <div className="flex items-center justify-between">
               <div>
                 <p className="eyebrow-track text-[#777777]">GOAL CALIBRATION</p>
@@ -152,14 +149,13 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
                       haptics.select();
                       onUpdateSettings({ targetBand: b });
                     }}
-                    className={`btn-3d py-2 rounded-xl text-xs font-black num-tabular ${
+                    className={`tactile-25d tactile-25d-interactive py-2 rounded-xl text-xs font-black num-tabular ${
                       active
-                        ? 'bg-[#1CB0F6] text-white'
-                        : 'bg-[#F7F7F7] text-[#3C3C3C] border-2 border-[#E5E5E5]'
+                        ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
+                        : 'bg-[#F7F7F7] text-[#3C3C3C] border-[#E2E8F0]'
                     }`}
                     style={{
-                      ['--lip-color' as string]: active ? '#1899D6' : '#D4D4D4',
-                      ['--lip-height' as string]: '3px',
+                      ['--lip-color' as string]: active ? '#1899D6' : '#CBD5E1',
                     }}
                   >
                     {b.toFixed(1)}
@@ -174,26 +170,31 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
                 haptics.tap('medium');
                 setPlacementOpen((p) => !p);
               }}
-              className="btn-3d w-full py-3 rounded-2xl bg-[#FFC800] text-[#3C3C3C] text-sm font-black flex items-center justify-center gap-2"
+              className="tactile-25d tactile-25d-interactive w-full py-3 rounded-2xl bg-[#FFC800] border-[#E5A400] text-[#3C3C3C] text-sm font-black flex items-center justify-center gap-2"
               style={{ ['--lip-color' as string]: '#E5A400' }}
             >
               <Sparkles className="w-4 h-4" />
-              <span>Run 60-Second Level Placement Check</span>
+              <span>Quick Baseline Check (2 Qs)</span>
             </button>
 
             {placementOpen && (
-              <div className="spring-pop rounded-2xl bg-[#FFF9DB] border-2 border-[#FFC800] p-4 space-y-3">
-                <p className="eyebrow-track text-[#B97800]">
-                  PLACEMENT CHECK ({qIdx + 1}/{PLACEMENT_QUESTIONS.length})
-                </p>
-                <p className="text-sm font-black text-[#3C3C3C]">{PLACEMENT_QUESTIONS[qIdx].q}</p>
+              <div className="spring-pop rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-4 space-y-3">
+                <div className="space-y-0.5">
+                  <p className="eyebrow-track text-[#B97800]">
+                    QUICK BASELINE CHECK ({qIdx + 1}/{PLACEMENT_QUESTIONS.length})
+                  </p>
+                  <p className="text-[11px] font-bold text-[#92400E]">
+                    Sets a starting estimate for untouched skills only — never overwrites earned Bands.
+                  </p>
+                </div>
+                <p className="text-sm font-black text-[#0F172A]">{PLACEMENT_QUESTIONS[qIdx].q}</p>
                 <div className="space-y-2">
                   {PLACEMENT_QUESTIONS[qIdx].options.map((opt) => (
                     <button
                       key={opt}
                       type="button"
                       onClick={() => handlePlacementPick(opt)}
-                      className="w-full p-3 rounded-xl bg-white border-2 border-[#E5E5E5] hover:border-[#1CB0F6] text-left text-xs font-extrabold text-[#3C3C3C]"
+                      className="tactile-25d tactile-25d-interactive w-full p-3 rounded-xl bg-white border-[#E2E8F0] hover:border-[#38BDF8] text-left text-xs font-extrabold text-[#0F172A]"
                     >
                       {opt}
                     </button>
@@ -204,7 +205,7 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
           </div>
 
           {/* Multi-Language Architecture Selector */}
-          <div className="card-3d rounded-[22px] bg-white p-5 space-y-3" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
+          <div className="tactile-25d rounded-[22px] bg-white p-5 space-y-3" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
             <div className="flex items-center gap-2 text-[#1899D6]">
               <Globe className="w-4 h-4" />
               <p className="eyebrow-track">MULTI-LANGUAGE TRACKS</p>
@@ -274,74 +275,52 @@ export function ProfileHub({ user, onUpdateSettings, onRunPlacementBoost }: Prof
           </div>
         </div>
 
-        {/* Right: Telegram Bot Chat Drill & Serverless Sync Card */}
+        {/* Right: Study Help & Quick FAQ (Honest, Static, Fast) */}
         <div className="lg:col-span-6 space-y-4">
-          <div className="card-3d rounded-[22px] bg-white p-5 space-y-3" style={{ ['--lip-color' as string]: '#D4D4D4' }}>
-            <div className="flex items-center justify-between">
+          <div className="tactile-25d rounded-[22px] bg-white p-5 space-y-3.5" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[#1899D6]">
                 <Bot className="w-5 h-5" />
                 <div>
-                  <p className="eyebrow-track">CHAT PRACTICE COMPANION</p>
-                  <h2 className="text-base font-black text-[#3C3C3C]">Chat & Mini App Sync</h2>
+                  <p className="eyebrow-track">STUDY HELP &amp; QUICK FAQ</p>
+                  <h2 className="text-base font-black text-[#0F172A]">Guide &amp; Cloud Sync Status</h2>
                 </div>
               </div>
-              <span className="text-[11px] font-black text-[#46A302] flex items-center gap-1">
+              <span className="text-[11px] font-black text-[#16A34A] flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                {isCloudSynced ? 'Synced to Cloud' : 'Local Sync'}
+                {isCloudSynced ? 'Synced' : 'Local'}
               </span>
             </div>
 
-            <div className="rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-3 h-52 overflow-y-auto space-y-2">
-              {botLog.map((msg, i) => (
-                <div
-                  key={i}
-                  className={`max-w-[88%] rounded-2xl px-3.5 py-2 text-xs font-bold leading-relaxed ${
-                    msg.from === 'user'
-                      ? 'ml-auto bg-[#1CB0F6] text-white'
-                      : 'bg-white border-2 border-[#E5E5E5] text-[#3C3C3C]'
-                  }`}
-                >
-                  {msg.text}
-                </div>
-              ))}
-            </div>
-
             <div className="flex flex-wrap gap-1.5">
-              {['/daily', '/speak', '/vocab'].map((cmd) => (
-                <button
-                  key={cmd}
-                  type="button"
-                  onClick={() => handleBotSend(cmd)}
-                  className="px-3 py-1 rounded-xl bg-[#DDF4FF] text-[#1899D6] text-xs font-black"
-                >
-                  {cmd}
-                </button>
-              ))}
+              {(['daily', 'speak', 'vocab', 'sync'] as const).map((key) => {
+                const active = faqTopic === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      haptics.select();
+                      setFaqTopic(key);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-colors ${
+                      active
+                        ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
+                        : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]'
+                    }`}
+                  >
+                    {FAQ_ITEMS[key].label}
+                  </button>
+                );
+              })}
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleBotSend();
-              }}
-              className="flex gap-2"
-            >
-              <input
-                type="text"
-                value={botInput}
-                onChange={(e) => setBotInput(e.target.value)}
-                placeholder="Test a bot command..."
-                className="flex-1 rounded-xl border-2 border-[#E5E5E5] px-3 py-2 text-xs font-bold text-[#3C3C3C]"
-              />
-              <button
-                type="submit"
-                className="btn-3d px-4 py-2 rounded-xl bg-[#1CB0F6] text-white flex items-center justify-center"
-                style={{ ['--lip-color' as string]: '#1899D6', ['--lip-height' as string]: '3px' }}
-                aria-label="Send bot command"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
+            <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-4 space-y-1.5">
+              <p className="text-sm font-black text-[#0F172A]">{FAQ_ITEMS[faqTopic].title}</p>
+              <p className="text-xs font-bold text-[#475569] leading-relaxed">
+                {FAQ_ITEMS[faqTopic].body}
+              </p>
+            </div>
           </div>
         </div>
       </div>

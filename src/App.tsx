@@ -484,7 +484,13 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'vocab' && <VocabSrs cards={user.srsCards} onRateCard={handleRateSrs} />}
+        {activeTab === 'vocab' && (
+          <VocabSrs
+            cards={user.srsCards}
+            onRateCard={handleRateSrs}
+            onExploreLearn={() => setActiveTab('learn')}
+          />
+        )}
 
         {activeTab === 'radar' && (
           <BandRadar
@@ -531,16 +537,22 @@ export default function App() {
             user={user}
             onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
             onRunPlacementBoost={(calibratedBand) => {
-              setUser((prev) => ({
-                ...prev,
-                currentBand: calibratedBand,
-                skillBands: {
-                  listening: calibratedBand,
-                  reading: calibratedBand,
-                  writing: Math.max(5.0, calibratedBand - 0.5),
-                  speaking: calibratedBand,
-                },
-              }));
+              setUser((prev) => {
+                const hasEarned = (skill: SkillId) =>
+                  prev.skillBands[skill] > 0 ||
+                  Object.values(prev.completedSkillsByUnit).some((u) => (u?.[skill] || 0) > 0);
+                const nextBands: UserProgressState['skillBands'] = {
+                  listening: hasEarned('listening') ? prev.skillBands.listening : calibratedBand,
+                  reading: hasEarned('reading') ? prev.skillBands.reading : calibratedBand,
+                  writing: hasEarned('writing') ? prev.skillBands.writing : Math.max(5.0, calibratedBand - 0.5),
+                  speaking: hasEarned('speaking') ? prev.skillBands.speaking : calibratedBand,
+                };
+                return {
+                  ...prev,
+                  skillBands: nextBands,
+                  currentBand: computeOverallBand(nextBands),
+                };
+              });
               triggerCelebration();
             }}
           />

@@ -43,7 +43,7 @@ export const skillProgress = table('skill_progress', {
   listening: real('listening').notNull().default(5.5),
   reading: real('reading').notNull().default(5.5),
   writing: real('writing').notNull().default(5.0),
-  speaking: real('speaking').notNull().default(5.5),
+  speaking: real('speaking').notNull().default(0),
   updatedAt: integer('updated_at').notNull().default(0),
 });
 

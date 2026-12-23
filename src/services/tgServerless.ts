@@ -698,6 +698,15 @@ export function scheduleSrsCard(card: SrsCard, rating: 'again' | 'good' | 'easy'
   };
 }
 
+/** Pure non-mutating preview of exact next intervals (in days) for each SRS rating. */
+export function previewSrsIntervals(card: SrsCard): Record<'again' | 'good' | 'easy', number> {
+  return {
+    again: scheduleSrsCard(card, 'again').intervalDays,
+    good: scheduleSrsCard(card, 'good').intervalDays,
+    easy: scheduleSrsCard(card, 'easy').intervalDays,
+  };
+}
+
 export function roundIeltsBand(score: number): number {
   return Math.round(score * 2) / 2;
 }

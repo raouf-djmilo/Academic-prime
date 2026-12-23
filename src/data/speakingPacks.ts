@@ -48,13 +48,13 @@ export const SPEAKING_PACKS: Record<string, SpeakingClinicPack> = {
       id: 'u1-s1',
       prompt: 'Choose the strongest Band 7+ Part 1 opening reply:',
       options: [
-        'For the most part, I rely on the metro because it bypasses peak-hour congestion and runs reliably.',
-        'Yes, I take the bus every morning to go to university.',
-        'Transport in my city is okay, sometimes fast and sometimes slow.',
-        'I do not like traffic at all because there are too many cars.',
+        'For the most part, I take the metro to bypass rush-hour congestion reliably.',
+        'Every morning I usually take the local bus directly to my university campus.',
+        'Travel in my city feels fairly mixed, sometimes quick and sometimes quite slow.',
+        'I really dislike daily city traffic because there are far too many private cars.',
       ],
       correctAnswer:
-        'For the most part, I rely on the metro because it bypasses peak-hour congestion and runs reliably.',
+        'For the most part, I take the metro to bypass rush-hour congestion reliably.',
       hint: 'Pick the answer that adds a natural opener, a clear reason, and topic-specific vocabulary.',
       proofNote: 'Natural opener ("For the most part") + direct reason (congestion, reliably).',
     },

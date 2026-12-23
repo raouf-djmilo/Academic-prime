@@ -22,6 +22,14 @@ const SKILLS: { id: SkillId; label: string; color: string }[] = [
   { id: 'speaking', label: 'Speaking', color: '#FF5C8D' },
 ];
 
+export function formatAlertCount(count: number): string {
+  return count === 1 ? '1 alert' : `${count} alerts`;
+}
+
+export function normalizeMistakeTagLabel(tag: string): string {
+  return tag.replace(/Speaking Pauses\s*>\s*2s/i, 'Speaking Pauses > 1.5s');
+}
+
 export function BandRadar({
   user,
   onPracticeListeningTrap,
@@ -303,8 +311,8 @@ export function BandRadar({
                   key={tag}
                   className="flex items-center justify-between rounded-xl bg-[#F7F7F7] px-3.5 py-2.5 text-xs font-extrabold"
                 >
-                  <span className="text-[#3C3C3C]">{tag}</span>
-                  <span className="text-[#D9386A] num-tabular">{count} alerts</span>
+                  <span className="text-[#3C3C3C]">{normalizeMistakeTagLabel(tag)}</span>
+                  <span className="text-[#D9386A] num-tabular">{formatAlertCount(count)}</span>
                 </div>
               ))
             )}

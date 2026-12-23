@@ -682,11 +682,26 @@ export function scheduleSrsCard(card: SrsCard, rating: 'again' | 'good' | 'easy'
     easeFactor = Math.max(1.3, easeFactor - 0.2);
   } else if (rating === 'good') {
     reps += 1;
-    intervalDays = reps === 1 ? 1 : reps === 2 ? 3 : Math.round(intervalDays * easeFactor);
+    intervalDays =
+      reps === 1
+        ? 1
+        : reps === 2
+        ? 3
+        : Math.max(intervalDays + 1, Math.round(intervalDays * easeFactor));
   } else {
-    reps += 1;
+    const nextReps = reps + 1;
+    const goodDays =
+      nextReps === 1
+        ? 1
+        : nextReps === 2
+        ? 3
+        : Math.max(intervalDays + 1, Math.round(intervalDays * easeFactor));
+    reps = nextReps;
     easeFactor = Math.min(2.8, easeFactor + 0.15);
-    intervalDays = reps === 1 ? 3 : Math.round(intervalDays * easeFactor * 1.3);
+    intervalDays =
+      reps === 1
+        ? 3
+        : Math.max(goodDays + 1, Math.round(intervalDays * easeFactor * 1.3));
   }
 
   return {
@@ -694,7 +709,7 @@ export function scheduleSrsCard(card: SrsCard, rating: 'again' | 'good' | 'easy'
     reps,
     easeFactor: Number(easeFactor.toFixed(2)),
     intervalDays,
-    dueAt: now + intervalDays * 24 * 60 * 60 * 1000,
+    dueAt: rating === 'again' ? now - 1000 : now + intervalDays * 24 * 60 * 60 * 1000,
   };
 }
 

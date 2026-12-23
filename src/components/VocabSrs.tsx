@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { BookOpen, CheckCircle2, RotateCw, Volume2 } from 'lucide-react';
 import { SrsCard } from '../types/ielts';
 import { haptics, previewSrsIntervals } from '../services/tgServerless';
@@ -19,6 +19,7 @@ function formatNextDueLabel(nextDueMs: number, nowMs: number): string {
 
 export function VocabSrs({ cards, onRateCard, onExploreLearn }: VocabSrsProps) {
   const [flipped, setFlipped] = useState(false);
+  const lastAudioTapRef = useRef(0);
 
   const now = Date.now();
   const dueCards = cards.filter((c) => c.dueAt <= now);
@@ -126,6 +127,9 @@ export function VocabSrs({ cards, onRateCard, onExploreLearn }: VocabSrsProps) {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        const nowMs = Date.now();
+                        if (nowMs - lastAudioTapRef.current < 450) return;
+                        lastAudioTapRef.current = nowMs;
                         haptics.tap('light');
                         guideAudioPlayer.playWordSmart(activeCard.word).catch(() => {});
                       }}

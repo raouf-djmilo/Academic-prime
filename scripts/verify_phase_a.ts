@@ -27,6 +27,7 @@ import {
 import { computeDynamicXp, resolvePaceTag } from '../src/components/LessonFinishView';
 import { previewSrsIntervals, scheduleSrsCard } from '../src/services/tgServerless';
 import { isChunkLoadError } from '../src/components/LazyErrorBoundary';
+import { formatAlertCount, normalizeMistakeTagLabel } from '../src/components/BandRadar';
 import { LISTENING_PACKS } from '../src/data/listeningPacks';
 import {
   computeFleschKincaid,
@@ -785,7 +786,16 @@ function testRevision16Integrity(): void {
   assert.equal(p0.good, 1);
   assert.equal(p0.easy, 3);
   const rep1 = scheduleSrsCard(baseCard, 'good');
-  assert.equal(previewSrsIntervals(rep1).good, 3);
+  const p1 = previewSrsIntervals(rep1);
+  assert.equal(p1.good, 3);
+  assert.ok(p1.easy > p1.good, `Expected Easy (${p1.easy}d) > Good (${p1.good}d) on rep 1`);
+  const againCard = scheduleSrsCard(rep1, 'again');
+  assert.ok(againCard.dueAt <= Date.now(), 'Again rating must keep card due immediately');
+
+  // 1b) BandRadar singular/plural & VAD pause threshold label polish (Rev 17.1)
+  assert.equal(formatAlertCount(1), '1 alert');
+  assert.equal(formatAlertCount(2), '2 alerts');
+  assert.equal(normalizeMistakeTagLabel('Speaking Pauses > 2s'), 'Speaking Pauses > 1.5s');
 
   // 2) metaMerge merges mistakeTags with Math.max + blocks __proto__
   const merged = mergeUserMeta(

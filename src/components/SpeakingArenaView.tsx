@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   Loader2,
   Mic,
-  Pause,
   Play,
   Square,
   Volume2,
@@ -27,6 +26,7 @@ import {
   isLikelyOffTopicGreeting,
 } from '../lib/speakingAcousticEngine';
 import { examinerAudioPlayer } from '../lib/examinerAudioPlayer';
+import { guideAudioPlayer } from '../lib/guideAudioPlayer';
 import { isPlausibleEnglishWord } from '../lib/listeningGrader';
 import { createMulberry32, hashSeedString, seededShuffle } from '../lib/proceduralListening';
 import { LexiconEntry, lookupLexiconEntry } from '../lib/lexiconEngine';
@@ -190,12 +190,30 @@ export function SpeakingArenaView({
     };
   }, []);
 
+  const typedWords = typedFallback.trim().split(/\s+/).filter(Boolean);
+  const typedPlausible =
+    typedWords.filter((w) => isPlausibleEnglishWord(w.replace(/[^A-Za-z]/g, ''))).length /
+      Math.max(1, typedWords.length) >=
+    0.72;
+  const typedWordsValid = typedWords.length >= 18 && typedPlausible;
+
+  const requiredActiveSec = pack.minActiveSec;
+  const voiceAccepted = metrics !== null && metrics.activeSpeechSec >= requiredActiveSec;
+  const hasValidAttempt = (voiceAccepted && !offTopicWarning) || typedWordsValid;
+
   useEffect(() => {
     if (!onProgressChange) return;
     if (stage === 0) onProgressChange(mcqFeedback === 'correct' ? 33 : 16);
     else if (stage === 1) onProgressChange(62);
-    else onProgressChange(metrics || typedWordsValid ? 100 : 78);
-  }, [stage, mcqFeedback, metrics]);
+    else onProgressChange(hasValidAttempt ? 85 : metrics ? 80 : 76);
+  }, [stage, mcqFeedback, hasValidAttempt, metrics]);
+
+  useEffect(() => {
+    if (playInfo.status !== 'idle' && selfAudioRef.current && !selfAudioRef.current.paused) {
+      selfAudioRef.current.pause();
+      setIsPlayingSelf(false);
+    }
+  }, [playInfo.status]);
 
   const stopRecording = () => {
     if (timerRef.current !== null) {
@@ -251,6 +269,7 @@ export function SpeakingArenaView({
 
   const startRecording = async () => {
     examinerAudioPlayer.stop();
+    guideAudioPlayer.stop();
     if (selfAudioRef.current && !selfAudioRef.current.paused) {
       selfAudioRef.current.pause();
       setIsPlayingSelf(false);
@@ -375,17 +394,6 @@ export function SpeakingArenaView({
       setIsRecording(false);
     }
   };
-
-  const typedWords = typedFallback.trim().split(/\s+/).filter(Boolean);
-  const typedPlausible =
-    typedWords.filter((w) => isPlausibleEnglishWord(w.replace(/[^A-Za-z]/g, ''))).length /
-      Math.max(1, typedWords.length) >=
-    0.72;
-  const typedWordsValid = typedWords.length >= 18 && typedPlausible;
-
-  const hasValidAttempt =
-    (metrics !== null && metrics.activeSpeechSec >= pack.minActiveSec * 0.75 && !offTopicWarning) ||
-    typedWordsValid;
 
   const answerRevealed = mcqFeedback === 'correct' || (mcqFeedback === 'wrong' && attempts >= 2);
   const promptPlaying = playInfo.key === `${unit.id}:prompt` && playInfo.status !== 'idle';
@@ -780,11 +788,13 @@ export function SpeakingArenaView({
                 ref={selfAudioRef}
                 src={recordedBlobUrl}
                 onEnded={() => setIsPlayingSelf(false)}
+                onPause={() => setIsPlayingSelf(false)}
+                onError={() => setIsPlayingSelf(false)}
                 className="hidden"
               />
               <button
                 type="button"
-                aria-label={isPlayingSelf ? 'Pause recording' : 'Play back my voice'}
+                aria-label={isPlayingSelf ? 'Stop recording playback' : 'Play back my voice'}
                 onClick={() => {
                   haptics.tap('light');
                   const el = selfAudioRef.current;
@@ -793,14 +803,32 @@ export function SpeakingArenaView({
                     el.pause();
                     setIsPlayingSelf(false);
                   } else {
-                    el.play().catch(() => {});
-                    setIsPlayingSelf(true);
+                    examinerAudioPlayer.stop();
+                    guideAudioPlayer.stop();
+                    el.play()
+                      .then(() => setIsPlayingSelf(true))
+                      .catch(() => setIsPlayingSelf(false));
                   }
                 }}
-                className="tactile-25d tactile-25d-interactive w-11 h-11 rounded-2xl bg-[#0284C7] text-white flex items-center justify-center shrink-0"
-                style={{ borderColor: '#0369A1', ['--lip-color' as string]: '#075985' }}
+                className="tactile-25d tactile-25d-interactive h-11 px-3.5 rounded-2xl text-xs font-black inline-flex items-center gap-1.5 shrink-0"
+                style={{
+                  backgroundColor: isPlayingSelf ? '#E0F2FE' : '#FFFFFF',
+                  borderColor: '#7DD3FC',
+                  color: '#0369A1',
+                  ['--lip-color' as string]: '#38BDF8',
+                }}
               >
-                {isPlayingSelf ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+                {isPlayingSelf ? (
+                  <>
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span>Stop</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play</span>
+                  </>
+                )}
               </button>
             </>
           )}
@@ -854,16 +882,18 @@ export function SpeakingArenaView({
               </div>
               <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] py-2 px-1">
                 <p className="text-[9px] font-extrabold uppercase text-[#64748B]">Est. Pace</p>
-                <p className="text-sm font-black text-[#0F172A]">{metrics.estPaceLabel}</p>
+                <p className="text-sm font-black text-[#0F172A]">
+                  {metrics.activeSpeechSec >= requiredActiveSec ? metrics.estPaceLabel : '—'}
+                </p>
               </div>
             </div>
             <p className="text-[10.5px] font-bold text-[#64748B] text-center num-tabular">
               Volume: {metrics.energyStability} • Total {metrics.totalSec.toFixed(1)}s • Pauses {Math.round(metrics.pauseRatio * 100)}%
             </p>
 
-            {metrics.activeSpeechSec < pack.minActiveSec * 0.75 && (
+            {metrics.activeSpeechSec < requiredActiveSec && (
               <p className="text-[11.5px] font-bold text-[#BE123C] bg-[#FFF1F2] border border-[#FDA4AF] rounded-xl px-3 py-2">
-                Only {metrics.activeSpeechSec.toFixed(1)}s of active voice detected — hold silent mic won’t count. Aim for {pack.minActiveSec}s+ speaking.
+                Only {metrics.activeSpeechSec.toFixed(1)}s of clear speech detected. Silence doesn’t count — tap Re-record and aim for {requiredActiveSec}s+.
               </p>
             )}
             {offTopicWarning && (
@@ -878,9 +908,18 @@ export function SpeakingArenaView({
       {/* 3 Honest 1-Tap Self-Check Toggles */}
       {(metrics || typedWordsValid) && (
         <div className="tactile-25d rounded-2xl p-3 space-y-2" style={{ ['--lip-color' as string]: '#CBD5E1' }}>
-          <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#475569]">
-            Honest Self-Check
-          </p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-[10px] font-extrabold uppercase tracking-[0.08em] text-[#475569]">
+              Honest Self-Check
+            </p>
+            {!hasValidAttempt && (
+              <span className="text-[10px] font-bold text-[#94A3B8]">
+                {offTopicWarning && voiceAccepted
+                  ? 'Answer the question directly to unlock'
+                  : `Unlock self-check after ${requiredActiveSec}s+ active speech`}
+              </span>
+            )}
+          </div>
           {[
             'Answered the question directly',
             'Used 2+ target academic words',
@@ -891,7 +930,9 @@ export function SpeakingArenaView({
               <button
                 key={label}
                 type="button"
+                disabled={!hasValidAttempt}
                 onClick={() => {
+                  if (!hasValidAttempt) return;
                   haptics.select();
                   setSelfChecks((prev) => {
                     const next: [boolean, boolean, boolean] = [...prev];
@@ -899,7 +940,9 @@ export function SpeakingArenaView({
                     return next;
                   });
                 }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition-colors"
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border text-left text-xs font-bold transition-colors ${
+                  hasValidAttempt ? '' : 'opacity-50 cursor-not-allowed'
+                }`}
                 style={{
                   backgroundColor: on ? '#ECFDF5' : '#F8FAFC',
                   borderColor: on ? '#86EFAC' : '#E2E8F0',
@@ -935,8 +978,12 @@ export function SpeakingArenaView({
         {hasValidAttempt && !isRecording
           ? 'Save Self-Checked Speaking'
           : isRecording
-          ? `Recording... tap Stop when done`
-          : `Speak ${pack.minActiveSec}s+ to unlock`}
+          ? 'Recording... tap Stop when done'
+          : offTopicWarning && voiceAccepted
+          ? 'Answer the question to unlock'
+          : metrics && metrics.activeSpeechSec < requiredActiveSec
+          ? `Need ${Math.max(0.1, requiredActiveSec - metrics.activeSpeechSec).toFixed(1)}s more active voice`
+          : `Speak ${requiredActiveSec}s+ to unlock`}
       </button>
     </div>
   );

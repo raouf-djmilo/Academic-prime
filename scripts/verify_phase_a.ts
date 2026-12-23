@@ -29,6 +29,9 @@ import { previewSrsIntervals, scheduleSrsCard } from '../src/services/tgServerle
 import { isChunkLoadError } from '../src/components/LazyErrorBoundary';
 import { formatAlertCount, normalizeMistakeTagLabel } from '../src/components/BandRadar';
 import { getBandCalibrationStatus, patchUserPrefsInMeta, readUserPrefs } from '../src/lib/userPrefs';
+import { pickPrimaryActionSkill, resolveSkillMasteryState } from '../src/components/LearnHub';
+import { classifyWordStatus } from '../src/components/VocabSrs';
+import { resolveSplashRemainingMs, shouldShowAppSplash } from '../src/components/AppSplash';
 import { DEFAULT_USER_STATE } from '../src/data/ieltsCurriculum';
 import { LISTENING_PACKS } from '../src/data/listeningPacks';
 import {
@@ -727,6 +730,8 @@ function testZeroEmojis(): void {
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
     'src/components/BottomNav.tsx',
+    'src/components/AppSplash.tsx',
+    'src/components/SectionOpener.tsx',
     'src/components/LazyErrorBoundary.tsx',
     'tgcloud/endpoints/resetProfile.js',
     'src/components/Task1Visuals.tsx',
@@ -877,7 +882,34 @@ function testRevision16Integrity(): void {
   assert.equal(isChunkLoadError(Object.assign(new Error('Loading chunk 42 failed.'), { name: 'ChunkLoadError' })), true);
   assert.equal(isChunkLoadError(new Error('Random render error')), false);
 
-  console.log('PASS Revision 16/17/18A integrity (SRS, mistakeTags, prefs LWW, Calibrating gate, resetProfile, @layer, ChunkLoadError)');
+  // 7) Revision 18B: 4-State Mastery, Continue-before-START, Words Status, AppSplash timing/session guard
+  assert.equal(resolveSkillMasteryState(0), 'not_started');
+  assert.equal(resolveSkillMasteryState(40), 'in_progress');
+  assert.equal(resolveSkillMasteryState(67), 'passed');
+  assert.equal(resolveSkillMasteryState(80), 'mastered');
+  assert.equal(resolveSkillMasteryState(100), 'mastered');
+
+  const prioContinue = pickPrimaryActionSkill({ listening: 100, reading: 72, writing: 40, speaking: 0 });
+  assert.deepEqual(prioContinue, { skillId: 'writing', action: 'continue' });
+  const prioStart = pickPrimaryActionSkill({ listening: 100, reading: 72, writing: 0, speaking: 0 });
+  assert.deepEqual(prioStart, { skillId: 'writing', action: 'start' });
+  const prioNone = pickPrimaryActionSkill({ listening: 100, reading: 72, writing: 85, speaking: 65 });
+  assert.deepEqual(prioNone, { skillId: null, action: null });
+
+  const nowMs = 1_700_000_000_000;
+  assert.equal(classifyWordStatus(undefined, nowMs), 'new');
+  assert.equal(classifyWordStatus({ ...baseCard, reps: 0, intervalDays: 0, dueAt: nowMs - 500 }, nowMs), 'due');
+  assert.equal(classifyWordStatus({ ...baseCard, reps: 1, intervalDays: 2, dueAt: nowMs + 86_400_000 }, nowMs), 'learning');
+  assert.equal(classifyWordStatus({ ...baseCard, reps: 3, intervalDays: 7, dueAt: nowMs + 86_400_000 }, nowMs), 'mastered');
+
+  assert.equal(shouldShowAppSplash({ getItem: () => null }), true);
+  assert.equal(shouldShowAppSplash({ getItem: () => '1' }), false);
+  assert.equal(resolveSplashRemainingMs(100, true), 420);
+  assert.equal(resolveSplashRemainingMs(600, true), 0);
+  assert.equal(resolveSplashRemainingMs(850, false), 0);
+  assert.equal(resolveSplashRemainingMs(200, false), 600);
+
+  console.log('PASS Revision 16/17/18A/18B integrity (4-state Mastery, Continue priority, Words status, AppSplash guard, prefs LWW)');
 }
 
 testSpriteManifest();

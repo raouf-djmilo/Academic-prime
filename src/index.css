@@ -561,6 +561,81 @@ nav button:focus-visible,
   animation: loop-spin-anim 2.6s linear infinite;
 }
 
+/* ============================================================================
+   120Hz GPU-COMPOSITED VECTOR MOTION ENGINE (Revision 18B)
+   Animates strictly transform, opacity, and lightweight SVG stroke-dashoffset.
+   ============================================================================ */
+@keyframes pa-splash-tl-anim {
+  0% { opacity: 0; transform: translate3d(-18px, -18px, 0) scale(0.72); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pa-splash-tr-anim {
+  0% { opacity: 0; transform: translate3d(18px, -18px, 0) scale(0.72); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pa-splash-bl-anim {
+  0% { opacity: 0; transform: translate3d(-18px, 18px, 0) scale(0.72); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pa-splash-br-anim {
+  0% { opacity: 0; transform: translate3d(18px, 18px, 0) scale(0.72); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes pa-splash-core-anim {
+  0% { opacity: 0; transform: rotate(45deg) scale(0.4); }
+  100% { opacity: 1; transform: rotate(45deg) scale(1); }
+}
+@keyframes pa-splash-title-anim {
+  0% { opacity: 0; transform: translate3d(0, 10px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes pa-splash-exit-anim {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.03); }
+}
+
+.pa-splash-arc { transform-box: fill-box; transform-origin: center; will-change: transform, opacity; }
+.pa-splash-tl { animation: pa-splash-tl-anim 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.pa-splash-tr { animation: pa-splash-tr-anim 380ms cubic-bezier(0.22, 1, 0.36, 1) 45ms both; }
+.pa-splash-bl { animation: pa-splash-bl-anim 380ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both; }
+.pa-splash-br { animation: pa-splash-br-anim 380ms cubic-bezier(0.22, 1, 0.36, 1) 135ms both; }
+.pa-splash-core { transform-box: fill-box; transform-origin: center; animation: pa-splash-core-anim 300ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both; }
+.pa-splash-title { will-change: transform, opacity; animation: pa-splash-title-anim 320ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both; }
+.pa-splash-exit { will-change: transform, opacity; animation: pa-splash-exit-anim 180ms ease-out forwards; }
+
+@keyframes pa-opener-badge-anim {
+  0% { opacity: 0; transform: scale(0.84) translate3d(0, 8px, 0); }
+  100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+@keyframes pa-opener-exit-anim {
+  0% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.02); }
+}
+@keyframes pa-bar-pulse {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+@keyframes pa-stroke-draw {
+  0% { stroke-dashoffset: 44; opacity: 0.4; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+@keyframes pa-ring-expand {
+  0% { transform: scale(0.72); opacity: 0.85; }
+  100% { transform: scale(1.42); opacity: 0; }
+}
+
+.pa-opener-enter { opacity: 1; }
+.pa-opener-exit { will-change: transform, opacity; animation: pa-opener-exit-anim 140ms ease-out forwards; }
+.pa-opener-badge { will-change: transform, opacity; animation: pa-opener-badge-anim 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.pa-bar-1 { transform-box: fill-box; transform-origin: bottom center; animation: pa-bar-pulse 280ms ease-in-out infinite; }
+.pa-bar-2 { transform-box: fill-box; transform-origin: bottom center; animation: pa-bar-pulse 280ms ease-in-out 70ms infinite; }
+.pa-bar-3 { transform-box: fill-box; transform-origin: bottom center; animation: pa-bar-pulse 280ms ease-in-out 140ms infinite; }
+.pa-stroke-draw-1 { animation: pa-stroke-draw 260ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both; }
+.pa-stroke-draw-2 { animation: pa-stroke-draw 240ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both; }
+.pa-ring-expand-1 { transform-box: fill-box; transform-origin: center; animation: pa-ring-expand 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.pa-ring-expand-2 { transform-box: fill-box; transform-origin: center; animation: pa-ring-expand 320ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both; }
+.pa-opener-dot { animation: pa-opener-badge-anim 220ms ease-out 140ms both; }
+
 @media (prefers-reduced-motion: reduce) {
   .pulse-ring,
   .spring-pop,
@@ -577,10 +652,27 @@ nav button:focus-visible,
   .speck-burst-dot,
   .preread-amber-pulse,
   .map-pin-ripple,
-  .loop-spin {
+  .loop-spin,
+  .pa-splash-tl,
+  .pa-splash-tr,
+  .pa-splash-bl,
+  .pa-splash-br,
+  .pa-splash-core,
+  .pa-splash-title,
+  .pa-opener-badge,
+  .pa-bar-1,
+  .pa-bar-2,
+  .pa-bar-3,
+  .pa-stroke-draw-1,
+  .pa-stroke-draw-2,
+  .pa-ring-expand-1,
+  .pa-ring-expand-2,
+  .pa-opener-dot {
     animation: none !important;
   }
-  .check-draw-path {
+  .check-draw-path,
+  .pa-stroke-draw-1,
+  .pa-stroke-draw-2 {
     stroke-dashoffset: 0 !important;
   }
   .btn-3d,

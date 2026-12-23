@@ -57,6 +57,8 @@ import { BottomNav } from './components/BottomNav';
 import { LearnHub } from './components/LearnHub';
 import type { LessonCompletionResult } from './components/LessonModal';
 import { LazyErrorBoundary, LazyLoadingFallback } from './components/LazyErrorBoundary';
+import { AppSplash } from './components/AppSplash';
+import { SectionOpener } from './components/SectionOpener';
 import { ConfettiBurst } from './components/TactileIcons';
 
 const LessonModal = lazy(() =>
@@ -88,6 +90,8 @@ export default function App() {
     initialPassageLength?: 'short' | 'long';
   } | null>(null);
   const [autoExpandRadar, setAutoExpandRadar] = useState(false);
+  const [bootstrapReady, setBootstrapReady] = useState(false);
+  const [lessonOpenSeq, setLessonOpenSeq] = useState(0);
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
   const [justIgnited, setJustIgnited] = useState(false);
@@ -116,7 +120,10 @@ export default function App() {
           setUser(res.state);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setBootstrapReady(true);
+      });
 
     return () => {
       cancelled = true;
@@ -192,17 +199,14 @@ export default function App() {
         }
       } else {
         const prevPct = Math.max(0, Number(unitMap[result.mode] || 0));
-        const wasAlreadyDone = prevPct >= 100;
+        const wasAlreadyPassed = prevPct >= 60;
         const requiresScoreGate =
           result.mode === 'listening' || result.mode === 'reading' || result.mode === 'writing';
         const passedGate = !requiresScoreGate || result.scorePercent >= 60;
 
-        // Honest Home mastery guard: never stamp 100% Done on a < 60% first attempt!
-        if (wasAlreadyDone || passedGate) {
-          unitMap[result.mode] = 100;
-        } else {
-          unitMap[result.mode] = Math.max(prevPct, Math.max(10, result.scorePercent));
-        }
+        // 4-State Mastery Learning: preserve honest best score (1-59 In Progress, 60-79 Passed, 80-100 Mastered)
+        const clampedScore = Math.min(100, Math.max(10, Math.round(result.scorePercent)));
+        unitMap[result.mode] = Math.max(prevPct, clampedScore);
         nextSkillsByUnit[result.unitId] = unitMap;
 
         // Prevent fake +0.5 inflation from replaying the same memorized unit.
@@ -211,7 +215,7 @@ export default function App() {
           const calibrated = getCalibratedListeningBand(readListeningAbility(prev.meta));
           if (calibrated !== null) {
             nextSkillBands.listening = calibrated;
-          } else if (!wasAlreadyDone && passedGate) {
+          } else if (!wasAlreadyPassed && passedGate) {
             const earned = result.scorePercent >= 85 ? 6.5 : result.scorePercent >= 65 ? 6.0 : 5.5;
             const prevSkillBand = nextSkillBands.listening || 0;
             nextSkillBands.listening =
@@ -219,7 +223,7 @@ export default function App() {
                 ? roundIeltsBand((prevSkillBand + earned) / 2)
                 : earned;
           }
-        } else if (!wasAlreadyDone && passedGate) {
+        } else if (!wasAlreadyPassed && passedGate) {
           const earned = result.scorePercent >= 85 ? 6.5 : result.scorePercent >= 65 ? 6.0 : 5.5;
           const prevSkillBand = nextSkillBands[result.mode] || 0;
           nextSkillBands[result.mode] =
@@ -261,6 +265,7 @@ export default function App() {
     if (openNextSkillId) {
       const targetUnit = UNIT_MODULES.find((u) => u.id === result.unitId);
       if (targetUnit) {
+        setLessonOpenSeq((n) => n + 1);
         setActiveLesson({ unit: targetUnit, mode: openNextSkillId });
         triggerCelebration();
         return;
@@ -452,8 +457,20 @@ export default function App() {
   const dueVocabCount = user.srsCards.filter((c) => c.dueAt <= Date.now()).length;
   const flameState = computeStreakFlameState(user);
 
+  const openLesson = (lesson: {
+    unit: UnitModule;
+    mode: SkillId | 'checkpoint';
+    initialListeningMode?: 'core' | 'bonus' | 'dictation' | 'infinite';
+    initialReadingMode?: 'core' | 'bonus' | 'vocab' | 'passage_review';
+    initialPassageLength?: 'short' | 'long';
+  }) => {
+    setLessonOpenSeq((n) => n + 1);
+    setActiveLesson(lesson);
+  };
+
   return (
     <div className="min-h-screen canvas-dots flex flex-col">
+      <AppSplash ready={bootstrapReady} />
       <ConfettiBurst active={confettiBurst} />
 
       <TopHud
@@ -475,8 +492,8 @@ export default function App() {
             selectedUnitId={selectedUnitId}
             onSelectUnit={setSelectedUnitId}
             user={user}
-            onStartSkill={(unit, skill) => setActiveLesson({ unit, mode: skill })}
-            onStartCheckpoint={(unit) => setActiveLesson({ unit, mode: 'checkpoint' })}
+            onStartSkill={(unit, skill) => openLesson({ unit, mode: skill })}
+            onStartCheckpoint={(unit) => openLesson({ unit, mode: 'checkpoint' })}
             onSaveToSrs={handleSaveToSrs}
           />
         )}
@@ -490,7 +507,7 @@ export default function App() {
                 onOpenInfiniteListening={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
-                  setActiveLesson({
+                  openLesson({
                     unit: target,
                     mode: 'listening',
                     initialListeningMode: 'infinite',
@@ -499,7 +516,7 @@ export default function App() {
                 onOpenLongReading={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
-                  setActiveLesson({
+                  openLesson({
                     unit: target,
                     mode: 'reading',
                     initialReadingMode: 'core',
@@ -516,7 +533,9 @@ export default function App() {
             <Suspense fallback={<LazyLoadingFallback />}>
               <VocabSrs
                 cards={user.srsCards}
+                units={UNIT_MODULES}
                 onRateCard={handleRateSrs}
+                onSaveToSrs={handleSaveToSrs}
                 onExploreLearn={() => setActiveTab('learn')}
               />
             </Suspense>
@@ -539,7 +558,7 @@ export default function App() {
                 onPracticeListeningTrap={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
-                  setActiveLesson({
+                  openLesson({
                     unit: target,
                     mode: 'listening',
                     initialListeningMode: 'bonus',
@@ -548,7 +567,7 @@ export default function App() {
                 onPracticeReadingTrap={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
-                  setActiveLesson({
+                  openLesson({
                     unit: target,
                     mode: 'reading',
                     initialReadingMode: 'bonus',
@@ -557,7 +576,7 @@ export default function App() {
                 onPracticeWritingTrap={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
-                  setActiveLesson({
+                  openLesson({
                     unit: target,
                     mode: 'writing',
                   });
@@ -565,7 +584,7 @@ export default function App() {
                 onPracticeSpeakingTrap={(unitId) => {
                   const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
                   setSelectedUnitId(target.id);
-                  setActiveLesson({
+                  openLesson({
                     unit: target,
                     mode: 'speaking',
                   });
@@ -613,41 +632,45 @@ export default function App() {
           writing: 0,
           speaking: 0,
         };
-        const doneCount = order.filter((s) => (uMap[s] || 0) >= 100).length;
-        const nextId = order.find((s) => s !== activeLesson.mode && (uMap[s] || 0) < 100);
+        const doneCount = order.filter((s) => (uMap[s] || 0) >= 60).length;
+        const nextId = order.find((s) => s !== activeLesson.mode && (uMap[s] || 0) < 60);
+        const openerKey = `${lessonOpenSeq}-${activeLesson.unit.id}-${activeLesson.mode}`;
         return (
-          <LazyErrorBoundary>
-            <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
-              <LessonModal
-                key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}-${activeLesson.initialPassageLength || 'short'}`}
-                unit={activeLesson.unit}
-                mode={activeLesson.mode}
-                initialListeningMode={activeLesson.initialListeningMode}
-                initialReadingMode={activeLesson.initialReadingMode}
-                initialPassageLength={activeLesson.initialPassageLength}
-                completedSkillsCount={doneCount}
-                nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
-                srsCards={user.srsCards}
-                earnedBonusKeys={
-                  Array.isArray(user.meta?.bonusHits) ? (user.meta.bonusHits as string[]) : []
-                }
-                telegramId={user.telegramUserId || 'local-learner'}
-                userMeta={user.meta}
-                alreadyMastered={Boolean(
-                  activeLesson.mode !== 'checkpoint' && (uMap[activeLesson.mode] || 0) >= 100
-                )}
-                onRecordTrap={handleRecordListeningTrap}
-                onRecordReadingTrap={handleRecordReadingTrap}
-                onRecordWritingTrap={handleRecordWritingTrap}
-                onRecordSpeakingTrap={handleRecordSpeakingTrap}
-                onBonusXpEarned={handleBonusXpEarned}
-                onInfiniteSprintComplete={handleInfiniteSprintComplete}
-                onSaveToSrs={handleSaveToSrs}
-                onClose={() => setActiveLesson(null)}
-                onComplete={handleLessonComplete}
-              />
-            </Suspense>
-          </LazyErrorBoundary>
+          <>
+            <SectionOpener mode={activeLesson.mode} triggerKey={openerKey} />
+            <LazyErrorBoundary>
+              <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
+                <LessonModal
+                  key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}-${activeLesson.initialPassageLength || 'short'}`}
+                  unit={activeLesson.unit}
+                  mode={activeLesson.mode}
+                  initialListeningMode={activeLesson.initialListeningMode}
+                  initialReadingMode={activeLesson.initialReadingMode}
+                  initialPassageLength={activeLesson.initialPassageLength}
+                  completedSkillsCount={doneCount}
+                  nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
+                  srsCards={user.srsCards}
+                  earnedBonusKeys={
+                    Array.isArray(user.meta?.bonusHits) ? (user.meta.bonusHits as string[]) : []
+                  }
+                  telegramId={user.telegramUserId || 'local-learner'}
+                  userMeta={user.meta}
+                  alreadyMastered={Boolean(
+                    activeLesson.mode !== 'checkpoint' && (uMap[activeLesson.mode] || 0) >= 80
+                  )}
+                  onRecordTrap={handleRecordListeningTrap}
+                  onRecordReadingTrap={handleRecordReadingTrap}
+                  onRecordWritingTrap={handleRecordWritingTrap}
+                  onRecordSpeakingTrap={handleRecordSpeakingTrap}
+                  onBonusXpEarned={handleBonusXpEarned}
+                  onInfiniteSprintComplete={handleInfiniteSprintComplete}
+                  onSaveToSrs={handleSaveToSrs}
+                  onClose={() => setActiveLesson(null)}
+                  onComplete={handleLessonComplete}
+                />
+              </Suspense>
+            </LazyErrorBoundary>
+          </>
         );
       })()}
     </div>

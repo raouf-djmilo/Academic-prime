@@ -46,7 +46,7 @@ interface ProfileHubProps {
   onPracticeSpeakingTrap?: (unitId: string) => void;
 }
 
-const APP_VERSION_LABEL = 'Rev 18A';
+const APP_VERSION_LABEL = 'Rev 18B';
 
 function formatRelativeSync(ts?: number): string {
   if (!ts || ts <= 0) return 'Pending';
@@ -84,6 +84,7 @@ export function ProfileHub({
 }: ProfileHubProps) {
   const [avatarBroken, setAvatarBroken] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [profileTab, setProfileTab] = useState<'overview' | 'settings'>('overview');
   const [radarOpen, setRadarOpen] = useState(autoExpandRadar);
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'done' | 'offline'>('idle');
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -97,11 +98,12 @@ export function ProfileHub({
 
   useEffect(() => {
     if (autoExpandRadar) {
+      setProfileTab('overview');
       setRadarOpen(true);
       window.setTimeout(() => {
         radarSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         onRadarAutoExpanded?.();
-      }, 80);
+      }, 90);
     }
   }, [autoExpandRadar, onRadarAutoExpanded]);
 
@@ -287,14 +289,14 @@ export function ProfileHub({
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-4">
-      {/* ================= BLOCK A: IDENTITY & ACCOUNT ================= */}
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-3.5 pb-nav-safe space-y-3.5">
+      {/* ================= PINNED COMPACT IDENTITY CARD (2 TIGHT ROWS) ================= */}
       <section
-        className="tactile-25d rounded-3xl bg-white p-4 sm:p-5 space-y-3"
+        className="tactile-25d rounded-3xl bg-white px-4 py-3 space-y-2"
         style={{ ['--lip-color' as string]: '#CBD5E1' }}
       >
-        <div className="flex items-center gap-3.5">
-          <div className="w-14 h-14 rounded-full bg-[#E0F2FE] border border-[#7DD3FC] flex items-center justify-center overflow-hidden shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-full bg-[#E0F2FE] border border-[#7DD3FC] flex items-center justify-center overflow-hidden shrink-0">
             {showPhoto ? (
               <img
                 src={user.photoUrl}
@@ -303,52 +305,90 @@ export function ProfileHub({
                 onError={() => setAvatarBroken(true)}
               />
             ) : (
-              <span className="text-lg font-black text-[#0284C7]">
+              <span className="text-base font-black text-[#0284C7]">
                 {(user.displayName || 'L').slice(0, 1).toUpperCase()}
               </span>
             )}
           </div>
 
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <h1 className="text-lg sm:text-xl font-black text-[#0F172A] truncate">
-              {user.displayName}
-            </h1>
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-base sm:text-lg font-black text-[#0F172A] truncate leading-tight">
+                {user.displayName}
+              </h1>
               {user.username && (
-                <span className="text-xs font-extrabold text-[#0284C7]">@{user.username}</span>
+                <span className="text-[11.5px] font-extrabold text-[#0284C7]">@{user.username}</span>
               )}
+            </div>
+            <div className="flex items-center justify-between gap-2 flex-wrap mt-1 text-[10.5px] font-bold text-[#64748B]">
               <button
                 type="button"
                 onClick={handleCopyTgId}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-extrabold text-[#475569] num-tabular"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-extrabold text-[#475569] num-tabular"
               >
                 <span>TG {user.telegramUserId}</span>
                 {copiedId ? (
-                  <Check className="w-3 h-3 text-[#16A34A]" />
+                  <Check className="w-2.5 h-2.5 text-[#16A34A]" />
                 ) : (
-                  <Copy className="w-3 h-3 text-[#64748B]" />
+                  <Copy className="w-2.5 h-2.5 text-[#64748B]" />
                 )}
               </button>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${isCloudSynced ? 'bg-[#16A34A]' : 'bg-[#F59E0B]'}`}
+                />
+                <span>
+                  {isCloudSynced ? `Synced · ${formatRelativeSync(user.lastSyncedAt)}` : 'Offline'}
+                </span>
+                <span>·</span>
+                <span>{formatMemberSince(user.createdAt)}</span>
+              </span>
             </div>
           </div>
         </div>
-
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#F1F5F9] text-[11px] font-bold text-[#64748B] flex-wrap">
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className={`w-2 h-2 rounded-full ${isCloudSynced ? 'bg-[#16A34A]' : 'bg-[#F59E0B]'}`}
-            />
-            <span>
-              {isCloudSynced
-                ? `Synced · ${formatRelativeSync(user.lastSyncedAt)}`
-                : 'Offline (Local Queue)'}
-            </span>
-          </span>
-          <span>Member since {formatMemberSince(user.createdAt)}</span>
-        </div>
       </section>
 
-      {/* ================= BLOCK B: PROGRESS & ANALYTICS ================= */}
+      {/* ================= LIQUID GLASS 2-TAB SWITCHER (OVERVIEW | SETTINGS) ================= */}
+      <div
+        role="tablist"
+        aria-label="Profile sections"
+        className="liquid-glass-bar w-full grid grid-cols-2 p-1"
+        style={{ ['--active-idx' as string]: profileTab === 'overview' ? 0 : 1 }}
+      >
+        <div
+          aria-hidden="true"
+          className="liquid-glass-lens pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] z-[1]"
+          style={{ transform: 'translateX(calc(var(--active-idx) * 100%))' }}
+        />
+        {(
+          [
+            { id: 'overview', label: 'Overview' },
+            { id: 'settings', label: 'Settings' },
+          ] as const
+        ).map((tab) => {
+          const active = profileTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                haptics.select();
+                setProfileTab(tab.id);
+              }}
+              className={`relative z-10 h-8 rounded-full text-xs flex items-center justify-center liquid-glass-press-subtle ${
+                active ? 'font-extrabold text-[#0F172A]' : 'font-bold text-[#64748B]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ================= TAB 1: OVERVIEW (PROGRESS & ANALYTICS) ================= */}
+      {profileTab === 'overview' && (
       <section
         ref={radarSectionRef}
         className="tactile-25d rounded-3xl bg-white p-4 sm:p-5 space-y-4"
@@ -463,8 +503,10 @@ export function ProfileHub({
           )}
         </div>
       </section>
+      )}
 
-      {/* ================= BLOCK C: PARAMETERS & DATA ================= */}
+      {/* ================= TAB 2: SETTINGS (PARAMETERS & DATA) ================= */}
+      {profileTab === 'settings' && (
       <section
         className="tactile-25d rounded-3xl bg-white p-4 sm:p-5 space-y-4"
         style={{ ['--lip-color' as string]: '#CBD5E1' }}
@@ -764,6 +806,7 @@ export function ProfileHub({
           </p>
         </div>
       </section>
+      )}
     </div>
   );
 }

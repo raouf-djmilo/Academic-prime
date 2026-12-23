@@ -79,6 +79,28 @@ const SKILL_META: Record<
 
 const SKILL_ORDER: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];
 
+export type SkillMasteryState = 'not_started' | 'in_progress' | 'passed' | 'mastered';
+
+/** 4-state Mastery Learning classification (Revision 18B). */
+export function resolveSkillMasteryState(pct: number): SkillMasteryState {
+  const safe = Math.max(0, Math.min(100, Number(pct || 0)));
+  if (safe >= 80) return 'mastered';
+  if (safe >= 60) return 'passed';
+  if (safe > 0) return 'in_progress';
+  return 'not_started';
+}
+
+/** Smart Next-Action Priority: Continue any In-Progress (1-59%) skill before pushing START on a 0% skill. */
+export function pickPrimaryActionSkill(
+  map: Partial<Record<SkillId, number>>
+): { skillId: SkillId | null; action: 'continue' | 'start' | null } {
+  const inProg = SKILL_ORDER.find((s) => resolveSkillMasteryState(map[s] || 0) === 'in_progress');
+  if (inProg) return { skillId: inProg, action: 'continue' };
+  const fresh = SKILL_ORDER.find((s) => resolveSkillMasteryState(map[s] || 0) === 'not_started');
+  if (fresh) return { skillId: fresh, action: 'start' };
+  return { skillId: null, action: null };
+}
+
 const COMPACT_CHIP_MAP: Record<string, string> = {
   'Price & Number Traps': 'Price Traps',
   'Yes / No / Not Given': 'YNNG',
@@ -151,20 +173,20 @@ export function LearnHub({
       writing: 0,
       speaking: 0,
     };
-    const done = SKILL_ORDER.filter((s) => (map[s] || 0) >= 100).length;
+    const done = SKILL_ORDER.filter((s) => (map[s] || 0) >= 60).length;
     const anyProgress = SKILL_ORDER.some((s) => (map[s] || 0) > 0);
     const cpDone = Boolean(user.completedCheckpoints[unitId]);
     const xp =
-      SKILL_ORDER.reduce((sum, s) => sum + ((map[s] || 0) >= 100 ? 35 : (map[s] || 0) > 0 ? 15 : 0), 0) +
+      SKILL_ORDER.reduce((sum, s) => sum + ((map[s] || 0) >= 60 ? 35 : (map[s] || 0) > 0 ? 15 : 0), 0) +
       (cpDone ? 60 : 0);
     return { map, done, anyProgress, cpDone, xp, pct: Math.round((done / 4) * 100) };
   };
 
   const activeStats = getUnitStats(activeUnit.id);
   const allSkillsComplete = activeStats.done === 4;
-  // Recommend START strictly on a fresh 0% skill (never alongside a partial progress arc!)
-  const recommendedZeroSkill =
-    SKILL_ORDER.find((s) => Number(activeStats.map[s] || 0) === 0) || null;
+  const primaryAction = pickPrimaryActionSkill(activeStats.map);
+  const todayXp = Math.max(0, Number(user.todayXp || 0));
+  const dailyGoal = Math.max(10, Number(user.dailyXpGoal || 20));
 
   // Clean single-ring geometry (only rendered when 0 < pct < 100)
   const ringRadius = 26;
@@ -294,21 +316,23 @@ export function LearnHub({
           </button>
         </div>
 
-        {/* Bottom Integrated Progress Strip INSIDE the Hero Banner */}
-        <div className="px-4 py-2 bg-black/15 border-t border-white/15 flex items-center gap-3">
-          <span className="text-[11px] font-black text-white/90 uppercase tracking-wider whitespace-nowrap">
-            Unit Progress
-          </span>
-          <div className="flex-1 h-2.5 rounded-full bg-black/22 overflow-hidden">
-            {activeStats.pct > 0 && (
-              <div
-                className="h-full rounded-full bg-[#FFC800] transition-all duration-300"
-                style={{ width: `${activeStats.pct}%` }}
-              />
-            )}
+        {/* Bottom Integrated Progress Strip INSIDE the Hero Banner (Unit Skills separated from Daily XP) */}
+        <div className="px-4 py-2 bg-black/15 border-t border-white/15 flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-1 min-w-[160px]">
+            <span className="text-[11px] font-black text-white/90 uppercase tracking-wider whitespace-nowrap">
+              {activeStats.done} / 4 Skills
+            </span>
+            <div className="flex-1 h-2.5 rounded-full bg-black/22 overflow-hidden">
+              {activeStats.pct > 0 && (
+                <div
+                  className="h-full rounded-full bg-[#FFC800] transition-all duration-300"
+                  style={{ width: `${activeStats.pct}%` }}
+                />
+              )}
+            </div>
           </div>
-          <span className="text-xs font-black text-white whitespace-nowrap num-tabular">
-            {activeStats.done} / 4 Skills • {activeStats.xp} XP
+          <span className="px-2 py-0.5 rounded-full bg-black/20 border border-white/20 text-[10.5px] font-black text-white whitespace-nowrap num-tabular">
+            Today: {todayXp} / {dailyGoal} XP
           </span>
         </div>
       </section>
@@ -319,9 +343,13 @@ export function LearnHub({
           const meta = SKILL_META[skillId];
           const Icon = meta.icon;
           const pct = Math.max(0, Math.min(100, Number(activeStats.map[skillId] || 0)));
-          const isMastered = pct >= 100;
-          const isInProgress = pct > 0 && pct < 100;
-          const isNextStart = !isInProgress && !isMastered && recommendedZeroSkill === skillId;
+          const masteryState = resolveSkillMasteryState(pct);
+          const isMastered = masteryState === 'mastered';
+          const isPassed = masteryState === 'passed';
+          const isInProgress = masteryState === 'in_progress';
+          const isPrimaryContinue = primaryAction.action === 'continue' && primaryAction.skillId === skillId;
+          const isPrimaryStart = primaryAction.action === 'start' && primaryAction.skillId === skillId;
+          const isPrimary = isPrimaryContinue || isPrimaryStart;
 
           const dashOffset = circumference - (pct / 100) * circumference;
 
@@ -335,27 +363,23 @@ export function LearnHub({
               }}
               className="tactile-25d tactile-25d-interactive relative rounded-[20px] p-3 text-left flex flex-col justify-between min-h-[112px]"
               style={{
-                backgroundColor: isNextStart ? meta.activeCardBg : '#FFFFFF',
-                borderColor: isNextStart
+                backgroundColor: isPrimary ? meta.activeCardBg : '#FFFFFF',
+                borderColor: isPrimary
                   ? meta.bg
-                  : isInProgress
-                  ? meta.softBorder
-                  : isMastered
+                  : isInProgress || isPassed || isMastered
                   ? meta.softBorder
                   : '#E2E8F0',
-                ['--lip-color' as string]: isNextStart
+                ['--lip-color' as string]: isPrimary
                   ? meta.lip
-                  : isInProgress
-                  ? meta.softLip
-                  : isMastered
+                  : isInProgress || isPassed || isMastered
                   ? meta.softLip
                   : '#CBD5E1',
               }}
             >
-              {/* Top Row: Clean 3-State Icon Geometry + Single Honest Status Pill */}
+              {/* Top Row: Clean 4-State Icon Geometry + Single Honest 26px Mastery Pill */}
               <div className="flex items-start justify-between gap-2 w-full">
                 {isInProgress ? (
-                  /* State B (1..99%): Single smooth circular arc + numeric pct pill (NEVER START!) */
+                  /* In Progress (1-59%): Single smooth circular arc */
                   <div className="w-[50px] h-[50px] relative flex items-center justify-center shrink-0">
                     <svg
                       viewBox="0 0 56 56"
@@ -392,7 +416,6 @@ export function LearnHub({
                     </div>
                   </div>
                 ) : (
-                  /* State A (0%) & State C (100%): Clean solid disc, NO outer ring, NO duplicate check badge! */
                   <div
                     className="w-[42px] h-[42px] rounded-full flex items-center justify-center shrink-0"
                     style={{ backgroundColor: meta.bg }}
@@ -401,7 +424,17 @@ export function LearnHub({
                   </div>
                 )}
 
-                {isNextStart ? (
+                {isPrimaryContinue ? (
+                  <span
+                    className="cta-pulse h-[26px] px-2.5 rounded-full text-white text-[10.5px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center num-tabular"
+                    style={{
+                      backgroundColor: meta.bg,
+                      boxShadow: `0 2.5px 0 ${meta.lip}`,
+                    }}
+                  >
+                    Continue · {pct}%
+                  </span>
+                ) : isPrimaryStart ? (
                   <span
                     className="cta-pulse h-[26px] px-2.5 rounded-full text-white text-[11px] font-extrabold tracking-wider uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
                     style={{
@@ -428,6 +461,18 @@ export function LearnHub({
                     />
                     <span>{pct}%</span>
                   </span>
+                ) : isPassed ? (
+                  <span
+                    className="h-[26px] px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
+                    style={{
+                      backgroundColor: '#ECFEFF',
+                      color: '#0F766E',
+                      border: '1px solid #99F6E4',
+                      boxShadow: '0 2px 0 #5EEAD4',
+                    }}
+                  >
+                    Passed · {pct}%
+                  </span>
                 ) : isMastered ? (
                   <span
                     className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1"
@@ -435,11 +480,11 @@ export function LearnHub({
                       backgroundColor: '#DCFCE7',
                       color: '#15803D',
                       border: '1px solid #86EFAC',
-                      boxShadow: '0 2px 0 #86EFAC',
+                      boxShadow: '0 2px 0 #4ADE80',
                     }}
                   >
                     <Check className="w-3.5 h-3.5 stroke-[2.75]" />
-                    <span>Done</span>
+                    <span>Mastered</span>
                   </span>
                 ) : (
                   <span

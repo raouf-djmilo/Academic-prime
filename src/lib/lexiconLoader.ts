@@ -5,10 +5,38 @@
 import type { LexiconEntry } from './lexiconEngine';
 
 let cachedLexicon: Record<string, LexiconEntry> | null = null;
+let cachedTier1: Record<string, LexiconEntry> | null = null;
 let inflight: Promise<Record<string, LexiconEntry>> | null = null;
+let inflightTier1: Promise<Record<string, LexiconEntry>> | null = null;
 
 export function getCachedLexicon(): Record<string, LexiconEntry> | null {
   return cachedLexicon;
+}
+
+export function getCachedTier1Lexicon(): Record<string, LexiconEntry> | null {
+  return cachedTier1;
+}
+
+/** Lazy-loads ONLY Tier-1 academic lexicon (~230 words, ~16 kB gzip) for Words Browse tab. */
+export function loadTier1Lexicon(): Promise<Record<string, LexiconEntry>> {
+  if (cachedTier1) return Promise.resolve(cachedTier1);
+  if (!inflightTier1) {
+    inflightTier1 = import('../data/lexicon_tier1.json')
+      .then((t1Mod) => {
+        const out: Record<string, LexiconEntry> = {};
+        const t1 = t1Mod.default as Record<string, Omit<LexiconEntry, 'tier'>>;
+        for (const [k, v] of Object.entries(t1)) {
+          out[k] = { ...v, tier: 1 };
+        }
+        cachedTier1 = out;
+        return out;
+      })
+      .catch((err) => {
+        inflightTier1 = null;
+        throw err;
+      });
+  }
+  return inflightTier1;
 }
 
 export function loadIeltsLexicon(): Promise<Record<string, LexiconEntry>> {

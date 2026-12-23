@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -32,17 +32,27 @@ import {
   SrsCard,
   UnitModule,
 } from '../types/ielts';
-import { ReadingLabView } from './ReadingLabView';
 import { ReadingPassageReview, ReadingVocabMode } from './ReadingSubModes';
 import { ListeningMapSvg } from './ListeningMapSvg';
 import { ListeningTipsSheet } from './ListeningTipsSheet';
 import { BlindDictationPanel } from './BlindDictationPanel';
-import { InfiniteDrillPanel } from './InfiniteDrillPanel';
-import { WritingClinicView } from './WritingClinicView';
-import { SpeakingArenaView } from './SpeakingArenaView';
+import { LazyErrorBoundary, LazyLoadingFallback } from './LazyErrorBoundary';
 import { CHECKPOINT_PACKS } from '../data/checkpointPacks';
 import type { WritingTrapType } from '../data/writingPacks';
 import type { SpeakingTrapType } from '../data/speakingPacks';
+
+const ReadingLabView = lazy(() =>
+  import('./ReadingLabView').then((m) => ({ default: m.ReadingLabView }))
+);
+const InfiniteDrillPanel = lazy(() =>
+  import('./InfiniteDrillPanel').then((m) => ({ default: m.InfiniteDrillPanel }))
+);
+const WritingClinicView = lazy(() =>
+  import('./WritingClinicView').then((m) => ({ default: m.WritingClinicView }))
+);
+const SpeakingArenaView = lazy(() =>
+  import('./SpeakingArenaView').then((m) => ({ default: m.SpeakingArenaView }))
+);
 import {
   LessonFinishView,
   computeDynamicXp,
@@ -1624,15 +1634,19 @@ export function LessonModal({
             <>
               {/* ================= LISTENING STUDIO (Compact Audio Deck + Bonus + Infinite + Dictation) ================= */}
               {mode === 'listening' && isInfiniteListening && (
-                <InfiniteDrillPanel
-                  unitId={unit.id}
-                  telegramId={telegramId}
-                  userMeta={userMeta}
-                  onRecordTrap={onRecordTrap}
-                  onSprintStateChange={onInfiniteSprintComplete}
-                  onFinishChange={setSubModeFinished}
-                  onClose={() => openListeningMode('core')}
-                />
+                <LazyErrorBoundary>
+                  <Suspense fallback={<LazyLoadingFallback />}>
+                    <InfiniteDrillPanel
+                      unitId={unit.id}
+                      telegramId={telegramId}
+                      userMeta={userMeta}
+                      onRecordTrap={onRecordTrap}
+                      onSprintStateChange={onInfiniteSprintComplete}
+                      onFinishChange={setSubModeFinished}
+                      onClose={() => openListeningMode('core')}
+                    />
+                  </Suspense>
+                </LazyErrorBoundary>
               )}
 
               {mode === 'listening' && isDictationListening && (
@@ -2378,53 +2392,57 @@ export function LessonModal({
               })()}
 
               {mode === 'reading' && !isVocabReading && !isReviewReading && !readingBonusFinished && readingQuestion && (
-                <ReadingLabView
-                  unit={unit}
-                  reading={activeReading}
-                  question={readingQuestion}
-                  stepIdx={stepIdx}
-                  totalSteps={totalSteps}
-                  isBonus={isBonusReading}
-                  bonusCount={readingBonusQuestions.length}
-                  vocabCount={readingVocabSpots.length}
-                  hasLongPassage={hasLongPassage}
-                  passageLength={passageLength}
-                  examMode={readingExamMode}
-                  seedKey={`${telegramId}:${unit.id}:${readingMode}:${passageLength}`}
-                  selectedOption={selectedOption}
-                  gapInput={gapInput}
-                  feedbackState={feedbackState}
-                  answerRevealed={answerRevealed}
-                  gapWarning={gapWarning}
-                  shakeCard={shakeCard}
-                  srsCards={srsCards}
-                  onSelectOption={(opt) => {
-                    setSelectedOption(opt);
-                    if (feedbackState === 'wrong' && questionAttempts < 2) {
-                      setFeedbackState('idle');
-                    }
-                  }}
-                  onChangeGapInput={(val) => {
-                    setGapInput(val);
-                    setGapWarning(null);
-                    if (feedbackState === 'wrong' && questionAttempts < 2) {
-                      setFeedbackState('idle');
-                    }
-                  }}
-                  onEnterGapSubmit={handleCheckMcq}
-                  onSwitchMode={(nextMode) => openReadingMode(nextMode)}
-                  onTogglePassageLength={(len) => {
-                    setPassageLength(len);
-                    resetReadingSessionTracking();
-                  }}
-                  onToggleExamMode={() => {
-                    setReadingExamMode((prev) => !prev);
-                    resetReadingSessionTracking();
-                  }}
-                  onParaJump={() => setReadingHintPeeks((c) => c + 1)}
-                  onWordLookup={(lemma) => handleReadingWordLookup(lemma)}
-                  onSaveVocab={onSaveToSrs}
-                />
+                <LazyErrorBoundary>
+                  <Suspense fallback={<LazyLoadingFallback />}>
+                    <ReadingLabView
+                      unit={unit}
+                      reading={activeReading}
+                      question={readingQuestion}
+                      stepIdx={stepIdx}
+                      totalSteps={totalSteps}
+                      isBonus={isBonusReading}
+                      bonusCount={readingBonusQuestions.length}
+                      vocabCount={readingVocabSpots.length}
+                      hasLongPassage={hasLongPassage}
+                      passageLength={passageLength}
+                      examMode={readingExamMode}
+                      seedKey={`${telegramId}:${unit.id}:${readingMode}:${passageLength}`}
+                      selectedOption={selectedOption}
+                      gapInput={gapInput}
+                      feedbackState={feedbackState}
+                      answerRevealed={answerRevealed}
+                      gapWarning={gapWarning}
+                      shakeCard={shakeCard}
+                      srsCards={srsCards}
+                      onSelectOption={(opt) => {
+                        setSelectedOption(opt);
+                        if (feedbackState === 'wrong' && questionAttempts < 2) {
+                          setFeedbackState('idle');
+                        }
+                      }}
+                      onChangeGapInput={(val) => {
+                        setGapInput(val);
+                        setGapWarning(null);
+                        if (feedbackState === 'wrong' && questionAttempts < 2) {
+                          setFeedbackState('idle');
+                        }
+                      }}
+                      onEnterGapSubmit={handleCheckMcq}
+                      onSwitchMode={(nextMode) => openReadingMode(nextMode)}
+                      onTogglePassageLength={(len) => {
+                        setPassageLength(len);
+                        resetReadingSessionTracking();
+                      }}
+                      onToggleExamMode={() => {
+                        setReadingExamMode((prev) => !prev);
+                        resetReadingSessionTracking();
+                      }}
+                      onParaJump={() => setReadingHintPeeks((c) => c + 1)}
+                      onWordLookup={(lemma) => handleReadingWordLookup(lemma)}
+                      onSaveVocab={onSaveToSrs}
+                    />
+                  </Suspense>
+                </LazyErrorBoundary>
               )}
 
               {/* ================= CHECKPOINT MINI-MOCK ================= */}
@@ -2515,70 +2533,78 @@ export function LessonModal({
 
               {/* ================= WRITING CLINIC (Modular 3-Step Component) ================= */}
               {mode === 'writing' && (
-                <WritingClinicView
-                  unit={unit}
-                  telegramId={telegramId}
-                  onRecordWritingTrap={onRecordWritingTrap}
-                  onProgressChange={setWritingProgressPct}
-                  onFinish={(res) => {
-                    haptics.success();
-                    const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
-                    const xpInfo = computeDynamicXp({
-                      accuracyPercent: res.scorePercent,
-                      examMode: res.examMode,
-                      isRepeatMastery: alreadyMastered,
-                    });
-                    setLessonDurationSec(elapsed);
-                    setWritingFinishMeta({
-                      hits: res.firstTryHits,
-                      total: res.totalSteps,
-                      estimatedBand: res.estimatedBand,
-                      examMode: res.examMode,
-                    });
-                    setShowConfetti(true);
-                    window.setTimeout(() => setShowConfetti(false), 1250);
-                    setFinishedSummary({
-                      unitId: unit.id,
-                      mode: 'writing',
-                      scorePercent: res.scorePercent,
-                      xpEarned: xpInfo.total,
-                    });
-                  }}
-                />
+                <LazyErrorBoundary>
+                  <Suspense fallback={<LazyLoadingFallback />}>
+                    <WritingClinicView
+                      unit={unit}
+                      telegramId={telegramId}
+                      onRecordWritingTrap={onRecordWritingTrap}
+                      onProgressChange={setWritingProgressPct}
+                      onFinish={(res) => {
+                        haptics.success();
+                        const elapsed = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+                        const xpInfo = computeDynamicXp({
+                          accuracyPercent: res.scorePercent,
+                          examMode: res.examMode,
+                          isRepeatMastery: alreadyMastered,
+                        });
+                        setLessonDurationSec(elapsed);
+                        setWritingFinishMeta({
+                          hits: res.firstTryHits,
+                          total: res.totalSteps,
+                          estimatedBand: res.estimatedBand,
+                          examMode: res.examMode,
+                        });
+                        setShowConfetti(true);
+                        window.setTimeout(() => setShowConfetti(false), 1250);
+                        setFinishedSummary({
+                          unitId: unit.id,
+                          mode: 'writing',
+                          scorePercent: res.scorePercent,
+                          xpEarned: xpInfo.total,
+                        });
+                      }}
+                    />
+                  </Suspense>
+                </LazyErrorBoundary>
               )}
 
               {/* ================= SPEAKING ARENA (Modular 3-Step Studio) ================= */}
               {mode === 'speaking' && (
-                <SpeakingArenaView
-                  unit={unit}
-                  telegramId={telegramId}
-                  srsCards={srsCards}
-                  onSaveToSrs={onSaveToSrs}
-                  onRecordSpeakingTrap={onRecordSpeakingTrap}
-                  onProgressChange={setSpeakingProgressPct}
-                  onFinish={(res) => {
-                    haptics.success();
-                    const xpInfo = computeDynamicXp({
-                      accuracyPercent: res.scorePercent,
-                      isRepeatMastery: alreadyMastered,
-                    });
-                    setLessonDurationSec(Math.max(1, res.activeSpeechSec));
-                    setSpeakingFinishMeta({
-                      hits: res.hits,
-                      total: res.totalSteps,
-                      activeSpeechSec: res.activeSpeechSec,
-                      statusLabel: res.statusLabel,
-                    });
-                    setShowConfetti(true);
-                    window.setTimeout(() => setShowConfetti(false), 1250);
-                    setFinishedSummary({
-                      unitId: unit.id,
-                      mode: 'speaking',
-                      scorePercent: res.scorePercent,
-                      xpEarned: xpInfo.total,
-                    });
-                  }}
-                />
+                <LazyErrorBoundary>
+                  <Suspense fallback={<LazyLoadingFallback />}>
+                    <SpeakingArenaView
+                      unit={unit}
+                      telegramId={telegramId}
+                      srsCards={srsCards}
+                      onSaveToSrs={onSaveToSrs}
+                      onRecordSpeakingTrap={onRecordSpeakingTrap}
+                      onProgressChange={setSpeakingProgressPct}
+                      onFinish={(res) => {
+                        haptics.success();
+                        const xpInfo = computeDynamicXp({
+                          accuracyPercent: res.scorePercent,
+                          isRepeatMastery: alreadyMastered,
+                        });
+                        setLessonDurationSec(Math.max(1, res.activeSpeechSec));
+                        setSpeakingFinishMeta({
+                          hits: res.hits,
+                          total: res.totalSteps,
+                          activeSpeechSec: res.activeSpeechSec,
+                          statusLabel: res.statusLabel,
+                        });
+                        setShowConfetti(true);
+                        window.setTimeout(() => setShowConfetti(false), 1250);
+                        setFinishedSummary({
+                          unitId: unit.id,
+                          mode: 'speaking',
+                          scorePercent: res.scorePercent,
+                          xpEarned: xpInfo.total,
+                        });
+                      }}
+                    />
+                  </Suspense>
+                </LazyErrorBoundary>
               )}
             </>
           )}

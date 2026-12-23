@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, Lock, Search, X } from 'lucide-react';
 import { SkillId, UnitModule, UserProgressState } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 import { useTelegramBackButton } from '../lib/telegramNative';
-import { GuidebookSheet } from './GuidebookSheet';
+import { LazyErrorBoundary, LazyLoadingFallback } from './LazyErrorBoundary';
+
+const GuidebookSheet = lazy(() =>
+  import('./GuidebookSheet').then((m) => ({ default: m.GuidebookSheet }))
+);
 import {
   Book25DIcon,
   Chest25DIcon,
@@ -770,12 +774,16 @@ export function LearnHub({
 
       {/* Upgraded 4-Section Guidebook Sheet with Per-Unit MP3 AudioArbiter */}
       {guidebookOpen && (
-        <GuidebookSheet
-          unit={activeUnit}
-          srsCards={user.srsCards}
-          onSaveToSrs={onSaveToSrs}
-          onClose={() => setGuidebookOpen(false)}
-        />
+        <LazyErrorBoundary>
+          <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
+            <GuidebookSheet
+              unit={activeUnit}
+              srsCards={user.srsCards}
+              onSaveToSrs={onSaveToSrs}
+              onClose={() => setGuidebookOpen(false)}
+            />
+          </Suspense>
+        </LazyErrorBoundary>
       )}
     </div>
   );

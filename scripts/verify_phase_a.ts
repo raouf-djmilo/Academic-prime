@@ -26,6 +26,7 @@ import {
 } from '../src/lib/listeningGrader';
 import { computeDynamicXp, resolvePaceTag } from '../src/components/LessonFinishView';
 import { previewSrsIntervals, scheduleSrsCard } from '../src/services/tgServerless';
+import { isChunkLoadError } from '../src/components/LazyErrorBoundary';
 import { LISTENING_PACKS } from '../src/data/listeningPacks';
 import {
   computeFleschKincaid,
@@ -721,6 +722,7 @@ function testZeroEmojis(): void {
     'src/components/SpeakClub.tsx',
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
+    'src/components/LazyErrorBoundary.tsx',
     'src/components/Task1Visuals.tsx',
     'src/components/WritingClinicView.tsx',
     'src/components/SpeakingArenaView.tsx',
@@ -812,7 +814,13 @@ function testRevision16Integrity(): void {
   const cssCode = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
   assert.ok(/@layer components\s*\{[\s\S]*\.tactile-25d\s*\{/.test(cssCode), '.tactile-25d must live inside @layer components');
 
-  console.log('PASS Revision 16 integrity (SRS preview, mistakeTags merge, no robot/demo, placement guard, @layer)');
+  // 6) ChunkLoadError detection helper (Revision 17 Telegram WebView guard)
+  assert.equal(isChunkLoadError(new Error('Failed to fetch dynamically imported module: https://app/assets/x.js')), true);
+  assert.equal(isChunkLoadError(new Error('Importing a module script failed.')), true);
+  assert.equal(isChunkLoadError(Object.assign(new Error('Loading chunk 42 failed.'), { name: 'ChunkLoadError' })), true);
+  assert.equal(isChunkLoadError(new Error('Random render error')), false);
+
+  console.log('PASS Revision 16/17 integrity (SRS preview, mistakeTags merge, no robot/demo, placement guard, @layer, ChunkLoadError)');
 }
 
 testSpriteManifest();

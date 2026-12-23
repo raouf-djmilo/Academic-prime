@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
 import {
   ListeningTrapType,
@@ -45,13 +45,28 @@ import {
 import { TopHud } from './components/TopHud';
 import { BottomNav } from './components/BottomNav';
 import { LearnHub } from './components/LearnHub';
-import { LessonCompletionResult, LessonModal } from './components/LessonModal';
-import { SpeakClub } from './components/SpeakClub';
-import { VocabSrs } from './components/VocabSrs';
-import { BandRadar } from './components/BandRadar';
-import { ProfileHub } from './components/ProfileHub';
-import { StreakSheet } from './components/StreakSheet';
+import type { LessonCompletionResult } from './components/LessonModal';
+import { LazyErrorBoundary, LazyLoadingFallback } from './components/LazyErrorBoundary';
 import { ConfettiBurst } from './components/TactileIcons';
+
+const LessonModal = lazy(() =>
+  import('./components/LessonModal').then((m) => ({ default: m.LessonModal }))
+);
+const SpeakClub = lazy(() =>
+  import('./components/SpeakClub').then((m) => ({ default: m.SpeakClub }))
+);
+const VocabSrs = lazy(() =>
+  import('./components/VocabSrs').then((m) => ({ default: m.VocabSrs }))
+);
+const BandRadar = lazy(() =>
+  import('./components/BandRadar').then((m) => ({ default: m.BandRadar }))
+);
+const ProfileHub = lazy(() =>
+  import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
+);
+const StreakSheet = lazy(() =>
+  import('./components/StreakSheet').then((m) => ({ default: m.StreakSheet }))
+);
 
 export default function App() {
   const initialSeed = isDemoPreviewEnabled() ? DEMO_USER_STATE : DEFAULT_USER_STATE;
@@ -476,105 +491,127 @@ export default function App() {
         )}
 
         {activeTab === 'speak' && (
-          <SpeakClub
-            user={user}
-            onPublishPeerSubmission={handlePublishPeerSubmission}
-            onSubmitPeerRating={handleSubmitPeerRating}
-            onSpeakingPracticeDone={handleSpeakingPracticeDone}
-          />
+          <LazyErrorBoundary>
+            <Suspense fallback={<LazyLoadingFallback />}>
+              <SpeakClub
+                user={user}
+                onPublishPeerSubmission={handlePublishPeerSubmission}
+                onSubmitPeerRating={handleSubmitPeerRating}
+                onSpeakingPracticeDone={handleSpeakingPracticeDone}
+              />
+            </Suspense>
+          </LazyErrorBoundary>
         )}
 
         {activeTab === 'vocab' && (
-          <VocabSrs
-            cards={user.srsCards}
-            onRateCard={handleRateSrs}
-            onExploreLearn={() => setActiveTab('learn')}
-          />
+          <LazyErrorBoundary>
+            <Suspense fallback={<LazyLoadingFallback />}>
+              <VocabSrs
+                cards={user.srsCards}
+                onRateCard={handleRateSrs}
+                onExploreLearn={() => setActiveTab('learn')}
+              />
+            </Suspense>
+          </LazyErrorBoundary>
         )}
 
         {activeTab === 'radar' && (
-          <BandRadar
-            user={user}
-            onPracticeListeningTrap={(unitId) => {
-              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
-              setSelectedUnitId(target.id);
-              setActiveLesson({
-                unit: target,
-                mode: 'listening',
-                initialListeningMode: 'bonus',
-              });
-            }}
-            onPracticeReadingTrap={(unitId) => {
-              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
-              setSelectedUnitId(target.id);
-              setActiveLesson({
-                unit: target,
-                mode: 'reading',
-                initialReadingMode: 'bonus',
-              });
-            }}
-            onPracticeWritingTrap={(unitId) => {
-              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
-              setSelectedUnitId(target.id);
-              setActiveLesson({
-                unit: target,
-                mode: 'writing',
-              });
-            }}
-            onPracticeSpeakingTrap={(unitId) => {
-              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
-              setSelectedUnitId(target.id);
-              setActiveLesson({
-                unit: target,
-                mode: 'speaking',
-              });
-            }}
-          />
+          <LazyErrorBoundary>
+            <Suspense fallback={<LazyLoadingFallback />}>
+              <BandRadar
+                user={user}
+                onPracticeListeningTrap={(unitId) => {
+                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+                  setSelectedUnitId(target.id);
+                  setActiveLesson({
+                    unit: target,
+                    mode: 'listening',
+                    initialListeningMode: 'bonus',
+                  });
+                }}
+                onPracticeReadingTrap={(unitId) => {
+                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+                  setSelectedUnitId(target.id);
+                  setActiveLesson({
+                    unit: target,
+                    mode: 'reading',
+                    initialReadingMode: 'bonus',
+                  });
+                }}
+                onPracticeWritingTrap={(unitId) => {
+                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+                  setSelectedUnitId(target.id);
+                  setActiveLesson({
+                    unit: target,
+                    mode: 'writing',
+                  });
+                }}
+                onPracticeSpeakingTrap={(unitId) => {
+                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+                  setSelectedUnitId(target.id);
+                  setActiveLesson({
+                    unit: target,
+                    mode: 'speaking',
+                  });
+                }}
+              />
+            </Suspense>
+          </LazyErrorBoundary>
         )}
 
         {activeTab === 'profile' && (
-          <ProfileHub
-            user={user}
-            onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
-            onRunPlacementBoost={(calibratedBand) => {
-              setUser((prev) => {
-                const hasEarned = (skill: SkillId) =>
-                  prev.skillBands[skill] > 0 ||
-                  Object.values(prev.completedSkillsByUnit).some((u) => (u?.[skill] || 0) > 0);
-                const nextBands: UserProgressState['skillBands'] = {
-                  listening: hasEarned('listening') ? prev.skillBands.listening : calibratedBand,
-                  reading: hasEarned('reading') ? prev.skillBands.reading : calibratedBand,
-                  writing: hasEarned('writing') ? prev.skillBands.writing : Math.max(5.0, calibratedBand - 0.5),
-                  speaking: hasEarned('speaking') ? prev.skillBands.speaking : calibratedBand,
-                };
-                return {
-                  ...prev,
-                  skillBands: nextBands,
-                  currentBand: computeOverallBand(nextBands),
-                };
-              });
-              triggerCelebration();
-            }}
-          />
+          <LazyErrorBoundary>
+            <Suspense fallback={<LazyLoadingFallback />}>
+              <ProfileHub
+                user={user}
+                onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
+                onRunPlacementBoost={(calibratedBand) => {
+                  setUser((prev) => {
+                    const hasEarned = (skill: SkillId) =>
+                      prev.skillBands[skill] > 0 ||
+                      Object.values(prev.completedSkillsByUnit).some((u) => (u?.[skill] || 0) > 0);
+                    const nextBands: UserProgressState['skillBands'] = {
+                      listening: hasEarned('listening') ? prev.skillBands.listening : calibratedBand,
+                      reading: hasEarned('reading') ? prev.skillBands.reading : calibratedBand,
+                      writing: hasEarned('writing') ? prev.skillBands.writing : Math.max(5.0, calibratedBand - 0.5),
+                      speaking: hasEarned('speaking') ? prev.skillBands.speaking : calibratedBand,
+                    };
+                    return {
+                      ...prev,
+                      skillBands: nextBands,
+                      currentBand: computeOverallBand(nextBands),
+                    };
+                  });
+                  triggerCelebration();
+                }}
+              />
+            </Suspense>
+          </LazyErrorBoundary>
         )}
       </main>
 
       <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} dueVocabCount={dueVocabCount} />
 
-      <StreakSheet
-        open={streakOpen}
-        user={user}
-        flameState={flameState}
-        justIgnited={justIgnited}
-        onClose={() => setStreakOpen(false)}
-        onUpdateSettings={(patch) =>
-          setUser((prev) => ({
-            ...prev,
-            ...patch,
-            timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
-          }))
-        }
-      />
+      {streakOpen && (
+        <LazyErrorBoundary>
+          <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
+            <StreakSheet
+              open={streakOpen}
+              user={user}
+              flameState={flameState}
+              justIgnited={justIgnited}
+              onClose={() => setStreakOpen(false)}
+              onUpdateSettings={(patch) =>
+                setUser((prev) => ({
+                  ...prev,
+                  ...patch,
+                  timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
+                }))
+              }
+            />
+          </Suspense>
+        </LazyErrorBoundary>
+      )}
 
       {activeLesson && (() => {
         const order: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];
@@ -593,33 +630,37 @@ export default function App() {
         const doneCount = order.filter((s) => (uMap[s] || 0) >= 100).length;
         const nextId = order.find((s) => s !== activeLesson.mode && (uMap[s] || 0) < 100);
         return (
-          <LessonModal
-            key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}`}
-            unit={activeLesson.unit}
-            mode={activeLesson.mode}
-            initialListeningMode={activeLesson.initialListeningMode}
-            initialReadingMode={activeLesson.initialReadingMode}
-            completedSkillsCount={doneCount}
-            nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
-            srsCards={user.srsCards}
-            earnedBonusKeys={
-              Array.isArray(user.meta?.bonusHits) ? (user.meta.bonusHits as string[]) : []
-            }
-            telegramId={user.telegramUserId || 'local-learner'}
-            userMeta={user.meta}
-            alreadyMastered={Boolean(
-              activeLesson.mode !== 'checkpoint' && (uMap[activeLesson.mode] || 0) >= 100
-            )}
-            onRecordTrap={handleRecordListeningTrap}
-            onRecordReadingTrap={handleRecordReadingTrap}
-            onRecordWritingTrap={handleRecordWritingTrap}
-            onRecordSpeakingTrap={handleRecordSpeakingTrap}
-            onBonusXpEarned={handleBonusXpEarned}
-            onInfiniteSprintComplete={handleInfiniteSprintComplete}
-            onSaveToSrs={handleSaveToSrs}
-            onClose={() => setActiveLesson(null)}
-            onComplete={handleLessonComplete}
-          />
+          <LazyErrorBoundary>
+            <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
+              <LessonModal
+                key={`${activeLesson.unit.id}-${activeLesson.mode}-${activeLesson.initialListeningMode || activeLesson.initialReadingMode || 'core'}`}
+                unit={activeLesson.unit}
+                mode={activeLesson.mode}
+                initialListeningMode={activeLesson.initialListeningMode}
+                initialReadingMode={activeLesson.initialReadingMode}
+                completedSkillsCount={doneCount}
+                nextSkill={nextId ? { id: nextId, label: labels[nextId] } : null}
+                srsCards={user.srsCards}
+                earnedBonusKeys={
+                  Array.isArray(user.meta?.bonusHits) ? (user.meta.bonusHits as string[]) : []
+                }
+                telegramId={user.telegramUserId || 'local-learner'}
+                userMeta={user.meta}
+                alreadyMastered={Boolean(
+                  activeLesson.mode !== 'checkpoint' && (uMap[activeLesson.mode] || 0) >= 100
+                )}
+                onRecordTrap={handleRecordListeningTrap}
+                onRecordReadingTrap={handleRecordReadingTrap}
+                onRecordWritingTrap={handleRecordWritingTrap}
+                onRecordSpeakingTrap={handleRecordSpeakingTrap}
+                onBonusXpEarned={handleBonusXpEarned}
+                onInfiniteSprintComplete={handleInfiniteSprintComplete}
+                onSaveToSrs={handleSaveToSrs}
+                onClose={() => setActiveLesson(null)}
+                onComplete={handleLessonComplete}
+              />
+            </Suspense>
+          </LazyErrorBoundary>
         );
       })()}
     </div>

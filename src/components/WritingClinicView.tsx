@@ -475,14 +475,24 @@ export function WritingClinicView({
                 haptics.select();
                 setExamMode((e) => !e);
               }}
-              className={`liquid-glass-bar h-7 px-2.5 text-[10px] font-black whitespace-nowrap ${
+              className="h-7 px-2.5 rounded-full border text-[10px] font-black whitespace-nowrap inline-flex items-center gap-1 transition-colors"
+              style={
                 examMode
-                  ? 'text-[#92400E] bg-[#FEF3C7]/90 border-[#F59E0B]'
-                  : 'text-[#475569]'
-              }`}
+                  ? {
+                      backgroundColor: '#7C3AED',
+                      borderColor: '#6D28D9',
+                      color: '#FFFFFF',
+                    }
+                  : {
+                      backgroundColor: 'rgba(255,255,255,0.82)',
+                      borderColor: '#CBD5E1',
+                      color: '#475569',
+                    }
+              }
               title={`Full IELTS target (${pack.step3_write.examMinWords} words, ${pack.examMinutes} min)`}
             >
-              <span className="relative z-10">Exam</span>
+              {examMode && <span className="w-1.5 h-1.5 rounded-full bg-white" aria-hidden="true" />}
+              <span>Exam</span>
             </button>
           )}
         </div>
@@ -554,12 +564,19 @@ export function WritingClinicView({
             className="w-full rounded-2xl bg-white border border-[#CBD5E1] focus:border-[#9333EA] focus:outline-none p-3 text-[13.5px] font-semibold text-[#0F172A] leading-relaxed"
           />
 
-          {/* Live Progress Bar + Neutral Band Guard ("—" while typing!) */}
+          {/* Live Progress Bar + Isolated Exam Timer + Neutral Band Guard ("—" while typing!) */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-extrabold num-tabular">
-              <span className="text-[#475569]">
-                {gradeReport.wordCount} / {gradeReport.minWords}w
-              </span>
+            <div className="flex items-center justify-between text-[11px] font-extrabold num-tabular gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[#475569]">
+                  {gradeReport.wordCount} / {gradeReport.minWords}w
+                </span>
+                {examMode && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#FEF3C7] border border-[#F59E0B]/60 text-[10px] font-black text-[#92400E]">
+                    <ExamCountdownPill minutes={pack.examMinutes} active={examMode && !submitted} />
+                  </span>
+                )}
+              </div>
               <span className="text-[#64748B]">Est. Band —</span>
             </div>
             <div className="w-full h-2 rounded-full bg-[#E2E8F0] overflow-hidden">

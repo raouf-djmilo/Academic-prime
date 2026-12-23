@@ -39,7 +39,9 @@ import { ListeningTipsSheet } from './ListeningTipsSheet';
 import { BlindDictationPanel } from './BlindDictationPanel';
 import { InfiniteDrillPanel } from './InfiniteDrillPanel';
 import { WritingClinicView } from './WritingClinicView';
+import { SpeakingArenaView } from './SpeakingArenaView';
 import type { WritingTrapType } from '../data/writingPacks';
+import type { SpeakingTrapType } from '../data/speakingPacks';
 import {
   LessonFinishView,
   computeDynamicXp,
@@ -92,6 +94,7 @@ interface LessonModalProps {
   onRecordTrap?: (trapType: ListeningTrapType, isCorrect: boolean) => void;
   onRecordReadingTrap?: (trapType: ReadingTrapType, isCorrect: boolean) => void;
   onRecordWritingTrap?: (trapType: WritingTrapType, isCorrect: boolean) => void;
+  onRecordSpeakingTrap?: (trapType: SpeakingTrapType, isCorrect: boolean) => void;
   onBonusXpEarned?: (xpDelta: number, key: string) => void;
   onInfiniteSprintComplete?: (patch: {
     ability: ListeningAbilityState;
@@ -221,6 +224,7 @@ export function LessonModal({
   onRecordTrap,
   onRecordReadingTrap,
   onRecordWritingTrap,
+  onRecordSpeakingTrap,
   onBonusXpEarned,
   onInfiniteSprintComplete,
   onSaveToSrs,
@@ -336,6 +340,13 @@ export function LessonModal({
     total: number;
     estimatedBand: number;
     examMode: boolean;
+  } | null>(null);
+  const [speakingProgressPct, setSpeakingProgressPct] = useState(16);
+  const [speakingFinishMeta, setSpeakingFinishMeta] = useState<{
+    hits: number;
+    total: number;
+    activeSpeechSec: number;
+    statusLabel: string;
   } | null>(null);
   const prevMatchedChipsRef = useRef(0);
 
@@ -983,6 +994,8 @@ export function LessonModal({
       ? 100
       : mode === 'writing'
       ? writingProgressPct
+      : mode === 'speaking'
+      ? speakingProgressPct
       : Math.max(10, Math.round(((stepIdx + (feedbackState === 'correct' ? 1 : 0)) / Math.max(1, totalSteps)) * 100));
 
   const currentQuestion = questionsList[stepIdx];
@@ -1446,17 +1459,18 @@ export function LessonModal({
                   lessonDurationSec,
                   mode === 'listening' ? listeningTimeline.totalSec : undefined
                 );
-            // Honest Mastery Gate: never award Mastered on Quick Recall, heavy lookups, or failed Exam integrity!
+            // Honest Mastery Gate: never award Mastered on Quick Recall, heavy lookups, self-check Speaking, or failed Exam integrity!
             const isHonestMastery =
+              mode !== 'speaking' &&
               finishedSummary.scorePercent >= 90 &&
-              !(
-                (mode === 'listening' || mode === 'reading') &&
-                paceTag === 'Quick Recall'
-              ) &&
+              paceTag !== 'Quick Recall' &&
               (mode !== 'reading' || (readingEtaWeightedPct >= 90 && readingExamOk));
-            const finishHeading = isHonestMastery
-              ? `${shortModeTitle} Mastered`
-              : `${shortModeTitle} Complete`;
+            const finishHeading =
+              mode === 'speaking'
+                ? 'Speaking Self-Checked'
+                : isHonestMastery
+                ? `${shortModeTitle} Mastered`
+                : `${shortModeTitle} Complete`;
             const readingMetaLine = readingPace
               ? readingExamMode
                 ? `${readingPace.wpm} WPM • ${readingExamOk ? 'Exam Verified' : 'Exam Unverified'}`
@@ -1496,6 +1510,8 @@ export function LessonModal({
                 hits={
                   mode === 'writing' && writingFinishMeta
                     ? writingFinishMeta.hits
+                    : mode === 'speaking' && speakingFinishMeta
+                    ? speakingFinishMeta.hits
                     : isMcqMode
                     ? firstTryCorrectCount
                     : 1
@@ -1503,17 +1519,25 @@ export function LessonModal({
                 total={
                   mode === 'writing' && writingFinishMeta
                     ? writingFinishMeta.total
+                    : mode === 'speaking' && speakingFinishMeta
+                    ? speakingFinishMeta.total
                     : isMcqMode
                     ? totalSteps
                     : 1
                 }
-                elapsedSec={lessonDurationSec}
+                elapsedSec={
+                  mode === 'speaking' && speakingFinishMeta
+                    ? speakingFinishMeta.activeSpeechSec
+                    : lessonDurationSec
+                }
                 xp={xpObj}
-                paceTag={paceTag}
+                paceTag={mode === 'speaking' ? 'Exam Pace' : paceTag}
                 reviewFocusLabel={topMissed?.label || null}
                 secondaryMetaLine={
                   mode === 'writing' && writingFinishMeta
                     ? `Est. Band ${writingFinishMeta.estimatedBand.toFixed(1)}${writingFinishMeta.examMode ? ' • Exam Target' : ''}`
+                    : mode === 'speaking' && speakingFinishMeta
+                    ? speakingFinishMeta.statusLabel
                     : readingMetaLine
                 }
                 lookupCount={mode === 'reading' ? readingTotalLookups : 0}
@@ -2516,251 +2540,38 @@ export function LessonModal({
                 />
               )}
 
-              {/* ================= SPEAKING ARENA QUICK DRILL ================= */}
-              {mode === 'speaking' && speakingDrill && speakingReport && (
-                <div className="space-y-4">
-                  <div
-                    className="card-3d rounded-3xl bg-[#FFF2F6] border-[#FFB8CE] p-4 sm:p-5 space-y-2.5"
-                    style={{ ['--lip-color' as string]: '#D9386A' }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="eyebrow-track text-[#D9386A]">
-                        {speakingDrill.part} · LIVE FLUENCY DRILL
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.tap('light');
-                          speakText(speakingDrill.question, 'en-GB');
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white border-2 border-[#FFB8CE] text-xs font-black text-[#D9386A] flex items-center gap-1"
-                      >
-                        <Volume2 className="w-4 h-4" /> Hear Examiner
-                      </button>
-                    </div>
-                    <h2 className="text-base sm:text-lg font-black text-[#3C3C3C]">
-                      {speakingDrill.question}
-                    </h2>
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {speakingDrill.keyPhrases.map((kp) => {
-                        const hit =
-                          hasSpeakingAttemptData &&
-                          new RegExp(`\\b${escapeRegex(kp)}\\b`, 'i').test(spokenTranscript);
-                        return (
-                          <span
-                            key={kp}
-                            className={`px-2 py-0.5 rounded-lg text-[11px] font-black border ${
-                              hit
-                                ? 'bg-[#E6FBE0] border-[#58CC02] text-[#46A302]'
-                                : 'bg-white border-[#FFB8CE] text-[#D9386A]'
-                            }`}
-                          >
-                            {kp}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Live Zero-AI Mic Recorder + 60fps RMS Waveform */}
-                  <div
-                    className="card-3d rounded-3xl bg-white p-4 space-y-3"
-                    style={{ ['--lip-color' as string]: '#D4D4D4' }}
-                  >
-                    <div className="flex items-center justify-center gap-2.5 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isRecording ? stopSpeakingCapture() : startSpeakingCapture(false)
-                        }
-                        className="btn-3d px-5 py-3 rounded-2xl text-white font-black text-sm flex items-center gap-2"
-                        style={{
-                          backgroundColor: isRecording ? '#FF4B4B' : '#FF5C8D',
-                          ['--lip-color' as string]: isRecording ? '#EA2B2B' : '#D9386A',
-                        }}
-                      >
-                        {isRecording ? (
-                          <Square className="w-4 h-4 fill-current" />
-                        ) : (
-                          <Mic className="w-4 h-4" />
-                        )}
-                        <span ref={speakBtnLabelRef}>
-                          {isRecording ? `Stop (${Math.floor(speakSeconds)}s)` : 'Record Answer'}
-                        </span>
-                      </button>
-
-                      {!isRecording && micFallbackAvailable && (
-                        <button
-                          type="button"
-                          onClick={() => startSpeakingCapture(true)}
-                          className="btn-3d px-3.5 py-3 rounded-2xl bg-[#FFF2F6] border-2 border-[#FFB8CE] text-xs font-black text-[#D9386A]"
-                          style={{ ['--lip-color' as string]: '#FFB8CE', ['--lip-height' as string]: '3px' }}
-                        >
-                          Demo Mic
-                        </button>
-                      )}
-
-                      {recordedBlobUrl && (
-                        <>
-                          <audio
-                            ref={recordedAudioRef}
-                            src={recordedBlobUrl}
-                            onEnded={() => setIsPlayingRecorded(false)}
-                            className="hidden"
-                          />
-                          <button
-                            type="button"
-                            aria-label={isPlayingRecorded ? 'Pause recorded audio' : 'Play recorded audio'}
-                            onClick={() => {
-                              haptics.tap('light');
-                              const el = recordedAudioRef.current;
-                              if (!el) return;
-                              if (isPlayingRecorded) {
-                                el.pause();
-                                setIsPlayingRecorded(false);
-                              } else {
-                                el.play().catch(() => {});
-                                setIsPlayingRecorded(true);
-                              }
-                            }}
-                            className="btn-3d w-12 h-11 rounded-2xl bg-[#1CB0F6] text-white flex items-center justify-center shrink-0"
-                            style={{ ['--lip-color' as string]: '#1899D6', ['--lip-height' as string]: '3px' }}
-                          >
-                            {isPlayingRecorded ? (
-                              <Pause className="w-5 h-5 fill-current" />
-                            ) : (
-                              <Play className="w-5 h-5 fill-current ml-0.5" />
-                            )}
-                          </button>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Live Reactive RMS Waveform Canvas */}
-                    <div className="rounded-2xl bg-[#FFF7FA] border-2 border-[#FFE0EB] px-3 py-2">
-                      <div className="flex items-center justify-between text-[11px] font-black mb-1">
-                        <span className={isRecording ? 'text-[#FF5C8D]' : 'text-[#AFAFAF]'}>
-                          {isRecording
-                            ? demoMicMode
-                              ? 'DEMO MIC STREAM ACTIVE'
-                              : 'LIVE AUDIO WAVEFORM'
-                            : speakSeconds > 0
-                            ? `Recorded ${Math.floor(speakSeconds)}s`
-                            : 'Tap Record to capture live audio'}
-                        </span>
-                        <span className="text-[#777777] num-tabular">Target: 8s+</span>
-                      </div>
-                      <canvas
-                        ref={canvasRef}
-                        width={320}
-                        height={38}
-                        className="w-full h-9 block"
-                      />
-                    </div>
-
-                    {!isRecording && !micFallbackAvailable && (
-                      <div className="flex justify-end -mt-1.5">
-                        <button
-                          type="button"
-                          onClick={() => startSpeakingCapture(true)}
-                          className="text-[11px] font-bold text-[#AFAFAF] hover:text-[#D9386A] underline"
-                        >
-                          Simulate mic
-                        </button>
-                      </div>
-                    )}
-
-                    <textarea
-                      value={spokenTranscript}
-                      onChange={(e) => setSpokenTranscript(e.target.value)}
-                      rows={3}
-                      placeholder="Tap Record and speak naturally — your live transcript or notes will appear here..."
-                      className="w-full rounded-2xl border-2 border-[#E5E5E5] focus:border-[#FF5C8D] focus:outline-none p-3 text-xs sm:text-sm font-bold text-[#3C3C3C]"
-                    />
-
-                    {/* Honest Metrics: Neutral dashes until minimum attempt / graceful iOS Audio Only */}
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="rounded-xl bg-[#F7F7F7] p-2">
-                        <p className="eyebrow-track text-[#777777]">Fluency</p>
-                        <p className="text-lg font-black text-[#FF5C8D] num-tabular">
-                          {hasSpeakingAttemptData ? `${speakingReport.fluencyScore}%` : '—'}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-[#F7F7F7] p-2 flex flex-col justify-center">
-                        <p className="eyebrow-track text-[#777777]">Pace</p>
-                        {!hasSpeakingAttemptData ? (
-                          <p className="text-lg font-black text-[#1899D6] num-tabular">—</p>
-                        ) : speakingWordsCount === 0 && speakSeconds > 0 ? (
-                          <>
-                            <p className="text-sm font-black text-[#1899D6]">Audio Only</p>
-                            <p className="text-[10px] font-bold text-[#777777]">Type text for WPM</p>
-                          </>
-                        ) : (
-                          <p className="text-lg font-black text-[#1899D6] num-tabular">
-                            {speakingReport.wpm} WPM
-                          </p>
-                        )}
-                      </div>
-                      <div className="rounded-xl bg-[#F7F7F7] p-2 flex flex-col justify-center">
-                        <p className="eyebrow-track text-[#777777]">Est. Band</p>
-                        {canSaveSpeaking ? (
-                          <p className="text-lg font-black text-[#58CC02] num-tabular">
-                            {speakingReport.estimatedBand.toFixed(1)}
-                          </p>
-                        ) : (
-                          <>
-                            <p className="text-lg font-black text-[#AFAFAF] num-tabular">—</p>
-                            {hasSpeakingAttemptData && (
-                              <p className="text-[10px] font-bold text-[#777777]">Need 8s+</p>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Spoiler-Guarded Band 8.0 Model Comparison */}
-                    <div className="relative text-left rounded-2xl bg-[#F7F7F7] border-2 border-[#E5E5E5] p-3.5 space-y-1.5 overflow-hidden">
-                      <div className="flex items-center justify-between">
-                        <p className="eyebrow-track text-[#58CC02] flex items-center gap-1">
-                          {canSaveSpeaking ? (
-                            <Unlock className="w-3.5 h-3.5" />
-                          ) : (
-                            <Lock className="w-3.5 h-3.5 text-[#777777]" />
-                          )}
-                          <span>Band 8.0 Model Comparison</span>
-                        </p>
-                        {canSaveSpeaking && (
-                          <button
-                            type="button"
-                            onClick={() => speakText(speakingDrill.band8Sample, 'en-GB')}
-                            className="text-xs font-black text-[#1899D6] flex items-center gap-1"
-                          >
-                            <Volume2 className="w-3.5 h-3.5" /> Listen
-                          </button>
-                        )}
-                      </div>
-
-                      <div className={canSaveSpeaking ? 'spring-pop space-y-2' : 'relative'}>
-                        <p
-                          className={`text-xs font-bold text-[#3C3C3C] leading-relaxed transition-all duration-300 ${
-                            canSaveSpeaking ? '' : 'blur-[5px] select-none pointer-events-none'
-                          }`}
-                        >
-                          {speakingDrill.band8Sample}
-                        </p>
-
-                        {!canSaveSpeaking && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-white/85 rounded-xl px-3">
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border-2 border-[#E5E5E5] text-xs font-black text-[#3C3C3C] shadow-xs">
-                              <Lock className="w-3.5 h-3.5 text-[#FF5C8D]" />
-                              Complete your attempt to unlock Band 8.0 Model
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              {/* ================= SPEAKING ARENA (Modular 3-Step Studio) ================= */}
+              {mode === 'speaking' && (
+                <SpeakingArenaView
+                  unit={unit}
+                  telegramId={telegramId}
+                  srsCards={srsCards}
+                  onSaveToSrs={onSaveToSrs}
+                  onRecordSpeakingTrap={onRecordSpeakingTrap}
+                  onProgressChange={setSpeakingProgressPct}
+                  onFinish={(res) => {
+                    haptics.success();
+                    const xpInfo = computeDynamicXp({
+                      accuracyPercent: res.scorePercent,
+                      isRepeatMastery: alreadyMastered,
+                    });
+                    setLessonDurationSec(Math.max(1, res.activeSpeechSec));
+                    setSpeakingFinishMeta({
+                      hits: res.hits,
+                      total: res.totalSteps,
+                      activeSpeechSec: res.activeSpeechSec,
+                      statusLabel: res.statusLabel,
+                    });
+                    setShowConfetti(true);
+                    window.setTimeout(() => setShowConfetti(false), 1250);
+                    setFinishedSummary({
+                      unitId: unit.id,
+                      mode: 'speaking',
+                      scorePercent: res.scorePercent,
+                      xpEarned: xpInfo.total,
+                    });
+                  }}
+                />
               )}
             </>
           )}
@@ -2770,6 +2581,7 @@ export function LessonModal({
       {/* Bottom Sticky Action Dock + Compact Tactile Feedback Sheet */}
       {!finishedSummary &&
         mode !== 'writing' &&
+        mode !== 'speaking' &&
         !isDictationListening &&
         !isInfiniteListening &&
         !isVocabReading &&
@@ -2904,33 +2716,7 @@ export function LessonModal({
             )}
 
             {/* Mode-Specific Primary CTA */}
-            {mode === 'speaking' ? (
-              <button
-                type="button"
-                disabled={!canSaveSpeaking}
-                onClick={handleCompleteWritingOrSpeaking}
-                className={`btn-3d w-full py-3.5 rounded-2xl font-black text-sm sm:text-base transition-colors ${
-                  canSaveSpeaking
-                    ? 'bg-[#FF5C8D] text-white'
-                    : 'bg-[#E5E5E5] text-[#AFAFAF] cursor-not-allowed'
-                }`}
-                style={{
-                  ['--lip-color' as string]: canSaveSpeaking ? '#D9386A' : '#D4D4D4',
-                }}
-              >
-                <span ref={speakFooterCtaRef}>
-                  {canSaveSpeaking
-                    ? 'Save Speaking Drill (+35 XP)'
-                    : isRecording
-                    ? speakSeconds < 8
-                      ? `Recording... (${Math.max(0, Math.ceil(8 - speakSeconds))}s left to unlock)`
-                      : `Tap Stop above to unlock (${Math.floor(speakSeconds)}s)`
-                    : speakSeconds > 0 && speakSeconds < 8
-                    ? `Record at least 8s to save (${Math.floor(speakSeconds)}/8s)`
-                    : 'Record at least 8s to save'}
-                </span>
-              </button>
-            ) : answerRevealed ? (
+            {answerRevealed ? (
               <button
                 type="button"
                 onClick={handleAdvanceMcq}

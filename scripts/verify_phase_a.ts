@@ -45,6 +45,12 @@ import {
   recordWritingTrapInMeta,
 } from '../src/lib/writingGrader';
 import {
+  analyzeAcousticFrames,
+  getWeakestSpeakingTrap,
+  isLikelyOffTopicGreeting,
+  recordSpeakingTrapInMeta,
+} from '../src/lib/speakingAcousticEngine';
+import {
   LexiconEntry,
   allowGloss,
   buildSpoilerSet,
@@ -656,6 +662,47 @@ function testWritingClinic(): void {
   console.log(`PASS Writing Clinic (anti-gibberish, strong=${strong.overallBand}, weak=${weakRep.overallBand}, writingTraps merge, Beta(1,3))`);
 }
 
+function testSpeakingArena(): void {
+  // Silent mic rejection: 10s of near-zero noise MUST yield 0s active speech
+  const silent = Array(100).fill(0.004);
+  const silentRes = analyzeAcousticFrames(silent, 0.1, 8);
+  assert.equal(silentRes.activeSpeechSec, 0);
+  assert.equal(silentRes.estPaceLabel, 'Too short');
+  assert.equal(silentRes.weakestTrap, 'too_short');
+
+  // Realistic speech burst pattern with 1 long pause (1.8s)
+  const speech: number[] = [];
+  for (let i = 0; i < 120; i++) {
+    if (i >= 40 && i < 58) speech.push(0.005); // 1.8s pause
+    else if (i % 4 === 3) speech.push(0.01); // short inter-word gap
+    else speech.push(0.08 + (i % 3) * 0.01);
+  }
+  const speechRes = analyzeAcousticFrames(speech, 0.1, 8);
+  assert.ok(speechRes.activeSpeechSec >= 6.5);
+  assert.equal(speechRes.longPauseCount, 1);
+  assert.ok(speechRes.estPaceRate !== null && speechRes.estPaceRate >= 60 && speechRes.estPaceRate <= 210);
+  assert.equal(speechRes.energyStability, 'Good');
+
+  // Off-topic greeting guard (never penalizes empty iOS transcript!)
+  assert.equal(isLikelyOffTopicGreeting('', ['bus', 'transit']), false);
+  assert.equal(isLikelyOffTopicGreeting('Assalamualaikum hi guys how are you fine and you', ['bus', 'transit']), true);
+  assert.equal(isLikelyOffTopicGreeting('Hi I usually take the bus to university every morning', ['bus', 'transit']), false);
+
+  // speakingTraps CRDT-lite Math.max merge + Beta(1,3)
+  const merged = mergeUserMeta(
+    { speakingTraps: { excessive_pauses: { attempts: 5, misses: 2 }, too_short: { attempts: 3, misses: 1 } } },
+    { speakingTraps: { excessive_pauses: { attempts: 4, misses: 4 }, low_volume: { attempts: 2, misses: 1 } } }
+  );
+  assert.deepEqual(merged.speakingTraps.excessive_pauses, { attempts: 5, misses: 4 });
+  assert.deepEqual(merged.speakingTraps.low_volume, { attempts: 2, misses: 1 });
+  let sm = recordSpeakingTrapInMeta({}, 'low_volume', false);
+  sm = recordSpeakingTrapInMeta(sm, 'low_volume', false);
+  const weakS = getWeakestSpeakingTrap(sm);
+  assert.ok(weakS && weakS.trapType === 'low_volume');
+
+  console.log(`PASS Speaking Arena (VAD silent rejection, longPause=${speechRes.longPauseCount}, clamped pace=${speechRes.estPaceRate}, speakingTraps merge)`);
+}
+
 function testZeroEmojis(): void {
   const files = [
     'src/lib/listeningGrader.ts',
@@ -665,9 +712,13 @@ function testZeroEmojis(): void {
     'src/lib/lexiconEngine.ts',
     'src/lib/lexiconLoader.ts',
     'src/lib/writingGrader.ts',
+    'src/lib/speakingAcousticEngine.ts',
+    'src/lib/examinerAudioPlayer.ts',
     'src/data/writingPacks.ts',
+    'src/data/speakingPacks.ts',
     'src/components/Task1Visuals.tsx',
     'src/components/WritingClinicView.tsx',
+    'src/components/SpeakingArenaView.tsx',
     'src/components/WordTapPopover.tsx',
     'src/data/lexicon_tier1.json',
     'src/data/lexicon_tier2.json',
@@ -713,5 +764,6 @@ testSemanticMetaMerge();
 testReadingLabRules();
 testLexiconEngine();
 testWritingClinic();
+testSpeakingArena();
 testZeroEmojis();
 console.log('ALL PHASE A VERIFICATION CHECKS PASSED');

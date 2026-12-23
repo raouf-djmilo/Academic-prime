@@ -130,6 +130,10 @@ export function mergeUserMeta(prevRaw, incomingRaw, serverNowMs = 0) {
     merged.writingTraps = mergeListeningTraps(prev.writingTraps, incoming.writingTraps);
   }
 
+  if (prev.speakingTraps !== undefined || incoming.speakingTraps !== undefined) {
+    merged.speakingTraps = mergeListeningTraps(prev.speakingTraps, incoming.speakingTraps);
+  }
+
   if (prev.seenItems !== undefined || incoming.seenItems !== undefined) {
     merged.seenItems = mergeBoundedLruMap(prev.seenItems, incoming.seenItems, SEEN_ITEMS_LIMIT, serverNowMs);
   }

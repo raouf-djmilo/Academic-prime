@@ -1,0 +1,50 @@
+{
+  "unit-1": {
+    "prompt": "How do you usually travel around your city, and why?",
+    "model": "For the most part, I rely on public transit, especially the bus and tram network, because it saves me from dealing with heavy congestion during rush hour. Although cycling can be quicker in good weather, the train is far more reliable when I need to arrive on time for morning classes."
+  },
+  "unit-2": {
+    "prompt": "Describe a memorable learning experience or class that helped you grow.",
+    "model": "A learning experience that genuinely stayed with me was a compact research seminar I joined during my second year. Instead of passive lectures, our tutor used short weekly quizzes that strengthened active recall and retention. That approach completely reshaped how I prepare for exams today."
+  },
+  "unit-3": {
+    "prompt": "Would you prefer a fully remote job or a hybrid office schedule? Why?",
+    "model": "Personally, I would lean toward a hybrid schedule. Working from home a couple of days gives me flexibility and quiet time for demanding tasks, yet spending anchor days in the office keeps spontaneous collaboration and informal mentorship alive with experienced colleagues."
+  },
+  "unit-4": {
+    "prompt": "How might digital classrooms change the role of teachers over the next decade?",
+    "model": "Rather than replacing teachers outright, digital tools are likely to shift their focus from delivering routine lectures to guiding deeper inquiry. When content becomes easily searchable online, educators can devote far more classroom time to discussion, mentoring, and targeted feedback."
+  },
+  "unit-5": {
+    "prompt": "Describe a natural place near your home that helps you relax.",
+    "model": "One peaceful spot I regularly escape to is a small coastal park just twenty minutes from my neighbourhood. Walking along the shaded footpath beside calm water immediately eases daily stress, and it is encouraging to see how the wetlands also help mitigate winter flooding naturally."
+  },
+  "unit-6": {
+    "prompt": "What do you do to stay active during a busy study week?",
+    "model": "To counter long sedentary hours at my desk, I try to squeeze in brisk thirty-minute walks right after dinner. It requires zero equipment or expensive gym fees, yet that small habitual break clears my mind and noticeably improves my sleep during exam weeks."
+  },
+  "unit-7": {
+    "prompt": "Describe your ideal home and the neighbourhood where it would sit.",
+    "model": "Ideally, I would live in a renovated brick apartment tucked inside a calm residential neighbourhood. Having sunlit rooms, a quiet study corner, and safe pedestrian paths to a nearby library would suit my daily routine far better than a noisy glass tower."
+  },
+  "unit-8": {
+    "prompt": "Should governments fund space exploration even when urgent problems remain on Earth?",
+    "model": "While urgent needs like healthcare naturally deserve the largest share of budgets, I believe governments should still allocate modest funding to foundational research. History shows that breakthroughs in satellite navigation and clean energy often originate from curiosity-driven science rather than short-term commercial plans."
+  },
+  "unit-9": {
+    "prompt": "Describe a book or documentary that changed how you view a topic.",
+    "model": "One documentary that reshaped my thinking was an independent film exploring how small filmmakers reach global audiences through careful subtitling. Its authentic storytelling and nuanced portrayal of local culture convinced me that digital platforms need not flatten cultural diversity."
+  },
+  "unit-10": {
+    "prompt": "Why do people sometimes buy more things than they genuinely need?",
+    "model": "A major factor is the way modern platforms pair targeted marketing with instant one-tap checkouts. When discounts feel urgent and shipping looks effortless, psychological nudges often override rational budgeting, pushing people to buy items that add little lasting value."
+  },
+  "unit-11": {
+    "prompt": "Describe a memorable trip where you learned something about local culture.",
+    "model": "A trip that stands out vividly was a quieter autumn visit to a historic coastal town. Chatting with local artisans showed me how modest seasonal entry fees directly supported heritage upkeep, turning ordinary visitors into respectful guests rather than passing crowds."
+  },
+  "unit-12": {
+    "prompt": "How can neighbourhoods encourage different generations to interact more often?",
+    "model": "Investing in accessible shared spaces like public libraries and community workshops is one of the most effective solutions. When venues stay free and welcoming to everyone, they create natural opportunities for spontaneous conversations between teenagers and retirees, cutting social isolation and building lasting cohesion."
+  }
+}

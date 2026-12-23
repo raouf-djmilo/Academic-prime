@@ -109,7 +109,14 @@ export function LessonFinishView({
   secondaryBtnLabel,
   onSecondaryBtn,
 }: LessonFinishViewProps) {
-  const isMasteredHeading = /Mastered/i.test(title);
+  // Tier Honesty Gate: Quick Recall / Short Session / Self-Check NEVER displays Mastered!
+  const blockMasteryBadge =
+    /Quick Recall|Short Session/i.test(paceTag) || /Self-Check/i.test(`${eyebrow} ${title}`);
+  const safeTitle =
+    blockMasteryBadge && /Mastered/i.test(title)
+      ? title.replace(/Mastered/gi, 'Complete')
+      : title;
+  const isMasteredHeading = !blockMasteryBadge && /Mastered/i.test(safeTitle);
   const accColors =
     accuracyPercent >= 80
       ? { bg: '#ECFDF5', border: '#A7F3D0', lip: '#6EE7B7', text: '#047857' }
@@ -150,7 +157,7 @@ export function LessonFinishView({
           {eyebrow}
         </p>
         <h2 className="text-[20px] font-black text-[#0F172A] leading-tight">
-          {title}
+          {safeTitle}
         </h2>
       </div>
 

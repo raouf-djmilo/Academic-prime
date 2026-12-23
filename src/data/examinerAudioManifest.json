@@ -1,0 +1,206 @@
+{
+  "unit-1": {
+    "audioUrl": "./audio/speaking/examiner_u1.mp3",
+    "spriteHash": "8ea21202",
+    "totalSec": 20.24,
+    "sizeKb": 79.5,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3385
+      ],
+      "model": [
+        3610,
+        20030
+      ]
+    }
+  },
+  "unit-2": {
+    "audioUrl": "./audio/speaking/examiner_u2.mp3",
+    "spriteHash": "e7db5cc0",
+    "totalSec": 21.42,
+    "sizeKb": 84.0,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3895
+      ],
+      "model": [
+        4115,
+        21210
+      ]
+    }
+  },
+  "unit-3": {
+    "audioUrl": "./audio/speaking/examiner_u3.mp3",
+    "spriteHash": "c8c741f5",
+    "totalSec": 21.26,
+    "sizeKb": 83.4,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        5035
+      ],
+      "model": [
+        5260,
+        21045
+      ]
+    }
+  },
+  "unit-4": {
+    "audioUrl": "./audio/speaking/examiner_u4.mp3",
+    "spriteHash": "62a0c657",
+    "totalSec": 21.06,
+    "sizeKb": 82.6,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        4160
+      ],
+      "model": [
+        4385,
+        20840
+      ]
+    }
+  },
+  "unit-5": {
+    "audioUrl": "./audio/speaking/examiner_u5.mp3",
+    "spriteHash": "ce4c9a28",
+    "totalSec": 19.77,
+    "sizeKb": 77.6,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3495
+      ],
+      "model": [
+        3715,
+        19550
+      ]
+    }
+  },
+  "unit-6": {
+    "audioUrl": "./audio/speaking/examiner_u6.mp3",
+    "spriteHash": "dd19c914",
+    "totalSec": 18.89,
+    "sizeKb": 74.2,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3075
+      ],
+      "model": [
+        3300,
+        18675
+      ]
+    }
+  },
+  "unit-7": {
+    "audioUrl": "./audio/speaking/examiner_u7.mp3",
+    "spriteHash": "00766df8",
+    "totalSec": 18.68,
+    "sizeKb": 73.4,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3340
+      ],
+      "model": [
+        3560,
+        18460
+      ]
+    }
+  },
+  "unit-8": {
+    "audioUrl": "./audio/speaking/examiner_u8.mp3",
+    "spriteHash": "52a7c95a",
+    "totalSec": 23.09,
+    "sizeKb": 90.6,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        4700
+      ],
+      "model": [
+        4950,
+        22870
+      ]
+    }
+  },
+  "unit-9": {
+    "audioUrl": "./audio/speaking/examiner_u9.mp3",
+    "spriteHash": "462f601d",
+    "totalSec": 20.91,
+    "sizeKb": 82.1,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3765
+      ],
+      "model": [
+        3990,
+        20690
+      ]
+    }
+  },
+  "unit-10": {
+    "audioUrl": "./audio/speaking/examiner_u10.mp3",
+    "spriteHash": "cbf86b26",
+    "totalSec": 19.69,
+    "sizeKb": 77.3,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        3785
+      ],
+      "model": [
+        4015,
+        19470
+      ]
+    }
+  },
+  "unit-11": {
+    "audioUrl": "./audio/speaking/examiner_u11.mp3",
+    "spriteHash": "6c57a9e9",
+    "totalSec": 19.87,
+    "sizeKb": 78.0,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        250,
+        3875
+      ],
+      "model": [
+        4105,
+        19645
+      ]
+    }
+  },
+  "unit-12": {
+    "audioUrl": "./audio/speaking/examiner_u12.mp3",
+    "spriteHash": "949d2fa6",
+    "totalSec": 23.44,
+    "sizeKb": 91.9,
+    "voice": "en-GB-OliverNeural",
+    "clips": {
+      "prompt": [
+        245,
+        4150
+      ],
+      "model": [
+        4375,
+        23215
+      ]
+    }
+  }
+}

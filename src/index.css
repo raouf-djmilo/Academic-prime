@@ -610,3 +610,17 @@ nav button:focus-visible,
   contain-intrinsic-size: auto 116px;
 }
 
+/* Remove harsh default browser blue focus ring on touch/mouse clicks; preserve keyboard ring */
+button:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible {
+  outline: 2px solid rgba(2, 132, 199, 0.55);
+  outline-offset: 2px;
+}
+

@@ -34,7 +34,9 @@ import {
 import { recordTrapAttemptInMeta } from './lib/trapAnalytics';
 import { recordReadingTrapInMeta } from './lib/readingAnalytics';
 import { recordWritingTrapInMeta } from './lib/writingGrader';
+import { recordSpeakingTrapInMeta } from './lib/speakingAcousticEngine';
 import type { WritingTrapType } from './data/writingPacks';
+import type { SpeakingTrapType } from './data/speakingPacks';
 import {
   ListeningAbilityState,
   getCalibratedListeningBand,
@@ -377,6 +379,13 @@ export default function App() {
     }));
   };
 
+  const handleRecordSpeakingTrap = (trapType: SpeakingTrapType, isCorrect: boolean) => {
+    setUser((prev) => ({
+      ...prev,
+      meta: recordSpeakingTrapInMeta(prev.meta, trapType, isCorrect),
+    }));
+  };
+
   const handleBonusXpEarned = (xpDelta: number, key: string) => {
     if (xpDelta <= 0 || !key) return;
     setUser((prev) => {
@@ -506,6 +515,14 @@ export default function App() {
                 mode: 'writing',
               });
             }}
+            onPracticeSpeakingTrap={(unitId) => {
+              const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
+              setSelectedUnitId(target.id);
+              setActiveLesson({
+                unit: target,
+                mode: 'speaking',
+              });
+            }}
           />
         )}
 
@@ -584,6 +601,7 @@ export default function App() {
             onRecordTrap={handleRecordListeningTrap}
             onRecordReadingTrap={handleRecordReadingTrap}
             onRecordWritingTrap={handleRecordWritingTrap}
+            onRecordSpeakingTrap={handleRecordSpeakingTrap}
             onBonusXpEarned={handleBonusXpEarned}
             onInfiniteSprintComplete={handleInfiniteSprintComplete}
             onSaveToSrs={handleSaveToSrs}

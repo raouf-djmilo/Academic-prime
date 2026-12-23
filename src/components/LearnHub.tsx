@@ -188,8 +188,8 @@ export function LearnHub({
   const todayXp = Math.max(0, Number(user.todayXp || 0));
   const dailyGoal = Math.max(10, Number(user.dailyXpGoal || 20));
 
-  // Clean single-ring geometry (only rendered when 0 < pct < 100)
-  const ringRadius = 26;
+  // Clean compact ring geometry (only rendered when 1 <= pct < 60)
+  const ringRadius = 21;
   const circumference = 2 * Math.PI * ringRadius;
 
   const filteredUnits = units.filter((u) => {
@@ -237,7 +237,7 @@ export function LearnHub({
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 py-2.5 pb-nav-safe space-y-2.5">
+    <div className="max-w-3xl mx-auto px-4 pt-3 pb-nav-safe space-y-2.5">
       {/* ZONE 2A — Optical Liquid Glass Unit Selector Bar (12+ Open Modular IELTS Units) */}
       <div className="flex items-center gap-2.5">
         <button
@@ -361,7 +361,7 @@ export function LearnHub({
                 haptics.tap('light');
                 onStartSkill(activeUnit, skillId);
               }}
-              className="tactile-25d tactile-25d-interactive relative rounded-[20px] p-3 text-left flex flex-col justify-between min-h-[112px]"
+              className="tactile-25d tactile-25d-interactive relative rounded-[20px] p-3 text-left flex flex-col justify-between min-h-[110px] min-w-0 overflow-hidden"
               style={{
                 backgroundColor: isPrimary ? meta.activeCardBg : '#FFFFFF',
                 borderColor: isPrimary
@@ -376,29 +376,29 @@ export function LearnHub({
                   : '#CBD5E1',
               }}
             >
-              {/* Top Row: Clean 4-State Icon Geometry + Single Honest 26px Mastery Pill */}
-              <div className="flex items-start justify-between gap-2 w-full">
+              {/* Top Row: Clean 4-State Icon Geometry + Single Compact 24px Mastery Pill */}
+              <div className="flex items-start justify-between gap-1.5 w-full min-w-0">
                 {isInProgress ? (
-                  /* In Progress (1-59%): Single smooth circular arc */
-                  <div className="w-[50px] h-[50px] relative flex items-center justify-center shrink-0">
+                  /* In Progress (1-59%): Compact circular progress arc */
+                  <div className="w-[44px] h-[44px] relative flex items-center justify-center shrink-0">
                     <svg
-                      viewBox="0 0 56 56"
-                      width="50"
-                      height="50"
+                      viewBox="0 0 48 48"
+                      width="44"
+                      height="44"
                       className="block -rotate-90"
                       aria-hidden="true"
                     >
                       <circle
-                        cx="28"
-                        cy="28"
+                        cx="24"
+                        cy="24"
                         r={ringRadius}
                         strokeWidth="3.5"
                         stroke="#E2E8F0"
                         fill="none"
                       />
                       <circle
-                        cx="28"
-                        cy="28"
+                        cx="24"
+                        cy="24"
                         r={ringRadius}
                         strokeWidth="3.5"
                         stroke={meta.bg}
@@ -409,44 +409,44 @@ export function LearnHub({
                       />
                     </svg>
                     <div
-                      className="absolute w-[36px] h-[36px] rounded-full flex items-center justify-center"
+                      className="absolute w-[32px] h-[32px] rounded-full flex items-center justify-center"
                       style={{ backgroundColor: meta.bg }}
                     >
-                      <Icon className="w-4.5 h-4.5" />
+                      <Icon className="w-4 h-4" />
                     </div>
                   </div>
                 ) : (
                   <div
-                    className="w-[42px] h-[42px] rounded-full flex items-center justify-center shrink-0"
+                    className="w-[40px] h-[40px] rounded-full flex items-center justify-center shrink-0"
                     style={{ backgroundColor: meta.bg }}
                   >
-                    <Icon className="w-5 h-5" />
+                    <Icon className="w-4.5 h-4.5" />
                   </div>
                 )}
 
                 {isPrimaryContinue ? (
                   <span
-                    className="cta-pulse h-[26px] px-2.5 rounded-full text-white text-[10.5px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center num-tabular"
+                    className="cta-pulse h-[24px] px-2 rounded-full text-white text-[10.5px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
                     style={{
                       backgroundColor: meta.bg,
-                      boxShadow: `0 2.5px 0 ${meta.lip}`,
+                      boxShadow: `0 2px 0 ${meta.lip}`,
                     }}
                   >
-                    Continue · {pct}%
+                    Resume
                   </span>
                 ) : isPrimaryStart ? (
                   <span
-                    className="cta-pulse h-[26px] px-2.5 rounded-full text-white text-[11px] font-extrabold tracking-wider uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
+                    className="cta-pulse h-[24px] px-2 rounded-full text-white text-[10.5px] font-extrabold tracking-wider uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
                     style={{
                       backgroundColor: meta.bg,
-                      boxShadow: `0 2.5px 0 ${meta.lip}`,
+                      boxShadow: `0 2px 0 ${meta.lip}`,
                     }}
                   >
                     START
                   </span>
                 ) : isInProgress ? (
                   <span
-                    className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center gap-1.5"
+                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center gap-1"
                     style={{
                       backgroundColor: '#F3E8FF',
                       color: '#6B21A8',
@@ -463,7 +463,7 @@ export function LearnHub({
                   </span>
                 ) : isPassed ? (
                   <span
-                    className="h-[26px] px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
+                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center justify-center"
                     style={{
                       backgroundColor: '#ECFEFF',
                       color: '#0F766E',
@@ -471,11 +471,11 @@ export function LearnHub({
                       boxShadow: '0 2px 0 #5EEAD4',
                     }}
                   >
-                    Passed · {pct}%
+                    Passed
                   </span>
                 ) : isMastered ? (
                   <span
-                    className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1"
                     style={{
                       backgroundColor: '#DCFCE7',
                       color: '#15803D',
@@ -483,12 +483,12 @@ export function LearnHub({
                       boxShadow: '0 2px 0 #4ADE80',
                     }}
                   >
-                    <Check className="w-3.5 h-3.5 stroke-[2.75]" />
+                    <Check className="w-3 h-3 stroke-[2.75]" />
                     <span>Mastered</span>
                   </span>
                 ) : (
                   <span
-                    className="h-[26px] px-2.5 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
+                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
                     style={{
                       backgroundColor: '#F1F5F9',
                       color: '#64748B',
@@ -501,13 +501,15 @@ export function LearnHub({
                 )}
               </div>
 
-              {/* Bottom Row: Skill Title + Official IELTS Sub-Skill Technique */}
-              <div className="mt-2.5 space-y-0.5">
-                <h2 className="text-[14.5px] sm:text-[15.5px] font-black text-[#0F172A] leading-tight">
+              {/* Bottom Row: Skill Title + Official IELTS Sub-Skill Technique (+ % when Resume/Passed) */}
+              <div className="mt-2.5 space-y-0.5 min-w-0">
+                <h2 className="text-[14.5px] sm:text-[15.5px] font-black text-[#0F172A] leading-tight truncate">
                   {meta.title}
                 </h2>
-                <p className="text-[11.5px] font-bold text-[#64748B] leading-tight">
-                  {activeUnit.examSkills[skillId]}
+                <p className="text-[11px] font-bold text-[#64748B] leading-tight truncate num-tabular">
+                  {isPrimaryContinue || isPassed
+                    ? `${activeUnit.examSkills[skillId]} · ${pct}%`
+                    : activeUnit.examSkills[skillId]}
                 </p>
               </div>
             </button>
@@ -515,62 +517,61 @@ export function LearnHub({
         })}
       </section>
 
-      {/* ZONE 4 — Honest Unit Checkpoint Chest (No Band Label) */}
+      {/* ZONE 4 — Compact Unit Checkpoint Chest (Tactile 2.5D, fits cleanly on narrow screens) */}
       <section>
         <button
           type="button"
           onClick={handleChestClick}
-          className={`card-3d w-full rounded-[20px] px-4 py-3.5 flex items-center justify-between gap-3 text-left ${
-            allSkillsComplete || activeStats.cpDone ? 'card-3d-interactive spring-pop' : ''
+          className={`tactile-25d w-full rounded-[20px] px-3.5 py-3 flex items-center justify-between gap-2.5 text-left ${
+            allSkillsComplete || activeStats.cpDone ? 'tactile-25d-interactive spring-pop' : ''
           } ${chestShake ? 'shake-error' : ''}`}
           style={{
             backgroundColor: activeStats.cpDone
-              ? '#FFF9DB'
+              ? '#FFFBEB'
               : allSkillsComplete
               ? '#FFC800'
-              : '#F7F7F7',
-            borderColor: allSkillsComplete || activeStats.cpDone ? '#E5A400' : '#E5E5E5',
-            borderBottomWidth: allSkillsComplete || activeStats.cpDone ? '5px' : '4px',
+              : '#F8FAFC',
+            borderColor: allSkillsComplete || activeStats.cpDone ? '#E5A400' : '#E2E8F0',
             ['--lip-color' as string]:
-              allSkillsComplete || activeStats.cpDone ? '#E5A400' : '#D4D4D4',
+              allSkillsComplete || activeStats.cpDone ? '#D97706' : '#CBD5E1',
           }}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <Chest25DIcon
               unlocked={allSkillsComplete || activeStats.cpDone}
-              className="w-12 h-12 shrink-0"
+              className="w-10 h-10 shrink-0"
             />
             <div className="min-w-0 space-y-0.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-[15px] sm:text-base font-black text-[#3C3C3C]">
+              <div className="flex items-center gap-1.5">
+                <h3 className="text-[14px] sm:text-[15px] font-black text-[#0F172A] truncate">
                   Unit Checkpoint Mock
                 </h3>
                 <span
-                  className="px-2 py-0.5 rounded-full text-[10px] font-black num-tabular whitespace-nowrap"
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-black num-tabular whitespace-nowrap shrink-0"
                   style={{
-                    backgroundColor: allSkillsComplete || activeStats.cpDone ? '#FFF6D6' : '#E5E5E5',
-                    color: allSkillsComplete || activeStats.cpDone ? '#8C5A00' : '#777777',
+                    backgroundColor: allSkillsComplete || activeStats.cpDone ? '#FFF6D6' : '#E2E8F0',
+                    color: allSkillsComplete || activeStats.cpDone ? '#8C5A00' : '#475569',
                   }}
                 >
-                  {activeStats.cpDone ? 'Cleared' : `${activeStats.done} / 4 Skills`}
+                  {activeStats.cpDone ? 'Cleared' : `${activeStats.done}/4`}
                 </span>
               </div>
-              <p className="text-xs font-bold text-[#777777]">
+              <p className="text-[11.5px] font-bold text-[#64748B] truncate">
                 {lockedHint
-                  ? `Complete all 4 skills first (${activeStats.done}/4 done)`
+                  ? `Finish all 4 skills first (${activeStats.done}/4)`
                   : allSkillsComplete
-                  ? 'Unlocked! Take this unit’s mixed-skill mock'
-                  : 'Complete all 4 skills in this unit to unlock'}
+                  ? 'Unlocked — start mixed-skill mock'
+                  : 'Finish all 4 skills to unlock'}
               </p>
             </div>
           </div>
 
           {allSkillsComplete || activeStats.cpDone ? (
-            <span className="px-3 py-1.5 rounded-xl bg-white text-[#8C5A00] text-[11px] font-black uppercase tracking-wide whitespace-nowrap shrink-0">
-              {activeStats.cpDone ? 'REPLAY' : 'START MOCK'}
+            <span className="px-2.5 py-1.5 rounded-xl bg-white text-[#8C5A00] text-[10.5px] font-black uppercase tracking-wide whitespace-nowrap shrink-0">
+              {activeStats.cpDone ? 'REPLAY' : 'START'}
             </span>
           ) : (
-            <div className="w-9 h-9 rounded-xl bg-[#EAEAEA] text-[#9E9E9E] flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-[#E2E8F0] text-[#64748B] flex items-center justify-center shrink-0">
               <Lock className="w-4 h-4 stroke-[2.5]" />
             </div>
           )}

@@ -548,7 +548,7 @@ export function ProfileHub({
             <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
               <span className="text-xs font-extrabold text-[#334155]">Daily XP Goal</span>
               <div className="flex items-center gap-1">
-                {[20, 30, 50].map((g) => {
+                {[20, 30, 50, 60].map((g) => {
                   const active = (user.dailyXpGoal || 20) === g;
                   return (
                     <button
@@ -558,7 +558,7 @@ export function ProfileHub({
                         haptics.select();
                         onUpdateSettings({ dailyXpGoal: g });
                       }}
-                      className={`h-7 px-2.5 rounded-lg text-[11px] font-black num-tabular border ${
+                      className={`h-7 px-2 rounded-lg text-[11px] font-black num-tabular border ${
                         active
                           ? 'bg-[#0F172A] border-[#0F172A] text-white'
                           : 'bg-white border-[#CBD5E1] text-[#475569]'

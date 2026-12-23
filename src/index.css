@@ -202,7 +202,7 @@ body {
 }
 
 .pb-nav-safe {
-  padding-bottom: calc(134px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px));
 }
 
 /* GPU-safe playing equalizer bars for Guidebook Audio Player */
@@ -243,11 +243,11 @@ body {
   border-radius: 9999px;
 }
 
-/* Soft top safe-area fade behind floating Top HUD glass bubbles */
+/* Soft top safe-area fade behind floating Top HUD glass bubbles (clean masking during scroll) */
 .top-hud-fade {
   background: linear-gradient(
     180deg,
-    rgba(242, 244, 248, 0.92) 60%,
+    rgba(242, 244, 248, 0.98) 78%,
     rgba(242, 244, 248, 0) 100%
   );
 }

@@ -18,7 +18,7 @@ import {
   computePopoverGeometry,
   lookupLexiconEntry,
 } from '../lib/lexiconEngine';
-import { GuideClipPlayState, guideAudioPlayer } from '../lib/guideAudioPlayer';
+import { GuideClipPlayState, PlayerSnapshot, guideAudioPlayer } from '../lib/guideAudioPlayer';
 import { haptics } from '../services/tgServerless';
 
 const TAP_MOVE_CANCEL_PX = 6;
@@ -76,9 +76,11 @@ export function WordTapPopover({
   onDismiss,
 }: WordTapPopoverProps) {
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const [playInfo, setPlayInfo] = useState<{ key: string | null; state: GuideClipPlayState }>({
+  const [playInfo, setPlayInfo] = useState<PlayerSnapshot>({
     key: null,
     state: 'idle',
+    wordMode: 'normal',
+    loadingSlow: false,
   });
   const [measuredH, setMeasuredH] = useState<number>(POPOVER_EST_HEIGHT);
 
@@ -147,8 +149,13 @@ export function WordTapPopover({
 
   const { entry, access } = active;
   const canPlayAudio = guideAudioPlayer.hasWordAudio(entry.lemma);
+  const canPlaySlow = guideAudioPlayer.hasSlowWordAudio(entry.lemma);
   const wordKey = `word:${entry.lemma.toLowerCase()}`;
-  const isPlaying = playInfo.key === wordKey && (playInfo.state === 'playing' || playInfo.state === 'loading');
+  const isThisWordActive = playInfo.key === wordKey;
+  const isPlaying = isThisWordActive && (playInfo.state === 'playing' || playInfo.state === 'loading');
+  const isLoadingSlow = isThisWordActive && playInfo.loadingSlow;
+  const activeSpeedLabel =
+    isThisWordActive && playInfo.wordMode === 'slow' ? 'Slow' : guideAudioPlayer.getLastWordMode(entry.lemma) === 'slow' ? 'Slow' : '1x';
   const isSaved = srsCards.some(
     (c) =>
       c.word.toLowerCase() === entry.lemma.toLowerCase() ||
@@ -159,7 +166,15 @@ export function WordTapPopover({
     e.stopPropagation();
     if (!canPlayAudio) return;
     haptics.tap('light');
-    guideAudioPlayer.playWord(entry.lemma);
+    guideAudioPlayer.playWordSmart(entry.lemma);
+  };
+
+  const handleToggleSpeed = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!canPlayAudio || !canPlaySlow) return;
+    haptics.select();
+    const next = activeSpeedLabel === 'Slow' ? 'normal' : 'slow';
+    guideAudioPlayer.playWordSmart(entry.lemma, next);
   };
 
   const handleSave = (e: React.MouseEvent) => {
@@ -293,14 +308,15 @@ export function WordTapPopover({
               </p>
             )}
 
-            {/* Slim Micro-Bar: Real Neural Play (if available) | RTL Arabic Gloss | + SRS */}
+            {/* Slim Micro-Bar: 2-Tap Neural Play | 1x/Slow chip | RTL Arabic Gloss | + SRS */}
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E2E8F0]">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 {canPlayAudio && (
                   <button
                     type="button"
                     onClick={handlePlay}
-                    aria-label={`Pronounce ${entry.lemma}`}
+                    aria-label={`Pronounce ${entry.lemma} (${activeSpeedLabel})`}
+                    title="Tap again for slow pronunciation"
                     className="w-7 h-7 rounded-lg border flex items-center justify-center shrink-0"
                     style={{
                       backgroundColor: isPlaying ? '#0284C7' : '#E0F2FE',
@@ -311,11 +327,24 @@ export function WordTapPopover({
                     {isPlaying ? <WordPlayingBars /> : <Volume2 className="w-3.5 h-3.5" strokeWidth={2.5} />}
                   </button>
                 )}
+                {canPlayAudio && canPlaySlow && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSpeed}
+                    className={`h-6 px-1.5 rounded-md border text-[9.5px] font-black whitespace-nowrap shrink-0 num-tabular ${
+                      activeSpeedLabel === 'Slow'
+                        ? 'bg-[#FEF3C7] border-[#F59E0B] text-[#92400E]'
+                        : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#475569]'
+                    }`}
+                  >
+                    {isLoadingSlow ? 'Loading...' : activeSpeedLabel}
+                  </button>
+                )}
                 <span
                   dir="rtl"
                   className="text-[12px] font-bold text-[#0284C7] font-arabic truncate"
                 >
-                  {entry.glossAr}
+                  {isLoadingSlow ? 'Loading slow...' : entry.glossAr}
                 </span>
               </div>
 

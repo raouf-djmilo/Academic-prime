@@ -337,6 +337,9 @@ export function buildSpoilerSet(
     ingest(question.paraphrasePair.question);
     ingest(question.paraphrasePair.passage);
   }
+  if (question.spoilerWords && question.spoilerWords.length > 0) {
+    question.spoilerWords.forEach(ingest);
+  }
   return out;
 }
 
@@ -438,4 +441,89 @@ export function computePopoverGeometry(opts: {
     placement,
     bubbleWidth: Math.round(bubbleW),
   };
+}
+
+// ================= Revision 14.5: Duolingo 2-Tap (Normal <-> Slow) & DSP Math =================
+
+export type WordPlaySpeedMode = 'normal' | 'slow';
+
+export interface TapModeState {
+  lastLemma: string | null;
+  lastMode: WordPlaySpeedMode;
+  lastTapMs: number;
+}
+
+export const TAP_RESET_WINDOW_MS = 6000;
+export const TAP_DEBOUNCE_MS = 120;
+
+export function countWordSyllables(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return 1;
+  if (clean.length <= 3) return 1;
+  const stripped = clean.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, '');
+  const groups = stripped.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, groups ? groups.length : 1);
+}
+
+/**
+ * Syllable-normalized slow factor:
+ *   alpha_slow(w) = clamp(0.82 - 0.04 * max(0, 4 - S(w)), 0.68, 0.80)
+ * 1 sym -> 0.70, 2 sym -> 0.74, 3 sym -> 0.78, 4+ sym -> 0.80
+ */
+export function computeAlphaSlow(word: string): number {
+  const s = countWordSyllables(word);
+  const raw = 0.82 - 0.04 * Math.max(0, 4 - s);
+  return Math.round(Math.min(0.8, Math.max(0.68, raw)) * 100) / 100;
+}
+
+/** Maps syllable count into 3 natural neural TTS rate buckets. */
+export function getSlowRateBucket(word: string): '-28%' | '-24%' | '-20%' {
+  const s = countWordSyllables(word);
+  if (s <= 2) return '-28%';
+  if (s === 3) return '-24%';
+  return '-20%';
+}
+
+/**
+ * Pure 2-Tap state machine:
+ * - Debounces accidental double-events within 120 ms.
+ * - Tapping the same word again within 6000 ms flips normal -> slow -> normal.
+ * - Different word or >6s idle resets cleanly to normal.
+ */
+export function resolveTapMode(
+  prev: TapModeState,
+  lemma: string,
+  nowMs: number,
+  resetWindowMs = TAP_RESET_WINDOW_MS,
+  debounceMs = TAP_DEBOUNCE_MS
+): { play: boolean; mode: WordPlaySpeedMode; nextState: TapModeState } {
+  const clean = lemma.trim().toLowerCase();
+  if (!clean) {
+    return { play: false, mode: 'normal', nextState: prev };
+  }
+  const dt = nowMs - prev.lastTapMs;
+  if (prev.lastLemma === clean && dt >= 0 && dt < debounceMs) {
+    return { play: false, mode: prev.lastMode, nextState: prev };
+  }
+  const isRepeatInsideWindow =
+    prev.lastLemma === clean && dt >= 0 && dt <= resetWindowMs;
+  const nextMode: WordPlaySpeedMode =
+    isRepeatInsideWindow && prev.lastMode === 'normal' ? 'slow' : 'normal';
+  return {
+    play: true,
+    mode: nextMode,
+    nextState: { lastLemma: clean, lastMode: nextMode, lastTapMs: nowMs },
+  };
+}
+
+/** Raised-Cosine fade window: g(n) = 0.5 * (1 - cos(pi * n / N)) */
+export function computeRaisedCosineGain(n: number, fadeLen: number): number {
+  if (fadeLen <= 0) return 1;
+  const clamped = Math.max(0, Math.min(fadeLen, n));
+  return 0.5 * (1 - Math.cos((Math.PI * clamped) / fadeLen));
+}
+
+/** iOS WKWebView DAC cold-wake lead-in (seconds). */
+export function getDacWakeLeadInSec(idleMs: number, wasSuspended: boolean): number {
+  return idleMs > 2000 || wasSuspended ? 0.11 : 0.02;
 }

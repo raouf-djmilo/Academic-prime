@@ -48,10 +48,15 @@ import {
   LexiconEntry,
   allowGloss,
   buildSpoilerSet,
+  computeAlphaSlow,
   computeLookupEta,
   computePopoverGeometry,
+  computeRaisedCosineGain,
+  getDacWakeLeadInSec,
+  getSlowRateBucket,
   isExamValid,
   normalizeLemma,
+  resolveTapMode,
 } from '../src/lib/lexiconEngine';
 
 const TEST_LEXICON: Record<string, LexiconEntry> = (() => {
@@ -563,7 +568,38 @@ function testLexiconEngine(): void {
   assert.equal(bottomFlip.placement, 'above');
   assert.ok(bottomFlip.boxTop < 560);
 
-  console.log('PASS Lexicon Engine (lemma, AllowGloss, eta_lookup, Exam Integrity, Popover clamp)');
+  // 2-Tap (Normal <-> Slow) state machine, alpha_slow, Raised-Cosine, DAC wake lead-in
+  assert.equal(computeAlphaSlow('stop'), 0.70);
+  assert.equal(computeAlphaSlow('subtle'), 0.74);
+  assert.equal(computeAlphaSlow('markedly'), 0.78);
+  assert.equal(computeAlphaSlow('infrastructure'), 0.80);
+  assert.equal(getSlowRateBucket('subtle'), '-28%');
+  assert.equal(getSlowRateBucket('markedly'), '-24%');
+  assert.equal(getSlowRateBucket('infrastructure'), '-20%');
+
+  const t0 = resolveTapMode({ lastLemma: null, lastMode: 'normal', lastTapMs: 0 }, 'subtle', 1000);
+  assert.equal(t0.play, true);
+  assert.equal(t0.mode, 'normal');
+  const debounced = resolveTapMode(t0.nextState, 'subtle', 1050);
+  assert.equal(debounced.play, false, 'Must debounce double event within 120ms');
+  const t1 = resolveTapMode(t0.nextState, 'subtle', 1800);
+  assert.equal(t1.play, true);
+  assert.equal(t1.mode, 'slow', 'Second tap within 6s switches to slow');
+  const t2 = resolveTapMode(t1.nextState, 'subtle', 2900);
+  assert.equal(t2.mode, 'normal', 'Third tap alternates back to normal');
+  const diffWord = resolveTapMode(t1.nextState, 'transit', 2200);
+  assert.equal(diffWord.mode, 'normal', 'Different word resets to normal');
+  const expired = resolveTapMode(t0.nextState, 'subtle', 9000);
+  assert.equal(expired.mode, 'normal', 'Tap after 6s window resets to normal');
+
+  assert.ok(Math.abs(computeRaisedCosineGain(0, 100) - 0) < 1e-6);
+  assert.ok(Math.abs(computeRaisedCosineGain(50, 100) - 0.5) < 1e-6);
+  assert.ok(Math.abs(computeRaisedCosineGain(100, 100) - 1) < 1e-6);
+  assert.equal(getDacWakeLeadInSec(3000, false), 0.11);
+  assert.equal(getDacWakeLeadInSec(200, true), 0.11);
+  assert.equal(getDacWakeLeadInSec(300, false), 0.02);
+
+  console.log('PASS Lexicon Engine (lemma, AllowGloss, eta_lookup, 2-Tap slow, Raised-Cosine, DAC wake)');
 }
 
 function testWritingClinic(): void {

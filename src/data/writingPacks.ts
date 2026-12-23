@@ -115,9 +115,9 @@ export const WRITING_PACKS: Record<string, WritingClinicPack> = {
       prompt: 'Which sentence makes the strongest Band 7+ Overview for this chart?',
       options: [
         'Overall, private car use fell sharply over the decade, whereas public transit overtook it as the dominant commuting mode.',
-        'Car commuting was 58% in 2015 and then it dropped to 36% in 2025 while buses were 28%.',
-        'I think cities should definitely spend more tax money on bicycles because cars pollute the air.',
-        'The bar chart has six colorful bars showing three different transport categories in two years.',
+        'Overall, all three transport modes increased steadily between 2015 and 2025.',
+        'Car commuting stood at 58% in 2015 and dropped to 36% in 2025, while bus and rail were 28%.',
+        'Governments should invest more tax revenue in cycling infrastructure to reduce urban air pollution.',
       ],
       correctAnswer:
         'Overall, private car use fell sharply over the decade, whereas public transit overtook it as the dominant commuting mode.',

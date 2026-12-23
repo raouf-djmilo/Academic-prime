@@ -1355,7 +1355,7 @@ export function LessonModal({
       <ConfettiBurst active={showConfetti} />
 
       {/* Top Lesson Progress Bar */}
-      <div className="max-w-3xl w-full mx-auto px-4 py-3 flex items-center gap-3">
+      <div className="max-w-3xl w-full mx-auto px-4 pr-5 py-3 flex items-center gap-2.5">
         <button
           type="button"
           onClick={() => {
@@ -1376,7 +1376,7 @@ export function LessonModal({
           />
         </div>
 
-        <span className="text-xs font-black text-[#777777] whitespace-nowrap shrink-0 num-tabular">
+        <span className="text-[11.5px] font-black text-[#777777] whitespace-nowrap shrink-0 num-tabular pr-0.5">
           {modeLabel}
         </span>
       </div>

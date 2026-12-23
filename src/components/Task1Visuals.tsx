@@ -47,7 +47,13 @@ function BarChartSvg({ spec }: { spec: BarChartVisual }) {
           return (
             <g key={t}>
               <line x1="28" y1={y} x2="290" y2={y} stroke="#E2E8F0" strokeWidth="1" strokeDasharray={t > 0 ? '3 3' : undefined} />
-              <text x="23" y={y + 3} textAnchor="end" className="fill-[#64748B] text-[8.5px] font-bold">
+              <text
+                x="23"
+                y={y}
+                dominantBaseline="middle"
+                textAnchor="end"
+                className="fill-[#64748B] text-[8.5px] font-bold"
+              >
                 {labelVal}
               </text>
             </g>

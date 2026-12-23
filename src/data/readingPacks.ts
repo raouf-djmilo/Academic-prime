@@ -65,6 +65,7 @@ export const READING_PACKS: Record<string, ReadingLesson> = {
           quote: 'abolish fares on its municipal bus and tram network for registered residents.',
         },
         paraphrasePair: { question: 'all visiting tourists', passage: 'registered residents' },
+        spoilerWords: ['abolish', 'abolished'],
         explanation: 'Only registered residents received free travel, contradicting "all visiting tourists".',
       },
       {

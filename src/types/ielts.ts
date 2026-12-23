@@ -113,6 +113,7 @@ export interface ReadingQuestion {
     question: string;
     passage: string;
   };
+  spoilerWords?: string[];
   explanation: string;
 }
 

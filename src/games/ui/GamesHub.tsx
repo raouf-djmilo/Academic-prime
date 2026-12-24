@@ -35,6 +35,7 @@ interface GamesHubProps {
   pendingRoomCode?: string | null;
   pendingFriendId?: string | null;
   openFriendsTab?: boolean;
+  friendsRefreshNonce?: number;
   onPendingRoomHandled?: () => void;
   onPendingFriendHandled?: () => void;
   onActiveRoomChange?: (roomCode: string | null) => void;
@@ -60,6 +61,7 @@ export function GamesHub({
   pendingRoomCode,
   pendingFriendId,
   openFriendsTab,
+  friendsRefreshNonce = 0,
   onPendingRoomHandled,
   onPendingFriendHandled,
   onActiveRoomChange,
@@ -104,7 +106,7 @@ export function GamesHub({
 
   useEffect(() => {
     loadHub();
-  }, [loadHub]);
+  }, [loadHub, friendsRefreshNonce]);
 
   useEffect(() => {
     if (openFriendsTab) {
@@ -220,11 +222,17 @@ export function GamesHub({
         roomCode: created.room.roomCode,
         gameId: manifest.id,
       });
-      showNotice(
-        sent.ok
-          ? `Challenge sent to ${friend.displayName}.`
-          : sent.error || 'Please wait a moment before sending another invite.'
-      );
+      if (sent.ok) {
+        if (sent.deliveryStatus === 'bot_dm_failed') {
+          showNotice(`${friend.displayName} hasn't started the bot — open the room to share the VS card.`);
+        } else if (sent.deliveryStatus === 'bot_dm_sent') {
+          showNotice(`Telegram invite card sent to ${friend.displayName}.`);
+        } else {
+          showNotice(`Live popup sent to ${friend.displayName}.`);
+        }
+      } else {
+        showNotice(sent.error || 'Please wait a moment before sending another invite.');
+      }
       setRooms((prev) => [created.room, ...prev.filter((r) => r.roomCode !== created.room.roomCode)]);
       setActiveRoom(created.room);
     } finally {
@@ -349,9 +357,12 @@ export function GamesHub({
             room={activeRoom}
             currentUser={currentUser}
             friends={friends}
+            incomingFriendRequests={incomingRequests}
+            outgoingFriendRequests={outgoingRequests}
             units={units}
             onSaveToSrs={onSaveToSrs}
             onRoomUpdated={handleRoomUpdated}
+            onFriendsChanged={loadHub}
             onProfileUpdated={setProfile}
             onRematch={(gameId) => {
               setActiveRoom(null);

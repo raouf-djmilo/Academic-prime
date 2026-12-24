@@ -65,14 +65,15 @@ import {
   parseFriendStartParam,
   parseFriendsTabStartParam,
   parseRoomStartParam,
+  respondToFriendRequest,
 } from './games/core/roomClient';
 import { startPresenceLoop } from './games/core/presenceEngine';
 import {
   ackIncomingInvite,
-  pollIncomingInvites,
+  pollIncomingNotifications,
   respondToInvite,
 } from './games/core/inviteClient';
-import type { GameInvite } from './games/core/types';
+import type { FriendRequestItem, GameInvite } from './games/core/types';
 import { isTelegramServerlessLive } from './services/tgServerless';
 import { InviteGlassModal } from './games/ui/InviteGlassModal';
 
@@ -114,9 +115,12 @@ export default function App() {
   const [pendingFriendId, setPendingFriendId] = useState<string | null>(null);
   const [openFriendsTab, setOpenFriendsTab] = useState(false);
   const [incomingInvite, setIncomingInvite] = useState<GameInvite | null>(null);
+  const [incomingFriendReq, setIncomingFriendReq] = useState<FriendRequestItem | null>(null);
+  const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
   const activeRoomCodeRef = useRef<string | null>(null);
+  const dismissedFriendReqIdsRef = useRef<Set<string>>(new Set());
 
   // Sync live learning preferences (audio speed, gloss language, exam mode, haptics)
   useEffect(() => {
@@ -176,12 +180,20 @@ export default function App() {
     let active = true;
     const poll = async () => {
       if (!active || document.visibilityState !== 'visible') return;
-      const list = await pollIncomingInvites();
+      const { invites, friendRequests } = await pollIncomingNotifications();
       if (!active) return;
-      const next = list[0] || null;
+      const next = invites[0] || null;
       if (next && next.inviteId !== incomingInvite?.inviteId) {
         setIncomingInvite(next);
         ackIncomingInvite(next.inviteId);
+      }
+      const nextFr =
+        (friendRequests || []).find((r) => !dismissedFriendReqIdsRef.current.has(r.requestId)) ||
+        null;
+      if (nextFr && nextFr.requestId !== incomingFriendReq?.requestId) {
+        setIncomingFriendReq(nextFr);
+      } else if (!nextFr && incomingFriendReq) {
+        setIncomingFriendReq(null);
       }
     };
 
@@ -192,7 +204,7 @@ export default function App() {
       window.clearInterval(timer);
       stopPresence();
     };
-  }, [bootstrapReady, pendingRoomCode, incomingInvite?.inviteId]);
+  }, [bootstrapReady, pendingRoomCode, incomingInvite?.inviteId, incomingFriendReq?.requestId]);
 
   useEffect(() => {
     saveUserStateLocal(user);
@@ -575,6 +587,7 @@ export default function App() {
                 pendingRoomCode={pendingRoomCode}
                 pendingFriendId={pendingFriendId}
                 openFriendsTab={openFriendsTab}
+                friendsRefreshNonce={friendsRefreshNonce}
                 onPendingRoomHandled={() => setPendingRoomCode(null)}
                 onPendingFriendHandled={() => setPendingFriendId(null)}
                 onActiveRoomChange={(code) => {
@@ -657,6 +670,7 @@ export default function App() {
 
       <InviteGlassModal
         invite={incomingInvite}
+        friendRequest={incomingFriendReq}
         busy={inviteBusy}
         onDecline={async (inv) => {
           setIncomingInvite(null);
@@ -669,6 +683,30 @@ export default function App() {
             setIncomingInvite(null);
             if (res.ok) {
               setPendingRoomCode(inv.roomCode);
+              setActiveTab('games');
+            }
+          } finally {
+            setInviteBusy(false);
+          }
+        }}
+        onDeclineFriend={async (req) => {
+          dismissedFriendReqIdsRef.current.add(req.requestId);
+          setIncomingFriendReq(null);
+          await respondToFriendRequest({ requestId: req.requestId, action: 'decline' });
+          setFriendsRefreshNonce((n) => n + 1);
+        }}
+        onAcceptFriend={async (req) => {
+          setInviteBusy(true);
+          try {
+            dismissedFriendReqIdsRef.current.add(req.requestId);
+            const res = await respondToFriendRequest({
+              requestId: req.requestId,
+              action: 'accept',
+            });
+            setIncomingFriendReq(null);
+            if (res.ok) {
+              setFriendsRefreshNonce((n) => n + 1);
+              setOpenFriendsTab(true);
               setActiveTab('games');
             }
           } finally {

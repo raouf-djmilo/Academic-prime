@@ -1,11 +1,11 @@
-// Room Waiting Lobby View (Revision 20B)
-// Balanced full-height layout eliminating the dead white gap above VoiceGlassDock:
-// - Match Banner + 2-Seat VS Face-Off Card (120 FPS live speaking rings)
-// - Compact Match Info Strip (Rounds · Duration · Token Reward · Voice mode)
-// - Friendly Voice Check tip when mic is muted
-// - Anchored Play Now / Start Match CTA above the floating VoiceGlassDock
+// Room Waiting Lobby View (Revision 22)
+// - Level-aligned 2-seat VS Face-Off Card (fixes vertical avatar offset)
+// - Strict Host / Guest Lobby Authority:
+//   * Host starts the match (enabled once Guest is Ready; or Practice Solo when alone)
+//   * Guest toggles Ready / Not Ready only (never starts the room)
+// - Balanced role badges (HOST / READY / WAITING) + server-synced Friend Request button
 import React, { useEffect, useRef } from 'react';
-import { Clock, Mic, Play, Plus, Trophy } from 'lucide-react';
+import { Check, Clock, Mic, Play, Plus, Trophy, UserPlus } from 'lucide-react';
 import { formatDurationLabel, formatModeLabel } from '../core/registry';
 import { participantToIdentity } from '../core/roomClient';
 import { useVoiceSession } from '../voice/VoiceSessionProvider';
@@ -42,11 +42,13 @@ interface RoomLobbyViewProps {
   currentUser: GamePlayerIdentity;
   hasPlayableCartridge: boolean;
   shareHint: string | null;
-  opponentIsFriend?: boolean;
-  friendRequestSent?: boolean;
+  busyLobbyAction?: boolean;
+  opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
   onAddFriend?: (userId: string) => void;
+  onAcceptIncomingFriend?: (userId: string) => void;
   onInvite: () => void;
-  onStart: () => void;
+  onToggleReady: (nextReady: boolean) => void;
+  onStart: (soloMode?: boolean) => void;
 }
 
 export function RoomLobbyView({
@@ -55,20 +57,30 @@ export function RoomLobbyView({
   currentUser,
   hasPlayableCartridge,
   shareHint,
-  opponentIsFriend = true,
-  friendRequestSent = false,
+  busyLobbyAction = false,
+  opponentFriendState = 'friends',
   onAddFriend,
+  onAcceptIncomingFriend,
   onInvite,
+  onToggleReady,
   onStart,
 }: RoomLobbyViewProps) {
   const { snapshot } = useVoiceSession();
   const hostP =
-    room.participants.find((p) => p.role === 'host') || room.participants[0] || null;
+    room.participants.find((p) => p.role === 'host') ||
+    room.participants.find((p) => p.userId === room.hostUserId) ||
+    room.participants[0] ||
+    null;
   const oppP =
     room.participants.find((p) => hostP && p.userId !== hostP.userId) || null;
 
   const hostCard = hostP ? participantToIdentity(hostP) : null;
   const oppCard = oppP ? participantToIdentity(oppP) : null;
+
+  const isHost = currentUser.telegramId === room.hostUserId;
+  const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
+  const isGuestReady = oppP?.status === 'ready' || oppP?.status === 'submitted';
+  const amIReady = myParticipant?.status === 'ready';
 
   const isMicOff = snapshot.mode === 'muted';
   const voiceModeLabel =
@@ -77,6 +89,14 @@ export function RoomLobbyView({
       : snapshot.mode === 'ptt'
       ? 'Push-to-Talk'
       : 'Voice Off';
+
+  const bannerTitle = !oppCard
+    ? 'Waiting for Opponent'
+    : isGuestReady
+    ? 'Both Players Ready'
+    : isHost
+    ? `Waiting for ${oppCard.displayName}`
+    : 'Tap Ready When Set';
 
   return (
     <div className="flex-1 flex flex-col justify-between gap-3">
@@ -96,18 +116,16 @@ export function RoomLobbyView({
           >
             {manifest ? formatModeLabel(manifest.networkMode) : 'Turn-Based'} · Room {room.roomCode}
           </p>
-          <h2 className="text-lg font-black text-[#0F172A] leading-tight">
-            {oppCard ? 'Both Players Ready' : 'Waiting for Opponent'}
-          </h2>
+          <h2 className="text-lg font-black text-[#0F172A] leading-tight">{bannerTitle}</h2>
           <p className="text-[11.5px] font-bold text-[#475569] leading-snug max-w-sm mx-auto">
             {manifest?.purpose ||
               'Invite a friend from Telegram to play together in real time.'}
           </p>
         </section>
 
-        {/* 2-Seat Face-Off Card (liveVoiceSync drives 120 FPS rings via DOM refs!) */}
+        {/* 2-Seat Face-Off Card (items-start guarantees identical avatar baseline on both sides) */}
         <section className="tactile-25d rounded-3xl bg-white p-4">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
             {/* Host Seat */}
             <div className="flex flex-col items-center text-center gap-1 min-w-0">
               {hostCard ? (
@@ -119,7 +137,7 @@ export function RoomLobbyView({
                     isOnline={true}
                     size="xl"
                   />
-                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-0.5">
+                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-1">
                     {hostCard.displayName}
                     {hostCard.userId === currentUser.telegramId ? ' (You)' : ''}
                   </p>
@@ -131,12 +149,15 @@ export function RoomLobbyView({
                       {hostCard.tokens}
                     </span>
                   </div>
+                  <span className="mt-0.5 inline-flex items-center h-6 px-2.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[10px] font-extrabold text-[#0369A1]">
+                    Room Host
+                  </span>
                 </>
               ) : null}
             </div>
 
-            {/* Center VS Badge */}
-            <div className="w-9 h-9 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[10.5px] font-black text-[#475569] shrink-0">
+            {/* Center VS Badge aligned to avatar center */}
+            <div className="mt-3.5 w-9 h-9 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[10.5px] font-black text-[#475569] shrink-0">
               VS
             </div>
 
@@ -151,7 +172,7 @@ export function RoomLobbyView({
                     isOnline={oppCard.isOnline}
                     size="xl"
                   />
-                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-0.5">
+                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-1">
                     {oppCard.displayName}
                     {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
                   </p>
@@ -163,34 +184,70 @@ export function RoomLobbyView({
                       {oppCard.tokens}
                     </span>
                   </div>
-                  {!opponentIsFriend && onAddFriend && oppCard.userId !== currentUser.telegramId && (
-                    <button
-                      type="button"
-                      disabled={friendRequestSent}
-                      onClick={() => onAddFriend(oppCard.userId)}
-                      className={`mt-1 h-6 px-2.5 rounded-full text-[10px] font-extrabold border transition-colors ${
-                        friendRequestSent
-                          ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
-                          : 'bg-[#F0F9FF] border-[#7DD3FC] text-[#0284C7] hover:bg-[#E0F2FE]'
-                      }`}
-                    >
-                      {friendRequestSent ? 'Request Sent' : 'Add Friend'}
-                    </button>
-                  )}
+
+                  {/* Guest Ready Pill */}
+                  <span
+                    className={`mt-0.5 inline-flex items-center gap-1 h-6 px-2.5 rounded-full border text-[10px] font-extrabold ${
+                      isGuestReady
+                        ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                        : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                    }`}
+                  >
+                    {isGuestReady && <Check className="w-3 h-3" strokeWidth={2.8} />}
+                    <span>{isGuestReady ? 'Ready' : 'Not Ready'}</span>
+                  </span>
+
+                  {/* Optional explicit Friend Request button (strictly separated from room) */}
+                  {oppCard.userId !== currentUser.telegramId &&
+                    opponentFriendState !== 'friends' && (
+                      <button
+                        type="button"
+                        disabled={opponentFriendState === 'sent'}
+                        onClick={() => {
+                          if (opponentFriendState === 'incoming' && onAcceptIncomingFriend) {
+                            onAcceptIncomingFriend(oppCard.userId);
+                          } else if (opponentFriendState === 'none' && onAddFriend) {
+                            onAddFriend(oppCard.userId);
+                          }
+                        }}
+                        className={`mt-0.5 h-6 px-2.5 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 transition-colors ${
+                          opponentFriendState === 'sent'
+                            ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                            : opponentFriendState === 'incoming'
+                            ? 'bg-[#0EA5E9] border-[#0284C7] text-white'
+                            : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#0369A1] hover:bg-[#F0F9FF]'
+                        }`}
+                      >
+                        {opponentFriendState === 'sent' ? (
+                          <Check className="w-2.5 h-2.5" strokeWidth={2.8} />
+                        ) : (
+                          <UserPlus className="w-2.5 h-2.5" />
+                        )}
+                        <span>
+                          {opponentFriendState === 'sent'
+                            ? 'Request Sent'
+                            : opponentFriendState === 'incoming'
+                            ? 'Accept Friend'
+                            : 'Add Friend'}
+                        </span>
+                      </button>
+                    )}
                 </>
               ) : (
                 <button
                   type="button"
                   onClick={onInvite}
-                  className="group flex flex-col items-center gap-1 w-full py-0.5"
+                  className="group flex flex-col items-center gap-1 w-full"
                 >
                   <div className="w-16 h-16 rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors">
                     <Plus className="w-7 h-7" strokeWidth={2.4} />
                   </div>
-                  <span className="text-xs font-black text-[#0284C7] mt-0.5">
+                  <span className="text-xs font-black text-[#0284C7] mt-1">
                     Invite Friend
                   </span>
-                  <span className="text-[10px] font-bold text-[#64748B]">In-app or Telegram</span>
+                  <span className="text-[10px] font-bold text-[#64748B]">
+                    Send VS card
+                  </span>
                 </button>
               )}
             </div>
@@ -249,21 +306,78 @@ export function RoomLobbyView({
         )}
       </div>
 
-      {/* Anchored Primary CTA */}
-      <div className="pt-1 pb-1">
-        {hasPlayableCartridge ? (
-          <button
-            type="button"
-            onClick={onStart}
-            className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black inline-flex items-center justify-center gap-2"
-            style={{ ['--lip-color' as string]: '#0284C7' }}
-          >
-            <Play className="w-4 h-4 fill-current" />
-            <span>{oppCard ? 'Start Match' : 'Play Now'}</span>
-          </button>
-        ) : (
+      {/* Host-only Start vs Guest Ready / Not Ready CTA */}
+      <div className="pt-1 pb-1 space-y-2">
+        {!hasPlayableCartridge ? (
           <div className="tactile-25d rounded-2xl bg-white p-4 text-center text-xs font-bold text-[#64748B]">
             This game is coming soon.
+          </div>
+        ) : isHost ? (
+          !oppCard ? (
+            <>
+              <button
+                type="button"
+                onClick={onInvite}
+                className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black inline-flex items-center justify-center gap-2"
+                style={{ ['--lip-color' as string]: '#0284C7' }}
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.6} />
+                <span>Invite Friend</span>
+              </button>
+              <button
+                type="button"
+                disabled={busyLobbyAction}
+                onClick={() => onStart(true)}
+                className="w-full h-9 rounded-xl text-xs font-extrabold text-[#475569] hover:text-[#0F172A] transition-colors"
+              >
+                Practice Solo While Waiting
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={!isGuestReady || busyLobbyAction}
+              onClick={() => onStart(false)}
+              className={`tactile-25d w-full h-11 rounded-2xl text-sm font-black inline-flex items-center justify-center gap-2 transition-colors ${
+                isGuestReady
+                  ? 'tactile-25d-interactive bg-[#0EA5E9] border-[#0284C7] text-white'
+                  : 'bg-[#E2E8F0] border-[#CBD5E1] text-[#64748B] cursor-not-allowed'
+              }`}
+              style={{ ['--lip-color' as string]: isGuestReady ? '#0284C7' : '#CBD5E1' }}
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>
+                {busyLobbyAction
+                  ? 'Starting...'
+                  : isGuestReady
+                  ? 'Start Match'
+                  : `Waiting for ${oppCard.displayName} to Ready`}
+              </span>
+            </button>
+          )
+        ) : (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled={busyLobbyAction}
+              onClick={() => onToggleReady(!amIReady)}
+              className={`tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl text-sm font-black inline-flex items-center justify-center gap-2 transition-colors ${
+                amIReady
+                  ? 'bg-[#10B981] border-[#059669] text-white'
+                  : 'bg-[#0EA5E9] border-[#0284C7] text-white'
+              }`}
+              style={{ ['--lip-color' as string]: amIReady ? '#059669' : '#0284C7' }}
+            >
+              <Check className="w-4 h-4" strokeWidth={2.8} />
+              <span>
+                {busyLobbyAction ? 'Updating...' : amIReady ? 'Ready (Tap to Cancel)' : 'I Am Ready'}
+              </span>
+            </button>
+            <p className="text-[11px] font-bold text-[#64748B] text-center">
+              {amIReady
+                ? `Waiting for ${hostCard?.displayName || 'Host'} to start the match...`
+                : 'Toggle Ready so the host can start the match.'}
+            </p>
           </div>
         )}
       </div>

@@ -1189,6 +1189,37 @@ function testRevision21VoiceCardsAndSeparation(): void {
   console.log('PASS Revision 21 Voice Diagnostics, TURN Config, Dynamic VS SVG Cards & Strict Separation');
 }
 
+function testRevision22LobbyAndNotifications(): void {
+  const ghSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(ghSrc.includes('export async function handleSetRoomReady'), 'Missing handleSetRoomReady');
+  assert.ok(ghSrc.includes('export async function handleStartGameRoom'), 'Missing handleStartGameRoom');
+  assert.ok(ghSrc.includes("Only the room host can start the match."), 'Host-only start guard required');
+  assert.ok(ghSrc.includes("Wait for your opponent to tap Ready first."), 'Guest ready gate required');
+  assert.ok(!ghSrc.includes('🏁') && !ghSrc.includes('⚡'), 'Zero emojis in gameHandlers DM notifications');
+
+  const invSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameInviteQueue.js'), 'utf8');
+  assert.ok(invSrc.includes('getRuntimeEnv(ctx)'), 'gameInviteQueue must forward runtime env');
+  assert.ok(invSrc.includes('deliveryStatus'), 'sendGameInvite must report deliveryStatus');
+  assert.ok(invSrc.includes('incomingFriendRequests'), 'pollGameInvites must return pending friend requests');
+  assert.ok(invSrc.includes('hostAvatarUrl'), 'Bot DM card params must include hostAvatarUrl');
+
+  const frSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/friendRequests.js'), 'utf8');
+  assert.ok(frSrc.includes('getRuntimeEnv(ctx)'), 'friendRequests must forward runtime env');
+  assert.ok(frSrc.includes('dmSent'), 'sendFriendRequest must return dmSent');
+
+  const iqSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/handlers/inline_query.js'), 'utf8');
+  assert.ok(iqSrc.includes('hostAvatarUrl') && iqSrc.includes('opponentAvatarUrl'), 'inline_query must pass avatar URLs');
+
+  const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
+  assert.ok(lobbySrc.includes('items-start'), 'VS grid must use items-start so avatars align horizontally');
+  assert.ok(lobbySrc.includes('I Am Ready') && lobbySrc.includes('Start Match'), 'Must differentiate Guest Ready vs Host Start');
+
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/setRoomReady.js')), 'Missing setRoomReady endpoint');
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/startGameRoom.js')), 'Missing startGameRoom endpoint');
+
+  console.log('PASS Revision 22 Host/Guest Lobby, Unified Notifications, Env Forwarding & Avatar Cards');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -1203,5 +1234,6 @@ testRevision16Integrity();
 testRevision19BGamePlatform();
 testRevision20AIdentityAndVoice();
 testRevision21VoiceCardsAndSeparation();
+testRevision22LobbyAndNotifications();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 VERIFICATION CHECKS PASSED');

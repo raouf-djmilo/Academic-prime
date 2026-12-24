@@ -34,13 +34,23 @@ function buildDeepLink(roomCode) {
   return buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`);
 }
 
-async function sendBotDmInvite(inviteRow, hostName, env = {}) {
+function getRuntimeEnv(ctx) {
+  return (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+}
+
+async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
+  const hostName = typeof hostMeta === 'string' ? hostMeta : hostMeta.displayName || 'A friend';
   const gameTitle = GAME_TITLES[inviteRow.gameId] || inviteRow.gameId;
+  const rankLine =
+    typeof hostMeta === 'object' && hostMeta.rankTier
+      ? `Host: <b>${escapeHtml(hostName)}</b> (${escapeHtml(hostMeta.rankTier)} · ${Number(hostMeta.tokens || 0)} Tokens)`
+      : `Host: <b>${escapeHtml(hostName)}</b>`;
+
   const caption = [
-    `<b>${escapeHtml(hostName)}</b> challenged you to <b>${escapeHtml(gameTitle)}</b>`,
+    `<b>${escapeHtml(gameTitle)}</b> · Room <code>${escapeHtml(inviteRow.roomCode)}</code>`,
     '',
-    `Room Code: <code>${escapeHtml(inviteRow.roomCode)}</code>`,
-    'Live voice is ready inside the Telegram Mini App.',
+    rankLine,
+    'Tap Join Room to open directly inside Telegram with live voice.',
   ].join('\n');
 
   const replyMarkup = {
@@ -70,6 +80,10 @@ async function sendBotDmInvite(inviteRow, hostName, env = {}) {
       roomCode: inviteRow.roomCode,
       gameTitle,
       hostName,
+      hostRank: typeof hostMeta === 'object' ? hostMeta.rankTier || 'Bronze' : 'Bronze',
+      hostTokens: typeof hostMeta === 'object' ? Number(hostMeta.tokens || 0) : 0,
+      hostAvatarUrl: typeof hostMeta === 'object' ? hostMeta.avatarUrl || '' : '',
+      hostSeed: String(inviteRow.hostUserId),
     },
     env
   );
@@ -85,7 +99,7 @@ async function sendBotDmInvite(inviteRow, hostName, env = {}) {
       });
       return true;
     } catch {
-      // Fall through to text card if photo URL unavailable
+      // Fall through to structured HTML card if photo URL unavailable
     }
   }
 
@@ -201,20 +215,35 @@ export async function handleSendGameInvite(ctx, payload = {}) {
     .run();
 
   const row = await db.select().from(gameInvites).where(eq(gameInvites.inviteId, inviteId)).get();
+  const hydrated = await hydrateInvite(row);
 
   // Immediate Bot DM when target is OUT_OF_APP
+  let dmSent = false;
+  let deliveryStatus = 'in_app_queued';
   if (!targetOnline) {
-    await sendBotDmInvite(row, auth.firstName);
+    dmSent = await sendBotDmInvite(
+      row,
+      {
+        displayName: hydrated.hostDisplayName,
+        rankTier: hydrated.hostRankTier,
+        tokens: hydrated.hostTokens,
+        avatarUrl: hydrated.hostAvatarUrl,
+      },
+      getRuntimeEnv(ctx)
+    );
+    deliveryStatus = dmSent ? 'bot_dm_sent' : 'bot_dm_failed';
   }
 
   return {
     ok: true,
     channel,
-    invite: await hydrateInvite(row),
+    dmSent,
+    deliveryStatus,
+    invite: hydrated,
   };
 }
 
-export async function escalateUnackedInvites(nowMs = Date.now()) {
+export async function escalateUnackedInvites(nowMs = Date.now(), env = {}) {
   const cutoff = nowMs - INVITE_ACK_TIMEOUT_MS;
   const stale = await db
     .select()
@@ -237,16 +266,28 @@ export async function escalateUnackedInvites(nowMs = Date.now()) {
       .where(and(eq(gameInvites.inviteId, inv.inviteId), eq(gameInvites.channel, 'in_app')))
       .run();
     const host = await db.select().from(users).where(eq(users.telegramId, Number(inv.hostUserId))).get();
-    await sendBotDmInvite(inv, host?.firstName || 'A friend');
+    const hostProfile = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(inv.hostUserId))).get();
+    const hostXp = Number(hostProfile?.arcadeXp || 0);
+    await sendBotDmInvite(
+      inv,
+      {
+        displayName: host ? [host.firstName, host.lastName].filter(Boolean).join(' ').trim() || 'A friend' : 'A friend',
+        rankTier: hostProfile?.rankTier || computeRankTier(hostXp),
+        tokens: Number(hostProfile?.tokens || 0),
+        avatarUrl: host?.photoUrl || '',
+      },
+      env
+    );
   }
 }
 
 export async function handlePollGameInvites(ctx) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
+  const env = getRuntimeEnv(ctx);
 
   // Lazy failover escalation for any unacked in-app invites > 5s
-  await escalateUnackedInvites(now).catch(() => {});
+  await escalateUnackedInvites(now, env).catch(() => {});
 
   const rows = await db
     .select()
@@ -265,7 +306,17 @@ export async function handlePollGameInvites(ctx) {
   for (const row of (rows || []).slice(0, 5)) {
     invites.push(await hydrateInvite(row));
   }
-  return { ok: true, invites };
+
+  let incomingFriendRequests = [];
+  try {
+    const { listFriendRequestsForUser } = await import('./friendRequests.js');
+    const reqs = await listFriendRequestsForUser(auth.telegramId);
+    incomingFriendRequests = reqs.incoming || [];
+  } catch {
+    incomingFriendRequests = [];
+  }
+
+  return { ok: true, invites, incomingFriendRequests };
 }
 
 export async function handleAckGameInvite(ctx, payload = {}) {

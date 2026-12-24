@@ -14,8 +14,11 @@ import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
   getGameRoom,
+  respondToFriendRequest,
   sendFriendRequest,
+  setRoomReady,
   shareTelegramRoomInvite,
+  startGameRoom,
 } from '../core/roomClient';
 import { ArenaTrophyEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -24,6 +27,7 @@ import { VoiceGlassDock } from './VoiceGlassDock';
 import { buildRoomPreviewSvgDataUri } from '../core/vsCard';
 import type {
   FriendPresence,
+  FriendRequestItem,
   GameMatchSummary,
   GamePlayerIdentity,
   GameProfile,
@@ -34,9 +38,12 @@ interface GameStageShellProps {
   room: GameRoomRecord;
   currentUser: GamePlayerIdentity;
   friends?: FriendPresence[];
+  incomingFriendRequests?: FriendRequestItem[];
+  outgoingFriendRequests?: FriendRequestItem[];
   units: UnitModule[];
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
   onRoomUpdated: (room: GameRoomRecord) => void;
+  onFriendsChanged?: () => void;
   onProfileUpdated: (profile: GameProfile) => void;
   onRematch: (gameId: string) => void;
   onClose: () => void;
@@ -46,17 +53,27 @@ export function GameStageShell({
   room: initialRoom,
   currentUser,
   friends = [],
+  incomingFriendRequests = [],
+  outgoingFriendRequests = [],
   units,
   onSaveToSrs,
   onRoomUpdated,
+  onFriendsChanged,
   onProfileUpdated,
   onRematch,
   onClose,
 }: GameStageShellProps) {
   const [room, setRoom] = useState<GameRoomRecord>(initialRoom);
   const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
+  const initialStarted = Boolean(
+    initialRoom.config?.phase === 'playing' || initialRoom.config?.matchStartedAt
+  );
   const [phase, setPhase] = useState<'lobby' | 'playing' | 'summary'>(
-    myParticipant?.status === 'submitted' || room.status === 'finished' ? 'summary' : 'lobby'
+    myParticipant?.status === 'submitted' || room.status === 'finished'
+      ? 'summary'
+      : initialStarted
+      ? 'playing'
+      : 'lobby'
   );
   const [summary, setSummary] = useState<GameMatchSummary | null>(null);
   const [winnerUserId, setWinnerUserId] = useState<string | null>(null);
@@ -66,7 +83,9 @@ export function GameStageShell({
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
   const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({});
   const [invitingId, setInvitingId] = useState<string | null>(null);
+  const [busyLobbyAction, setBusyLobbyAction] = useState(false);
   const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
+  const lastShareTsRef = useRef(0);
   const cleanupFnsRef = useRef<Array<() => void>>([]);
   const onRoomUpdatedRef = useRef(onRoomUpdated);
   onRoomUpdatedRef.current = onRoomUpdated;
@@ -101,6 +120,19 @@ export function GameStageShell({
         if (active && res.room) {
           setRoom(res.room);
           onRoomUpdatedRef.current(res.room);
+          // Simultaneous match start: once Host sets phase='playing', Guest auto-enters too
+          const startedNow = Boolean(
+            res.room.config?.phase === 'playing' || res.room.config?.matchStartedAt
+          );
+          const myRow = res.room.participants.find((p) => p.userId === currentUser.telegramId);
+          if (
+            phase === 'lobby' &&
+            startedNow &&
+            res.room.status !== 'finished' &&
+            myRow?.status !== 'submitted'
+          ) {
+            setPhase('playing');
+          }
         }
       } finally {
         inFlight = false;
@@ -112,7 +144,7 @@ export function GameStageShell({
       active = false;
       window.clearInterval(timer);
     };
-  }, [phase, room.roomCode, room.status]);
+  }, [phase, room.roomCode, room.status, currentUser.telegramId]);
 
   const LazyCartridge = useMemo(() => {
     if (!manifest?.loader) return null;
@@ -173,6 +205,9 @@ export function GameStageShell({
   };
 
   const handleShareTelegram = () => {
+    const now = Date.now();
+    if (now - lastShareTsRef.current < 1800) return;
+    lastShareTsRef.current = now;
     haptics.tap('medium');
     const res = shareTelegramRoomInvite(room, manifest?.title || 'BandQuest Match');
     setInviteSheetOpen(false);
@@ -180,19 +215,14 @@ export function GameStageShell({
       res.method === 'clipboard'
         ? 'Mini App room link copied — paste it in Telegram.'
         : res.method === 'telegram_inline'
-        ? 'Pick a friend in Telegram to send your VS Room card.'
+        ? 'Pick a chat in Telegram to send your VS Room card.'
         : 'Choose a friend in Telegram to open this room.'
     );
   };
 
   const handleInvite = () => {
     haptics.tap('medium');
-    const invitable = friends.filter((f) => !room.participants.some((p) => p.userId === f.telegramId));
-    if (invitable.length > 0) {
-      setInviteSheetOpen(true);
-    } else {
-      handleShareTelegram();
-    }
+    setInviteSheetOpen(true);
   };
 
   const handleDirectRoomInvite = async (friend: FriendPresence) => {
@@ -208,11 +238,13 @@ export function GameStageShell({
       if (sent.ok) {
         setInvitedFriendIds((prev) => ({ ...prev, [friend.telegramId]: true }));
         haptics.success();
-        flashHint(
-          friend.isOnline
-            ? `Live popup sent to ${friend.displayName}.`
-            : `Room invite sent to ${friend.displayName}.`
-        );
+        if (sent.deliveryStatus === 'bot_dm_failed') {
+          flashHint(`${friend.displayName} hasn't started the bot — tap Share VS Card below.`);
+        } else if (sent.deliveryStatus === 'bot_dm_sent') {
+          flashHint(`Telegram invite card sent to ${friend.displayName}.`);
+        } else {
+          flashHint(`Live popup sent to ${friend.displayName}.`);
+        }
       } else {
         flashHint(sent.error || 'Could not send invite right now.');
       }
@@ -293,37 +325,106 @@ export function GameStageShell({
 
       <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col">
         <div className="max-w-lg w-full mx-auto flex-1 flex flex-col space-y-3">
-          {phase === 'lobby' && (
-            <RoomLobbyView
-              room={room}
-              manifest={manifest}
-              currentUser={currentUser}
-              hasPlayableCartridge={Boolean(LazyCartridge)}
-              shareHint={shareHint}
-              opponentIsFriend={
-                !opponent || friends.some((f) => f.telegramId === opponent.userId)
-              }
-              friendRequestSent={Boolean(
-                opponent && sentFriendRequestIds[opponent.userId]
-              )}
-              onAddFriend={async (targetUserId) => {
-                haptics.tap('light');
-                const res = await sendFriendRequest({ targetUserId });
-                if (res.ok) {
-                  setSentFriendRequestIds((prev) => ({ ...prev, [targetUserId]: true }));
-                  haptics.success();
-                  flashHint(res.message || 'Friend request sent.');
-                } else {
-                  flashHint(res.error || 'Could not send friend request.');
-                }
-              }}
-              onInvite={handleInvite}
-              onStart={() => {
-                haptics.tap('medium');
-                setPhase('playing');
-              }}
-            />
-          )}
+          {phase === 'lobby' && (() => {
+            const isFriend = Boolean(
+              opponent && friends.some((f) => f.telegramId === opponent.userId)
+            );
+            const incomingReq = opponent
+              ? incomingFriendRequests.find((r) => r.peer.userId === opponent.userId)
+              : undefined;
+            const outgoingSent = Boolean(
+              opponent &&
+                (sentFriendRequestIds[opponent.userId] ||
+                  outgoingFriendRequests.some((r) => r.peer.userId === opponent.userId))
+            );
+            const opponentFriendState: 'friends' | 'sent' | 'incoming' | 'none' = !opponent
+              ? 'friends'
+              : isFriend
+              ? 'friends'
+              : incomingReq
+              ? 'incoming'
+              : outgoingSent
+              ? 'sent'
+              : 'none';
+
+            return (
+              <RoomLobbyView
+                room={room}
+                manifest={manifest}
+                currentUser={currentUser}
+                hasPlayableCartridge={Boolean(LazyCartridge)}
+                shareHint={shareHint}
+                busyLobbyAction={busyLobbyAction}
+                opponentFriendState={opponentFriendState}
+                onAddFriend={async (targetUserId) => {
+                  haptics.tap('light');
+                  const res = await sendFriendRequest({ targetUserId });
+                  if (res.ok) {
+                    setSentFriendRequestIds((prev) => ({ ...prev, [targetUserId]: true }));
+                    haptics.success();
+                    flashHint(res.message || 'Friend request sent.');
+                    onFriendsChanged?.();
+                  } else {
+                    flashHint(res.error || 'Could not send friend request.');
+                  }
+                }}
+                onAcceptIncomingFriend={async () => {
+                  if (!incomingReq) return;
+                  haptics.tap('medium');
+                  const res = await respondToFriendRequest({
+                    requestId: incomingReq.requestId,
+                    action: 'accept',
+                  });
+                  if (res.ok) {
+                    haptics.success();
+                    flashHint('You are now friends.');
+                    onFriendsChanged?.();
+                  } else {
+                    flashHint(res.error || 'Could not accept friend request.');
+                  }
+                }}
+                onInvite={handleInvite}
+                onToggleReady={async (nextReady) => {
+                  setBusyLobbyAction(true);
+                  haptics.tap('medium');
+                  try {
+                    const res = await setRoomReady({
+                      roomCode: room.roomCode,
+                      ready: nextReady,
+                      currentUserId: currentUser.telegramId,
+                    });
+                    if (res.ok && res.room) {
+                      setRoom(res.room);
+                      onRoomUpdatedRef.current(res.room);
+                    } else if (res.error) {
+                      flashHint(res.error);
+                    }
+                  } finally {
+                    setBusyLobbyAction(false);
+                  }
+                }}
+                onStart={async (soloMode = false) => {
+                  setBusyLobbyAction(true);
+                  haptics.tap('medium');
+                  try {
+                    const res = await startGameRoom({
+                      roomCode: room.roomCode,
+                      soloMode,
+                    });
+                    if (res.ok && res.room) {
+                      setRoom(res.room);
+                      onRoomUpdatedRef.current(res.room);
+                      setPhase('playing');
+                    } else if (res.error) {
+                      flashHint(res.error);
+                    }
+                  } finally {
+                    setBusyLobbyAction(false);
+                  }
+                }}
+              />
+            );
+          })()}
 
           {phase === 'playing' && LazyCartridge && (
             <LazyErrorBoundary>
@@ -523,7 +624,7 @@ export function GameStageShell({
               style={{ ['--lip-color' as string]: '#CBD5E1' }}
             >
               <Share2 className="w-4 h-4" />
-              <span>Share Telegram Mini App Link</span>
+              <span>Share VS Card in Telegram</span>
             </button>
           </div>
         </div>

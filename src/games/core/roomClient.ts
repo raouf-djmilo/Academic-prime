@@ -504,6 +504,62 @@ export async function closeGameRoom(
   return { ok: true, source: 'local-preview' };
 }
 
+export async function setRoomReady(params: {
+  roomCode: string;
+  ready: boolean;
+  currentUserId: string;
+}): Promise<{ ok: boolean; ready?: boolean; room?: GameRoomRecord | null; error?: string }> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    ready?: boolean;
+    room?: GameRoomRecord;
+    error?: string;
+  }>('setRoomReady', { roomCode: code, ready: params.ready });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  const store = readLocalStore();
+  const room = store.rooms[code];
+  if (!room) return { ok: false, error: 'Room not found.' };
+  const target = room.participants.find((p) => p.userId === params.currentUserId);
+  if (!target || target.role === 'host') {
+    return { ok: false, error: 'Only the guest toggles Ready.', room };
+  }
+  target.status = params.ready ? 'ready' : 'joined';
+  store.rooms[code] = room;
+  writeLocalStore(store);
+  return { ok: true, ready: params.ready, room };
+}
+
+export async function startGameRoom(params: {
+  roomCode: string;
+  soloMode?: boolean;
+}): Promise<{ ok: boolean; room?: GameRoomRecord | null; error?: string }> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    room?: GameRoomRecord;
+    error?: string;
+  }>('startGameRoom', { roomCode: code, soloMode: Boolean(params.soloMode) });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  const store = readLocalStore();
+  const room = store.rooms[code];
+  if (!room) return { ok: false, error: 'Room not found.' };
+  room.status = 'active';
+  room.config = {
+    ...(room.config || {}),
+    phase: 'playing',
+    matchStartedAt: Date.now(),
+    soloPractice: Boolean(params.soloMode),
+  };
+  store.rooms[code] = room;
+  writeLocalStore(store);
+  return { ok: true, room };
+}
+
 export async function getGameFriendsAndRooms(): Promise<{
   ok: boolean;
   source: 'tgcloud' | 'local-preview';

@@ -35,11 +35,14 @@ export default async function (inlineQuery, ctx = {}) {
     let hostRank = 'Bronze';
     let hostTokens = 0;
     let oppName = '';
+    let hostAvatarUrl = '';
+    let oppAvatarUrl = '';
     if (room) {
       const host = await db.select().from(users).where(eq(users.telegramId, Number(room.hostUserId))).get();
       const hp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(room.hostUserId))).get();
       if (host) {
         hostName = [host.firstName, host.lastName].filter(Boolean).join(' ').trim() || hostName;
+        hostAvatarUrl = host.photoUrl || '';
       }
       if (hp) {
         hostRank = hp.rankTier || 'Bronze';
@@ -54,6 +57,7 @@ export default async function (inlineQuery, ctx = {}) {
       if (guest) {
         const gu = await db.select().from(users).where(eq(users.telegramId, Number(guest.userId))).get();
         oppName = gu ? [gu.firstName, gu.lastName].filter(Boolean).join(' ').trim() : 'Opponent';
+        oppAvatarUrl = gu?.photoUrl || '';
       }
     }
 
@@ -68,7 +72,9 @@ export default async function (inlineQuery, ctx = {}) {
         hostName,
         hostRank,
         hostTokens,
+        hostAvatarUrl,
         opponentName: oppName,
+        opponentAvatarUrl: oppAvatarUrl,
       },
       env
     );
@@ -131,7 +137,14 @@ export default async function (inlineQuery, ctx = {}) {
     const botUrl = `https://t.me/${BOT_USERNAME}?start=friend_${uid}`;
     const cardUrl = buildExternalCardImageUrl(
       'friend',
-      { fromName: displayName, username: u?.username || '', rankTier, tokens },
+      {
+        fromName: displayName,
+        username: u?.username || '',
+        rankTier,
+        tokens,
+        avatarUrl: u?.photoUrl || '',
+        userSeed: String(uid),
+      },
       env
     );
 

@@ -1,25 +1,35 @@
-// Global Incoming Invite Liquid Glass Modal (Revision 20A)
-// Mounted at app root so an IN_APP player sees incoming invites on ANY tab,
-// complete with the inviter's real PlayerAvatar, Rank badge, and Tokens.
+// Global Incoming Notification Liquid Glass Modal (Revision 22)
+// Mounted at app root so an IN_APP player sees BOTH notification types on ANY tab,
+// while keeping them strictly visually separated:
+// 1) Room Invite (sky/VS card · 45s timer · Join Match / Decline)
+// 2) Friend Request (emerald/social card · Accept / Decline · permanent social graph)
 import React, { useEffect, useState } from 'react';
-import type { GameInvite } from '../core/types';
+import { Check, UserPlus, X } from 'lucide-react';
+import type { FriendRequestItem, GameInvite } from '../core/types';
 import { getGameManifest } from '../core/registry';
 import { haptics } from '../../services/tgServerless';
+import { buildRoomPreviewSvgDataUri } from '../core/vsCard';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
 
 interface InviteGlassModalProps {
   invite: GameInvite | null;
+  friendRequest?: FriendRequestItem | null;
   busy?: boolean;
   onAccept: (invite: GameInvite) => void;
   onDecline: (invite: GameInvite) => void;
+  onAcceptFriend?: (req: FriendRequestItem) => void;
+  onDeclineFriend?: (req: FriendRequestItem) => void;
 }
 
 export function InviteGlassModal({
   invite,
+  friendRequest = null,
   busy = false,
   onAccept,
   onDecline,
+  onAcceptFriend,
+  onDeclineFriend,
 }: InviteGlassModalProps) {
   const [remainingMs, setRemainingMs] = useState(0);
   const [totalMs, setTotalMs] = useState(45_000);
@@ -41,99 +51,184 @@ export function InviteGlassModal({
     return () => window.clearInterval(timer);
   }, [invite, onDecline]);
 
-  if (!invite) return null;
+  // Priority 1: Time-sensitive Match Room Invite
+  if (invite) {
+    const manifest = getGameManifest(invite.gameId);
+    const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+    const secondsLeft = Math.ceil(remainingMs / 1000);
 
-  const manifest = getGameManifest(invite.gameId);
-  const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
-  const secondsLeft = Math.ceil(remainingMs / 1000);
-
-  return (
-    <div
-      className="fixed inset-0 z-[70] bg-slate-900/35 backdrop-blur-[6px] flex items-center justify-center p-5"
-      role="alertdialog"
-      aria-modal="true"
-      aria-label="Incoming match invite"
-    >
+    return (
       <div
-        className="spring-pop w-full max-w-[310px] rounded-[28px] overflow-hidden border border-white/80 shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
-        style={{
-          background:
-            'linear-gradient(180deg, rgba(255,255,255,0.90) 0%, rgba(241,245,249,0.84) 100%)',
-          backdropFilter: 'blur(28px) saturate(190%)',
-          WebkitBackdropFilter: 'blur(28px) saturate(190%)',
-        }}
+        className="fixed inset-0 z-[70] bg-slate-900/35 backdrop-blur-[6px] flex items-center justify-center p-5"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Incoming match invite"
       >
-        <div className="px-5 pt-5 pb-4 text-center space-y-2.5 flex flex-col items-center">
-          <PlayerAvatar
-            userId={invite.hostUserId}
-            displayName={invite.hostDisplayName}
-            avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
-            isOnline={true}
-            size="lg"
-          />
+        <div
+          className="spring-pop w-full max-w-[320px] rounded-[28px] overflow-hidden border border-white/80 shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(255,255,255,0.94) 0%, rgba(241,245,249,0.88) 100%)',
+            backdropFilter: 'blur(28px) saturate(190%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
+          }}
+        >
+          <div className="px-4 pt-4 pb-3.5 text-center space-y-2.5 flex flex-col items-center">
+            <img
+              src={buildRoomPreviewSvgDataUri({
+                roomCode: invite.roomCode,
+                gameTitle: manifest?.title || 'Friendly Match',
+                hostName: invite.hostDisplayName,
+              })}
+              alt={`Room ${invite.roomCode} invite preview`}
+              className="w-full h-auto rounded-2xl border border-[#E2E8F0]"
+            />
 
-          <div className="space-y-1">
-            <h2 className="text-[16.5px] font-black text-[#0F172A] leading-snug">
-              {invite.hostDisplayName} challenged you
-            </h2>
-            <p className="text-[12.5px] font-bold text-[#475569] leading-snug">
-              {manifest?.title || 'Friendly Match'} · Room{' '}
-              <span className="num-tabular font-black text-[#0F172A]">{invite.roomCode}</span>
-            </p>
-            {(invite.hostRankTier || typeof invite.hostTokens === 'number') && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/75 border border-white text-[10.5px] font-black text-[#334155]">
-                {invite.hostRankTier && <span>{invite.hostRankTier}</span>}
-                {typeof invite.hostTokens === 'number' && (
-                  <>
-                    {invite.hostRankTier && <span className="text-[#CBD5E1]">·</span>}
-                    <span className="inline-flex items-center gap-0.5 num-tabular">
-                      <TokenCoinEmblem className="w-3.5 h-3.5" />
-                      {invite.hostTokens}
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="w-full space-y-1 pt-1">
-            <div className="h-1.5 rounded-full bg-slate-900/10 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#0EA5E9] transition-all duration-200"
-                style={{ width: `${progressPct}%` }}
+            <div className="flex items-center gap-2.5 w-full justify-center">
+              <PlayerAvatar
+                userId={invite.hostUserId}
+                displayName={invite.hostDisplayName}
+                avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
+                isOnline={true}
+                size="sm"
               />
+              <div className="text-left min-w-0">
+                <p className="text-[14px] font-black text-[#0F172A] truncate leading-tight">
+                  {invite.hostDisplayName} challenged you
+                </p>
+                <p className="text-[11.5px] font-bold text-[#475569] leading-tight mt-0.5">
+                  {invite.hostRankTier || 'Bronze'}
+                  {typeof invite.hostTokens === 'number' ? ` · ${invite.hostTokens} Tokens` : ''}
+                </p>
+              </div>
             </div>
-            <p className="text-[10.5px] font-extrabold text-[#64748B] num-tabular">
-              Expires in {secondsLeft}s
-            </p>
-          </div>
-        </div>
 
-        <div className="grid grid-cols-2 border-t border-slate-900/10">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              haptics.tap('light');
-              onDecline(invite);
-            }}
-            className="h-12 text-[14.5px] font-bold text-[#475569] border-r border-slate-900/10 hover:bg-white/40 active:bg-white/60 transition-colors"
-          >
-            Decline
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              haptics.tap('medium');
-              onAccept(invite);
-            }}
-            className="h-12 text-[14.5px] font-black text-[#0284C7] hover:bg-sky-50/70 active:bg-sky-100/70 transition-colors"
-          >
-            {busy ? 'Joining...' : 'Join Match'}
-          </button>
+            <div className="w-full space-y-1 pt-0.5">
+              <div className="h-1.5 rounded-full bg-slate-900/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#0EA5E9] transition-all duration-200"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              <p className="text-[10.5px] font-extrabold text-[#64748B] num-tabular">
+                Room invite expires in {secondsLeft}s
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 border-t border-slate-900/10">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                haptics.tap('light');
+                onDecline(invite);
+              }}
+              className="h-12 text-[14.5px] font-bold text-[#475569] border-r border-slate-900/10 hover:bg-white/40 active:bg-white/60 transition-colors"
+            >
+              Decline
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                haptics.tap('medium');
+                onAccept(invite);
+              }}
+              className="h-12 text-[14.5px] font-black text-[#0284C7] hover:bg-sky-50/70 active:bg-sky-100/70 transition-colors"
+            >
+              {busy ? 'Joining...' : 'Join Room'}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  }
+
+  // Priority 2: Dedicated Friend Request Popup (strictly separated from Room Invites)
+  if (friendRequest && onAcceptFriend && onDeclineFriend) {
+    const peer = friendRequest.peer;
+    return (
+      <div
+        className="fixed inset-0 z-[70] bg-slate-900/30 backdrop-blur-[5px] flex items-center justify-center p-5"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Incoming friend request"
+      >
+        <div
+          className="spring-pop w-full max-w-[300px] rounded-[28px] overflow-hidden border border-white/80 shadow-[0_24px_64px_rgba(15,23,42,0.25)]"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(255,255,255,0.94) 0%, rgba(236,253,245,0.88) 100%)',
+            backdropFilter: 'blur(28px) saturate(190%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
+          }}
+        >
+          <div className="px-5 pt-5 pb-4 text-center space-y-2.5 flex flex-col items-center">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#86EFAC] text-[10px] font-extrabold uppercase tracking-wider text-[#15803D]">
+              <UserPlus className="w-3 h-3" />
+              Friend Request
+            </span>
+
+            <PlayerAvatar
+              userId={peer.userId}
+              displayName={peer.displayName}
+              avatarUrl={peer.avatarUrl}
+              isOnline={true}
+              size="lg"
+            />
+
+            <div className="space-y-1">
+              <h2 className="text-[16.5px] font-black text-[#0F172A] leading-snug">
+                {peer.displayName}
+              </h2>
+              {peer.username && (
+                <p className="text-xs font-bold text-[#059669]">@{peer.username}</p>
+              )}
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/80 border border-white text-[10.5px] font-black text-[#334155]">
+                <span>{peer.rankTier || 'Bronze'}</span>
+                <span className="text-[#CBD5E1]">·</span>
+                <span className="inline-flex items-center gap-0.5 num-tabular">
+                  <TokenCoinEmblem className="w-3.5 h-3.5" />
+                  {peer.tokens || 0}
+                </span>
+              </div>
+              <p className="text-[11.5px] font-bold text-[#475569] leading-snug pt-0.5">
+                Wants to add you to their Friends list so you can challenge each other anytime.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 border-t border-slate-900/10">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                haptics.tap('light');
+                onDeclineFriend(friendRequest);
+              }}
+              className="h-12 text-[14.5px] font-bold text-[#475569] border-r border-slate-900/10 hover:bg-white/40 inline-flex items-center justify-center gap-1"
+            >
+              <X className="w-4 h-4" />
+              <span>Decline</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                haptics.tap('medium');
+                onAcceptFriend(friendRequest);
+              }}
+              className="h-12 text-[14.5px] font-black text-[#059669] hover:bg-emerald-50/80 inline-flex items-center justify-center gap-1"
+            >
+              <Check className="w-4 h-4" strokeWidth={2.8} />
+              <span>{busy ? 'Saving...' : 'Accept'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
 }

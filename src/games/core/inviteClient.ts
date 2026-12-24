@@ -5,7 +5,7 @@
 // - Native Telegram.WebApp.requestWriteAccess() wrapper for Bot DM permission
 // - Incoming invite polling, ACK (prevents 5s DM failover), and Accept/Decline
 import { callServerlessEndpoint, getTelegramWebApp } from '../../services/tgServerless';
-import type { GameInvite, GameRoomRecord } from './types';
+import type { FriendRequestItem, GameInvite, GameRoomRecord } from './types';
 
 export const INVITE_EXPIRY_MS = 45_000;
 export const INVITE_ACK_TIMEOUT_MS = 5_000;
@@ -88,6 +88,9 @@ export async function sendGameInvite(params: {
   ok: boolean;
   rateLimited?: boolean;
   retryAfterMs?: number;
+  channel?: 'in_app' | 'bot_dm';
+  dmSent?: boolean;
+  deliveryStatus?: 'in_app_queued' | 'bot_dm_sent' | 'bot_dm_failed';
   invite?: GameInvite;
   deduplicated?: boolean;
   error?: string;
@@ -106,6 +109,9 @@ export async function sendGameInvite(params: {
   const idempotencyKey = buildIdempotencyKey(params.hostUserId, params.targetUserId, params.roomCode);
   const res = await callServerlessEndpoint<{
     ok: boolean;
+    channel?: 'in_app' | 'bot_dm';
+    dmSent?: boolean;
+    deliveryStatus?: 'in_app_queued' | 'bot_dm_sent' | 'bot_dm_failed';
     invite?: GameInvite;
     deduplicated?: boolean;
     error?: string;
@@ -121,6 +127,9 @@ export async function sendGameInvite(params: {
   }
   return {
     ok: true,
+    channel: 'in_app',
+    dmSent: false,
+    deliveryStatus: 'in_app_queued',
     invite: {
       inviteId: `local-${idempotencyKey}`,
       roomCode: params.roomCode,
@@ -137,15 +146,29 @@ export async function sendGameInvite(params: {
   };
 }
 
-export async function pollIncomingInvites(): Promise<GameInvite[]> {
-  const res = await callServerlessEndpoint<{ ok: boolean; invites?: GameInvite[] }>(
-    'pollGameInvites',
-    {}
-  );
-  if (res.source === 'tgcloud' && res.data?.ok && Array.isArray(res.data.invites)) {
-    return res.data.invites;
+export async function pollIncomingNotifications(): Promise<{
+  invites: GameInvite[];
+  friendRequests: FriendRequestItem[];
+}> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    invites?: GameInvite[];
+    incomingFriendRequests?: FriendRequestItem[];
+  }>('pollGameInvites', {});
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return {
+      invites: Array.isArray(res.data.invites) ? res.data.invites : [],
+      friendRequests: Array.isArray(res.data.incomingFriendRequests)
+        ? res.data.incomingFriendRequests
+        : [],
+    };
   }
-  return [];
+  return { invites: [], friendRequests: [] };
+}
+
+export async function pollIncomingInvites(): Promise<GameInvite[]> {
+  const res = await pollIncomingNotifications();
+  return res.invites;
 }
 
 export async function ackIncomingInvite(inviteId: string): Promise<void> {

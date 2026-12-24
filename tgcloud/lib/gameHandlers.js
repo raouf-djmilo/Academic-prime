@@ -327,15 +327,23 @@ async function notifyTelegramUser(targetUserId, text, roomCode) {
         inline_keyboard: [
           [
             {
-              text: 'Open Match Room',
+              text: `Open Room ${normalizeRoomCode(roomCode)}`,
               web_app: { url: buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`) },
+            },
+          ],
+          [
+            {
+              text: 'Open Bot',
+              url: 'https://t.me/premium_academic_bot',
             },
           ],
         ],
       },
     });
+    return true;
   } catch {
     // Graceful no-op if user blocked bot or never started chat
+    return false;
   }
 }
 
@@ -644,7 +652,7 @@ export async function handleSubmitGameResult(ctx, payload = {}) {
     if (opponent) {
       await notifyTelegramUser(
         opponent.userId,
-        `🏁 Match finished in room <code>${code}</code>! <b>${escapeHtml(auth.firstName)}</b> posted <b>${score} pts</b>. Tap to view results or rematch.`,
+        `<b>Match finished</b> in room <code>${code}</code>. <b>${escapeHtml(auth.firstName)}</b> posted <b>${score} pts</b>. Tap below to view results or rematch.`,
         code
       );
     }
@@ -656,7 +664,7 @@ export async function handleSubmitGameResult(ctx, payload = {}) {
     if (opponent) {
       await notifyTelegramUser(
         opponent.userId,
-        `⚡ <b>${escapeHtml(auth.firstName)}</b> finished their turn in room <code>${code}</code> (${score} pts)! Your turn.`,
+        `<b>${escapeHtml(auth.firstName)}</b> finished their turn in room <code>${code}</code> (${score} pts). It is your turn.`,
         code
       );
     }
@@ -804,6 +812,132 @@ export async function handleCloseGameRoom(ctx, payload = {}) {
   return { ok: true, closed: true, role: 'guest', roomCode: code };
 }
 
+export async function handleSetRoomReady(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const code = normalizeRoomCode(payload.roomCode || payload.code);
+  if (!code) {
+    throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+
+  const roomRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  if (!roomRow) {
+    throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
+  }
+
+  const isHost = Number(roomRow.hostUserId) === auth.telegramId;
+  if (isHost) {
+    return {
+      ok: false,
+      error: 'Only the guest toggles Ready. The host starts the match.',
+      room: await hydrateRoom(roomRow, Date.now()),
+    };
+  }
+
+  const pKey = `${code}:${auth.telegramId}`;
+  const existingP = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.participantKey, pKey))
+    .get();
+  if (!existingP) {
+    throw new EndpointError('Join the room before setting Ready status', { code: 'NOT_IN_ROOM' });
+  }
+
+  if (existingP.status === 'submitted') {
+    return { ok: true, room: await hydrateRoom(roomRow, Date.now()) };
+  }
+
+  const nextStatus = payload.ready ? 'ready' : 'joined';
+  await db
+    .update(gameParticipants)
+    .set({ status: nextStatus })
+    .where(eq(gameParticipants.participantKey, pKey))
+    .run();
+
+  const updatedRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  return { ok: true, ready: nextStatus === 'ready', room: await hydrateRoom(updatedRow, Date.now()) };
+}
+
+export async function handleStartGameRoom(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const code = normalizeRoomCode(payload.roomCode || payload.code);
+  if (!code) {
+    throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+
+  const roomRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  if (!roomRow) {
+    throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
+  }
+
+  if (Number(roomRow.hostUserId) !== auth.telegramId) {
+    return {
+      ok: false,
+      error: 'Only the room host can start the match.',
+      room: await hydrateRoom(roomRow, now),
+    };
+  }
+
+  const participants = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, code))
+    .all();
+  const guest = (participants || []).find((p) => Number(p.userId) !== auth.telegramId);
+  if (guest && guest.status !== 'ready' && guest.status !== 'submitted' && !payload.soloMode) {
+    return {
+      ok: false,
+      error: 'Wait for your opponent to tap Ready first.',
+      room: await hydrateRoom(roomRow, now),
+    };
+  }
+
+  const cfg = safeParseJson(roomRow.configJson, {});
+  const nextConfig = {
+    ...cfg,
+    phase: 'playing',
+    matchStartedAt: now,
+    soloPractice: !guest && Boolean(payload.soloMode),
+  };
+
+  await db
+    .update(gameRooms)
+    .set({
+      status: 'active',
+      configJson: JSON.stringify(nextConfig),
+    })
+    .where(eq(gameRooms.roomCode, code))
+    .run();
+
+  if (guest) {
+    await notifyTelegramUser(
+      guest.userId,
+      `<b>${escapeHtml(auth.firstName)}</b> started your match in room <code>${code}</code>. Tap below to play.`,
+      code
+    );
+  }
+
+  const updatedRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  return { ok: true, room: await hydrateRoom(updatedRow, now) };
+}
+
 export async function handleChallengeGameFriend(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const friendId = Number(payload.friendId || 0);
@@ -838,5 +972,8 @@ export async function handleChallengeGameFriend(ctx, payload = {}) {
     room: await hydrateRoom(refreshed, Date.now()),
     invite: inviteRes?.invite || null,
     channel: inviteRes?.channel || 'in_app',
+    dmSent: Boolean(inviteRes?.dmSent),
+    deliveryStatus: inviteRes?.deliveryStatus || 'in_app_queued',
   };
 }
+

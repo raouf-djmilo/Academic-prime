@@ -40,6 +40,10 @@ async function hydrateFriendUser(uid) {
   };
 }
 
+function getRuntimeEnv(ctx) {
+  return (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+}
+
 async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', peerMeta = {}, env = {}) {
   const rank = peerMeta.rankTier || 'Bronze';
   const usernameLine = peerMeta.username ? ` (@${escapeHtml(peerMeta.username)})` : '';
@@ -47,7 +51,7 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
     `<b>Friend Request · BandQuest</b>`,
     '',
     `<b>${escapeHtml(fromName)}</b>${usernameLine} wants to connect with you.`,
-    `Rank: <b>${escapeHtml(rank)}</b>`,
+    `Rank: <b>${escapeHtml(rank)}</b> · ${Number(peerMeta.tokens || 0)} Tokens`,
     '',
     'Accept or decline right here, or open the Friends tab.',
   ].join('\n');
@@ -70,7 +74,14 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
 
   const cardUrl = buildExternalCardImageUrl(
     'friend',
-    { fromName, username: peerMeta.username || '', rankTier: rank, tokens: peerMeta.tokens || 0 },
+    {
+      fromName,
+      username: peerMeta.username || '',
+      rankTier: rank,
+      tokens: peerMeta.tokens || 0,
+      avatarUrl: peerMeta.avatarUrl || '',
+      userSeed: peerMeta.userId || fromName,
+    },
     env
   );
   if (cardUrl) {
@@ -82,7 +93,7 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
         parse_mode: 'HTML',
         reply_markup: replyMarkup,
       });
-      return;
+      return true;
     } catch {
       // fall through to text message
     }
@@ -95,8 +106,10 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
       parse_mode: 'HTML',
       reply_markup: replyMarkup,
     });
+    return true;
   } catch {
     // graceful no-op if target blocked bot or never started chat
+    return false;
   }
 }
 
@@ -256,12 +269,19 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
       .set({ status: 'pending', createdAt: now, respondedAt: null })
       .where(eq(friendRequests.requestId, existingReq.requestId))
       .run();
-    await notifyFriendRequestDm(targetId, auth.firstName, existingReq.requestId, await hydrateFriendUser(auth.telegramId));
+    const dmSent = await notifyFriendRequestDm(
+      targetId,
+      auth.firstName,
+      existingReq.requestId,
+      await hydrateFriendUser(auth.telegramId),
+      getRuntimeEnv(ctx)
+    );
     const peer = await hydrateFriendUser(targetId);
     return {
       ok: true,
       requestId: existingReq.requestId,
       status: 'pending',
+      dmSent,
       peer,
       message: `Friend request sent to ${peer.displayName}.`,
     };
@@ -280,13 +300,20 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
     })
     .run();
 
-  await notifyFriendRequestDm(targetId, auth.firstName, requestId, await hydrateFriendUser(auth.telegramId));
+  const dmSent = await notifyFriendRequestDm(
+    targetId,
+    auth.firstName,
+    requestId,
+    await hydrateFriendUser(auth.telegramId),
+    getRuntimeEnv(ctx)
+  );
   const peer = await hydrateFriendUser(targetId);
 
   return {
     ok: true,
     requestId,
     status: 'pending',
+    dmSent,
     peer,
     message: `Friend request sent to ${peer.displayName}.`,
   };

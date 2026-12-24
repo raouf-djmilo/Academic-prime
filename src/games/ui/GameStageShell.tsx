@@ -14,12 +14,14 @@ import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
   getGameRoom,
+  sendFriendRequest,
   shareTelegramRoomInvite,
 } from '../core/roomClient';
 import { ArenaTrophyEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
 import { RoomLobbyView } from './RoomLobbyView';
 import { VoiceGlassDock } from './VoiceGlassDock';
+import { buildRoomPreviewSvgDataUri } from '../core/vsCard';
 import type {
   FriendPresence,
   GameMatchSummary,
@@ -64,7 +66,14 @@ export function GameStageShell({
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
   const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({});
   const [invitingId, setInvitingId] = useState<string | null>(null);
+  const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
   const cleanupFnsRef = useRef<Array<() => void>>([]);
+  const onRoomUpdatedRef = useRef(onRoomUpdated);
+  onRoomUpdatedRef.current = onRoomUpdated;
+  const onProfileUpdatedRef = useRef(onProfileUpdated);
+  onProfileUpdatedRef.current = onProfileUpdated;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const manifest = getGameManifest(room.gameId);
   useTelegramBackButton(true, () => {
@@ -72,31 +81,38 @@ export function GameStageShell({
       setInviteSheetOpen(false);
       return;
     }
-    onClose();
+    onCloseRef.current();
   });
 
   useEffect(() => {
     setRoom(initialRoom);
-  }, [initialRoom]);
+  }, [initialRoom.roomCode, initialRoom.participants.length, initialRoom.status]);
 
-  // Visibility-aware silent 2.5s auto-poll while waiting in lobby or waiting for friend's turn
+  // Visibility-aware silent 2.0s auto-poll while waiting in lobby or waiting for friend's turn
   useEffect(() => {
     if (phase === 'playing' || room.status === 'finished' || room.status === 'expired') return;
     let active = true;
+    let inFlight = false;
     const poll = async () => {
-      if (!active || document.visibilityState !== 'visible') return;
-      const res = await getGameRoom(room.roomCode);
-      if (active && res.room) {
-        setRoom(res.room);
-        onRoomUpdated(res.room);
+      if (!active || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        const res = await getGameRoom(room.roomCode);
+        if (active && res.room) {
+          setRoom(res.room);
+          onRoomUpdatedRef.current(res.room);
+        }
+      } finally {
+        inFlight = false;
       }
     };
-    const timer = window.setInterval(poll, 2500);
+    poll();
+    const timer = window.setInterval(poll, 2000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [phase, room.roomCode, room.status, onRoomUpdated]);
+  }, [phase, room.roomCode, room.status]);
 
   const LazyCartridge = useMemo(() => {
     if (!manifest?.loader) return null;
@@ -119,14 +135,14 @@ export function GameStageShell({
           setWinnerUserId(winner ?? null);
           if (nextRoom) {
             setRoom(nextRoom);
-            onRoomUpdated(nextRoom);
+            onRoomUpdatedRef.current(nextRoom);
           }
-          if (gameProfile) onProfileUpdated(gameProfile);
+          if (gameProfile) onProfileUpdatedRef.current(gameProfile);
           setPhase('summary');
         },
-        onExit: onClose,
+        onExit: () => onCloseRef.current(),
       }),
-    [currentUser, room, manifest, units, onSaveToSrs, onRoomUpdated, onProfileUpdated, onClose]
+    [currentUser.telegramId, room.roomCode, room.seed, manifest?.networkMode, units, onSaveToSrs]
   );
 
   useEffect(() => {
@@ -163,6 +179,8 @@ export function GameStageShell({
     flashHint(
       res.method === 'clipboard'
         ? 'Mini App room link copied — paste it in Telegram.'
+        : res.method === 'telegram_inline'
+        ? 'Pick a friend in Telegram to send your VS Room card.'
         : 'Choose a friend in Telegram to open this room.'
     );
   };
@@ -282,6 +300,23 @@ export function GameStageShell({
               currentUser={currentUser}
               hasPlayableCartridge={Boolean(LazyCartridge)}
               shareHint={shareHint}
+              opponentIsFriend={
+                !opponent || friends.some((f) => f.telegramId === opponent.userId)
+              }
+              friendRequestSent={Boolean(
+                opponent && sentFriendRequestIds[opponent.userId]
+              )}
+              onAddFriend={async (targetUserId) => {
+                haptics.tap('light');
+                const res = await sendFriendRequest({ targetUserId });
+                if (res.ok) {
+                  setSentFriendRequestIds((prev) => ({ ...prev, [targetUserId]: true }));
+                  haptics.success();
+                  flashHint(res.message || 'Friend request sent.');
+                } else {
+                  flashHint(res.error || 'Could not send friend request.');
+                }
+              }}
               onInvite={handleInvite}
               onStart={() => {
                 haptics.tap('medium');
@@ -422,6 +457,19 @@ export function GameStageShell({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            <img
+              src={buildRoomPreviewSvgDataUri({
+                roomCode: room.roomCode,
+                gameTitle: manifest?.title || 'BandQuest Match',
+                hostName:
+                  room.participants.find((p) => p.role === 'host')?.displayName ||
+                  currentUser.displayName,
+                opponentName: opponent?.displayName,
+              })}
+              alt={`VS Room preview ${room.roomCode}`}
+              className="w-full h-auto rounded-2xl border border-[#E2E8F0]"
+            />
 
             {invitableFriends.length > 0 && (
               <div className="max-h-52 overflow-y-auto space-y-2">

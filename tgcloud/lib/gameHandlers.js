@@ -487,9 +487,8 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   }
 
   if (!isHost) {
-    // Auto-build the In-App Friends Graph on first accepted invite!
-    await upsertFriendship(roomRow.hostUserId, auth.telegramId, 'invite_link', now, false);
-
+    // Strict separation (Rev 21): joining a room link NEVER silently creates a friendship.
+    // Players must explicitly send and accept a Friend Request.
     if (roomRow.status === 'waiting') {
       await db
         .update(gameRooms)
@@ -500,7 +499,7 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
 
     await notifyTelegramUser(
       roomRow.hostUserId,
-      `🎮 <b>${escapeHtml(auth.firstName)}</b> joined your room <code>${code}</code>!`,
+      `<b>${escapeHtml(auth.firstName)}</b> joined your room <code>${code}</code>.`,
       code
     );
   }
@@ -604,7 +603,23 @@ export async function handleSubmitGameResult(ctx, payload = {}) {
     }
 
     await db.update(gameRooms).set({ status: 'finished' }).where(eq(gameRooms.roomCode, code)).run();
-    await upsertFriendship(a.userId, b.userId, 'match', now, true);
+    // Strict separation (Rev 21): only bump matchesPlayed if they are already mutual friends
+    const { pairKey } = canonicalFriendPair(a.userId, b.userId);
+    const existingEdge = await db
+      .select()
+      .from(userFriends)
+      .where(eq(userFriends.pairKey, pairKey))
+      .get();
+    if (existingEdge) {
+      await db
+        .update(userFriends)
+        .set({
+          matchesPlayed: sql`${userFriends.matchesPlayed} + 1`,
+          lastPlayedAt: now,
+        })
+        .where(eq(userFriends.pairKey, pairKey))
+        .run();
+    }
 
     await applyMatchProfileUpdate(
       a.userId,

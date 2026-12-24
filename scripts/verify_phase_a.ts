@@ -121,11 +121,15 @@ import {
   getDuckingGain,
   isVoiceSpeaking,
   normalizeDbLoudness,
+  resolveVoiceDiagnosticBadge,
   shouldAutoMuteForListening,
   stepAttackRelease,
   tuneOpusSdp,
   updateRfc3550Jitter,
 } from '../src/games/voice/voiceMath';
+// @ts-ignore JS shared server module
+import { buildFriendRequestCardSvg, buildVsRoomCardSvg } from '../tgcloud/lib/inviteCards.js';
+import { buildRoomPreviewSvgDataUri } from '../src/games/core/vsCard';
 
 const ROOT = process.cwd();
 
@@ -759,6 +763,7 @@ function testZeroEmojis(): void {
     'src/games/core/presenceEngine.ts',
     'src/games/core/inviteClient.ts',
     'src/games/core/roomClient.ts',
+    'src/games/core/vsCard.ts',
     'src/games/core/seededRng.ts',
     'src/games/ui/GamesHub.tsx',
     'src/games/ui/ArenaTab.tsx',
@@ -1092,6 +1097,98 @@ function testRevision20AIdentityAndVoice(): void {
   console.log('PASS Revision 20A/20B/20C Identity, Deep Links & Reactive Voice Math');
 }
 
+function testRevision21VoiceCardsAndSeparation(): void {
+  // 1) Compact audio diagnostic badge visibility rules
+  assert.equal(
+    resolveVoiceDiagnosticBadge({
+      connectionState: 'connected',
+      signalingMode: 'tgcloud_relay',
+      peerCount: 1,
+      peerConnectedCount: 1,
+      iceState: 'connected',
+      signalOk: true,
+      signalError: null,
+      hasTurnConfigured: false,
+    }).visible,
+    false,
+    'Badge must hide cleanly once audio is linked'
+  );
+  assert.equal(
+    resolveVoiceDiagnosticBadge({
+      connectionState: 'connecting',
+      signalingMode: 'tgcloud_relay',
+      peerCount: 1,
+      peerConnectedCount: 0,
+      iceState: 'checking',
+      signalOk: true,
+      signalError: null,
+      hasTurnConfigured: false,
+    }).label,
+    'Linking audio...'
+  );
+  assert.equal(
+    resolveVoiceDiagnosticBadge({
+      connectionState: 'reconnecting',
+      signalingMode: 'tgcloud_relay',
+      peerCount: 1,
+      peerConnectedCount: 0,
+      iceState: 'failed',
+      signalOk: true,
+      signalError: null,
+      hasTurnConfigured: false,
+    }).label,
+    'Relay needed'
+  );
+  assert.equal(
+    resolveVoiceDiagnosticBadge({
+      connectionState: 'connecting',
+      signalingMode: 'tgcloud_relay',
+      peerCount: 1,
+      peerConnectedCount: 0,
+      iceState: 'new',
+      signalOk: false,
+      signalError: 'Signal endpoint unreachable',
+      hasTurnConfigured: false,
+    }).label,
+    'Signal offline'
+  );
+
+  // 2) Dynamic VS Room & Friend Request SVG cards escape XML strictly
+  const vsSvg = buildVsRoomCardSvg({
+    roomCode: 'L9PD7F',
+    gameTitle: 'Vocab <Sprint>',
+    hostName: 'Raouf & Friend',
+    opponentName: '',
+    rewardTokens: 30,
+  });
+  assert.ok(vsSvg.includes('L9PD7F') && vsSvg.includes('Open Seat'));
+  assert.ok(vsSvg.includes('Vocab &lt;Sprint&gt;') && vsSvg.includes('Raouf &amp; Friend'));
+  assert.ok(!vsSvg.includes('<Sprint>'), 'SVG must escape raw angle brackets');
+
+  const frSvg = buildFriendRequestCardSvg({
+    fromName: 'Sara "IELTS"',
+    username: 'sara_dev',
+    rankTier: 'Gold',
+    tokens: 120,
+  });
+  assert.ok(frSvg.includes('FRIEND REQUEST') && frSvg.includes('@sara_dev'));
+  assert.ok(frSvg.includes('Sara &quot;IELTS&quot;'));
+
+  const previewUri = buildRoomPreviewSvgDataUri({
+    roomCode: 'AB12CD',
+    gameTitle: 'Vocab Sprint',
+    hostName: 'Raouf',
+  });
+  assert.ok(previewUri.startsWith('data:image/svg+xml;charset=utf-8,'));
+
+  // 3) Strict separation: room join must NOT silently call upsertFriendship
+  const ghSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(!ghSrc.includes("upsertFriendship(roomRow.hostUserId"), 'Room join must NOT auto-add friends');
+  assert.ok(!ghSrc.includes("upsertFriendship(a.userId, b.userId"), 'Match end must NOT auto-add friends');
+
+  console.log('PASS Revision 21 Voice Diagnostics, TURN Config, Dynamic VS SVG Cards & Strict Separation');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -1105,5 +1202,6 @@ testSpeakingArena();
 testRevision16Integrity();
 testRevision19BGamePlatform();
 testRevision20AIdentityAndVoice();
+testRevision21VoiceCardsAndSeparation();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 VERIFICATION CHECKS PASSED');

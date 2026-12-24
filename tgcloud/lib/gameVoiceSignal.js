@@ -18,6 +18,29 @@ async function pruneExpiredSignals(nowMs) {
   await db.delete(voiceSignals).where(lt(voiceSignals.expiresAt, nowMs)).run();
 }
 
+function buildIceServersFromEnv(ctx) {
+  const servers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ];
+  const env = (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+  const turnUrl = String(env.TURN_URL || '').trim();
+  if (turnUrl) {
+    const urls = turnUrl
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      const entry = { urls };
+      if (env.TURN_USERNAME) entry.username = String(env.TURN_USERNAME).trim();
+      if (env.TURN_CREDENTIAL) entry.credential = String(env.TURN_CREDENTIAL).trim();
+      servers.push(entry);
+    }
+  }
+  return servers;
+}
+
 export async function handleGameVoiceSignal(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
@@ -40,6 +63,14 @@ export async function handleGameVoiceSignal(ctx, payload = {}) {
 
   // Lazy TTL purge keeps SQLite tiny without cron overhead
   await pruneExpiredSignals(now).catch(() => {});
+
+  if (action === 'config') {
+    const iceServers = buildIceServersFromEnv(ctx);
+    const hasTurn = iceServers.some((s) =>
+      (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => /^turns?:/i.test(String(u)))
+    );
+    return { ok: true, iceServers, hasTurn, serverTime: now };
+  }
 
   if (action === 'send') {
     const targetUserId = Number(payload.targetUserId || 0);
@@ -119,3 +150,4 @@ export async function handleGameVoiceSignal(ctx, payload = {}) {
 
   return { ok: true, signals, serverTime: now };
 }
+

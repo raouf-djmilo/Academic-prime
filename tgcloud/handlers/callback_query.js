@@ -5,6 +5,7 @@ import { eq, sql } from 'sdk/db';
 import { users, drillClaims } from '../schema.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
 import { handleDeclineInviteCallback } from '../lib/gameInviteQueue.js';
+import { handleFriendRequestCallback } from '../lib/friendRequests.js';
 import {
   buildDailyReminderCopy,
   buildDrillKeyboard,
@@ -14,6 +15,7 @@ import {
   buildRemindersStatusMessage,
   buildSpeakingPromptMessage,
   buildStatsMessage,
+  buildWebAppUrl,
   ensureUserRecord,
   escapeHtml,
   formatDrillMessage,
@@ -394,6 +396,43 @@ export default async function (callbackQuery) {
       }
     } else {
       await safeAnswer(callbackQuery.id, 'Invite already expired or handled.');
+    }
+    return;
+  }
+
+  // 8) Friend Request inline Accept/Decline — fr_accept:<id> / fr_decline:<id>
+  if (data.startsWith('fr_accept:') || data.startsWith('fr_decline:')) {
+    const isAccept = data.startsWith('fr_accept:');
+    const requestId = data.slice(isAccept ? 'fr_accept:'.length : 'fr_decline:'.length).trim();
+    const res = await handleFriendRequestCallback(
+      requestId,
+      isAccept ? 'accept' : 'decline',
+      callbackQuery.from
+    );
+    if (res.ok) {
+      await safeAnswer(
+        callbackQuery.id,
+        isAccept ? 'Friend request accepted!' : 'Friend request declined.'
+      );
+      if (messageId) {
+        const msgText = isAccept
+          ? `You and <b>${escapeHtml(res.peerName || 'your friend')}</b> are now friends on BandQuest.`
+          : `Friend request from <b>${escapeHtml(res.peerName || 'player')}</b> declined.`;
+        await safeEditMessage(
+          chatId,
+          messageId,
+          msgText,
+          isAccept
+            ? {
+                inline_keyboard: [
+                  [{ text: 'Open Friends & Challenge', web_app: { url: buildWebAppUrl('friends') } }],
+                ],
+              }
+            : { inline_keyboard: [] }
+        );
+      }
+    } else {
+      await safeAnswer(callbackQuery.id, 'Friend request already handled or expired.');
     }
     return;
   }

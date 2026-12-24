@@ -4,6 +4,7 @@
 import React from 'react';
 import { haptics } from '../../services/tgServerless';
 import { useVoiceSession } from '../voice/VoiceSessionProvider';
+import { resolveVoiceDiagnosticBadge } from '../voice/voiceMath';
 import { ReactiveMicIcon, ReactiveSpeakerIcon } from './ReactiveVoiceIcons';
 
 interface VoiceGlassDockProps {
@@ -11,7 +12,8 @@ interface VoiceGlassDockProps {
 }
 
 export function VoiceGlassDock({ peerNames = {} }: VoiceGlassDockProps) {
-  const { snapshot, setMode, setPttPressed, toggleSpeakerMuted, unlockAudio } = useVoiceSession();
+  const { snapshot, peerCount, setMode, setPttPressed, toggleSpeakerMuted, unlockAudio, retryConnection } =
+    useVoiceSession();
   const isMicOpen = snapshot.mode === 'open';
   const isPttMode = snapshot.mode === 'ptt';
   const isMicMuted = snapshot.mode === 'muted';
@@ -19,6 +21,17 @@ export function VoiceGlassDock({ peerNames = {} }: VoiceGlassDockProps) {
   const isConnecting = snapshot.connectionState === 'connecting';
   const hasLinkedPeer = snapshot.peerConnectedCount > 0;
   const isLocalPreview = snapshot.signalingMode === 'local';
+
+  const badge = resolveVoiceDiagnosticBadge({
+    connectionState: snapshot.connectionState,
+    signalingMode: snapshot.signalingMode,
+    peerCount,
+    peerConnectedCount: snapshot.peerConnectedCount,
+    iceState: snapshot.diagnostics.iceState,
+    signalOk: snapshot.diagnostics.signalOk,
+    signalError: snapshot.diagnostics.signalError,
+    hasTurnConfigured: snapshot.diagnostics.hasTurnConfigured,
+  });
 
   const speakingPeerEntry = Object.values(snapshot.remotePeers).find((p) => p.isSpeaking);
   const speakingName = speakingPeerEntry
@@ -60,11 +73,45 @@ export function VoiceGlassDock({ peerNames = {} }: VoiceGlassDockProps) {
   return (
     <div className="px-4 pb-safe pt-2 shrink-0 pointer-events-none">
       <div className="max-w-lg mx-auto flex flex-col items-center gap-1.5 pointer-events-auto">
-        {snapshot.errorHint && (
-          <div className="px-3 py-1 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-extrabold text-[#B91C1C]">
-            {snapshot.errorHint}
+        {badge.visible && (
+          <div
+            role="status"
+            className={`px-3 py-1 rounded-full border text-[10.5px] font-extrabold inline-flex items-center gap-2 max-w-full ${
+              badge.tone === 'error'
+                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                : badge.tone === 'warning'
+                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                badge.tone === 'error'
+                  ? 'bg-[#EF4444]'
+                  : badge.tone === 'warning'
+                  ? 'bg-[#F59E0B]'
+                  : 'bg-[#0EA5E9] animate-pulse'
+              }`}
+            />
+            <span className="truncate">
+              {badge.label}
+              {badge.detail ? ` · ${badge.detail}` : ''}
+            </span>
+            {badge.canRetry && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  retryConnection();
+                }}
+                className="underline font-black shrink-0"
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
+
 
         <div
           className="relative w-full px-2.5 py-2 rounded-full flex items-center justify-between gap-2 border border-white/80 shadow-[0_14px_34px_rgba(15,23,42,0.14),inset_0_1px_0_rgba(255,255,255,0.95)]"

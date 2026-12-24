@@ -37,6 +37,7 @@ interface GamesHubProps {
   openFriendsTab?: boolean;
   onPendingRoomHandled?: () => void;
   onPendingFriendHandled?: () => void;
+  onActiveRoomChange?: (roomCode: string | null) => void;
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
 }
 
@@ -61,6 +62,7 @@ export function GamesHub({
   openFriendsTab,
   onPendingRoomHandled,
   onPendingFriendHandled,
+  onActiveRoomChange,
   onSaveToSrs,
 }: GamesHubProps) {
   const [section, setSection] = useState<'arena' | 'friends'>(openFriendsTab ? 'friends' : 'arena');
@@ -77,6 +79,19 @@ export function GamesHub({
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 3000);
   }, []);
+
+  const handleRoomUpdated = useCallback((u: GameRoomRecord) => {
+    setActiveRoom(u);
+    setRooms((p) =>
+      p.some((r) => r.roomCode === u.roomCode)
+        ? p.map((r) => (r.roomCode === u.roomCode ? u : r))
+        : [u, ...p]
+    );
+  }, []);
+
+  useEffect(() => {
+    onActiveRoomChange?.(activeRoom?.roomCode || null);
+  }, [activeRoom?.roomCode, onActiveRoomChange]);
 
   const loadHub = useCallback(async () => {
     const res = await getGameFriendsAndRooms();
@@ -336,14 +351,7 @@ export function GamesHub({
             friends={friends}
             units={units}
             onSaveToSrs={onSaveToSrs}
-            onRoomUpdated={(u) => {
-              setActiveRoom(u);
-              setRooms((p) =>
-                p.some((r) => r.roomCode === u.roomCode)
-                  ? p.map((r) => (r.roomCode === u.roomCode ? u : r))
-                  : [u, ...p]
-              );
-            }}
+            onRoomUpdated={handleRoomUpdated}
             onProfileUpdated={setProfile}
             onRematch={(gameId) => {
               setActiveRoom(null);

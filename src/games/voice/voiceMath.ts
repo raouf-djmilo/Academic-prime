@@ -185,3 +185,102 @@ export function computeSpeakerArcStates(
   };
 }
 
+export interface DiagnosticBadgeInput {
+  connectionState: string;
+  signalingMode: 'go_ws' | 'tgcloud_relay' | 'local';
+  peerCount: number;
+  peerConnectedCount: number;
+  iceState: string;
+  signalOk: boolean;
+  signalError: string | null;
+  hasTurnConfigured: boolean;
+}
+
+export interface DiagnosticBadgeOutput {
+  visible: boolean;
+  tone: 'info' | 'warning' | 'error';
+  label: string;
+  detail: string;
+  canRetry: boolean;
+}
+
+/**
+ * Shows a compact diagnostic badge ONLY while linking or failing;
+ * hides cleanly once peers are linked (or when alone in a room).
+ */
+export function resolveVoiceDiagnosticBadge(input: DiagnosticBadgeInput): DiagnosticBadgeOutput {
+  if (input.connectionState === 'permission_denied') {
+    return {
+      visible: true,
+      tone: 'error',
+      label: 'Mic blocked',
+      detail: 'Allow microphone access in Telegram or browser settings.',
+      canRetry: true,
+    };
+  }
+  if (input.connectionState === 'unsupported') {
+    return {
+      visible: true,
+      tone: 'error',
+      label: 'No mic API',
+      detail: 'Open inside Telegram on mobile or HTTPS browser.',
+      canRetry: false,
+    };
+  }
+  if (input.peerCount === 0) {
+    return { visible: false, tone: 'info', label: '', detail: '', canRetry: false };
+  }
+  if (input.peerConnectedCount >= 1 && input.iceState !== 'failed') {
+    return { visible: false, tone: 'info', label: '', detail: '', canRetry: false };
+  }
+  if (input.signalingMode === 'local') {
+    return {
+      visible: true,
+      tone: 'warning',
+      label: 'Preview mode',
+      detail: 'Open both players inside Telegram for live voice.',
+      canRetry: false,
+    };
+  }
+  if (!input.signalOk && input.signalError) {
+    return {
+      visible: true,
+      tone: 'error',
+      label: 'Signal offline',
+      detail: input.signalError,
+      canRetry: true,
+    };
+  }
+  if (input.iceState === 'failed' || input.iceState === 'disconnected') {
+    return {
+      visible: true,
+      tone: 'warning',
+      label: input.hasTurnConfigured ? 'Audio retry' : 'Relay needed',
+      detail: input.hasTurnConfigured
+        ? 'Network interrupted. Tap Retry to reconnect audio.'
+        : '4G/5G NAT blocked direct P2P. Add TURN server for reliable calls.',
+      canRetry: true,
+    };
+  }
+  if (input.connectionState === 'error') {
+    return {
+      visible: true,
+      tone: 'error',
+      label: 'Audio error',
+      detail: 'Could not link peer audio. Tap Retry.',
+      canRetry: true,
+    };
+  }
+  if (input.connectionState === 'connecting' || input.connectionState === 'reconnecting') {
+    return {
+      visible: true,
+      tone: 'info',
+      label: 'Linking audio...',
+      detail: input.hasTurnConfigured ? 'Connecting via STUN/TURN...' : 'Connecting peer-to-peer...',
+      canRetry: false,
+    };
+  }
+  return { visible: false, tone: 'info', label: '', detail: '', canRetry: false };
+}
+
+

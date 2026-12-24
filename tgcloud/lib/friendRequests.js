@@ -5,7 +5,8 @@
 import { api, db } from 'sdk';
 import { and, desc, eq, or } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
-import { buildWebAppUrl, escapeHtml } from './botUx.js';
+import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
+import { buildExternalCardImageUrl } from './inviteCards.js';
 import { friendRequests, gameProfiles, userFriends, users } from '../schema.js';
 import { computeRankTier } from './gameHandlers.js';
 
@@ -39,26 +40,60 @@ async function hydrateFriendUser(uid) {
   };
 }
 
-async function notifyFriendRequestDm(targetUserId, fromName) {
+async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', peerMeta = {}, env = {}) {
+  const rank = peerMeta.rankTier || 'Bronze';
+  const usernameLine = peerMeta.username ? ` (@${escapeHtml(peerMeta.username)})` : '';
+  const caption = [
+    `<b>Friend Request · BandQuest</b>`,
+    '',
+    `<b>${escapeHtml(fromName)}</b>${usernameLine} wants to connect with you.`,
+    `Rank: <b>${escapeHtml(rank)}</b>`,
+    '',
+    'Accept or decline right here, or open the Friends tab.',
+  ].join('\n');
+
+  const actionRow = requestId
+    ? [
+        { text: 'Accept', callback_data: `fr_accept:${requestId}` },
+        { text: 'Decline', callback_data: `fr_decline:${requestId}` },
+      ]
+    : [];
+  const replyMarkup = {
+    inline_keyboard: [
+      ...(actionRow.length ? [actionRow] : []),
+      [
+        { text: 'Open Mini App', web_app: { url: buildWebAppUrl('friends') } },
+        { text: 'Open Bot', url: `https://t.me/${BOT_USERNAME}` },
+      ],
+    ],
+  };
+
+  const cardUrl = buildExternalCardImageUrl(
+    'friend',
+    { fromName, username: peerMeta.username || '', rankTier: rank, tokens: peerMeta.tokens || 0 },
+    env
+  );
+  if (cardUrl) {
+    try {
+      await api.sendPhoto({
+        chat_id: Number(targetUserId),
+        photo: cardUrl,
+        caption,
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup,
+      });
+      return;
+    } catch {
+      // fall through to text message
+    }
+  }
+
   try {
     await api.sendMessage({
       chat_id: Number(targetUserId),
-      text: [
-        `<b>${escapeHtml(fromName)}</b> sent you a <b>Friend Request</b> on BandQuest.`,
-        '',
-        'Open the Friends tab to accept or decline.',
-      ].join('\n'),
+      text: caption,
       parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [
-            {
-              text: 'View Friend Request',
-              web_app: { url: buildWebAppUrl('friends') },
-            },
-          ],
-        ],
-      },
+      reply_markup: replyMarkup,
     });
   } catch {
     // graceful no-op if target blocked bot or never started chat
@@ -221,7 +256,7 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
       .set({ status: 'pending', createdAt: now, respondedAt: null })
       .where(eq(friendRequests.requestId, existingReq.requestId))
       .run();
-    await notifyFriendRequestDm(targetId, auth.firstName);
+    await notifyFriendRequestDm(targetId, auth.firstName, existingReq.requestId, await hydrateFriendUser(auth.telegramId));
     const peer = await hydrateFriendUser(targetId);
     return {
       ok: true,
@@ -245,7 +280,7 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
     })
     .run();
 
-  await notifyFriendRequestDm(targetId, auth.firstName);
+  await notifyFriendRequestDm(targetId, auth.firstName, requestId, await hydrateFriendUser(auth.telegramId));
   const peer = await hydrateFriendUser(targetId);
 
   return {
@@ -317,3 +352,45 @@ export async function handleRespondFriendRequest(ctx, payload = {}) {
 
   return { ok: true, status: 'declined' };
 }
+
+export async function handleFriendRequestCallback(requestId, action, fromUser) {
+  const userId = Number(fromUser?.id || 0);
+  const reqRow = await db
+    .select()
+    .from(friendRequests)
+    .where(eq(friendRequests.requestId, requestId))
+    .get();
+  if (!reqRow || (userId && Number(reqRow.toUserId) !== userId)) {
+    return { ok: false, reason: 'not_found' };
+  }
+  if (reqRow.status !== 'pending') {
+    return { ok: false, reason: 'already_handled', status: reqRow.status };
+  }
+
+  const now = Date.now();
+  const nextStatus = action === 'accept' ? 'accepted' : 'declined';
+  await db
+    .update(friendRequests)
+    .set({ status: nextStatus, respondedAt: now })
+    .where(and(eq(friendRequests.requestId, requestId), eq(friendRequests.status, 'pending')))
+    .run();
+
+  const peer = await hydrateFriendUser(reqRow.fromUserId);
+  if (action === 'accept') {
+    await acceptMutualFriendship(reqRow.fromUserId, reqRow.toUserId, now);
+    try {
+      await api.sendMessage({
+        chat_id: Number(reqRow.fromUserId),
+        text: `<b>${escapeHtml(fromUser?.first_name || 'Your friend')}</b> accepted your Friend Request. You can challenge each other anytime.`,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: 'Open Friends', web_app: { url: buildWebAppUrl('friends') } }]],
+        },
+      });
+    } catch {
+      // graceful no-op
+    }
+  }
+  return { ok: true, status: nextStatus, peerName: peer.displayName };
+}
+

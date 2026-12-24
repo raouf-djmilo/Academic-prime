@@ -1,6 +1,6 @@
-// Continuous Lobby-to-Game Voice Session Provider (Revision 20C)
-// Auto-connects receive-only WebRTC link when 2+ players share a room so listeners hear immediately.
-// Exposes zero-rerender 120 FPS voice frame subscription alongside discrete session state.
+// Continuous Lobby-to-Game Voice Session Provider (Revision 21)
+// Auto-connects receive-only WebRTC link when 2+ players share a room, supports dynamic TURN,
+// and exposes retryConnection + live diagnostics for the compact status badge.
 import React, {
   createContext,
   useCallback,
@@ -27,14 +27,29 @@ const INITIAL_SNAPSHOT: VoiceSessionSnapshot = {
   audioDuckGain: 1,
   errorHint: null,
   signalingMode: 'local',
+  diagnostics: {
+    iceState: 'new',
+    pcState: 'new',
+    signalOk: true,
+    signalError: null,
+    candidatesSent: 0,
+    candidatesReceived: 0,
+    offersSent: 0,
+    offersReceived: 0,
+    hasRelayCandidate: false,
+    hasTurnConfigured: false,
+    lastSignalAt: null,
+  },
 };
 
 interface VoiceSessionContextValue {
   snapshot: VoiceSessionSnapshot;
+  peerCount: number;
   setMode: (mode: VoiceMode) => Promise<void>;
   setPttPressed: (pressed: boolean) => void;
   toggleSpeakerMuted: () => void;
   unlockAudio: () => void;
+  retryConnection: () => Promise<void>;
   setListeningClipActive: (active: boolean) => void;
   isUserSpeaking: (userId: string) => boolean;
   getUserEnergy: (userId: string) => number;
@@ -46,10 +61,12 @@ interface VoiceSessionContextValue {
 
 const VoiceSessionContext = createContext<VoiceSessionContextValue>({
   snapshot: INITIAL_SNAPSHOT,
+  peerCount: 0,
   setMode: async () => {},
   setPttPressed: () => {},
   toggleSpeakerMuted: () => {},
   unlockAudio: () => {},
+  retryConnection: async () => {},
   setListeningClipActive: () => {},
   isUserSpeaking: () => false,
   getUserEnergy: () => 0,
@@ -103,10 +120,13 @@ export function VoiceSessionProvider({
     };
   }, [roomCode, currentUserId]);
 
-  // Auto-connect receive-only signaling whenever a peer is present in the room!
   useEffect(() => {
-    if (engineRef.current && peerUserIds.length > 0) {
-      engineRef.current.ensureSignaling(peerUserIds).catch(() => {});
+    if (engineRef.current) {
+      if (peerUserIds.length > 0) {
+        engineRef.current.ensureSignaling(peerUserIds).catch(() => {});
+      } else {
+        engineRef.current.syncPeers([]).catch(() => {});
+      }
     }
   }, [peerIdsKey, roomCode, currentUserId]);
 
@@ -127,6 +147,10 @@ export function VoiceSessionProvider({
 
   const unlockAudio = useCallback(() => {
     engineRef.current?.unlockAudio();
+  }, []);
+
+  const retryConnection = useCallback(async () => {
+    await engineRef.current?.retryConnection();
   }, []);
 
   const setListeningClipActive = useCallback((active: boolean) => {
@@ -151,10 +175,12 @@ export function VoiceSessionProvider({
   const value = useMemo<VoiceSessionContextValue>(
     () => ({
       snapshot,
+      peerCount: peerUserIds.length,
       setMode,
       setPttPressed,
       toggleSpeakerMuted,
       unlockAudio,
+      retryConnection,
       setListeningClipActive,
       isUserSpeaking: (userId: string) =>
         userId === currentUserId
@@ -171,10 +197,12 @@ export function VoiceSessionProvider({
     }),
     [
       snapshot,
+      peerUserIds.length,
       setMode,
       setPttPressed,
       toggleSpeakerMuted,
       unlockAudio,
+      retryConnection,
       setListeningClipActive,
       currentUserId,
       getLocalMicLevel,

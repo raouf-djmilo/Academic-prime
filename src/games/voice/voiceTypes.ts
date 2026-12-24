@@ -30,6 +30,34 @@ export interface PeerVoiceSnapshot {
   connected: boolean;
 }
 
+export interface VoiceIceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface VoiceDiagnostics {
+  iceState: string;
+  pcState: string;
+  signalOk: boolean;
+  signalError: string | null;
+  candidatesSent: number;
+  candidatesReceived: number;
+  offersSent: number;
+  offersReceived: number;
+  hasRelayCandidate: boolean;
+  hasTurnConfigured: boolean;
+  lastSignalAt: number | null;
+}
+
+export interface VoiceStatusBadgeInfo {
+  visible: boolean;
+  tone: 'info' | 'warning' | 'error';
+  label: string;
+  detail?: string;
+  canRetry?: boolean;
+}
+
 export interface VoiceSessionSnapshot {
   connectionState: VoiceConnectionState;
   mode: VoiceMode;
@@ -44,10 +72,6 @@ export interface VoiceSessionSnapshot {
   audioDuckGain: number;
   errorHint: string | null;
   signalingMode: 'go_ws' | 'tgcloud_relay' | 'local';
+  diagnostics: VoiceDiagnostics;
 }
 
-export interface VoiceIceServerConfig {
-  urls: string | string[];
-  username?: string;
-  credential?: string;
-}

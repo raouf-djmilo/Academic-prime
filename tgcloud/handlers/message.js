@@ -2,10 +2,11 @@
 // Official commands: /start, /app, /drill, /speak, /stats, /help + voice notes & text analysis.
 import { db, api } from 'sdk';
 import { eq, sql } from 'sdk/db';
-import { users, speakingSubmissions } from '../schema.js';
+import { users, speakingSubmissions, gameRooms, gameProfiles } from '../schema.js';
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
 import {
+  BOT_USERNAME,
   buildDrillKeyboard,
   buildHelpMessage,
   buildLaunchRow,
@@ -61,17 +62,30 @@ export default async function (message) {
     const startArg = text.replace(/^\/start(?:@[A-Za-z0-9_]+)?\s*/i, '').trim();
     if (/^room_[A-Za-z0-9]{4,10}$/i.test(startArg)) {
       const code = startArg.replace(/^room_/i, '').toUpperCase();
+      const roomRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, code)).get();
+      let hostLabel = 'A friend';
+      if (roomRow) {
+        const hostUser = await db
+          .select()
+          .from(users)
+          .where(eq(users.telegramId, Number(roomRow.hostUserId)))
+          .get();
+        if (hostUser) {
+          hostLabel = [hostUser.firstName, hostUser.lastName].filter(Boolean).join(' ').trim() || hostLabel;
+        }
+      }
       await api.sendMessage({
         chat_id: chatId,
         text: [
           `<b>Match Room ${escapeHtml(code)}</b>`,
           '',
-          'Tap below to enter the room directly inside the Telegram Mini App with live voice.',
+          `<b>${escapeHtml(hostLabel)}</b> invited you to play inside the BandQuest Mini App with live voice.`,
         ].join('\n'),
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [
             [{ text: `Join Room ${code}`, web_app: { url: buildWebAppUrl(`room_${code}`) } }],
+            [{ text: 'Open Bot Menu', url: `https://t.me/${BOT_USERNAME}` }],
           ],
         },
       });
@@ -80,17 +94,25 @@ export default async function (message) {
 
     if (/^friend_\d{3,15}$/i.test(startArg) || startArg.toLowerCase() === 'friends') {
       const targetParam = startArg.toLowerCase() === 'friends' ? 'friends' : startArg;
+      let inviterLine = 'Open your Friends tab inside Telegram to accept or decline.';
+      if (/^friend_\d{3,15}$/i.test(startArg)) {
+        const inviterId = Number(startArg.replace(/^friend_/i, ''));
+        const inviter = await db.select().from(users).where(eq(users.telegramId, inviterId)).get();
+        const gp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, inviterId)).get();
+        if (inviter) {
+          const iName = [inviter.firstName, inviter.lastName].filter(Boolean).join(' ').trim() || 'Player';
+          const iRank = gp?.rankTier || 'Bronze';
+          inviterLine = `<b>${escapeHtml(iName)}</b> (${escapeHtml(iRank)}) wants to add you as a friend on BandQuest.`;
+        }
+      }
       await api.sendMessage({
         chat_id: chatId,
-        text: [
-          '<b>Friend Request on BandQuest</b>',
-          '',
-          'Tap below to open your Friends tab inside Telegram.',
-        ].join('\n'),
+        text: ['<b>Friend Request on BandQuest</b>', '', inviterLine].join('\n'),
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [
-            [{ text: 'Open Friends', web_app: { url: buildWebAppUrl(targetParam) } }],
+            [{ text: 'Open Friends & Respond', web_app: { url: buildWebAppUrl(targetParam) } }],
+            [{ text: 'Open Bot Menu', url: `https://t.me/${BOT_USERNAME}` }],
           ],
         },
       });

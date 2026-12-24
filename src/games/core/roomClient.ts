@@ -168,14 +168,14 @@ export function parseFriendsTabStartParam(overrideRaw?: string): boolean {
 }
 
 /**
- * ALWAYS shares a native Telegram Mini App deep link (https://t.me/premium_academic_bot?startapp=room_CODE)
- * so friends open the Mini App directly inside Telegram instead of an external browser website.
+ * Shares a room invite using Telegram Inline Mode rich card (when supported inside Telegram)
+ * so contacts receive a VS room card with inline buttons, falling back to a native
+ * https://t.me/premium_academic_bot?startapp=room_CODE deep link (never raw tgcloud.ai).
  */
 export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string): {
-  method: 'telegram_share' | 'clipboard';
+  method: 'telegram_inline' | 'telegram_share' | 'clipboard';
   url: string;
 } {
-  // Never leak raw https://app*.tgcloud.ai/ URLs into chats — always sanitize to t.me deep link!
   const candidate = room.inviteUrl || '';
   const inviteUrl = candidate.startsWith('https://t.me/')
     ? candidate
@@ -183,6 +183,17 @@ export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string)
   const shareText = `Join my ${gameTitle} match on BandQuest. Room ${room.roomCode}`;
   const tg = getTelegramWebApp();
 
+  // 1) Prefer Telegram Inline Mode so the friend receives a rich card with Join Room & Open Bot buttons
+  if (tg?.switchInlineQuery && tg.isVersionAtLeast?.('6.7')) {
+    try {
+      tg.switchInlineQuery(`room_${normalizeRoomCode(room.roomCode)}`, ['users', 'groups']);
+      return { method: 'telegram_inline', url: inviteUrl };
+    } catch {
+      // fall through to deep-link share
+    }
+  }
+
+  // 2) Fallback to native t.me deep link share sheet (opens inside Telegram Mini App)
   if (tg?.openTelegramLink) {
     try {
       const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(shareText)}`;
@@ -200,12 +211,22 @@ export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string)
 }
 
 export function shareTelegramFriendLink(currentUser: GamePlayerIdentity): {
-  method: 'telegram_share' | 'clipboard';
+  method: 'telegram_inline' | 'telegram_share' | 'clipboard';
   url: string;
 } {
   const url = buildFriendInviteUrl(currentUser.telegramId);
   const shareText = `Add me as a friend on BandQuest Arena (${currentUser.displayName})`;
   const tg = getTelegramWebApp();
+  const cleanId = String(currentUser.telegramId || '').replace(/[^0-9]/g, '');
+
+  if (cleanId && tg?.switchInlineQuery && tg.isVersionAtLeast?.('6.7')) {
+    try {
+      tg.switchInlineQuery(`friend_${cleanId}`, ['users']);
+      return { method: 'telegram_inline', url };
+    } catch {
+      // fall through
+    }
+  }
 
   if (tg?.openTelegramLink) {
     try {
@@ -384,28 +405,8 @@ export async function joinGameRoom(params: {
   }
 
   if (room.hostUserId !== params.currentUser.telegramId) {
+    // Strict separation (Rev 21): joining a room link never silently adds a friend locally.
     room.status = 'active';
-    const hostP = room.participants.find((p) => p.userId === room.hostUserId);
-    if (hostP && !store.friends.some((f) => f.telegramId === hostP.userId)) {
-      store.friends.unshift({
-        telegramId: hostP.userId,
-        displayName: hostP.displayName,
-        username: hostP.username,
-        photoUrl: hostP.photoUrl,
-        avatarUrl: hostP.avatarUrl || hostP.photoUrl,
-        source: 'invite_link',
-        matchesPlayed: 0,
-        lastPlayedAt: 0,
-        createdAt: now,
-        arcadeXp: hostP.arcadeXp || 0,
-        tokens: hostP.tokens || 0,
-        rankTier: hostP.rankTier || computeRankTier(hostP.arcadeXp || 0),
-        wins: hostP.wins || 0,
-        losses: hostP.losses || 0,
-        lastSeenAt: now,
-        isOnline: true,
-      });
-    }
   }
 
   store.rooms[code] = room;

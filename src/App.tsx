@@ -116,6 +116,7 @@ export default function App() {
   const [incomingInvite, setIncomingInvite] = useState<GameInvite | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
+  const activeRoomCodeRef = useRef<string | null>(null);
 
   // Sync live learning preferences (audio speed, gloss language, exam mode, haptics)
   useEffect(() => {
@@ -170,7 +171,7 @@ export default function App() {
   // + fast 3s incoming match-invite poller for global Liquid Glass InviteGlassModal.
   useEffect(() => {
     if (!bootstrapReady || !isTelegramServerlessLive()) return;
-    const stopPresence = startPresenceLoop(() => pendingRoomCode);
+    const stopPresence = startPresenceLoop(() => activeRoomCodeRef.current || pendingRoomCode);
 
     let active = true;
     const poll = async () => {
@@ -576,6 +577,9 @@ export default function App() {
                 openFriendsTab={openFriendsTab}
                 onPendingRoomHandled={() => setPendingRoomCode(null)}
                 onPendingFriendHandled={() => setPendingFriendId(null)}
+                onActiveRoomChange={(code) => {
+                  activeRoomCodeRef.current = code;
+                }}
                 onSaveToSrs={handleSaveToSrs}
               />
             </Suspense>

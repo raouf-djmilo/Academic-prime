@@ -42,6 +42,9 @@ interface RoomLobbyViewProps {
   currentUser: GamePlayerIdentity;
   hasPlayableCartridge: boolean;
   shareHint: string | null;
+  opponentIsFriend?: boolean;
+  friendRequestSent?: boolean;
+  onAddFriend?: (userId: string) => void;
   onInvite: () => void;
   onStart: () => void;
 }
@@ -52,6 +55,9 @@ export function RoomLobbyView({
   currentUser,
   hasPlayableCartridge,
   shareHint,
+  opponentIsFriend = true,
+  friendRequestSent = false,
+  onAddFriend,
   onInvite,
   onStart,
 }: RoomLobbyViewProps) {
@@ -157,6 +163,20 @@ export function RoomLobbyView({
                       {oppCard.tokens}
                     </span>
                   </div>
+                  {!opponentIsFriend && onAddFriend && oppCard.userId !== currentUser.telegramId && (
+                    <button
+                      type="button"
+                      disabled={friendRequestSent}
+                      onClick={() => onAddFriend(oppCard.userId)}
+                      className={`mt-1 h-6 px-2.5 rounded-full text-[10px] font-extrabold border transition-colors ${
+                        friendRequestSent
+                          ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                          : 'bg-[#F0F9FF] border-[#7DD3FC] text-[#0284C7] hover:bg-[#E0F2FE]'
+                      }`}
+                    >
+                      {friendRequestSent ? 'Request Sent' : 'Add Friend'}
+                    </button>
+                  )}
                 </>
               ) : (
                 <button

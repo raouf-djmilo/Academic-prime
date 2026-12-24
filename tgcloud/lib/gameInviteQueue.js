@@ -6,7 +6,8 @@
 import { api, db, EndpointError } from 'sdk';
 import { and, desc, eq, gt, lt } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
-import { buildWebAppUrl, escapeHtml } from './botUx.js';
+import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
+import { buildExternalCardImageUrl } from './inviteCards.js';
 import { getPresenceMap, isUserOnline } from './gamePresence.js';
 import { computeRankTier, handleJoinGameRoom, normalizeRoomCode } from './gameHandlers.js';
 import { gameInvites, gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
@@ -17,6 +18,14 @@ export const HOST_RATE_LIMIT_MAX = 3;
 export const HOST_RATE_LIMIT_WINDOW_MS = 15000;
 const MAX_ROOM_PLAYERS = 2;
 
+const GAME_TITLES = {
+  'arch-ping': 'Vocab Sprint',
+  'cue-duel': 'Cue Card Duel',
+  'echo-relay': 'Echo Relay',
+  'paraphrase-clash': 'Paraphrase Clash',
+  'campus-3d': 'Campus Quest 3D',
+};
+
 function makeInviteId() {
   return `inv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -25,31 +34,67 @@ function buildDeepLink(roomCode) {
   return buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`);
 }
 
-async function sendBotDmInvite(inviteRow, hostName) {
+async function sendBotDmInvite(inviteRow, hostName, env = {}) {
+  const gameTitle = GAME_TITLES[inviteRow.gameId] || inviteRow.gameId;
+  const caption = [
+    `<b>${escapeHtml(hostName)}</b> challenged you to <b>${escapeHtml(gameTitle)}</b>`,
+    '',
+    `Room Code: <code>${escapeHtml(inviteRow.roomCode)}</code>`,
+    'Live voice is ready inside the Telegram Mini App.',
+  ].join('\n');
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        {
+          text: `Join Room ${inviteRow.roomCode}`,
+          web_app: { url: buildDeepLink(inviteRow.roomCode) },
+        },
+        {
+          text: 'Decline',
+          callback_data: `inv_decline:${inviteRow.inviteId}`,
+        },
+      ],
+      [
+        {
+          text: 'Open Bot',
+          url: `https://t.me/${BOT_USERNAME}`,
+        },
+      ],
+    ],
+  };
+
+  const cardUrl = buildExternalCardImageUrl(
+    'room',
+    {
+      roomCode: inviteRow.roomCode,
+      gameTitle,
+      hostName,
+    },
+    env
+  );
+
+  if (cardUrl) {
+    try {
+      await api.sendPhoto({
+        chat_id: Number(inviteRow.targetUserId),
+        photo: cardUrl,
+        caption,
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup,
+      });
+      return true;
+    } catch {
+      // Fall through to text card if photo URL unavailable
+    }
+  }
+
   try {
     await api.sendMessage({
       chat_id: Number(inviteRow.targetUserId),
-      text: [
-        `<b>${escapeHtml(hostName)}</b> invited you to play <b>${escapeHtml(inviteRow.gameId)}</b>.`,
-        '',
-        `Room: <code>${escapeHtml(inviteRow.roomCode)}</code>`,
-        'Tap below to join or decline.',
-      ].join('\n'),
+      text: caption,
       parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [
-            {
-              text: 'Join Room',
-              web_app: { url: buildDeepLink(inviteRow.roomCode) },
-            },
-            {
-              text: 'Decline',
-              callback_data: `inv_decline:${inviteRow.inviteId}`,
-            },
-          ],
-        ],
-      },
+      reply_markup: replyMarkup,
     });
     return true;
   } catch {

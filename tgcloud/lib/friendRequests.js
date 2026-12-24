@@ -2,14 +2,14 @@
 // Strictly separated from game_invites / room session invitations.
 // - Friend Requests establish the permanent social graph (user_friends).
 // - Match/Room Invites invite players into a temporary game room (game_invites).
-import { api, db } from 'sdk';
+import { api, cache, db } from 'sdk';
 import { and, desc, eq, or } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { friendRequests, gameProfiles, userFriends, users } from '../schema.js';
-import { computeRankTier } from './gameHandlers.js';
+import { computeRankTier } from './gameUtils.js';
 import { getPresenceMap } from './gamePresence.js';
 import {
   canonicalFriendPair,
@@ -17,6 +17,14 @@ import {
   projectPublicPlayerProfile,
   resolveFriendRelationshipState,
 } from './friendFsm.js';
+import {
+  FRIEND_SEARCH_MAX_RESULTS,
+  FRIEND_SEARCH_MIN_LEN,
+  FRIEND_SEARCH_RATE_LIMIT_PER_MIN,
+  isValidTelegramUsername,
+  normalizeSearchQuery,
+  rankFriendSearchResults,
+} from './friendSearch.js';
 
 function canonicalPair(a, b) {
   return canonicalFriendPair(a, b);
@@ -540,6 +548,124 @@ export async function handleRemoveFriend(ctx, payload = {}) {
   const { pairKey } = canonicalPair(auth.telegramId, targetId);
   await db.delete(userFriends).where(eq(userFriends.pairKey, pairKey)).run();
   return { ok: true, status: 'removed', relationship: 'none' };
+}
+
+/**
+ * Revision 23B — Rate-Limited Hybrid @username Search (20 req/min, Public Projection Only).
+ * Returns top 8 ranked registered users, or `{ status: 'external_telegram_user' }` for valid
+ * Telegram usernames not yet registered on Premium Academic.
+ */
+export async function handleSearchGameFriends(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const q = normalizeSearchQuery(payload.query || payload.username || '');
+
+  if (q.length < FRIEND_SEARCH_MIN_LEN) {
+    return { ok: true, status: 'too_short', query: q, results: [] };
+  }
+
+  // Sliding 60s rate limit: max 20 search queries/min per user (prevents user scraping)
+  const rlKey = `rl:fsearch:${auth.telegramId}`;
+  const reqCount = await cache.incr(rlKey, 1, { ttl: 60 }).catch(() => 1);
+  if (Number(reqCount) > FRIEND_SEARCH_RATE_LIMIT_PER_MIN) {
+    return {
+      ok: false,
+      rateLimited: true,
+      query: q,
+      results: [],
+      error: 'Too many searches. Please wait a minute.',
+    };
+  }
+
+  const allUsers = await db.select().from(users).all();
+  const candidatesRaw = (allUsers || []).filter((u) => Number(u.telegramId) !== auth.telegramId);
+  const preRanked = rankFriendSearchResults(
+    candidatesRaw.map((u) => ({
+      telegramId: Number(u.telegramId),
+      firstName: u.firstName,
+      lastName: u.lastName,
+      username: u.username || '',
+      photoUrl: u.photoUrl || '',
+      createdAt: Number(u.createdAt || 0),
+      lastSeenAt: Number(u.lastSeenAt || 0),
+      displayName: [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || 'Player',
+    })),
+    q,
+    now,
+    FRIEND_SEARCH_MAX_RESULTS
+  );
+
+  if (preRanked.length === 0) {
+    if (isValidTelegramUsername(q)) {
+      return {
+        ok: true,
+        status: 'external_telegram_user',
+        query: q,
+        results: [],
+      };
+    }
+    return { ok: true, status: 'no_results', query: q, results: [] };
+  }
+
+  const ids = preRanked.map((c) => c.telegramId);
+  const presenceMap = await getPresenceMap(ids, now);
+
+  const myFriends = await db
+    .select()
+    .from(userFriends)
+    .where(or(eq(userFriends.userId, auth.telegramId), eq(userFriends.friendId, auth.telegramId)))
+    .all();
+  const friendSet = new Set(
+    (myFriends || []).map((e) =>
+      Number(e.userId) === auth.telegramId ? Number(e.friendId) : Number(e.userId)
+    )
+  );
+
+  const incomingRows = await db
+    .select()
+    .from(friendRequests)
+    .where(eq(friendRequests.toUserId, auth.telegramId))
+    .all();
+  const incomingByFrom = new Map((incomingRows || []).map((r) => [Number(r.fromUserId), r]));
+
+  const outgoingRows = await db
+    .select()
+    .from(friendRequests)
+    .where(eq(friendRequests.fromUserId, auth.telegramId))
+    .all();
+  const outgoingByTo = new Map((outgoingRows || []).map((r) => [Number(r.toUserId), r]));
+
+  const results = [];
+  for (const cand of preRanked) {
+    const gp = await db
+      .select()
+      .from(gameProfiles)
+      .where(eq(gameProfiles.userId, cand.telegramId))
+      .get();
+    const presence = presenceMap.get(cand.telegramId) || null;
+    const fsm = resolveFriendRelationshipState({
+      viewerId: auth.telegramId,
+      targetId: cand.telegramId,
+      isFriend: friendSet.has(cand.telegramId),
+      incomingRow: incomingByFrom.get(cand.telegramId) || null,
+      outgoingRow: outgoingByTo.get(cand.telegramId) || null,
+      nowMs: now,
+    });
+    const projected = projectPublicPlayerProfile(cand, gp, presence, computeRankTier);
+    results.push({
+      ...projected,
+      relationship: fsm.relationship,
+      requestId: fsm.requestId,
+      score: cand.score,
+    });
+  }
+
+  return {
+    ok: true,
+    status: 'found',
+    query: q,
+    results,
+  };
 }
 
 export async function handleFriendRequestCallback(requestId, action, fromUser) {

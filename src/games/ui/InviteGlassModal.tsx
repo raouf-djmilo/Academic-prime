@@ -4,11 +4,10 @@
 // 1) Room Invite (sky/VS card · 45s timer · Join Match / Decline)
 // 2) Friend Request (emerald/social card · Accept / Decline · permanent social graph)
 import React, { useEffect, useState } from 'react';
-import { Check, UserPlus, X } from 'lucide-react';
+import { Check, Plus, UserPlus, X } from 'lucide-react';
 import type { FriendRequestItem, GameInvite } from '../core/types';
 import { getGameManifest } from '../core/registry';
 import { haptics } from '../../services/tgServerless';
-import { buildRoomPreviewSvgDataUri } from '../core/vsCard';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
 
@@ -74,15 +73,45 @@ export function InviteGlassModal({
           }}
         >
           <div className="px-4 pt-4 pb-3.5 text-center space-y-2.5 flex flex-col items-center">
-            <img
-              src={buildRoomPreviewSvgDataUri({
-                roomCode: invite.roomCode,
-                gameTitle: manifest?.title || 'Friendly Match',
-                hostName: invite.hostDisplayName,
-              })}
-              alt={`Room ${invite.roomCode} invite preview`}
-              className="w-full h-auto rounded-2xl border border-[#E2E8F0]"
-            />
+            {/* Native React VS Preview Card — renders real Telegram photo (never blocked by SVG data-URI CSP) */}
+            <div className="w-full rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-black text-[#0F172A] truncate">
+                  {manifest?.title || 'Friendly Match'}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[10.5px] font-black tracking-widest num-tabular shrink-0">
+                  {invite.roomCode}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
+                <div className="flex flex-col items-center gap-1 min-w-0">
+                  <PlayerAvatar
+                    userId={invite.hostUserId}
+                    displayName={invite.hostDisplayName}
+                    avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
+                    isOnline={true}
+                    size="md"
+                  />
+                  <span className="text-[11px] font-black text-[#0F172A] truncate max-w-full">
+                    {invite.hostDisplayName}
+                  </span>
+                </div>
+
+                <div className="w-7 h-7 rounded-full bg-white border border-[#CBD5E1] flex items-center justify-center text-[10px] font-black text-[#334155] shrink-0">
+                  VS
+                </div>
+
+                <div className="flex flex-col items-center gap-1 min-w-0">
+                  <div className="w-11 h-11 rounded-full bg-[#E0F2FE] border-2 border-dashed border-[#38BDF8] flex items-center justify-center text-[#0284C7]">
+                    <Plus className="w-5 h-5" strokeWidth={2.5} />
+                  </div>
+                  <span className="text-[11px] font-extrabold text-[#0284C7] truncate max-w-full">
+                    Open Seat
+                  </span>
+                </div>
+              </div>
+            </div>
 
             <div className="flex items-center gap-2.5 w-full justify-center">
               <PlayerAvatar

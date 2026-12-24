@@ -10,7 +10,13 @@ import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { getPresenceMap, isUserOnline } from './gamePresence.js';
-import { computeRankTier, handleJoinGameRoom, normalizeRoomCode } from './gameHandlers.js';
+import { computeRankTier, normalizeRoomCode } from './gameUtils.js';
+import { listFriendRequestsForUser } from './friendRequests.js';
+import {
+  handleCreateGameRoom,
+  handleGetGameRoom,
+  handleJoinGameRoom,
+} from './gameHandlers.js';
 import { gameInvites, gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
 
 export const INVITE_EXPIRY_MS = 45000;
@@ -304,7 +310,6 @@ export async function handlePollGameInvites(ctx) {
 
   let incomingFriendRequests = [];
   try {
-    const { listFriendRequestsForUser } = await import('./friendRequests.js');
     const reqs = await listFriendRequestsForUser(auth.telegramId);
     incomingFriendRequests = reqs.incoming || [];
   } catch {
@@ -443,6 +448,38 @@ export async function handleDeclineInviteCallback(inviteId, fromUser) {
   }
 
   return { ok: true, roomCode: inv.roomCode };
+}
+
+export async function handleChallengeGameFriend(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const friendId = Number(payload.friendId || 0);
+  if (!friendId || friendId === auth.telegramId) {
+    throw new EndpointError('Invalid friend ID', { code: 'INVALID_FRIEND' });
+  }
+
+  const gameId = payload.gameId || 'arch-ping';
+  const created = await handleCreateGameRoom(ctx, {
+    gameId,
+    networkMode: payload.networkMode || 'async',
+    config: payload.config || {},
+  });
+  const roomCode = created.room.roomCode;
+
+  const inviteRes = await handleSendGameInvite(ctx, {
+    targetUserId: friendId,
+    roomCode,
+    gameId,
+  });
+
+  const refreshed = await handleGetGameRoom(ctx, { roomCode }).catch(() => null);
+  return {
+    ok: true,
+    room: refreshed?.room || created.room,
+    invite: inviteRes?.invite || null,
+    channel: inviteRes?.channel || 'in_app',
+    dmSent: Boolean(inviteRes?.dmSent),
+    deliveryStatus: inviteRes?.deliveryStatus || 'in_app_queued',
+  };
 }
 
 export { isUserOnline };

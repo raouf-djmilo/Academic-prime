@@ -84,8 +84,7 @@ export default async function (message) {
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [
-            [{ text: `Join Room ${code}`, web_app: { url: buildWebAppUrl(`room_${code}`) } }],
-            [{ text: 'Open Bot Menu', url: `https://t.me/${BOT_USERNAME}` }],
+            [{ text: `Join Room · ${code}`, web_app: { url: buildWebAppUrl(`room_${code}`) } }],
           ],
         },
       });
@@ -111,8 +110,7 @@ export default async function (message) {
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [
-            [{ text: 'Open Friends & Respond', web_app: { url: buildWebAppUrl(targetParam) } }],
-            [{ text: 'Open Bot Menu', url: `https://t.me/${BOT_USERNAME}` }],
+            [{ text: 'View Profile & Add Friend', web_app: { url: buildWebAppUrl(targetParam) } }],
           ],
         },
       });

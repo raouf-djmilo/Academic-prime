@@ -1,18 +1,30 @@
 // Shared Telegram Serverless Game Platform Handlers (Revision 19)
 // Enforces zero-trust auth via requireAuthUser and keeps game_profiles strictly
 // isolated from academic skill_progress / IELTS Band ratings.
-import { api, db, EndpointError } from 'sdk';
+import { api, cache, db, EndpointError } from 'sdk';
 import { and, desc, eq, or, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { buildMiniAppDeepLink, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { getPresenceMap } from './gamePresence.js';
 import {
+  computeRankTier,
+  evaluateMatchOutcome,
+  IDLE_ROOM_TTL_MS,
+  isRoomIdleExpired,
+  normalizeRoomCode,
+} from './gameUtils.js';
+import { handleSendFriendRequest, listFriendRequestsForUser } from './friendRequests.js';
+import {
+  gameInvites,
   gameParticipants,
   gameProfiles,
   gameRooms,
   userFriends,
+  userPresence,
   users,
 } from '../schema.js';
+
+export { computeRankTier, IDLE_ROOM_TTL_MS, normalizeRoomCode };
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -24,15 +36,6 @@ function safeParseJson(raw, fallback) {
   } catch {
     return fallback;
   }
-}
-
-export function normalizeRoomCode(raw) {
-  const cleaned = String(raw || '')
-    .trim()
-    .replace(/^room_/i, '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '');
-  return cleaned;
 }
 
 function generateRoomCode(length = 6) {
@@ -57,16 +60,6 @@ function buildDeepLink(roomCode, botUsername = '') {
     return `https://t.me/${botUsername}?startapp=${encodeURIComponent(startParam)}`;
   }
   return buildMiniAppDeepLink(startParam);
-}
-
-export function computeRankTier(arcadeXp) {
-  const xp = Math.max(0, Number(arcadeXp || 0));
-  if (xp >= 2500) return 'Master';
-  if (xp >= 1500) return 'Diamond';
-  if (xp >= 900) return 'Platinum';
-  if (xp >= 450) return 'Gold';
-  if (xp >= 150) return 'Silver';
-  return 'Bronze';
 }
 
 async function ensureGameProfile(userId, now) {
@@ -317,8 +310,40 @@ async function applyMatchProfileUpdate(
     .run();
 }
 
+async function clearPresenceForRoom(roomCode) {
+  const code = normalizeRoomCode(roomCode);
+  if (!code) return;
+  await db
+    .update(userPresence)
+    .set({ inRoomCode: null })
+    .where(eq(userPresence.inRoomCode, code))
+    .run()
+    .catch(() => {});
+}
+
+async function expirePendingInvitesForRoom(roomCode) {
+  const code = normalizeRoomCode(roomCode);
+  if (!code) return;
+  await db
+    .update(gameInvites)
+    .set({ status: 'expired' })
+    .where(and(eq(gameInvites.roomCode, code), eq(gameInvites.status, 'pending')))
+    .run()
+    .catch(() => {});
+}
+
+async function expireRoomIfIdle(roomRow, nowMs = Date.now()) {
+  if (!roomRow || !isRoomIdleExpired(roomRow, nowMs)) return roomRow;
+  const code = roomRow.roomCode;
+  await db.update(gameRooms).set({ status: 'expired' }).where(eq(gameRooms.roomCode, code)).run();
+  await expirePendingInvitesForRoom(code);
+  await clearPresenceForRoom(code);
+  return { ...roomRow, status: 'expired' };
+}
+
 async function notifyTelegramUser(targetUserId, text, roomCode) {
   try {
+    const cleanCode = normalizeRoomCode(roomCode);
     await api.sendMessage({
       chat_id: Number(targetUserId),
       text,
@@ -327,14 +352,8 @@ async function notifyTelegramUser(targetUserId, text, roomCode) {
         inline_keyboard: [
           [
             {
-              text: `Open Room ${normalizeRoomCode(roomCode)}`,
-              web_app: { url: buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`) },
-            },
-          ],
-          [
-            {
-              text: 'Open Bot',
-              url: 'https://t.me/premium_academic_bot',
+              text: `Open Room · ${cleanCode}`,
+              web_app: { url: buildWebAppUrl(`room_${cleanCode}`) },
             },
           ],
         ],
@@ -423,11 +442,12 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
 
 export async function handleGetGameRoom(ctx, payload = {}) {
   requireAuthUser(ctx);
+  const now = Date.now();
   const code = normalizeRoomCode(payload.roomCode || payload.code);
   if (!code) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
   }
-  const roomRow = await db
+  let roomRow = await db
     .select()
     .from(gameRooms)
     .where(eq(gameRooms.roomCode, code))
@@ -435,7 +455,8 @@ export async function handleGetGameRoom(ctx, payload = {}) {
   if (!roomRow) {
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
-  const room = await hydrateRoom(roomRow, Date.now());
+  roomRow = await expireRoomIfIdle(roomRow, now);
+  const room = await hydrateRoom(roomRow, now);
   return { ok: true, room };
 }
 
@@ -447,7 +468,7 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
   }
 
-  const roomRow = await db
+  let roomRow = await db
     .select()
     .from(gameRooms)
     .where(eq(gameRooms.roomCode, code))
@@ -455,8 +476,12 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   if (!roomRow) {
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
-  if (Number(roomRow.expiresAt || 0) < now || roomRow.status === 'expired') {
-    await db.update(gameRooms).set({ status: 'expired' }).where(eq(gameRooms.roomCode, code)).run();
+  if (roomRow.status === 'closed') {
+    await clearPresenceForRoom(code);
+    throw new EndpointError('This room was closed by the host', { code: 'ROOM_CLOSED' });
+  }
+  roomRow = await expireRoomIfIdle(roomRow, now);
+  if (roomRow.status === 'expired') {
     throw new EndpointError('This room invite has expired', { code: 'ROOM_EXPIRED' });
   }
 
@@ -470,6 +495,8 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     .get();
 
   const isHost = Number(roomRow.hostUserId) === auth.telegramId;
+  const firstJoinTransition = !existingP || existingP.status === 'invited';
+
   if (!existingP) {
     await db
       .insert(gameParticipants)
@@ -496,7 +523,6 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
 
   if (!isHost) {
     // Strict separation (Rev 21): joining a room link NEVER silently creates a friendship.
-    // Players must explicitly send and accept a Friend Request.
     if (roomRow.status === 'waiting') {
       await db
         .update(gameRooms)
@@ -505,11 +531,18 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
         .run();
     }
 
-    await notifyTelegramUser(
-      roomRow.hostUserId,
-      `<b>${escapeHtml(auth.firstName)}</b> joined your room <code>${code}</code>.`,
-      code
-    );
+    // Idempotent join DM: fires ONLY on first transition to joined + 5-min cache dedupe key
+    if (firstJoinTransition) {
+      const dedupeKey = `notif:join:${code}:${auth.telegramId}`;
+      const acquired = await cache.add(dedupeKey, 1, { ttl: 300 }).catch(() => true);
+      if (acquired) {
+        await notifyTelegramUser(
+          roomRow.hostUserId,
+          `<b>${escapeHtml(auth.firstName)}</b> joined your room <code>${code}</code>.`,
+          code
+        );
+      }
+    }
   }
 
   const updated = await db
@@ -589,28 +622,22 @@ export async function handleSubmitGameResult(ctx, payload = {}) {
     .where(eq(gameParticipants.roomCode, code))
     .all();
 
+  const outcome = evaluateMatchOutcome(allParticipants, auth.telegramId);
   const submittedList = (allParticipants || []).filter((p) => p.status === 'submitted');
   let winnerUserId = null;
 
-  // Settle async 1v1 match when 2 participants submit (or stay active waiting for opponent)
-  if (submittedList.length >= 2 && roomRow.status !== 'finished') {
+  // Settle async 1v1 match ONLY when 2 distinct participants have submitted
+  if (outcome.settled && roomRow.status !== 'finished') {
     const [a, b] = submittedList;
-    let outcomeA = 'draw';
-    let outcomeB = 'draw';
-    if (a.score > b.score || (a.score === b.score && a.timeMs > 0 && b.timeMs > 0 && a.timeMs < b.timeMs)) {
-      outcomeA = 'win';
-      outcomeB = 'loss';
-      winnerUserId = String(a.userId);
-    } else if (
-      b.score > a.score ||
-      (a.score === b.score && a.timeMs > 0 && b.timeMs > 0 && b.timeMs < a.timeMs)
-    ) {
-      outcomeA = 'loss';
-      outcomeB = 'win';
-      winnerUserId = String(b.userId);
-    }
+    winnerUserId = outcome.winnerUserId;
+    const outcomeA =
+      winnerUserId === null ? 'draw' : String(a.userId) === winnerUserId ? 'win' : 'loss';
+    const outcomeB =
+      winnerUserId === null ? 'draw' : String(b.userId) === winnerUserId ? 'win' : 'loss';
 
     await db.update(gameRooms).set({ status: 'finished' }).where(eq(gameRooms.roomCode, code)).run();
+    await expirePendingInvitesForRoom(code);
+    await clearPresenceForRoom(code);
     // Strict separation (Rev 21): only bump matchesPlayed if they are already mutual friends
     const { pairKey } = canonicalFriendPair(a.userId, b.userId);
     const existingEdge = await db
@@ -751,14 +778,14 @@ export async function handleGetGameFriends(ctx) {
   const roomCodes = Array.from(new Set((myParticipations || []).map((p) => p.roomCode))).slice(0, 20);
   const rooms = [];
   for (const rc of roomCodes) {
-    const rRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, rc)).get();
+    let rRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, rc)).get();
     if (rRow) {
+      rRow = await expireRoomIfIdle(rRow, now);
       rooms.push(await hydrateRoom(rRow, now));
     }
   }
   rooms.sort((a, b) => b.createdAt - a.createdAt);
 
-  const { listFriendRequestsForUser } = await import('./friendRequests.js');
   const friendReqs = await listFriendRequestsForUser(auth.telegramId);
 
   return {
@@ -774,7 +801,6 @@ export async function handleGetGameFriends(ctx) {
 export async function handleAddGameFriendByUsername(ctx, payload = {}) {
   // Architectural separation: adding by @username ALWAYS sends a real Friend Request
   // instead of silently creating a mutual friendship.
-  const { handleSendFriendRequest } = await import('./friendRequests.js');
   return handleSendFriendRequest(ctx, payload);
 }
 
@@ -795,21 +821,32 @@ export async function handleCloseGameRoom(ctx, payload = {}) {
   }
 
   const isHost = Number(roomRow.hostUserId) === auth.telegramId;
+  const now = Date.now();
   if (isHost) {
+    const prevConfig = safeParseJson(roomRow.configJson, {});
+    const nextConfig = { ...prevConfig, closedAt: now, closedBy: auth.telegramId };
     await db
       .update(gameRooms)
-      .set({ status: 'expired' })
+      .set({ status: 'closed', configJson: JSON.stringify(nextConfig) })
       .where(eq(gameRooms.roomCode, code))
       .run();
-    return { ok: true, closed: true, role: 'host', roomCode: code };
+    await expirePendingInvitesForRoom(code);
+    await clearPresenceForRoom(code);
+    return { ok: true, closed: true, status: 'closed', closedAt: now, role: 'host', roomCode: code };
   }
 
-  // Guest leaves the room and removes their seat cleanly
+  // Guest leaves the room, removes their seat cleanly, and clears their room presence
   await db
     .delete(gameParticipants)
     .where(eq(gameParticipants.participantKey, `${code}:${auth.telegramId}`))
     .run();
-  return { ok: true, closed: true, role: 'guest', roomCode: code };
+  await db
+    .update(userPresence)
+    .set({ inRoomCode: null })
+    .where(and(eq(userPresence.userId, auth.telegramId), eq(userPresence.inRoomCode, code)))
+    .run()
+    .catch(() => {});
+  return { ok: true, closed: true, status: 'left', role: 'guest', roomCode: code };
 }
 
 export async function handleSetRoomReady(ctx, payload = {}) {
@@ -936,44 +973,5 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   return { ok: true, room: await hydrateRoom(updatedRow, now) };
-}
-
-export async function handleChallengeGameFriend(ctx, payload = {}) {
-  const auth = requireAuthUser(ctx);
-  const friendId = Number(payload.friendId || 0);
-  if (!friendId || friendId === auth.telegramId) {
-    throw new EndpointError('Invalid friend ID', { code: 'INVALID_FRIEND' });
-  }
-
-  const gameId = payload.gameId || 'arch-ping';
-  const created = await handleCreateGameRoom(ctx, {
-    gameId,
-    networkMode: payload.networkMode || 'async',
-    config: payload.config || {},
-  });
-  const roomCode = created.room.roomCode;
-
-  // Route through dual-channel game_invites queue so IN_APP friends get the live InviteGlassModal popup
-  // and offline friends receive the Bot DM automatically.
-  const { handleSendGameInvite } = await import('./gameInviteQueue.js');
-  const inviteRes = await handleSendGameInvite(ctx, {
-    targetUserId: friendId,
-    roomCode,
-    gameId,
-  });
-
-  const refreshed = await db
-    .select()
-    .from(gameRooms)
-    .where(and(eq(gameRooms.roomCode, roomCode)))
-    .get();
-  return {
-    ok: true,
-    room: await hydrateRoom(refreshed, Date.now()),
-    invite: inviteRes?.invite || null,
-    channel: inviteRes?.channel || 'in_app',
-    dmSent: Boolean(inviteRes?.dmSent),
-    deliveryStatus: inviteRes?.deliveryStatus || 'in_app_queued',
-  };
 }
 

@@ -96,17 +96,17 @@ export function NotifyBellEmblem({ className = 'w-9 h-9' }: IconProps) {
           <stop offset="100%" stopColor="#E0F2FE" />
         </linearGradient>
       </defs>
-      <rect x="1.5" y="1.5" width="37" height="37" rx="11.5" fill="url(#bqBellGlass)" stroke="#BAE6FD" strokeWidth="1" />
-      <rect x="2.5" y="2.5" width="35" height="35" rx="10.5" stroke="#FFFFFF" strokeOpacity="0.85" strokeWidth="1" />
+      <rect x="2" y="2" width="36" height="36" rx="11" fill="url(#bqBellGlass)" stroke="#BAE6FD" strokeWidth="1.2" />
+      <rect x="3" y="3" width="34" height="34" rx="10" stroke="#FFFFFF" strokeOpacity="0.85" strokeWidth="1" />
       <path
-        d="M20 11.5C16.96 11.5 14.5 13.96 14.5 17V21.2L12.8 23.7C12.45 24.22 12.82 24.9 13.44 24.9H26.56C27.18 24.9 27.55 24.22 27.2 23.7L25.5 21.2V17C25.5 13.96 23.04 11.5 20 11.5Z"
+        d="M20 12.6C17.18 12.6 14.9 14.88 14.9 17.7V21.5L13.3 23.9C12.97 24.4 13.33 25.05 13.92 25.05H26.08C26.67 25.05 27.03 24.4 26.7 23.9L25.1 21.5V17.7C25.1 14.88 22.82 12.6 20 12.6Z"
         fill="#BAE6FD"
         stroke="#0284C7"
-        strokeWidth="2"
+        strokeWidth="1.9"
         strokeLinejoin="round"
       />
-      <path d="M18 27.2C18.5 28.3 19.18 28.8 20 28.8C20.82 28.8 21.5 28.3 22 27.2" stroke="#0284C7" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="27.2" cy="12.8" r="3.4" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1.6" />
+      <path d="M18.2 27.2C18.65 28.2 19.28 28.65 20 28.65C20.72 28.65 21.35 28.2 21.8 27.2" stroke="#0284C7" strokeWidth="1.9" strokeLinecap="round" />
+      <circle cx="26.4" cy="14" r="3" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1.5" />
     </svg>
   );
 }

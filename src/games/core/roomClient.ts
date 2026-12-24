@@ -5,6 +5,7 @@ import type { UnitModule } from '../../types/ielts';
 import type {
   FriendPresence,
   FriendRequestItem,
+  FriendSearchResult,
   GameHostSDK,
   GameMatchSummary,
   GameNetworkMode,
@@ -448,7 +449,13 @@ export async function createGameRoom(params: {
 
 export async function getGameRoom(
   roomCodeRaw: string
-): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; room: GameRoomRecord | null }> {
+): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  room: GameRoomRecord | null;
+  error?: string;
+  errorCode?: string;
+}> {
   const code = normalizeRoomCode(roomCodeRaw);
   const res = await callServerlessEndpoint<{ ok: boolean; room?: GameRoomRecord }>(
     'getGameRoom',
@@ -456,9 +463,11 @@ export async function getGameRoom(
   );
   if (res.source === 'tgcloud') {
     return {
-      ok: Boolean(res.data?.ok && res.data.room),
+      ok: Boolean(res.ok && res.data?.ok && res.data.room),
       source: 'tgcloud',
       room: res.data?.room || null,
+      error: res.error,
+      errorCode: res.errorCode,
     };
   }
   const store = readLocalStore();
@@ -469,7 +478,13 @@ export async function getGameRoom(
 export async function joinGameRoom(params: {
   roomCode: string;
   currentUser: GamePlayerIdentity;
-}): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; room: GameRoomRecord | null }> {
+}): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  room: GameRoomRecord | null;
+  error?: string;
+  errorCode?: string;
+}> {
   const code = normalizeRoomCode(params.roomCode);
   const res = await callServerlessEndpoint<{ ok: boolean; room?: GameRoomRecord }>(
     'joinGameRoom',
@@ -477,9 +492,11 @@ export async function joinGameRoom(params: {
   );
   if (res.source === 'tgcloud') {
     return {
-      ok: Boolean(res.data?.ok && res.data.room),
+      ok: Boolean(res.ok && res.data?.ok && res.data.room),
       source: 'tgcloud',
       room: res.data?.room || null,
+      error: res.error,
+      errorCode: res.errorCode,
     };
   }
 
@@ -631,18 +648,32 @@ export async function submitGameResult(params: {
 
 export async function closeGameRoom(
   roomCodeRaw: string
-): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview' }> {
+): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  status?: string;
+  role?: 'host' | 'guest';
+}> {
   const code = normalizeRoomCode(roomCodeRaw);
-  const res = await callServerlessEndpoint<{ ok: boolean }>('closeGameRoom', { roomCode: code });
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    status?: string;
+    role?: 'host' | 'guest';
+  }>('closeGameRoom', { roomCode: code });
   if (res.source === 'tgcloud') {
-    return { ok: Boolean(res.data?.ok), source: 'tgcloud' };
+    return {
+      ok: Boolean(res.ok && res.data?.ok),
+      source: 'tgcloud',
+      status: res.data?.status,
+      role: res.data?.role,
+    };
   }
   const store = readLocalStore();
   if (store.rooms[code]) {
-    store.rooms[code] = { ...store.rooms[code], status: 'expired' };
+    store.rooms[code] = { ...store.rooms[code], status: 'closed' };
     writeLocalStore(store);
   }
-  return { ok: true, source: 'local-preview' };
+  return { ok: true, source: 'local-preview', status: 'closed', role: 'host' };
 }
 
 export async function setRoomReady(params: {
@@ -905,6 +936,96 @@ export async function removeFriend(params: {
     return res.data;
   }
   return { ok: false, error: 'Open inside Telegram to manage friends.' };
+}
+
+export async function searchGameFriends(
+  rawQuery: string,
+  signal?: AbortSignal
+): Promise<{
+  ok: boolean;
+  status: 'too_short' | 'found' | 'external_telegram_user' | 'no_results' | 'rate_limited';
+  query: string;
+  results: FriendSearchResult[];
+  rateLimited?: boolean;
+  error?: string;
+}> {
+  const clean = String(rawQuery || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+  if (clean.length < 3) {
+    return { ok: true, status: 'too_short', query: clean, results: [] };
+  }
+  if (signal?.aborted) {
+    return { ok: false, status: 'no_results', query: clean, results: [] };
+  }
+
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    status?: 'too_short' | 'found' | 'external_telegram_user' | 'no_results';
+    query?: string;
+    results?: FriendSearchResult[];
+    rateLimited?: boolean;
+    error?: string;
+  }>('searchGameFriends', { query: clean });
+
+  if (signal?.aborted) {
+    return { ok: false, status: 'no_results', query: clean, results: [] };
+  }
+
+  if (res.source === 'tgcloud' && res.data) {
+    if (res.data.rateLimited) {
+      return {
+        ok: false,
+        status: 'rate_limited',
+        query: clean,
+        results: [],
+        rateLimited: true,
+        error: res.data.error || 'Too many searches. Please wait a minute.',
+      };
+    }
+    return {
+      ok: Boolean(res.data.ok),
+      status: res.data.status || (res.data.results?.length ? 'found' : 'no_results'),
+      query: res.data.query || clean,
+      results: Array.isArray(res.data.results) ? res.data.results : [],
+      error: res.data.error,
+    };
+  }
+
+  // Local browser preview fallback
+  const store = readLocalStore();
+  const matched: FriendSearchResult[] = store.friends
+    .filter(
+      (f) =>
+        (f.username || '').toLowerCase().includes(clean) ||
+        f.displayName.toLowerCase().includes(clean)
+    )
+    .slice(0, 8)
+    .map((f) => ({
+      userId: f.telegramId,
+      displayName: f.displayName,
+      username: f.username || '',
+      avatarUrl: f.avatarUrl || f.photoUrl || '',
+      rankTier: f.rankTier,
+      tokens: f.tokens,
+      arcadeXp: f.arcadeXp,
+      wins: f.wins || 0,
+      losses: f.losses || 0,
+      bestWinStreak: 0,
+      memberSince: f.createdAt || 0,
+      isOnline: f.isOnline,
+      inRoomCode: f.inRoomCode || null,
+      relationship: 'friends',
+    }));
+
+  if (matched.length > 0) {
+    return { ok: true, status: 'found', query: clean, results: matched };
+  }
+  if (/^[a-z0-9_]{5,32}$/.test(clean)) {
+    return { ok: true, status: 'external_telegram_user', query: clean, results: [] };
+  }
+  return { ok: true, status: 'no_results', query: clean, results: [] };
 }
 
 export async function addFriendByUsername(usernameRaw: string): Promise<{

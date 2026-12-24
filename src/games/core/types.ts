@@ -6,7 +6,7 @@ export type GameSkillTag = 'L' | 'R' | 'W' | 'S';
 export type GameEngineType = 'react-2d' | 'three-3d' | 'rust-wasm';
 export type GameNetworkMode = 'async-tgcloud' | 'realtime-go' | 'solo';
 export type GameLifecycleStatus = 'live' | 'sandbox' | 'coming_soon';
-export type GameRoomStatus = 'waiting' | 'active' | 'finished' | 'expired';
+export type GameRoomStatus = 'waiting' | 'active' | 'finished' | 'closed' | 'expired';
 export type GameParticipantRole = 'host' | 'guest';
 export type GameParticipantStatus = 'invited' | 'joined' | 'ready' | 'submitted';
 export type InviteChannel = 'in_app' | 'bot_dm';
@@ -134,6 +134,10 @@ export interface PublicPlayerProfile {
   requestId?: string | null;
   cooldownUntil?: number | null;
   materialized?: boolean;
+}
+
+export interface FriendSearchResult extends PublicPlayerProfile {
+  score?: number;
 }
 
 export interface GameInvite {

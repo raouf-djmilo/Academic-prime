@@ -72,7 +72,7 @@ import {
   pollIncomingNotifications,
   respondToInvite,
 } from './games/core/inviteClient';
-import type { FriendRequestItem, GameInvite } from './games/core/types';
+import type { FriendRequestItem, GameInvite, GameRoomRecord } from './games/core/types';
 import { isTelegramServerlessLive } from './services/tgServerless';
 import { InviteGlassModal } from './games/ui/InviteGlassModal';
 
@@ -117,6 +117,7 @@ export default function App() {
   const [streakOpen, setStreakOpen] = useState(false);
   const [justIgnited, setJustIgnited] = useState(false);
   const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
+  const [pendingAcceptedRoom, setPendingAcceptedRoom] = useState<GameRoomRecord | null>(null);
   const [openFriendsTab, setOpenFriendsTab] = useState<boolean>(
     () => pendingDeepLink?.kind === 'friend' || pendingDeepLink?.kind === 'friends'
   );
@@ -594,6 +595,7 @@ export default function App() {
                 }}
                 units={UNIT_MODULES}
                 pendingRoomCode={pendingRoomCode}
+                pendingAcceptedRoom={pendingAcceptedRoom}
                 pendingDeepLink={pendingDeepLink}
                 authReady={bootstrapReady}
                 splashDone={splashDone}
@@ -601,6 +603,7 @@ export default function App() {
                 openFriendsTab={openFriendsTab}
                 friendsRefreshNonce={friendsRefreshNonce}
                 onPendingRoomHandled={() => setPendingRoomCode(null)}
+                onPendingAcceptedRoomHandled={() => setPendingAcceptedRoom(null)}
                 onConsumeDeepLink={(key) => {
                   consumedDeepLinksRef.current.add(key);
                   setPendingDeepLink((cur) => (cur?.key === key ? null : cur));
@@ -703,7 +706,11 @@ export default function App() {
             const res = await respondToInvite({ inviteId: inv.inviteId, action: 'accept' });
             setIncomingInvite(null);
             if (res.ok) {
-              setPendingRoomCode(inv.roomCode);
+              if (res.room) {
+                setPendingAcceptedRoom(res.room);
+              } else {
+                setPendingRoomCode(inv.roomCode);
+              }
               setActiveTab('games');
             }
           } finally {

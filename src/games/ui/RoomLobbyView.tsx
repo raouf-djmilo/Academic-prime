@@ -50,6 +50,7 @@ interface RoomLobbyViewProps {
   onInvite: () => void;
   onToggleReady: (nextReady: boolean) => void;
   onStart: (soloMode?: boolean) => void;
+  onHostCloseRoom?: () => void;
 }
 
 export function RoomLobbyView({
@@ -66,6 +67,7 @@ export function RoomLobbyView({
   onInvite,
   onToggleReady,
   onStart,
+  onHostCloseRoom,
 }: RoomLobbyViewProps) {
   const { snapshot } = useVoiceSession();
   const hostP =
@@ -341,28 +343,50 @@ export function RoomLobbyView({
               >
                 Practice Solo While Waiting
               </button>
+              {onHostCloseRoom && (
+                <button
+                  type="button"
+                  disabled={busyLobbyAction}
+                  onClick={onHostCloseRoom}
+                  className="w-full h-8 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                >
+                  Close Room
+                </button>
+              )}
             </>
           ) : (
-            <button
-              type="button"
-              disabled={!isGuestReady || busyLobbyAction}
-              onClick={() => onStart(false)}
-              className={`tactile-25d w-full h-11 rounded-2xl text-sm font-black inline-flex items-center justify-center gap-2 transition-colors ${
-                isGuestReady
-                  ? 'tactile-25d-interactive bg-[#0EA5E9] border-[#0284C7] text-white'
-                  : 'bg-[#E2E8F0] border-[#CBD5E1] text-[#64748B] cursor-not-allowed'
-              }`}
-              style={{ ['--lip-color' as string]: isGuestReady ? '#0284C7' : '#CBD5E1' }}
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>
-                {busyLobbyAction
-                  ? 'Starting...'
-                  : isGuestReady
-                  ? 'Start Match'
-                  : `Waiting for ${oppCard.displayName} to Ready`}
-              </span>
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={!isGuestReady || busyLobbyAction}
+                onClick={() => onStart(false)}
+                className={`tactile-25d w-full h-11 rounded-2xl text-sm font-black inline-flex items-center justify-center gap-2 transition-colors ${
+                  isGuestReady
+                    ? 'tactile-25d-interactive bg-[#0EA5E9] border-[#0284C7] text-white'
+                    : 'bg-[#E2E8F0] border-[#CBD5E1] text-[#64748B] cursor-not-allowed'
+                }`}
+                style={{ ['--lip-color' as string]: isGuestReady ? '#0284C7' : '#CBD5E1' }}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>
+                  {busyLobbyAction
+                    ? 'Starting...'
+                    : isGuestReady
+                    ? 'Start Match'
+                    : `Waiting for ${oppCard.displayName} to Ready`}
+                </span>
+              </button>
+              {onHostCloseRoom && (
+                <button
+                  type="button"
+                  disabled={busyLobbyAction}
+                  onClick={onHostCloseRoom}
+                  className="w-full h-8 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                >
+                  Close Room
+                </button>
+              )}
+            </div>
           )
         ) : (
           <div className="space-y-1.5">

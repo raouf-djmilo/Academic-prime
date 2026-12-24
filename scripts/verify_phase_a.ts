@@ -148,6 +148,22 @@ import {
   projectPublicPlayerProfile,
   resolveFriendRelationshipState,
 } from '../tgcloud/lib/friendFsm.js';
+// @ts-ignore JS shared server module
+import {
+  FRIEND_SEARCH_MAX_RESULTS,
+  FRIEND_SEARCH_RATE_LIMIT_PER_MIN,
+  isValidTelegramUsername,
+  levenshteinDistance,
+  normalizeSearchQuery,
+  rankFriendSearchResults,
+  scoreFriendSearchCandidate,
+} from '../tgcloud/lib/friendSearch.js';
+// @ts-ignore JS shared server module
+import {
+  evaluateMatchOutcome,
+  IDLE_ROOM_TTL_MS,
+  isRoomIdleExpired,
+} from '../tgcloud/lib/gameUtils.js';
 
 const ROOT = process.cwd();
 
@@ -1507,7 +1523,134 @@ function testRevision23APublicProfileAndDeepLinkQueue(): void {
     'friendRequests.js must implement idempotent inspectFriendProfile, cancel & remove'
   );
 
+  // 6) Zero dynamic import() anywhere in tgcloud/ (unsupported in tgcloud V8 isolate)
+  const walkTgcloud = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTgcloud(full));
+      else if (entry.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  for (const jsFile of walkTgcloud(path.join(ROOT, 'tgcloud'))) {
+    const src = fs.readFileSync(jsFile, 'utf8');
+    assert.ok(!/\bimport\s*\(/.test(src), `Unsupported dynamic import() in ${jsFile}`);
+  }
+
   console.log('PASS Revision 23A Deterministic Deep-Link Queue, 6-State Friend FSM, 24h Cooldown & Public Projection');
+}
+
+function testRevision23BRoomLifecycleAndHybridSearch(): void {
+  const now = 1_750_000_000_000;
+
+  // 1) Idle waiting room 15-minute TTL
+  assert.equal(IDLE_ROOM_TTL_MS, 15 * 60 * 1000);
+  assert.equal(
+    isRoomIdleExpired({ status: 'waiting', createdAt: now - 10 * 60_000, expiresAt: now + 3_600_000 }, now),
+    false
+  );
+  assert.equal(
+    isRoomIdleExpired({ status: 'waiting', createdAt: now - 16 * 60_000, expiresAt: now + 3_600_000 }, now),
+    true,
+    'Waiting room idle > 15m must expire'
+  );
+  assert.equal(
+    isRoomIdleExpired({ status: 'active', createdAt: now - 20 * 60_000, expiresAt: now + 3_600_000 }, now),
+    false,
+    'Active room within 24h TTL must not idle-expire'
+  );
+
+  // 2) Turn-Based Fairness: never settle Victory before BOTH distinct participants submit
+  const oneSubmitted = evaluateMatchOutcome(
+    [
+      { userId: '1', status: 'submitted', score: 250, timeMs: 18000 },
+      { userId: '2', status: 'joined', score: 0, timeMs: 0 },
+    ],
+    '1'
+  );
+  assert.equal(oneSubmitted.settled, false);
+  assert.equal(oneSubmitted.winnerUserId, null);
+  assert.equal(oneSubmitted.viewerOutcome, 'waiting');
+
+  const bothSubmitted = evaluateMatchOutcome(
+    [
+      { userId: '1', status: 'submitted', score: 250, timeMs: 18000 },
+      { userId: '2', status: 'submitted', score: 250, timeMs: 14000 },
+    ],
+    '2'
+  );
+  assert.equal(bothSubmitted.settled, true);
+  assert.equal(bothSubmitted.winnerUserId, '2', 'Faster timeMs breaks score tie');
+  assert.equal(bothSubmitted.viewerOutcome, 'win');
+
+  // 3) Hybrid Friend Search Ranking Equation + Rate Limit Constant
+  assert.equal(FRIEND_SEARCH_RATE_LIMIT_PER_MIN, 20);
+  assert.equal(FRIEND_SEARCH_MAX_RESULTS, 8);
+  assert.equal(normalizeSearchQuery('  @@RaoufA7 '), 'raoufa7');
+  assert.equal(isValidTelegramUsername('raoufa7'), true);
+  assert.equal(isValidTelegramUsername('ab'), false);
+  assert.equal(isValidTelegramUsername('bad-handle!'), false);
+  assert.equal(levenshteinDistance('raouf', 'raoufa7'), 2);
+
+  const sExact = scoreFriendSearchCandidate({
+    username: 'raoufa7',
+    query: 'raoufa7',
+    lastSeenAt: now - 1000,
+    nowMs: now,
+  });
+  const sPrefix = scoreFriendSearchCandidate({
+    username: 'raoufa7_pro',
+    query: 'raoufa7',
+    lastSeenAt: now - 1000,
+    nowMs: now,
+  });
+  const sFuzzy = scoreFriendSearchCandidate({
+    username: 'xraoufa8',
+    query: 'raoufa7',
+    lastSeenAt: now - 1000,
+    nowMs: now,
+  });
+  assert.ok(sExact > sPrefix && sPrefix > sFuzzy, `Expected exact (${sExact}) > prefix (${sPrefix}) > fuzzy (${sFuzzy})`);
+
+  const ranked = rankFriendSearchResults(
+    [
+      { username: 'xraoufa8', displayName: 'Fuzzy', lastSeenAt: now },
+      { username: 'raoufa7_pro', displayName: 'Prefix', lastSeenAt: now },
+      { username: 'raoufa7', displayName: 'Exact', lastSeenAt: now },
+      { username: 'unrelated_user', displayName: 'Other', lastSeenAt: now },
+    ],
+    '@raoufa7',
+    now
+  );
+  assert.equal(ranked.length, 3);
+  assert.equal(ranked[0].username, 'raoufa7');
+  assert.equal(ranked[1].username, 'raoufa7_pro');
+
+  // 4) Backend Host Close, Presence Clear, Join Idempotency, Zero Open Bot DM, Search Endpoint
+  const ghSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(ghSrc.includes('clearPresenceForRoom'), 'Must clear user_presence.in_room_code on close/finish/expire');
+  assert.ok(ghSrc.includes('expirePendingInvitesForRoom'), 'Must expire pending game_invites on close/expire');
+  assert.ok(ghSrc.includes("status: 'closed'"), 'Host close must set room status to closed');
+  assert.ok(ghSrc.includes('notif:join:'), 'Join DM must be guarded by idempotency key');
+  assert.ok(!/text:\s*['"]Open Bot['"]/.test(ghSrc), 'Direct Bot DM must not include redundant Open Bot button');
+
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/searchGameFriends.js')));
+  const frSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/friendRequests.js'), 'utf8');
+  assert.ok(
+    frSrc.includes('handleSearchGameFriends') &&
+      frSrc.includes('rl:fsearch:') &&
+      frSrc.includes('external_telegram_user'),
+    'friendRequests.js must implement rate-limited hybrid search'
+  );
+
+  // 5) Frontend real avatar in InviteGlassModal + Turn-Based Fairness + Host Close termination
+  const igmSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/InviteGlassModal.tsx'), 'utf8');
+  assert.ok(!igmSrc.includes('buildRoomPreviewSvgDataUri'), 'InviteGlassModal must use native React VS card with real PlayerAvatar');
+  const shellSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8');
+  assert.ok(shellSrc.includes('Host closed the room.') && shellSrc.includes('Round Submitted'), 'GameStageShell must enforce host close exit & turn-based fairness');
+
+  console.log('PASS Revision 23B Room Lifecycle FSM, Host Close, Idle 15m TTL, Turn-Based Fairness & Hybrid Search');
 }
 
 testSpriteManifest();
@@ -1528,5 +1671,6 @@ testRevision22LobbyAndNotifications();
 testRevision225EdgeCardsAndPreparedShare();
 testRevision226ShareIsolationAndV8SafeCards();
 testRevision23APublicProfileAndDeepLinkQueue();
+testRevision23BRoomLifecycleAndHybridSearch();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B VERIFICATION CHECKS PASSED');

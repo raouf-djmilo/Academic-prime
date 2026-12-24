@@ -139,7 +139,13 @@ export const haptics = {
 export async function callServerlessEndpoint<TResponse = unknown>(
   endpoint: string,
   payload: Record<string, unknown> = {}
-): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; data?: TResponse }> {
+): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  data?: TResponse;
+  error?: string;
+  errorCode?: string;
+}> {
   const tg = getTelegramWebApp();
   if (tg?.initData && tg.initData.length > 0 && tg?.Serverless?.call) {
     try {
@@ -167,8 +173,17 @@ export async function callServerlessEndpoint<TResponse = unknown>(
         }
       });
       return { ok: true, source: 'tgcloud', data };
-    } catch {
-      // Fall back to local preview cache if endpoint offline
+    } catch (err) {
+      const e = err as { message?: string; type?: string; parameters?: Record<string, unknown> };
+      if (e?.type === 'ENDPOINT_ERROR') {
+        return {
+          ok: false,
+          source: 'tgcloud',
+          error: e.message || 'Request failed.',
+          errorCode: typeof e.parameters?.code === 'string' ? e.parameters.code : undefined,
+        };
+      }
+      // Fall back to local preview cache if endpoint unreachable outside live cloud
     }
   }
   return { ok: true, source: 'local-preview' };

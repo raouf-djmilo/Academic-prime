@@ -3,14 +3,15 @@
 // - Clean Add Friend bar + Share Friend Card (2s anti-spam throttle)
 // - Separate Pending Requests section (shown only when non-empty)
 // - Smart online-first sorting for Accepted Friends (Online -> In Room -> Name)
-import React, { useMemo, useRef, useState } from 'react';
-import { AtSign, Check, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AtSign, Check, Clock, Search, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { requestTelegramWriteAccess } from '../core/inviteClient';
 import {
   cancelFriendRequest,
   prepareAndShareTelegramFriendLink,
   respondToFriendRequest,
+  searchGameFriends,
   sendFriendRequest,
 } from '../core/roomClient';
 import {
@@ -24,6 +25,7 @@ import { PlayerAvatar } from './PlayerAvatar';
 import type {
   FriendPresence,
   FriendRequestItem,
+  FriendSearchResult,
   GamePlayerIdentity,
   GameProfile,
 } from '../core/types';
@@ -67,7 +69,62 @@ export function FriendsTab({
   const [reqBusyId, setReqBusyId] = useState<string | null>(null);
   const [sendingReq, setSendingReq] = useState(false);
   const [sharingFriendCard, setSharingFriendCard] = useState(false);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchStatus, setSearchStatus] = useState<
+    'idle' | 'too_short' | 'found' | 'external_telegram_user' | 'no_results' | 'rate_limited'
+  >('idle');
+  const [searchResults, setSearchResults] = useState<FriendSearchResult[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchActionUserId, setSearchActionUserId] = useState<string | null>(null);
   const lastShareTsRef = useRef(0);
+  const searchSeqRef = useRef(0);
+
+  // Revision 23B — Debounced (220ms) Hybrid @username Search with AbortController race guard
+  useEffect(() => {
+    const clean = usernameInput.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) {
+      setSearchStatus('idle');
+      setSearchResults([]);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+    if (clean.length < 3) {
+      setSearchStatus('too_short');
+      setSearchResults([]);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const seq = ++searchSeqRef.current;
+    setSearchLoading(true);
+    setSearchError(null);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchGameFriends(clean, controller.signal);
+        if (controller.signal.aborted || seq !== searchSeqRef.current) return;
+        setSearchStatus(res.status);
+        setSearchResults(res.results || []);
+        setSearchError(res.error || null);
+      } catch {
+        if (controller.signal.aborted || seq !== searchSeqRef.current) return;
+        setSearchStatus('no_results');
+        setSearchResults([]);
+      } finally {
+        if (!controller.signal.aborted && seq === searchSeqRef.current) {
+          setSearchLoading(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [usernameInput]);
 
   const sortedFriends = useMemo(
     () =>
@@ -183,6 +240,52 @@ export function FriendsTab({
     }
   };
 
+  const handleSearchAddFriend = async (target: FriendSearchResult) => {
+    if (searchActionUserId) return;
+    setSearchActionUserId(target.userId);
+    haptics.tap('medium');
+    try {
+      if (target.relationship === 'pending_in' && target.requestId) {
+        const res = await respondToFriendRequest({ requestId: target.requestId, action: 'accept' });
+        if (res.ok) {
+          haptics.success();
+          setSearchResults((prev) =>
+            prev.map((r) =>
+              r.userId === target.userId ? { ...r, relationship: 'friends', requestId: null } : r
+            )
+          );
+          onNotice(`You and ${target.displayName} are now friends.`);
+          onRefresh();
+        } else {
+          onNotice(res.error || 'Could not accept friend request.');
+        }
+        return;
+      }
+
+      const res = await sendFriendRequest({ targetUserId: target.userId });
+      if (res.ok) {
+        haptics.success();
+        setSearchResults((prev) =>
+          prev.map((r) =>
+            r.userId === target.userId
+              ? {
+                  ...r,
+                  relationship:
+                    res.autoAccepted || res.alreadyFriends ? 'friends' : 'pending_out',
+                }
+              : r
+          )
+        );
+        onNotice(res.message || 'Friend request sent.');
+        onRefresh();
+      } else {
+        onNotice(res.error || 'Could not send friend request.');
+      }
+    } finally {
+      setSearchActionUserId(null);
+    }
+  };
+
   return (
     <div className="space-y-4 pb-nav-safe">
       {/* Compact Stats Strip */}
@@ -231,28 +334,164 @@ export function FriendsTab({
           </button>
         </div>
 
-        {/* Clean Add Friend Bar */}
-        <form onSubmit={handleSendRequest} className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <AtSign className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={usernameInput}
-              onChange={(e) => setUsernameInput(e.target.value)}
-              placeholder="Add friend by @username"
-              className="w-full h-10 pl-8 pr-3 rounded-2xl bg-white border border-[#E2E8F0] focus:border-[#0284C7] outline-none text-xs font-bold text-[#0F172A] placeholder:text-[#94A3B8]"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={busyAction || sendingReq}
-            className="tactile-25d tactile-25d-interactive h-10 px-3.5 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center gap-1 shrink-0"
-            style={{ ['--lip-color' as string]: '#CBD5E1' }}
-          >
-            <Send className="w-3 h-3" />
-            <span>{sendingReq ? '...' : 'Add'}</span>
-          </button>
-        </form>
+        {/* Hybrid Smart @username Search Bar (Registered + External Telegram Fallback) */}
+        <div className="space-y-2">
+          <form onSubmit={handleSendRequest} className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="Search by @username (3+ chars)"
+                className="w-full h-10 pl-8 pr-8 rounded-2xl bg-white border border-[#E2E8F0] focus:border-[#0284C7] outline-none text-xs font-bold text-[#0F172A] placeholder:text-[#94A3B8]"
+              />
+              {usernameInput && (
+                <button
+                  type="button"
+                  onClick={() => setUsernameInput('')}
+                  aria-label="Clear search"
+                  className="w-6 h-6 rounded-full text-[#94A3B8] hover:text-[#475569] absolute right-2 top-1/2 -translate-y-1/2 flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={busyAction || sendingReq || usernameInput.trim().replace(/^@+/, '').length < 3}
+              className="tactile-25d tactile-25d-interactive h-10 px-3.5 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+              style={{ ['--lip-color' as string]: '#CBD5E1' }}
+            >
+              <Send className="w-3 h-3" />
+              <span>{sendingReq ? '...' : 'Add'}</span>
+            </button>
+          </form>
+
+          {searchLoading && (
+            <div className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 text-[11px] font-bold text-[#64748B]">
+              Searching Premium Academic players...
+            </div>
+          )}
+
+          {!searchLoading && searchStatus === 'rate_limited' && (
+            <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2.5 text-[11px] font-bold text-[#B45309]">
+              {searchError || 'Too many searches. Please wait a minute.'}
+            </div>
+          )}
+
+          {!searchLoading && searchStatus === 'found' && searchResults.length > 0 && (
+            <div className="tactile-25d rounded-3xl bg-white p-3 space-y-2">
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] px-1">
+                Search Results ({searchResults.length})
+              </p>
+              {searchResults.map((cand) => {
+                const rankClass = RANK_BADGE_STYLES[cand.rankTier] || RANK_BADGE_STYLES.Bronze;
+                const busyRow = searchActionUserId === cand.userId;
+                return (
+                  <div
+                    key={cand.userId}
+                    className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex items-center justify-between gap-2.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        onInspectPlayer?.(cand.userId);
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                    >
+                      <PlayerAvatar
+                        userId={cand.userId}
+                        displayName={cand.displayName}
+                        avatarUrl={cand.avatarUrl}
+                        isOnline={cand.isOnline}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-xs font-black text-[#0F172A] truncate">
+                            {cand.displayName}
+                          </p>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md border text-[8.5px] font-black leading-none shrink-0 ${rankClass}`}
+                          >
+                            {cand.rankTier}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] font-bold text-[#64748B] truncate">
+                          {cand.username ? `@${cand.username}` : 'Premium Academic'}
+                          {' · '}
+                          {cand.tokens} Tokens
+                        </p>
+                      </div>
+                    </button>
+
+                    {cand.relationship === 'friends' ? (
+                      <span className="h-7 px-2.5 rounded-xl bg-[#DCFCE7] border border-[#86EFAC] text-[#15803D] text-[10.5px] font-black inline-flex items-center gap-1 shrink-0">
+                        <Check className="w-3 h-3" strokeWidth={2.8} />
+                        <span>Friends</span>
+                      </span>
+                    ) : cand.relationship === 'pending_out' ? (
+                      <span className="h-7 px-2.5 rounded-xl bg-[#F1F5F9] border border-[#CBD5E1] text-[#475569] text-[10.5px] font-black inline-flex items-center gap-1 shrink-0">
+                        <Clock className="w-3 h-3" />
+                        <span>Sent</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyRow}
+                        onClick={() => handleSearchAddFriend(cand)}
+                        className={`h-8 px-2.5 rounded-xl text-[11px] font-black inline-flex items-center gap-1 shrink-0 border ${
+                          cand.relationship === 'pending_in'
+                            ? 'bg-[#10B981] border-[#059669] text-white'
+                            : 'bg-[#0EA5E9] border-[#0284C7] text-white'
+                        }`}
+                      >
+                        {cand.relationship === 'pending_in' ? (
+                          <Check className="w-3 h-3" strokeWidth={2.8} />
+                        ) : (
+                          <UserPlus className="w-3 h-3" />
+                        )}
+                        <span>
+                          {busyRow
+                            ? '...'
+                            : cand.relationship === 'pending_in'
+                            ? 'Accept'
+                            : 'Add Friend'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {!searchLoading && searchStatus === 'external_telegram_user' && (
+            <div className="tactile-25d rounded-3xl bg-[#F0F9FF] border-[#BAE6FD] p-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs font-black text-[#0F172A] truncate inline-flex items-center gap-1">
+                  <AtSign className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                  <span>{usernameInput.trim().replace(/^@+/, '').toLowerCase()} is not on Premium Academic yet</span>
+                </p>
+                <p className="text-[11px] font-bold text-[#475569] leading-snug">
+                  Send your Profile Card in Telegram so they can join and add you in one tap.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={sharingFriendCard}
+                onClick={handleShareFriendLink}
+                className="tactile-25d tactile-25d-interactive h-9 px-3 rounded-xl bg-[#0EA5E9] border-[#0284C7] text-white text-[11px] font-black inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
+                style={{ ['--lip-color' as string]: '#0284C7' }}
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{sharingFriendCard ? '...' : 'Send Profile Card'}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Dedicated Pending Requests Section (Incoming & Sent, strictly separated from Accepted Friends) */}
         {hasRequests && (
@@ -476,7 +715,7 @@ export function FriendsTab({
       {/* Compact Bot Alerts Strip at bottom — keeps Friends list uncluttered */}
       <section className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <NotifyBellEmblem className="w-7 h-7 shrink-0" />
+          <NotifyBellEmblem className="w-8 h-8 shrink-0" />
           <p className="text-[11.5px] font-bold text-[#475569] leading-snug truncate">
             {writeGranted ? 'Telegram match alerts are on' : 'Allow bot DMs when you are away'}
           </p>

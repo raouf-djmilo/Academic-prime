@@ -47,6 +47,8 @@ interface GameStageShellProps {
   onFriendsChanged?: () => void;
   onProfileUpdated: (profile: GameProfile) => void;
   onRematch: (gameId: string) => void;
+  onHostCloseRoom?: (room: GameRoomRecord) => void;
+  onRoomTerminated?: (reason: string) => void;
   onClose: () => void;
 }
 
@@ -62,6 +64,8 @@ export function GameStageShell({
   onFriendsChanged,
   onProfileUpdated,
   onRematch,
+  onHostCloseRoom,
+  onRoomTerminated,
   onClose,
 }: GameStageShellProps) {
   const [room, setRoom] = useState<GameRoomRecord>(initialRoom);
@@ -96,6 +100,8 @@ export function GameStageShell({
   onProfileUpdatedRef.current = onProfileUpdated;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onRoomTerminatedRef = useRef(onRoomTerminated);
+  onRoomTerminatedRef.current = onRoomTerminated;
 
   const manifest = getGameManifest(room.gameId);
   useTelegramBackButton(true, () => {
@@ -110,9 +116,10 @@ export function GameStageShell({
     setRoom(initialRoom);
   }, [initialRoom.roomCode, initialRoom.participants.length, initialRoom.status]);
 
-  // Visibility-aware silent 2.0s auto-poll while waiting in lobby or waiting for friend's turn
+  // Visibility-aware silent 2.0s auto-poll while waiting in lobby or waiting for friend's turn.
+  // Also enforces deterministic Host Close / Room Expiry exit (tears down voice cleanly via unmount).
   useEffect(() => {
-    if (phase === 'playing' || room.status === 'finished' || room.status === 'expired') return;
+    if (phase === 'playing' || room.status === 'finished') return;
     let active = true;
     let inFlight = false;
     const poll = async () => {
@@ -120,7 +127,16 @@ export function GameStageShell({
       inFlight = true;
       try {
         const res = await getGameRoom(room.roomCode);
-        if (active && res.room) {
+        if (!active) return;
+        if (res.errorCode === 'ROOM_CLOSED' || res.room?.status === 'closed') {
+          onRoomTerminatedRef.current?.('Host closed the room.');
+          return;
+        }
+        if (res.errorCode === 'ROOM_EXPIRED' || res.room?.status === 'expired') {
+          onRoomTerminatedRef.current?.('This room has expired.');
+          return;
+        }
+        if (res.room) {
           setRoom(res.room);
           onRoomUpdatedRef.current(res.room);
           // Simultaneous match start: once Host sets phase='playing', Guest auto-enters too
@@ -286,18 +302,28 @@ export function GameStageShell({
 
   const myResult = room.participants.find((p) => p.userId === currentUser.telegramId);
   const opponent = room.participants.find((p) => p.userId !== currentUser.telegramId);
-  const effectiveWinner =
-    winnerUserId !== null
-      ? winnerUserId
-      : room.status === 'finished' &&
-        myResult?.status === 'submitted' &&
-        opponent?.status === 'submitted'
-      ? myResult.score > opponent.score
-        ? myResult.userId
-        : opponent.score > myResult.score
-        ? opponent.userId
-        : null
-      : null;
+  // Turn-Based Fairness: never declare Victory/Defeat/Draw until BOTH participants have submitted
+  const bothSubmitted = Boolean(
+    myResult?.status === 'submitted' && opponent?.status === 'submitted'
+  );
+  const matchSettled = room.status === 'finished' && bothSubmitted;
+  const effectiveWinner = !matchSettled
+    ? null
+    : winnerUserId !== null
+    ? winnerUserId
+    : myResult!.score > opponent!.score ||
+      (myResult!.score === opponent!.score &&
+        myResult!.timeMs > 0 &&
+        opponent!.timeMs > 0 &&
+        myResult!.timeMs < opponent!.timeMs)
+    ? myResult!.userId
+    : opponent!.score > myResult!.score ||
+      (myResult!.score === opponent!.score &&
+        myResult!.timeMs > 0 &&
+        opponent!.timeMs > 0 &&
+        opponent!.timeMs < myResult!.timeMs)
+    ? opponent!.userId
+    : null;
 
   return (
     <div
@@ -429,6 +455,15 @@ export function GameStageShell({
                     setBusyLobbyAction(false);
                   }
                 }}
+                onHostCloseRoom={
+                  onHostCloseRoom
+                    ? () => {
+                        haptics.tap('medium');
+                        sdk.audio.stopAll();
+                        onHostCloseRoom(room);
+                      }
+                    : undefined
+                }
                 onStart={async (soloMode = false) => {
                   setBusyLobbyAction(true);
                   haptics.tap('medium');
@@ -467,19 +502,26 @@ export function GameStageShell({
                   <ArenaTrophyEmblem className="w-9 h-9" />
                 </div>
                 <h2 className="text-xl font-black text-[#0F172A]">
-                  {room.status === 'finished'
+                  {matchSettled
                     ? effectiveWinner === currentUser.telegramId
                       ? 'Victory'
                       : effectiveWinner === null
                       ? 'Draw Match'
                       : 'Match Complete'
-                    : 'Round Complete'}
+                    : 'Round Submitted'}
                 </h2>
                 <p className="text-xs font-bold text-[#64748B]">
-                  {room.status === 'finished'
-                    ? 'Your Tokens and Arena XP have been updated.'
+                  {matchSettled
+                    ? 'Both players finished. Your Tokens and Arena XP have been updated.'
+                    : opponent
+                    ? `Waiting for ${opponent.displayName} to finish their turn.`
                     : 'Share the room link or wait for your friend to finish their turn.'}
                 </p>
+                {matchSettled && opponent && myResult && (
+                  <p className="text-[11px] font-black text-[#0284C7] num-tabular pt-0.5">
+                    You: {myResult.score} pts · {opponent.displayName}: {opponent.score} pts
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-center">

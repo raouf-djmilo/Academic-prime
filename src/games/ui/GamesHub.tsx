@@ -35,6 +35,7 @@ interface GamesHubProps {
   currentUser: GamePlayerIdentity;
   units: UnitModule[];
   pendingRoomCode?: string | null;
+  pendingAcceptedRoom?: GameRoomRecord | null;
   pendingDeepLink?: PendingDeepLink | null;
   authReady?: boolean;
   splashDone?: boolean;
@@ -42,6 +43,7 @@ interface GamesHubProps {
   openFriendsTab?: boolean;
   friendsRefreshNonce?: number;
   onPendingRoomHandled?: () => void;
+  onPendingAcceptedRoomHandled?: () => void;
   onConsumeDeepLink?: (key: string) => void;
   onPendingRequestsCountChange?: (count: number) => void;
   onActiveRoomChange?: (roomCode: string | null) => void;
@@ -65,6 +67,7 @@ export function GamesHub({
   currentUser,
   units,
   pendingRoomCode,
+  pendingAcceptedRoom = null,
   pendingDeepLink = null,
   authReady = true,
   splashDone = true,
@@ -72,6 +75,7 @@ export function GamesHub({
   openFriendsTab,
   friendsRefreshNonce = 0,
   onPendingRoomHandled,
+  onPendingAcceptedRoomHandled,
   onConsumeDeepLink,
   onPendingRequestsCountChange,
   onActiveRoomChange,
@@ -185,7 +189,7 @@ export function GamesHub({
           setActiveRoom(res.room);
           loadHub();
         } else {
-          showNotice(`Room ${normalizeRoomCode(targetCode)} was not found or expired.`);
+          showNotice(res.error || `Room ${normalizeRoomCode(targetCode)} was not found or expired.`);
         }
       });
     }
@@ -201,6 +205,13 @@ export function GamesHub({
   ]);
 
   useEffect(() => {
+    if (!pendingAcceptedRoom) return;
+    setActiveRoom(pendingAcceptedRoom);
+    onPendingAcceptedRoomHandled?.();
+    loadHub();
+  }, [pendingAcceptedRoom, onPendingAcceptedRoomHandled, loadHub]);
+
+  useEffect(() => {
     if (!pendingRoomCode) return;
     let cancelled = false;
     joinGameRoom({ roomCode: pendingRoomCode, currentUser }).then((res) => {
@@ -210,7 +221,7 @@ export function GamesHub({
         setActiveRoom(res.room);
         loadHub();
       } else {
-        showNotice(`Room ${normalizeRoomCode(pendingRoomCode)} was not found or expired.`);
+        showNotice(res.error || `Room ${normalizeRoomCode(pendingRoomCode)} was not found or expired.`);
       }
     });
     return () => {
@@ -263,7 +274,7 @@ export function GamesHub({
         setActiveRoom(res.room);
         loadHub();
       } else {
-        showNotice(`Room ${code} was not found or expired.`);
+        showNotice(res.error || `Room ${code} was not found or expired.`);
       }
     } finally {
       setBusy(false);
@@ -470,6 +481,16 @@ export function GamesHub({
             onRematch={(gameId) => {
               setActiveRoom(null);
               launchGame(getGameManifest(gameId) || GAME_REGISTRY[0], false);
+            }}
+            onHostCloseRoom={async (r) => {
+              setActiveRoom(null);
+              await handleCloseRoom(r);
+              loadHub();
+            }}
+            onRoomTerminated={(reason) => {
+              setActiveRoom(null);
+              showNotice(reason);
+              loadHub();
             }}
             onClose={() => {
               setActiveRoom(null);

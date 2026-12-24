@@ -8,6 +8,7 @@ import { AtSign, Check, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { requestTelegramWriteAccess } from '../core/inviteClient';
 import {
+  cancelFriendRequest,
   prepareAndShareTelegramFriendLink,
   respondToFriendRequest,
   sendFriendRequest,
@@ -35,6 +36,7 @@ interface FriendsTabProps {
   profile: GameProfile;
   busyAction: boolean;
   onInviteFriend: (friend: FriendPresence) => void;
+  onInspectPlayer?: (userId: string) => void;
   onRefresh: () => void;
   onNotice: (msg: string) => void;
 }
@@ -56,6 +58,7 @@ export function FriendsTab({
   profile,
   busyAction,
   onInviteFriend,
+  onInspectPlayer,
   onRefresh,
   onNotice,
 }: FriendsTabProps) {
@@ -79,7 +82,8 @@ export function FriendsTab({
   );
 
   const onlineCount = friends.filter((f) => f.isOnline).length;
-  const hasRequests = incomingRequests.length > 0 || outgoingRequests.length > 0;
+  const pendingCount = incomingRequests.length + outgoingRequests.length;
+  const hasRequests = pendingCount > 0;
 
   const handleEnableWriteAccess = async () => {
     haptics.tap('medium');
@@ -163,8 +167,24 @@ export function FriendsTab({
     }
   };
 
+  const handleCancelOutgoing = async (requestId: string) => {
+    setReqBusyId(requestId);
+    haptics.tap('light');
+    try {
+      const res = await cancelFriendRequest({ requestId });
+      if (res.ok) {
+        onNotice('Friend request cancelled.');
+        onRefresh();
+      } else {
+        onNotice(res.error || 'Could not cancel friend request.');
+      }
+    } finally {
+      setReqBusyId(null);
+    }
+  };
+
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-nav-safe">
       {/* Compact Stats Strip */}
       <section className="grid grid-cols-3 gap-2">
         <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2 text-center">
@@ -194,11 +214,11 @@ export function FriendsTab({
         </div>
       </section>
 
-      {/* Accepted Friends First — primary action above the fold */}
-      <section className="space-y-2.5">
+      {/* Add Friend + Pending Requests + Accepted Friends */}
+      <section className="space-y-3">
         <div className="flex items-center justify-between px-1">
           <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-[#64748B]">
-            Your Friends ({friends.length})
+            Accepted Friends ({friends.length})
           </h2>
           <button
             type="button"
@@ -207,7 +227,7 @@ export function FriendsTab({
             className="h-7 px-2.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-[10.5px] font-black inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
           >
             <Share2 className="w-3 h-3" />
-            <span>{sharingFriendCard ? 'Preparing...' : 'Share Card'}</span>
+            <span>{sharingFriendCard ? 'Preparing...' : 'Share Profile Card'}</span>
           </button>
         </div>
 
@@ -234,21 +254,36 @@ export function FriendsTab({
           </button>
         </form>
 
-        {/* Pending Friend Requests Card (only visible when requests exist) */}
+        {/* Dedicated Pending Requests Section (Incoming & Sent, strictly separated from Accepted Friends) */}
         {hasRequests && (
           <div className="tactile-25d rounded-3xl bg-white p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#0F172A] inline-flex items-center gap-1.5">
+                <UserPlus className="w-3.5 h-3.5 text-[#059669]" />
+                <span>Pending Requests ({pendingCount})</span>
+              </p>
+              {incomingRequests.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#DCFCE7] border border-[#86EFAC] text-[10px] font-black text-[#15803D] num-tabular">
+                  {incomingRequests.length} incoming
+                </span>
+              )}
+            </div>
+
             {incomingRequests.length > 0 && (
               <div className="space-y-2">
-                <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#059669] inline-flex items-center gap-1">
-                  <UserPlus className="w-3 h-3" />
-                  Incoming Requests ({incomingRequests.length})
-                </p>
                 {incomingRequests.map((req) => (
                   <div
                     key={req.requestId}
                     className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-2.5 flex items-center justify-between gap-2.5"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        onInspectPlayer?.(req.peer.userId);
+                      }}
+                      className="flex items-center gap-2.5 min-w-0 text-left flex-1"
+                    >
                       <PlayerAvatar
                         userId={req.peer.userId}
                         displayName={req.peer.displayName}
@@ -261,10 +296,10 @@ export function FriendsTab({
                           {req.peer.displayName}
                         </p>
                         <p className="text-[10.5px] font-bold text-[#047857] truncate">
-                          {req.peer.username ? `@${req.peer.username}` : req.peer.rankTier}
+                          {req.peer.username ? `@${req.peer.username}` : req.peer.rankTier} · View profile
                         </p>
                       </div>
-                    </div>
+                    </button>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
@@ -297,14 +332,21 @@ export function FriendsTab({
                 }`}
               >
                 <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B]">
-                  Waiting for Approval ({outgoingRequests.length})
+                  Sent Requests ({outgoingRequests.length})
                 </p>
                 {outgoingRequests.map((req) => (
                   <div
                     key={req.requestId}
                     className="flex items-center justify-between gap-2 text-xs py-1"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        onInspectPlayer?.(req.peer.userId);
+                      }}
+                      className="flex items-center gap-2 min-w-0 text-left flex-1"
+                    >
                       <PlayerAvatar
                         userId={req.peer.userId}
                         displayName={req.peer.displayName}
@@ -315,10 +357,15 @@ export function FriendsTab({
                       <span className="font-bold text-[#334155] truncate">
                         {req.peer.displayName}
                       </span>
-                    </div>
-                    <span className="text-[10.5px] font-extrabold text-[#64748B] shrink-0">
-                      Pending
-                    </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reqBusyId === req.requestId}
+                      onClick={() => handleCancelOutgoing(req.requestId)}
+                      className="h-7 px-2.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-extrabold text-[#DC2626] shrink-0 disabled:opacity-60"
+                    >
+                      {reqBusyId === req.requestId ? '...' : 'Cancel'}
+                    </button>
                   </div>
                 ))}
               </div>
@@ -360,7 +407,14 @@ export function FriendsTab({
                   key={friend.telegramId}
                   className="tactile-25d rounded-2xl bg-white p-3.5 flex items-center justify-between gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap('light');
+                      onInspectPlayer?.(friend.telegramId);
+                    }}
+                    className="flex items-center gap-3 min-w-0 text-left flex-1"
+                  >
                     <PlayerAvatar
                       userId={friend.telegramId}
                       displayName={friend.displayName}
@@ -400,7 +454,7 @@ export function FriendsTab({
                         </span>
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   <button
                     type="button"

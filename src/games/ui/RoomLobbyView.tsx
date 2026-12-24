@@ -44,6 +44,7 @@ interface RoomLobbyViewProps {
   shareHint: string | null;
   busyLobbyAction?: boolean;
   opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
+  onInspectPlayer?: (userId: string) => void;
   onAddFriend?: (userId: string) => void;
   onAcceptIncomingFriend?: (userId: string) => void;
   onInvite: () => void;
@@ -59,6 +60,7 @@ export function RoomLobbyView({
   shareHint,
   busyLobbyAction = false,
   opponentFriendState = 'friends',
+  onInspectPlayer,
   onAddFriend,
   onAcceptIncomingFriend,
   onInvite,
@@ -165,17 +167,24 @@ export function RoomLobbyView({
             <div className="flex flex-col items-center text-center gap-1 min-w-0">
               {oppCard ? (
                 <>
-                  <LiveVoiceAvatar
-                    userId={oppCard.userId}
-                    displayName={oppCard.displayName}
-                    avatarUrl={oppCard.avatarUrl}
-                    isOnline={oppCard.isOnline}
-                    size="xl"
-                  />
-                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-1">
-                    {oppCard.displayName}
-                    {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onInspectPlayer?.(oppCard.userId)}
+                    className="flex flex-col items-center text-center gap-1 min-w-0 w-full group"
+                    aria-label={`View ${oppCard.displayName} profile`}
+                  >
+                    <LiveVoiceAvatar
+                      userId={oppCard.userId}
+                      displayName={oppCard.displayName}
+                      avatarUrl={oppCard.avatarUrl}
+                      isOnline={oppCard.isOnline}
+                      size="xl"
+                    />
+                    <p className="text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full mt-1 transition-colors">
+                      {oppCard.displayName}
+                      {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
+                    </p>
+                  </button>
                   <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
                     <span>{oppCard.rankTier}</span>
                     <span className="text-[#CBD5E1]">·</span>

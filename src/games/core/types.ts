@@ -108,6 +108,34 @@ export interface FriendRequestItem {
   peer: FriendRequestPeer;
 }
 
+export type FriendRelationshipState =
+  | 'self'
+  | 'none'
+  | 'pending_in'
+  | 'pending_out'
+  | 'friends'
+  | 'declined_cooldown';
+
+export interface PublicPlayerProfile {
+  userId: string;
+  displayName: string;
+  username?: string;
+  avatarUrl?: string;
+  rankTier: RankTier;
+  tokens: number;
+  arcadeXp: number;
+  wins: number;
+  losses: number;
+  bestWinStreak: number;
+  memberSince: number;
+  isOnline: boolean;
+  inRoomCode?: string | null;
+  relationship: FriendRelationshipState;
+  requestId?: string | null;
+  cooldownUntil?: number | null;
+  materialized?: boolean;
+}
+
 export interface GameInvite {
   inviteId: string;
   roomCode: string;

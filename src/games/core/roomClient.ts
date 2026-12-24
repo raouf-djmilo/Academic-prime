@@ -13,6 +13,7 @@ import type {
   GameProfile,
   GameRoomRecord,
   PlayerIdentityCard,
+  PublicPlayerProfile,
   RankTier,
 } from './types';
 
@@ -800,10 +801,18 @@ export async function sendFriendRequest(params: {
 export async function respondToFriendRequest(params: {
   requestId: string;
   action: 'accept' | 'decline';
-}): Promise<{ ok: boolean; status?: 'accepted' | 'declined'; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  status?: 'accepted' | 'declined';
+  relationship?: PublicPlayerProfile['relationship'];
+  cooldownUntil?: number;
+  error?: string;
+}> {
   const res = await callServerlessEndpoint<{
     ok: boolean;
     status?: 'accepted' | 'declined';
+    relationship?: PublicPlayerProfile['relationship'];
+    cooldownUntil?: number;
     error?: string;
   }>('respondFriendRequest', {
     requestId: params.requestId,
@@ -813,6 +822,89 @@ export async function respondToFriendRequest(params: {
     return res.data;
   }
   return { ok: false, error: 'Open inside Telegram to respond to friend requests.' };
+}
+
+export async function inspectFriendProfile(params: {
+  targetUserId: string;
+  fromInviteCard?: boolean;
+}): Promise<{
+  ok: boolean;
+  notFound?: boolean;
+  profile?: PublicPlayerProfile;
+  error?: string;
+}> {
+  const numericId = Number(String(params.targetUserId || '').replace(/[^0-9]/g, ''));
+  if (!Number.isFinite(numericId) || numericId <= 0) {
+    return { ok: false, error: 'Invalid player ID.' };
+  }
+
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    notFound?: boolean;
+    profile?: PublicPlayerProfile;
+    error?: string;
+  }>('inspectFriendProfile', {
+    targetUserId: numericId,
+    fromInviteCard: Boolean(params.fromInviteCard),
+  });
+
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+
+  // Graceful local preview fallback
+  const store = readLocalStore();
+  const knownFriend = store.friends.find((f) => f.telegramId === String(numericId));
+  return {
+    ok: true,
+    profile: {
+      userId: String(numericId),
+      displayName: knownFriend?.displayName || `Player ${String(numericId).slice(-4)}`,
+      username: knownFriend?.username || '',
+      avatarUrl: knownFriend?.avatarUrl || knownFriend?.photoUrl || '',
+      rankTier: knownFriend?.rankTier || 'Bronze',
+      tokens: knownFriend?.tokens || 0,
+      arcadeXp: knownFriend?.arcadeXp || 0,
+      wins: knownFriend?.wins || 0,
+      losses: knownFriend?.losses || 0,
+      bestWinStreak: 0,
+      memberSince: knownFriend?.createdAt || Date.now(),
+      isOnline: Boolean(knownFriend?.isOnline),
+      inRoomCode: knownFriend?.inRoomCode || null,
+      relationship: knownFriend ? 'friends' : params.fromInviteCard ? 'pending_in' : 'none',
+      requestId: params.fromInviteCard ? `local_fr_${numericId}` : null,
+      materialized: Boolean(params.fromInviteCard && !knownFriend),
+    },
+  };
+}
+
+export async function cancelFriendRequest(params: {
+  requestId: string;
+}): Promise<{ ok: boolean; status?: 'cancelled'; error?: string }> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    status?: 'cancelled';
+    error?: string;
+  }>('cancelFriendRequest', { requestId: params.requestId });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return { ok: false, error: 'Open inside Telegram to cancel friend requests.' };
+}
+
+export async function removeFriend(params: {
+  targetUserId: string;
+}): Promise<{ ok: boolean; status?: 'removed'; error?: string }> {
+  const numericId = Number(String(params.targetUserId || '').replace(/[^0-9]/g, ''));
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    status?: 'removed';
+    error?: string;
+  }>('removeFriend', { targetUserId: numericId });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return { ok: false, error: 'Open inside Telegram to manage friends.' };
 }
 
 export async function addFriendByUsername(usernameRaw: string): Promise<{

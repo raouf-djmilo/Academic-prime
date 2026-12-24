@@ -1,7 +1,7 @@
 // Premium GamesHub Shell (Revision 20A)
 // Liquid Glass header stats (Tokens · XP · W-L), 2 tabs (Arena | Friends),
 // and persistent VoiceSessionProvider wrapped above GameStageShell.
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UnitModule } from '../../types/ielts';
 import { haptics } from '../../services/tgServerless';
 import { GAME_REGISTRY, getGameManifest } from '../core/registry';
@@ -13,13 +13,14 @@ import {
   joinGameRoom,
   normalizeRoomCode,
   prepareAndShareTelegramRoomInvite,
-  sendFriendRequest,
 } from '../core/roomClient';
+import { canConsumeDeepLink, type PendingDeepLink } from '../core/deepLinkRouter';
 import { VoiceSessionProvider } from '../voice/VoiceSessionProvider';
 import { ArenaTab } from './ArenaTab';
 import { FriendsTab } from './FriendsTab';
 import { TokenCoinEmblem, XpBoltEmblem } from './GameIcons';
 import { GameStageShell } from './GameStageShell';
+import { PlayerProfileModal } from './PlayerProfileModal';
 import type {
   FriendPresence,
   FriendRequestItem,
@@ -27,17 +28,22 @@ import type {
   GamePlayerIdentity,
   GameProfile,
   GameRoomRecord,
+  PublicPlayerProfile,
 } from '../core/types';
 
 interface GamesHubProps {
   currentUser: GamePlayerIdentity;
   units: UnitModule[];
   pendingRoomCode?: string | null;
-  pendingFriendId?: string | null;
+  pendingDeepLink?: PendingDeepLink | null;
+  authReady?: boolean;
+  splashDone?: boolean;
+  consumedDeepLinks?: ReadonlySet<string>;
   openFriendsTab?: boolean;
   friendsRefreshNonce?: number;
   onPendingRoomHandled?: () => void;
-  onPendingFriendHandled?: () => void;
+  onConsumeDeepLink?: (key: string) => void;
+  onPendingRequestsCountChange?: (count: number) => void;
   onActiveRoomChange?: (roomCode: string | null) => void;
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
 }
@@ -59,11 +65,15 @@ export function GamesHub({
   currentUser,
   units,
   pendingRoomCode,
-  pendingFriendId,
+  pendingDeepLink = null,
+  authReady = true,
+  splashDone = true,
+  consumedDeepLinks,
   openFriendsTab,
   friendsRefreshNonce = 0,
   onPendingRoomHandled,
-  onPendingFriendHandled,
+  onConsumeDeepLink,
+  onPendingRequestsCountChange,
   onActiveRoomChange,
   onSaveToSrs,
 }: GamesHubProps) {
@@ -74,8 +84,20 @@ export function GamesHub({
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestItem[]>([]);
   const [rooms, setRooms] = useState<GameRoomRecord[]>([]);
   const [activeRoom, setActiveRoom] = useState<GameRoomRecord | null>(null);
+  const [profileModalTarget, setProfileModalTarget] = useState<{
+    userId: string;
+    fromInviteCard: boolean;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
@@ -100,9 +122,11 @@ export function GamesHub({
     setProfile(res.gameProfile);
     setFriends(res.friends);
     setRooms(res.rooms);
-    setIncomingRequests(res.incomingFriendRequests || []);
+    const nextIncoming = res.incomingFriendRequests || [];
+    setIncomingRequests(nextIncoming);
     setOutgoingRequests(res.outgoingFriendRequests || []);
-  }, []);
+    onPendingRequestsCountChange?.(nextIncoming.length);
+  }, [onPendingRequestsCountChange]);
 
   useEffect(() => {
     loadHub();
@@ -114,24 +138,67 @@ export function GamesHub({
     }
   }, [openFriendsTab]);
 
+  // Revision 23A — Deterministic Deep-Link Consumption Gate:
+  // Consume(I) <=> AuthReady && SplashDone && TargetMounted && !Consumed(I.key)
   useEffect(() => {
-    if (!pendingFriendId) return;
-    let cancelled = false;
-    setSection('friends');
-    sendFriendRequest({ targetUserId: pendingFriendId }).then((res) => {
-      if (cancelled) return;
-      onPendingFriendHandled?.();
-      if (res.ok) {
-        showNotice(res.message || 'Friend request sent.');
-        loadHub();
-      } else if (res.error) {
-        showNotice(res.error);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pendingFriendId, onPendingFriendHandled, loadHub, showNotice]);
+    const consumed = consumedDeepLinks ?? new Set<string>();
+    if (
+      !canConsumeDeepLink({
+        intent: pendingDeepLink,
+        authReady,
+        splashDone,
+        targetMounted: true,
+        consumedKeys: consumed,
+      }) ||
+      !pendingDeepLink
+    ) {
+      return;
+    }
+
+    onConsumeDeepLink?.(pendingDeepLink.key);
+
+    if (pendingDeepLink.kind === 'friend') {
+      setSection('friends');
+      setProfileModalTarget({
+        userId: pendingDeepLink.value,
+        fromInviteCard: true,
+      });
+      return;
+    }
+
+    if (pendingDeepLink.kind === 'friends') {
+      setSection('friends');
+      loadHub();
+      return;
+    }
+
+    if (pendingDeepLink.kind === 'arena') {
+      setSection('arena');
+      return;
+    }
+
+    if (pendingDeepLink.kind === 'room') {
+      const targetCode = pendingDeepLink.value;
+      joinGameRoom({ roomCode: targetCode, currentUser }).then((res) => {
+        if (!isMountedRef.current) return;
+        if (res.room) {
+          setActiveRoom(res.room);
+          loadHub();
+        } else {
+          showNotice(`Room ${normalizeRoomCode(targetCode)} was not found or expired.`);
+        }
+      });
+    }
+  }, [
+    pendingDeepLink,
+    authReady,
+    splashDone,
+    consumedDeepLinks,
+    onConsumeDeepLink,
+    currentUser,
+    loadHub,
+    showNotice,
+  ]);
 
   useEffect(() => {
     if (!pendingRoomCode) return;
@@ -345,10 +412,42 @@ export function GamesHub({
           profile={profile}
           busyAction={busy}
           onInviteFriend={handleInviteFriend}
+          onInspectPlayer={(uid) => setProfileModalTarget({ userId: uid, fromInviteCard: false })}
           onRefresh={loadHub}
           onNotice={showNotice}
         />
       )}
+
+      {/* Public Friend Profile Modal (opened from deep-link friend_<ID> or tapping any friend/request) */}
+      <PlayerProfileModal
+        targetUserId={profileModalTarget?.userId ?? null}
+        fromInviteCard={Boolean(profileModalTarget?.fromInviteCard)}
+        onClose={() => setProfileModalTarget(null)}
+        onChallengeFriend={(targetProfile: PublicPlayerProfile) => {
+          setProfileModalTarget(null);
+          handleInviteFriend({
+            telegramId: targetProfile.userId,
+            displayName: targetProfile.displayName,
+            username: targetProfile.username,
+            avatarUrl: targetProfile.avatarUrl,
+            photoUrl: targetProfile.avatarUrl,
+            source: 'friend_request',
+            matchesPlayed: 0,
+            lastPlayedAt: 0,
+            createdAt: targetProfile.memberSince,
+            arcadeXp: targetProfile.arcadeXp,
+            tokens: targetProfile.tokens,
+            rankTier: targetProfile.rankTier,
+            wins: targetProfile.wins,
+            losses: targetProfile.losses,
+            lastSeenAt: Date.now(),
+            isOnline: targetProfile.isOnline,
+            inRoomCode: targetProfile.inRoomCode,
+          });
+        }}
+        onRelationshipChanged={loadHub}
+        onNotice={showNotice}
+      />
 
       {/* VoiceSessionProvider mounted ABOVE GameStageShell so audio stays live continuously */}
       {activeRoom && (

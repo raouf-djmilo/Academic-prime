@@ -61,12 +61,11 @@ import { AppSplash } from './components/AppSplash';
 import { SectionOpener } from './components/SectionOpener';
 import { ConfettiBurst } from './components/TactileIcons';
 
+import { respondToFriendRequest } from './games/core/roomClient';
 import {
-  parseFriendStartParam,
-  parseFriendsTabStartParam,
-  parseRoomStartParam,
-  respondToFriendRequest,
-} from './games/core/roomClient';
+  resolveInitialPendingDeepLink,
+  type PendingDeepLink,
+} from './games/core/deepLinkRouter';
 import { startPresenceLoop } from './games/core/presenceEngine';
 import {
   ackIncomingInvite,
@@ -95,8 +94,13 @@ const StreakSheet = lazy(() =>
 
 export default function App() {
   const initialSeed = isDemoPreviewEnabled() ? DEMO_USER_STATE : DEFAULT_USER_STATE;
+  const [pendingDeepLink, setPendingDeepLink] = useState<PendingDeepLink | null>(() =>
+    resolveInitialPendingDeepLink()
+  );
   const [user, setUser] = useState<UserProgressState>(() => loadUserStateLocal(initialSeed));
-  const [activeTab, setActiveTab] = useState<TabId>('learn');
+  const [activeTab, setActiveTab] = useState<TabId>(() =>
+    pendingDeepLink ? 'games' : 'learn'
+  );
   const [selectedUnitId, setSelectedUnitId] = useState<string>(UNIT_MODULES[0].id);
   const [activeLesson, setActiveLesson] = useState<{
     unit: UnitModule;
@@ -107,20 +111,24 @@ export default function App() {
   } | null>(null);
   const [autoExpandRadar, setAutoExpandRadar] = useState(false);
   const [bootstrapReady, setBootstrapReady] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
   const [lessonOpenSeq, setLessonOpenSeq] = useState(0);
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
   const [justIgnited, setJustIgnited] = useState(false);
   const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
-  const [pendingFriendId, setPendingFriendId] = useState<string | null>(null);
-  const [openFriendsTab, setOpenFriendsTab] = useState(false);
+  const [openFriendsTab, setOpenFriendsTab] = useState<boolean>(
+    () => pendingDeepLink?.kind === 'friend' || pendingDeepLink?.kind === 'friends'
+  );
   const [incomingInvite, setIncomingInvite] = useState<GameInvite | null>(null);
   const [incomingFriendReq, setIncomingFriendReq] = useState<FriendRequestItem | null>(null);
+  const [pendingGamesCount, setPendingGamesCount] = useState(0);
   const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
   const activeRoomCodeRef = useRef<string | null>(null);
   const dismissedFriendReqIdsRef = useRef<Set<string>>(new Set());
+  const consumedDeepLinksRef = useRef<Set<string>>(new Set());
 
   // Sync live learning preferences (audio speed, gloss language, exam mode, haptics)
   useEffect(() => {
@@ -132,7 +140,19 @@ export default function App() {
   useTelegramBackButton(Boolean(activeLesson), () => setActiveLesson(null));
 
   useEffect(() => {
+    const captureDeepLink = () => {
+      const detected = resolveInitialPendingDeepLink();
+      if (detected && !consumedDeepLinksRef.current.has(detected.key)) {
+        setPendingDeepLink(detected);
+        setActiveTab('games');
+        if (detected.kind === 'friend' || detected.kind === 'friends') {
+          setOpenFriendsTab(true);
+        }
+      }
+    };
+
     initTelegramNative();
+    captureDeepLink();
     const cleanupFreeze = installVisibilityFreeze(() => {
       window.speechSynthesis?.cancel();
       flushPendingProfileSync();
@@ -148,20 +168,8 @@ export default function App() {
       .catch(() => {})
       .finally(() => {
         if (!cancelled) {
+          captureDeepLink();
           setBootstrapReady(true);
-          const deepLinkRoom = parseRoomStartParam();
-          const deepLinkFriend = parseFriendStartParam();
-          if (deepLinkRoom) {
-            setPendingRoomCode(deepLinkRoom);
-            setActiveTab('games');
-          } else if (deepLinkFriend) {
-            setPendingFriendId(deepLinkFriend);
-            setOpenFriendsTab(true);
-            setActiveTab('games');
-          } else if (parseFriendsTabStartParam()) {
-            setOpenFriendsTab(true);
-            setActiveTab('games');
-          }
         }
       });
 
@@ -182,6 +190,7 @@ export default function App() {
       if (!active || document.visibilityState !== 'visible') return;
       const { invites, friendRequests } = await pollIncomingNotifications();
       if (!active) return;
+      setPendingGamesCount((invites?.length || 0) + (friendRequests?.length || 0));
       const next = invites[0] || null;
       if (next && next.inviteId !== incomingInvite?.inviteId) {
         setIncomingInvite(next);
@@ -545,7 +554,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen canvas-dots flex flex-col">
-      <AppSplash ready={bootstrapReady} />
+      <AppSplash ready={bootstrapReady} onDone={() => setSplashDone(true)} />
       <ConfettiBurst active={confettiBurst} />
 
       <TopHud
@@ -585,11 +594,18 @@ export default function App() {
                 }}
                 units={UNIT_MODULES}
                 pendingRoomCode={pendingRoomCode}
-                pendingFriendId={pendingFriendId}
+                pendingDeepLink={pendingDeepLink}
+                authReady={bootstrapReady}
+                splashDone={splashDone}
+                consumedDeepLinks={consumedDeepLinksRef.current}
                 openFriendsTab={openFriendsTab}
                 friendsRefreshNonce={friendsRefreshNonce}
                 onPendingRoomHandled={() => setPendingRoomCode(null)}
-                onPendingFriendHandled={() => setPendingFriendId(null)}
+                onConsumeDeepLink={(key) => {
+                  consumedDeepLinksRef.current.add(key);
+                  setPendingDeepLink((cur) => (cur?.key === key ? null : cur));
+                }}
+                onPendingRequestsCountChange={(count) => setPendingGamesCount(count)}
                 onActiveRoomChange={(code) => {
                   activeRoomCodeRef.current = code;
                 }}
@@ -666,7 +682,12 @@ export default function App() {
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} dueVocabCount={dueVocabCount} />
+      <BottomNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        dueVocabCount={dueVocabCount}
+        pendingGamesCount={pendingGamesCount}
+      />
 
       <InviteGlassModal
         invite={incomingInvite}

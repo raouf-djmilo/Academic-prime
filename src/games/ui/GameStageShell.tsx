@@ -22,6 +22,7 @@ import {
 } from '../core/roomClient';
 import { ArenaTrophyEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
+import { PlayerProfileModal } from './PlayerProfileModal';
 import { RoomLobbyView } from './RoomLobbyView';
 import { VoiceGlassDock } from './VoiceGlassDock';
 import { buildRoomPreviewSvgDataUri } from '../core/vsCard';
@@ -85,6 +86,7 @@ export function GameStageShell({
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [busyLobbyAction, setBusyLobbyAction] = useState(false);
   const [sharingRoomCard, setSharingRoomCard] = useState(false);
+  const [inspectPlayerId, setInspectPlayerId] = useState<string | null>(null);
   const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
   const lastShareTsRef = useRef(0);
   const cleanupFnsRef = useRef<Array<() => void>>([]);
@@ -376,6 +378,10 @@ export function GameStageShell({
                 shareHint={shareHint}
                 busyLobbyAction={busyLobbyAction}
                 opponentFriendState={opponentFriendState}
+                onInspectPlayer={(uid) => {
+                  haptics.tap('light');
+                  setInspectPlayerId(uid);
+                }}
                 onAddFriend={async (targetUserId) => {
                   haptics.tap('light');
                   const res = await sendFriendRequest({ targetUserId });
@@ -548,6 +554,15 @@ export function GameStageShell({
 
       {/* Persistent Continuous Voice Dock across Lobby -> Match -> Summary */}
       <VoiceGlassDock peerNames={peerNames} />
+
+      {/* Public Player Profile Modal (opens over Lobby without disconnecting WebRTC voice) */}
+      <PlayerProfileModal
+        targetUserId={inspectPlayerId}
+        fromInviteCard={false}
+        onClose={() => setInspectPlayerId(null)}
+        onRelationshipChanged={() => onFriendsChanged?.()}
+        onNotice={flashHint}
+      />
 
       {/* In-Room Friend Invite Sheet (sends dual-channel Room Invite popup OR Telegram Mini App deep link) */}
       {inviteSheetOpen && (

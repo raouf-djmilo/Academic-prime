@@ -137,6 +137,17 @@ import {
   isAllowedTelegramAvatarUrl,
 } from '../tgcloud/lib/inviteCards.js';
 import { buildRoomPreviewSvgDataUri } from '../src/games/core/vsCard';
+import {
+  canConsumeDeepLink,
+  extractRawStartParam,
+  parsePendingDeepLink,
+} from '../src/games/core/deepLinkRouter';
+// @ts-ignore JS shared server module
+import {
+  DECLINE_COOLDOWN_MS,
+  projectPublicPlayerProfile,
+  resolveFriendRelationshipState,
+} from '../tgcloud/lib/friendFsm.js';
 
 const ROOT = process.cwd();
 
@@ -770,11 +781,13 @@ function testZeroEmojis(): void {
     'src/games/core/presenceEngine.ts',
     'src/games/core/inviteClient.ts',
     'src/games/core/roomClient.ts',
+    'src/games/core/deepLinkRouter.ts',
     'src/games/core/vsCard.ts',
     'src/games/core/seededRng.ts',
     'src/games/ui/GamesHub.tsx',
     'src/games/ui/ArenaTab.tsx',
     'src/games/ui/FriendsTab.tsx',
+    'src/games/ui/PlayerProfileModal.tsx',
     'src/games/ui/GameIcons.tsx',
     'src/games/ui/PlayerAvatar.tsx',
     'src/games/ui/ReactiveVoiceIcons.tsx',
@@ -1355,6 +1368,148 @@ function testRevision226ShareIsolationAndV8SafeCards(): void {
   console.log('PASS Revision 22.6 V8-safe URL signing, Stay-in-App shareMessage, Room/Friend CTA Separation & Multilingual Cards');
 }
 
+function testRevision23APublicProfileAndDeepLinkQueue(): void {
+  // 1) Multi-source Telegram start_param extraction
+  assert.equal(
+    extractRawStartParam({ initDataUnsafeStartParam: 'friend_8299630774' }),
+    'friend_8299630774'
+  );
+  assert.equal(
+    extractRawStartParam({ initDataRaw: 'query_id=1&start_param=room_PY6PKL&auth_date=1' }),
+    'room_PY6PKL'
+  );
+  assert.equal(
+    extractRawStartParam({ search: '?tgWebAppStartParam=friend_5551234' }),
+    'friend_5551234'
+  );
+  assert.equal(
+    extractRawStartParam({
+      hash: '#tgWebAppData=user%3D1%26start_param%3Dfriend_999111&tgWebAppVersion=8.0',
+    }),
+    'friend_999111'
+  );
+
+  // 2) Deterministic Deep-Link Consumption Gate: AuthReady && SplashDone && TargetMounted && !Consumed
+  const intent = parsePendingDeepLink('friend_8299630774');
+  assert.ok(intent && intent.kind === 'friend' && intent.value === '8299630774');
+  const consumed = new Set<string>();
+  assert.equal(
+    canConsumeDeepLink({ intent, authReady: false, splashDone: true, targetMounted: true, consumedKeys: consumed }),
+    false
+  );
+  assert.equal(
+    canConsumeDeepLink({ intent, authReady: true, splashDone: false, targetMounted: true, consumedKeys: consumed }),
+    false
+  );
+  assert.equal(
+    canConsumeDeepLink({ intent, authReady: true, splashDone: true, targetMounted: false, consumedKeys: consumed }),
+    false
+  );
+  assert.equal(
+    canConsumeDeepLink({ intent, authReady: true, splashDone: true, targetMounted: true, consumedKeys: consumed }),
+    true
+  );
+  consumed.add(intent!.key);
+  assert.equal(
+    canConsumeDeepLink({ intent, authReady: true, splashDone: true, targetMounted: true, consumedKeys: consumed }),
+    false,
+    'Consumed deep link must never re-fire'
+  );
+
+  // 3) 6-state Friend FSM + 24h Decline Cooldown + Lazy Materialization eligibility
+  const now = 1_750_000_000_000;
+  assert.equal(
+    resolveFriendRelationshipState({ viewerId: 10, targetId: 10, nowMs: now }).relationship,
+    'self'
+  );
+  assert.equal(
+    resolveFriendRelationshipState({ viewerId: 10, targetId: 20, isFriend: true, nowMs: now }).relationship,
+    'friends'
+  );
+  const penIn = resolveFriendRelationshipState({
+    viewerId: 10,
+    targetId: 20,
+    incomingRow: { requestId: 'fr_1', status: 'pending', createdAt: now },
+    nowMs: now,
+  });
+  assert.equal(penIn.relationship, 'pending_in');
+  assert.equal(penIn.canMaterializeFromCard, false);
+
+  const penOut = resolveFriendRelationshipState({
+    viewerId: 10,
+    targetId: 20,
+    outgoingRow: { requestId: 'fr_2', status: 'pending', createdAt: now },
+    nowMs: now,
+  });
+  assert.equal(penOut.relationship, 'pending_out');
+  assert.equal(penOut.canMaterializeFromCard, false);
+
+  const cooled = resolveFriendRelationshipState({
+    viewerId: 10,
+    targetId: 20,
+    incomingRow: {
+      requestId: 'fr_3',
+      status: 'declined',
+      respondedAt: now - (DECLINE_COOLDOWN_MS - 60_000),
+    },
+    nowMs: now,
+  });
+  assert.equal(cooled.relationship, 'declined_cooldown');
+  assert.equal(cooled.canMaterializeFromCard, false, 'Must block auto-materialization during 24h cooldown');
+
+  const expiredCooldown = resolveFriendRelationshipState({
+    viewerId: 10,
+    targetId: 20,
+    incomingRow: {
+      requestId: 'fr_3',
+      status: 'declined',
+      respondedAt: now - (DECLINE_COOLDOWN_MS + 60_000),
+    },
+    nowMs: now,
+  });
+  assert.equal(expiredCooldown.relationship, 'none');
+  assert.equal(expiredCooldown.canMaterializeFromCard, true, 'Must allow materialization after 24h cooldown');
+
+  // 4) Strict Public Projection Only (zero leakage of private learning/account fields)
+  const projected = projectPublicPlayerProfile(
+    {
+      telegramId: 20,
+      firstName: 'A7',
+      lastName: '',
+      username: 'Raoufa7',
+      photoUrl: 'https://t.me/i/userpic/320/test.jpg',
+      currentBand: 7.5,
+      timezone: 'Africa/Algiers',
+      reminderHour: 20,
+      metaJson: '{"secret":1}',
+      createdAt: 1_740_000_000_000,
+    },
+    { userId: 20, rankTier: 'Gold', tokens: 120, arcadeXp: 510, wins: 8, losses: 2, bestWinStreak: 4 },
+    { isOnline: true, inRoomCode: null }
+  ) as Record<string, unknown>;
+  assert.equal(projected.displayName, 'A7');
+  assert.equal(projected.rankTier, 'Gold');
+  assert.equal('currentBand' in projected, false, 'Public profile must NEVER expose IELTS band');
+  assert.equal('timezone' in projected, false, 'Public profile must NEVER expose timezone');
+  assert.equal('metaJson' in projected, false, 'Public profile must NEVER expose metaJson');
+
+  // 5) New endpoints & UI components present + idempotency guard
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/inspectFriendProfile.js')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/cancelFriendRequest.js')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/removeFriend.js')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'src/games/ui/PlayerProfileModal.tsx')));
+  const frSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/friendRequests.js'), 'utf8');
+  assert.ok(
+    frSrc.includes('handleInspectFriendProfile') &&
+      frSrc.includes('onConflictDoNothing') &&
+      frSrc.includes('handleCancelFriendRequest') &&
+      frSrc.includes('handleRemoveFriend'),
+    'friendRequests.js must implement idempotent inspectFriendProfile, cancel & remove'
+  );
+
+  console.log('PASS Revision 23A Deterministic Deep-Link Queue, 6-State Friend FSM, 24h Cooldown & Public Projection');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -1372,5 +1527,6 @@ testRevision21VoiceCardsAndSeparation();
 testRevision22LobbyAndNotifications();
 testRevision225EdgeCardsAndPreparedShare();
 testRevision226ShareIsolationAndV8SafeCards();
+testRevision23APublicProfileAndDeepLinkQueue();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A VERIFICATION CHECKS PASSED');

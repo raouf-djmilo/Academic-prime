@@ -34,15 +34,26 @@ export function resolveSplashRemainingMs(
 
 interface AppSplashProps {
   ready: boolean;
+  onDone?: () => void;
 }
 
-export function AppSplash({ ready }: AppSplashProps) {
+export function AppSplash({ ready, onDone }: AppSplashProps) {
   const [phase, setPhase] = useState<'visible' | 'fading' | 'gone'>(() => {
     if (typeof window === 'undefined') return 'gone';
     return shouldShowAppSplash(window.sessionStorage) ? 'visible' : 'gone';
   });
   const mountedAtRef = useRef<number>(Date.now());
   const startedFadeRef = useRef(false);
+  const doneNotifiedRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    if (phase === 'gone' && !doneNotifiedRef.current) {
+      doneNotifiedRef.current = true;
+      onDoneRef.current?.();
+    }
+  }, [phase]);
 
   useEffect(() => {
     if (phase === 'gone') return;

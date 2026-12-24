@@ -10,13 +10,16 @@ import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { friendRequests, gameProfiles, userFriends, users } from '../schema.js';
 import { computeRankTier } from './gameHandlers.js';
+import { getPresenceMap } from './gamePresence.js';
+import {
+  canonicalFriendPair,
+  DECLINE_COOLDOWN_MS,
+  projectPublicPlayerProfile,
+  resolveFriendRelationshipState,
+} from './friendFsm.js';
 
 function canonicalPair(a, b) {
-  const idA = Number(a);
-  const idB = Number(b);
-  const userId = Math.min(idA, idB);
-  const friendId = Math.max(idA, idB);
-  return { pairKey: `${userId}:${friendId}`, userId, friendId };
+  return canonicalFriendPair(a, b);
 }
 
 function makeRequestId() {
@@ -372,10 +375,171 @@ export async function handleRespondFriendRequest(ctx, payload = {}) {
     } catch {
       // graceful no-op
     }
-    return { ok: true, status: 'accepted', peer };
+    return { ok: true, status: 'accepted', relationship: 'friends', peer };
   }
 
-  return { ok: true, status: 'declined' };
+  return {
+    ok: true,
+    status: 'declined',
+    relationship: 'declined_cooldown',
+    cooldownUntil: now + DECLINE_COOLDOWN_MS,
+  };
+}
+
+/**
+ * Revision 23A — Public Friend Profile Inspection + Atomic Idempotent Lazy Materialization.
+ * Strictly returns ONLY public projection fields (zero private learning or account data).
+ */
+export async function handleInspectFriendProfile(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const targetId = Number(payload.targetUserId || 0);
+  const fromInviteCard = Boolean(payload.fromInviteCard);
+
+  if (!Number.isFinite(targetId) || targetId <= 0) {
+    return { ok: false, error: 'Invalid player ID.' };
+  }
+
+  const targetUser = await db.select().from(users).where(eq(users.telegramId, targetId)).get();
+  if (!targetUser) {
+    return { ok: false, notFound: true, error: 'Player profile not found.' };
+  }
+
+  const targetProfile = await db
+    .select()
+    .from(gameProfiles)
+    .where(eq(gameProfiles.userId, targetId))
+    .get();
+  const presenceMap = await getPresenceMap([targetId], now);
+  const presence = presenceMap.get(targetId) || null;
+
+  const { pairKey } = canonicalPair(auth.telegramId, targetId);
+  const friendRow =
+    auth.telegramId === targetId
+      ? null
+      : await db.select().from(userFriends).where(eq(userFriends.pairKey, pairKey)).get();
+
+  const incomingRow =
+    auth.telegramId === targetId
+      ? null
+      : await db
+          .select()
+          .from(friendRequests)
+          .where(and(eq(friendRequests.fromUserId, targetId), eq(friendRequests.toUserId, auth.telegramId)))
+          .get();
+
+  const outgoingRow =
+    auth.telegramId === targetId
+      ? null
+      : await db
+          .select()
+          .from(friendRequests)
+          .where(and(eq(friendRequests.fromUserId, auth.telegramId), eq(friendRequests.toUserId, targetId)))
+          .get();
+
+  const fsm = resolveFriendRelationshipState({
+    viewerId: auth.telegramId,
+    targetId,
+    isFriend: Boolean(friendRow),
+    incomingRow,
+    outgoingRow,
+    nowMs: now,
+  });
+
+  let relationship = fsm.relationship;
+  let requestId = fsm.requestId;
+  let cooldownUntil = fsm.cooldownUntil;
+  let materialized = false;
+
+  // Lazy Request Materialization when opened from a shared Profile Card:
+  // Creates a single idempotent pending incoming request (from card owner -> viewer)
+  // so it persists in Pending Requests even if the viewer closes the modal before deciding.
+  if (fromInviteCard && fsm.canMaterializeFromCard) {
+    if (incomingRow) {
+      await db
+        .update(friendRequests)
+        .set({ status: 'pending', createdAt: now, respondedAt: null })
+        .where(eq(friendRequests.requestId, incomingRow.requestId))
+        .run();
+      requestId = incomingRow.requestId;
+    } else {
+      const nextReqId = makeRequestId();
+      await db
+        .insert(friendRequests)
+        .values({
+          requestId: nextReqId,
+          fromUserId: targetId,
+          toUserId: auth.telegramId,
+          status: 'pending',
+          createdAt: now,
+          respondedAt: null,
+        })
+        .onConflictDoNothing()
+        .run();
+      const persisted = await db
+        .select()
+        .from(friendRequests)
+        .where(and(eq(friendRequests.fromUserId, targetId), eq(friendRequests.toUserId, auth.telegramId)))
+        .get();
+      requestId = persisted?.requestId || nextReqId;
+    }
+    relationship = 'pending_in';
+    cooldownUntil = null;
+    materialized = true;
+  }
+
+  const projected = projectPublicPlayerProfile(targetUser, targetProfile, presence, computeRankTier);
+
+  return {
+    ok: true,
+    profile: {
+      ...projected,
+      relationship,
+      requestId,
+      cooldownUntil,
+      materialized,
+    },
+  };
+}
+
+export async function handleCancelFriendRequest(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const requestId = String(payload.requestId || '').trim();
+  if (!requestId) {
+    return { ok: false, error: 'Missing request ID.' };
+  }
+
+  const reqRow = await db
+    .select()
+    .from(friendRequests)
+    .where(eq(friendRequests.requestId, requestId))
+    .get();
+
+  if (!reqRow || Number(reqRow.fromUserId) !== auth.telegramId) {
+    return { ok: false, error: 'Friend request not found.' };
+  }
+  if (reqRow.status !== 'pending') {
+    return { ok: false, error: 'This friend request is no longer pending.' };
+  }
+
+  await db
+    .delete(friendRequests)
+    .where(and(eq(friendRequests.requestId, requestId), eq(friendRequests.fromUserId, auth.telegramId)))
+    .run();
+
+  return { ok: true, status: 'cancelled', relationship: 'none' };
+}
+
+export async function handleRemoveFriend(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const targetId = Number(payload.targetUserId || 0);
+  if (!Number.isFinite(targetId) || targetId <= 0 || targetId === auth.telegramId) {
+    return { ok: false, error: 'Invalid friend ID.' };
+  }
+
+  const { pairKey } = canonicalPair(auth.telegramId, targetId);
+  await db.delete(userFriends).where(eq(userFriends.pairKey, pairKey)).run();
+  return { ok: true, status: 'removed', relationship: 'none' };
 }
 
 export async function handleFriendRequestCallback(requestId, action, fromUser) {

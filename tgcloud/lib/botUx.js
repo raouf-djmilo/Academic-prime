@@ -5,7 +5,7 @@ import { users, skillProgress, botConfig } from '../schema.js';
 
 export const MINI_APP_URL = 'https://app9027137524.tgcloud.ai/';
 export const BOT_USERNAME = 'premium_academic_bot';
-export const BOT_SETUP_KEY = 'bot_setup_v3';
+export const BOT_SETUP_KEY = 'bot_setup_v4';
 
 /** Shareable Telegram link that opens the Mini App directly inside Telegram (never an external browser). */
 export function buildMiniAppDeepLink(startParam = '') {
@@ -22,8 +22,8 @@ export function buildWebAppUrl(startParam = '') {
 }
 
 export const BOT_COMMANDS = [
-  { command: 'start', description: 'Launch BandQuest & view your IELTS dashboard' },
-  { command: 'app', description: 'Open the BandQuest Mini App' },
+  { command: 'start', description: 'Launch Premium Academic & view your IELTS dashboard' },
+  { command: 'app', description: 'Open the Premium Academic Mini App' },
   { command: 'drill', description: 'Quick 30-second Band 8.0 micro-drill' },
   { command: 'speak', description: 'Get an IELTS Speaking prompt & send a voice note' },
   { command: 'stats', description: 'View your permanent Band, Streak & XP' },
@@ -220,14 +220,14 @@ export function buildDrillKeyboard(drill) {
   };
 }
 
-export function buildLaunchRow(label = '🚀 Open BandQuest Mini App') {
+export function buildLaunchRow(label = '🚀 Open Premium Academic Mini App') {
   return [{ text: label, web_app: { url: MINI_APP_URL } }];
 }
 
 export function buildQuickActionKeyboard() {
   return {
     inline_keyboard: [
-      buildLaunchRow('🚀 Open BandQuest Mini App'),
+      buildLaunchRow('🚀 Open Premium Academic Mini App'),
       [
         { text: '⚡ Quick Daily Drill', callback_data: 'drill:next' },
         { text: '🎙️ Speaking Prompt', callback_data: 'speak:prompt' },
@@ -265,7 +265,7 @@ export function buildStatsMessage(userRow, skillRow) {
   const s = fmtSkill(skillRow?.speaking);
 
   return [
-    `📊 <b>${firstName}'s BandQuest Profile</b>`,
+    `📊 <b>${firstName}'s Premium Academic Profile</b>`,
     '',
     `🎯 <b>Overall Band:</b> ${currentBand} / ${targetBand}`,
     `🔥 <b>Streak:</b> ${streak} day${streak === 1 ? '' : 's'}`,
@@ -349,11 +349,11 @@ export function buildDailyReminderCopy(userRow) {
 
 export function buildHelpMessage() {
   return [
-    '📘 <b>BandQuest IELTS Guide</b>',
+    '📘 <b>Premium Academic IELTS Guide</b>',
     '',
     '<b>Chat Commands</b>',
     '/start — Dashboard & quick actions',
-    '/app — Open the BandQuest Mini App',
+    '/app — Open the Premium Academic Mini App',
     '/drill — 30-second Band 8.0 micro-drill',
     '/speak — Speaking prompt + voice note feedback',
     '/stats — Your saved Band, Streak & XP',

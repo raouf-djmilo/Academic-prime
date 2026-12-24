@@ -79,7 +79,7 @@ export default async function (message) {
         text: [
           `<b>Match Room ${escapeHtml(code)}</b>`,
           '',
-          `<b>${escapeHtml(hostLabel)}</b> invited you to play inside the BandQuest Mini App with live voice.`,
+          `<b>${escapeHtml(hostLabel)}</b> invited you to play inside the Premium Academic Mini App with live voice.`,
         ].join('\n'),
         parse_mode: 'HTML',
         reply_markup: {
@@ -102,12 +102,12 @@ export default async function (message) {
         if (inviter) {
           const iName = [inviter.firstName, inviter.lastName].filter(Boolean).join(' ').trim() || 'Player';
           const iRank = gp?.rankTier || 'Bronze';
-          inviterLine = `<b>${escapeHtml(iName)}</b> (${escapeHtml(iRank)}) wants to add you as a friend on BandQuest.`;
+          inviterLine = `<b>${escapeHtml(iName)}</b> (${escapeHtml(iRank)}) wants to add you as a friend on Premium Academic.`;
         }
       }
       await api.sendMessage({
         chat_id: chatId,
-        text: ['<b>Friend Request on BandQuest</b>', '', inviterLine].join('\n'),
+        text: ['<b>Friend Request on Premium Academic</b>', '', inviterLine].join('\n'),
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [
@@ -122,7 +122,7 @@ export default async function (message) {
     let greeting;
     if (isNew) {
       greeting = [
-        `Welcome to <b>BandQuest IELTS</b>, <b>${safeName}</b>!`,
+        `Welcome to <b>Premium Academic IELTS</b>, <b>${safeName}</b>!`,
         '',
         'Prepare smarter for Band 7.5+ in two simple ways:',
         '• <b>Mini App:</b> Interactive Listening, Reading, Writing, Speaking &amp; FSRS Vocab lessons.',
@@ -160,13 +160,13 @@ export default async function (message) {
     await api.sendMessage({
       chat_id: chatId,
       text: [
-        '🚀 <b>BandQuest IELTS Mini App</b>',
+        '🚀 <b>Premium Academic IELTS Mini App</b>',
         '',
         'Open your personalized 4-skill roadmap, FSRS Vocabulary deck, and Speaking fluency studio.',
       ].join('\n'),
       parse_mode: 'HTML',
       reply_markup: {
-        inline_keyboard: [buildLaunchRow('🚀 Open BandQuest Mini App')],
+        inline_keyboard: [buildLaunchRow('🚀 Open Premium Academic Mini App')],
       },
     });
     return;
@@ -209,7 +209,7 @@ export default async function (message) {
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
-          buildLaunchRow('🚀 Open BandQuest Mini App'),
+          buildLaunchRow('🚀 Open Premium Academic Mini App'),
           [{ text: '⚡ Quick Daily Drill', callback_data: 'drill:next' }],
         ],
       },
@@ -305,7 +305,7 @@ export default async function (message) {
       text: [
         `✅ <b>Voice note saved (${duration}s)!</b>`,
         '',
-        `<b>+15 XP</b> added to your BandQuest profile.${streakLine}`,
+        `<b>+15 XP</b> added to your Premium Academic profile.${streakLine}`,
         '',
         `💡 <b>Fluency Tip:</b> ${escapeHtml(pacingTip)}`,
       ].join('\n'),

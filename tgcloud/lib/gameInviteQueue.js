@@ -7,6 +7,7 @@ import { api, db, EndpointError } from 'sdk';
 import { and, desc, eq, gt, lt } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
+import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { getPresenceMap, isUserOnline } from './gamePresence.js';
 import { computeRankTier, handleJoinGameRoom, normalizeRoomCode } from './gameHandlers.js';
@@ -34,8 +35,8 @@ function buildDeepLink(roomCode) {
   return buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`);
 }
 
-function getRuntimeEnv(ctx) {
-  return (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+async function getRuntimeEnv(ctx) {
+  return resolveCardRendererEnv(ctx);
 }
 
 async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
@@ -229,7 +230,7 @@ export async function handleSendGameInvite(ctx, payload = {}) {
         tokens: hydrated.hostTokens,
         avatarUrl: hydrated.hostAvatarUrl,
       },
-      getRuntimeEnv(ctx)
+      await getRuntimeEnv(ctx)
     );
     deliveryStatus = dmSent ? 'bot_dm_sent' : 'bot_dm_failed';
   }
@@ -284,7 +285,7 @@ export async function escalateUnackedInvites(nowMs = Date.now(), env = {}) {
 export async function handlePollGameInvites(ctx) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
-  const env = getRuntimeEnv(ctx);
+  const env = await getRuntimeEnv(ctx);
 
   // Lazy failover escalation for any unacked in-app invites > 5s
   await escalateUnackedInvites(now, env).catch(() => {});

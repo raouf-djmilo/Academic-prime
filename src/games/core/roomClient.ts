@@ -1,6 +1,6 @@
 // Clean Room & Friends Client Adapter (Revision 19B) — Pure TypeScript, zero React JSX.
 // Talks to tgcloud endpoints inside Telegram WebView and mirrors flows locally in web preview.
-import { callServerlessEndpoint, getTelegramWebApp } from '../../services/tgServerless';
+import { callServerlessEndpoint, getTelegramWebApp, isTelegramServerlessLive } from '../../services/tgServerless';
 import type { UnitModule } from '../../types/ielts';
 import type {
   FriendPresence,
@@ -180,7 +180,7 @@ export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string)
   const inviteUrl = candidate.startsWith('https://t.me/')
     ? candidate
     : buildRoomInviteUrl(room.roomCode);
-  const shareText = `Join my ${gameTitle} match on BandQuest. Room ${room.roomCode}`;
+  const shareText = `Join my ${gameTitle} match on Premium Academic. Room ${room.roomCode}`;
   const tg = getTelegramWebApp();
 
   // 1) Prefer Telegram Inline Mode so the friend receives a rich card with Join Room & Open Bot buttons
@@ -215,7 +215,7 @@ export function shareTelegramFriendLink(currentUser: GamePlayerIdentity): {
   url: string;
 } {
   const url = buildFriendInviteUrl(currentUser.telegramId);
-  const shareText = `Add me as a friend on BandQuest Arena (${currentUser.displayName})`;
+  const shareText = `Add me as a friend on Premium Academic Arena (${currentUser.displayName})`;
   const tg = getTelegramWebApp();
   const cleanId = String(currentUser.telegramId || '').replace(/[^0-9]/g, '');
 
@@ -242,6 +242,112 @@ export function shareTelegramFriendLink(currentUser: GamePlayerIdentity): {
     navigator.clipboard.writeText(`${shareText}\n${url}`).catch(() => {});
   }
   return { method: 'clipboard', url };
+}
+
+function invokeTelegramShareMessage(preparedMessageId: string): Promise<boolean> {
+  const tg = getTelegramWebApp();
+  if (!tg?.shareMessage || !preparedMessageId) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (sent: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(Boolean(sent));
+    };
+    try {
+      const maybePromise = tg.shareMessage?.(preparedMessageId, (sent) => finish(Boolean(sent))) as unknown;
+      if (maybePromise && typeof (maybePromise as Promise<boolean>).then === 'function') {
+        (maybePromise as Promise<boolean>).then(
+          (res) => finish(Boolean(res)),
+          () => finish(false)
+        );
+      }
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/**
+ * One-tap Telegram Bot API 8.0 sharing (savePreparedInlineMessage -> Telegram.WebApp.shareMessage).
+ * Opens the native Telegram contact picker directly with a rich VS Card + Join Room & Open Bot buttons.
+ * Gracefully falls back to switchInlineQuery -> native share sheet -> clipboard on older clients.
+ */
+export async function prepareAndShareTelegramRoomInvite(
+  room: GameRoomRecord,
+  gameTitle: string
+): Promise<{
+  method: 'telegram_prepared' | 'telegram_inline' | 'telegram_share' | 'clipboard';
+  sent?: boolean;
+  hasPhotoCard?: boolean;
+  url: string;
+}> {
+  const inviteUrl = room.inviteUrl?.startsWith('https://t.me/')
+    ? room.inviteUrl
+    : buildRoomInviteUrl(room.roomCode);
+  const tg = getTelegramWebApp();
+
+  if (tg?.shareMessage && tg.isVersionAtLeast?.('8.0') && isTelegramServerlessLive()) {
+    const prep = await callServerlessEndpoint<{
+      ok: boolean;
+      preparedMessageId?: string;
+      hasPhotoCard?: boolean;
+      fallbackUrl?: string;
+    }>('prepareShareCard', {
+      kind: 'room',
+      roomCode: normalizeRoomCode(room.roomCode),
+    });
+
+    if (prep.source === 'tgcloud' && prep.data?.ok && prep.data.preparedMessageId) {
+      const sent = await invokeTelegramShareMessage(prep.data.preparedMessageId);
+      return {
+        method: 'telegram_prepared',
+        sent,
+        hasPhotoCard: Boolean(prep.data.hasPhotoCard),
+        url: prep.data.fallbackUrl || inviteUrl,
+      };
+    }
+  }
+
+  return shareTelegramRoomInvite(room, gameTitle);
+}
+
+/**
+ * One-tap Telegram Bot API 8.0 friend card sharing (savePreparedInlineMessage -> Telegram.WebApp.shareMessage).
+ */
+export async function prepareAndShareTelegramFriendLink(
+  currentUser: GamePlayerIdentity
+): Promise<{
+  method: 'telegram_prepared' | 'telegram_inline' | 'telegram_share' | 'clipboard';
+  sent?: boolean;
+  hasPhotoCard?: boolean;
+  url: string;
+}> {
+  const url = buildFriendInviteUrl(currentUser.telegramId);
+  const tg = getTelegramWebApp();
+
+  if (tg?.shareMessage && tg.isVersionAtLeast?.('8.0') && isTelegramServerlessLive()) {
+    const prep = await callServerlessEndpoint<{
+      ok: boolean;
+      preparedMessageId?: string;
+      hasPhotoCard?: boolean;
+      fallbackUrl?: string;
+    }>('prepareShareCard', { kind: 'friend' });
+
+    if (prep.source === 'tgcloud' && prep.data?.ok && prep.data.preparedMessageId) {
+      const sent = await invokeTelegramShareMessage(prep.data.preparedMessageId);
+      return {
+        method: 'telegram_prepared',
+        sent,
+        hasPhotoCard: Boolean(prep.data.hasPhotoCard),
+        url: prep.data.fallbackUrl || url,
+      };
+    }
+  }
+
+  return shareTelegramFriendLink(currentUser);
 }
 
 export async function createGameRoom(params: {

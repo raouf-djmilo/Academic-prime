@@ -28,6 +28,7 @@ interface TelegramWebApp {
     query: string,
     chooseChatTypes?: Array<'users' | 'bots' | 'groups' | 'channels'>
   ) => void;
+  shareMessage?: (msgId: string, callback?: (sent: boolean) => void) => void;
   requestWriteAccess?: (callback?: (granted: boolean) => void) => void;
   BackButton?: {
     isVisible?: boolean;

@@ -7,4 +7,6 @@ coverage/
 .env*
 !.env.example
 .tgcloud/
+.wrangler/
+.dev.vars
 scripts/audition/

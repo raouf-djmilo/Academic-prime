@@ -1,0 +1,2 @@
+# Local Wrangler dev secrets (copy to .dev.vars — never commit real secrets)
+CARD_RENDER_SECRET=replace-with-32-byte-random-hex-secret

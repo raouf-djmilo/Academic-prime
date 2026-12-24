@@ -6,6 +6,7 @@ import { api, db } from 'sdk';
 import { and, desc, eq, or } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
+import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { friendRequests, gameProfiles, userFriends, users } from '../schema.js';
 import { computeRankTier } from './gameHandlers.js';
@@ -40,15 +41,15 @@ async function hydrateFriendUser(uid) {
   };
 }
 
-function getRuntimeEnv(ctx) {
-  return (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+async function getRuntimeEnv(ctx) {
+  return resolveCardRendererEnv(ctx);
 }
 
 async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', peerMeta = {}, env = {}) {
   const rank = peerMeta.rankTier || 'Bronze';
   const usernameLine = peerMeta.username ? ` (@${escapeHtml(peerMeta.username)})` : '';
   const caption = [
-    `<b>Friend Request · BandQuest</b>`,
+    `<b>Friend Request · Premium Academic</b>`,
     '',
     `<b>${escapeHtml(fromName)}</b>${usernameLine} wants to connect with you.`,
     `Rank: <b>${escapeHtml(rank)}</b> · ${Number(peerMeta.tokens || 0)} Tokens`,
@@ -193,7 +194,7 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
       return {
         ok: false,
         notFound: true,
-        error: `@${clean} has not opened BandQuest yet. Share your Friend Link on Telegram.`,
+        error: `@${clean} has not opened Premium Academic yet. Share your Friend Card on Telegram.`,
       };
     }
   }
@@ -274,7 +275,7 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
       auth.firstName,
       existingReq.requestId,
       await hydrateFriendUser(auth.telegramId),
-      getRuntimeEnv(ctx)
+      await getRuntimeEnv(ctx)
     );
     const peer = await hydrateFriendUser(targetId);
     return {
@@ -305,7 +306,7 @@ export async function handleSendFriendRequest(ctx, payload = {}) {
     auth.firstName,
     requestId,
     await hydrateFriendUser(auth.telegramId),
-    getRuntimeEnv(ctx)
+    await getRuntimeEnv(ctx)
   );
   const peer = await hydrateFriendUser(targetId);
 

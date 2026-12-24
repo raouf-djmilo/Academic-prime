@@ -8,9 +8,9 @@ import { AtSign, Check, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { requestTelegramWriteAccess } from '../core/inviteClient';
 import {
+  prepareAndShareTelegramFriendLink,
   respondToFriendRequest,
   sendFriendRequest,
-  shareTelegramFriendLink,
 } from '../core/roomClient';
 import {
   FriendsShieldEmblem,
@@ -63,6 +63,7 @@ export function FriendsTab({
   const [writeGranted, setWriteGranted] = useState(false);
   const [reqBusyId, setReqBusyId] = useState<string | null>(null);
   const [sendingReq, setSendingReq] = useState(false);
+  const [sharingFriendCard, setSharingFriendCard] = useState(false);
   const lastShareTsRef = useRef(0);
 
   const sortedFriends = useMemo(
@@ -116,17 +117,31 @@ export function FriendsTab({
     }
   };
 
-  const handleShareFriendLink = () => {
+  const handleShareFriendLink = async () => {
     const now = Date.now();
-    if (now - lastShareTsRef.current < 1800) return;
+    if (sharingFriendCard || now - lastShareTsRef.current < 1800) return;
     lastShareTsRef.current = now;
+    setSharingFriendCard(true);
     haptics.tap('medium');
-    const res = shareTelegramFriendLink(currentUser);
-    onNotice(
-      res.method === 'clipboard'
-        ? 'Friend link copied — paste it in Telegram.'
-        : 'Pick a friend in Telegram to send your Friend Card.'
-    );
+    try {
+      const res = await prepareAndShareTelegramFriendLink(currentUser);
+      if (res.method === 'telegram_prepared') {
+        if (res.sent) {
+          haptics.success();
+          onNotice('Friend Card shared in Telegram.');
+        } else {
+          onNotice('Share cancelled.');
+        }
+      } else {
+        onNotice(
+          res.method === 'clipboard'
+            ? 'Friend link copied — paste it in Telegram.'
+            : 'Pick a friend in Telegram to send your Friend Card.'
+        );
+      }
+    } finally {
+      setSharingFriendCard(false);
+    }
   };
 
   const handleRespond = async (requestId: string, action: 'accept' | 'decline') => {
@@ -185,11 +200,12 @@ export function FriendsTab({
           </h2>
           <button
             type="button"
+            disabled={sharingFriendCard}
             onClick={handleShareFriendLink}
-            className="h-7 px-2.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-[10.5px] font-black inline-flex items-center gap-1 shrink-0"
+            className="h-7 px-2.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-[10.5px] font-black inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
           >
             <Share2 className="w-3 h-3" />
-            <span>Share Card</span>
+            <span>{sharingFriendCard ? 'Preparing...' : 'Share Card'}</span>
           </button>
         </div>
 
@@ -319,12 +335,13 @@ export function FriendsTab({
             </div>
             <button
               type="button"
+              disabled={sharingFriendCard}
               onClick={handleShareFriendLink}
-              className="tactile-25d tactile-25d-interactive h-10 px-5 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center justify-center gap-2"
+              className="tactile-25d tactile-25d-interactive h-10 px-5 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center justify-center gap-2 disabled:opacity-60"
               style={{ ['--lip-color' as string]: '#0284C7' }}
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>Share Friend Card</span>
+              <span>{sharingFriendCard ? 'Preparing Card...' : 'Share Friend Card'}</span>
             </button>
           </div>
         ) : (

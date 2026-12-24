@@ -14,10 +14,10 @@ import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
   getGameRoom,
+  prepareAndShareTelegramRoomInvite,
   respondToFriendRequest,
   sendFriendRequest,
   setRoomReady,
-  shareTelegramRoomInvite,
   startGameRoom,
 } from '../core/roomClient';
 import { ArenaTrophyEmblem } from './GameIcons';
@@ -84,6 +84,7 @@ export function GameStageShell({
   const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({});
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [busyLobbyAction, setBusyLobbyAction] = useState(false);
+  const [sharingRoomCard, setSharingRoomCard] = useState(false);
   const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
   const lastShareTsRef = useRef(0);
   const cleanupFnsRef = useRef<Array<() => void>>([]);
@@ -204,20 +205,37 @@ export function GameStageShell({
     window.setTimeout(() => setShareHint(null), 2800);
   };
 
-  const handleShareTelegram = () => {
+  const handleShareTelegram = async () => {
     const now = Date.now();
-    if (now - lastShareTsRef.current < 1800) return;
+    if (sharingRoomCard || now - lastShareTsRef.current < 1800) return;
     lastShareTsRef.current = now;
+    setSharingRoomCard(true);
     haptics.tap('medium');
-    const res = shareTelegramRoomInvite(room, manifest?.title || 'BandQuest Match');
-    setInviteSheetOpen(false);
-    flashHint(
-      res.method === 'clipboard'
-        ? 'Mini App room link copied — paste it in Telegram.'
-        : res.method === 'telegram_inline'
-        ? 'Pick a chat in Telegram to send your VS Room card.'
-        : 'Choose a friend in Telegram to open this room.'
-    );
+    try {
+      const res = await prepareAndShareTelegramRoomInvite(
+        room,
+        manifest?.title || 'Premium Academic Match'
+      );
+      setInviteSheetOpen(false);
+      if (res.method === 'telegram_prepared') {
+        if (res.sent) {
+          haptics.success();
+          flashHint('VS invite card shared in Telegram.');
+        } else {
+          flashHint('Share cancelled.');
+        }
+      } else {
+        flashHint(
+          res.method === 'clipboard'
+            ? 'Mini App room link copied — paste it in Telegram.'
+            : res.method === 'telegram_inline'
+            ? 'Pick a chat in Telegram to send your VS Room card.'
+            : 'Choose a friend in Telegram to open this room.'
+        );
+      }
+    } finally {
+      setSharingRoomCard(false);
+    }
   };
 
   const handleInvite = () => {
@@ -562,7 +580,7 @@ export function GameStageShell({
             <img
               src={buildRoomPreviewSvgDataUri({
                 roomCode: room.roomCode,
-                gameTitle: manifest?.title || 'BandQuest Match',
+                gameTitle: manifest?.title || 'Premium Academic Match',
                 hostName:
                   room.participants.find((p) => p.role === 'host')?.displayName ||
                   currentUser.displayName,
@@ -619,12 +637,13 @@ export function GameStageShell({
 
             <button
               type="button"
+              disabled={sharingRoomCard}
               onClick={handleShareTelegram}
-              className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center justify-center gap-1.5"
+              className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
               style={{ ['--lip-color' as string]: '#CBD5E1' }}
             >
               <Share2 className="w-4 h-4" />
-              <span>Share VS Card in Telegram</span>
+              <span>{sharingRoomCard ? 'Preparing VS Card...' : 'Share VS Card in Telegram'}</span>
             </button>
           </div>
         </div>

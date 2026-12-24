@@ -92,14 +92,14 @@ export default async function (callbackQuery) {
 
   // 3) Stats button
   if (data === 'stats:show') {
-    await safeAnswer(callbackQuery.id, 'Loaded your BandQuest stats');
+    await safeAnswer(callbackQuery.id, 'Loaded your Premium Academic stats');
     await api.sendMessage({
       chat_id: chatId,
       text: buildStatsMessage(userRow, skillRow),
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
-          buildLaunchRow('🚀 Open BandQuest Mini App'),
+          buildLaunchRow('🚀 Open Premium Academic Mini App'),
           [{ text: '⚡ Quick Daily Drill', callback_data: 'drill:next' }],
         ],
       },
@@ -187,7 +187,7 @@ export default async function (callbackQuery) {
           `Your answer: <b>${chosenText}</b>`,
           `💡 ${escapeHtml(drill.explanation)}`,
           '',
-          `Added to your BandQuest profile.${streakNote}`,
+          `Added to your Premium Academic profile.${streakNote}`,
         ].join('\n')
       : [
           `❌ <b>Close!</b> · <i>${escapeHtml(drill.category)}</i>`,
@@ -205,7 +205,7 @@ export default async function (callbackQuery) {
           { text: '➡️ Next Drill', callback_data: 'drill:next' },
           { text: '🎙️ Speaking', callback_data: 'speak:prompt' },
         ],
-        buildLaunchRow('🚀 Open BandQuest Mini App'),
+        buildLaunchRow('🚀 Open Premium Academic Mini App'),
       ],
     };
 
@@ -277,13 +277,13 @@ export default async function (callbackQuery) {
     }
 
     const resultText = isCorrect
-      ? `✅ <b>Exact Band 8.0 collocation! +10 XP</b>\n\n"Alleviate congestion" was added to your BandQuest profile.${legacyStreakNote}`
+      ? `✅ <b>Exact Band 8.0 collocation! +10 XP</b>\n\n"Alleviate congestion" was added to your Premium Academic profile.${legacyStreakNote}`
       : '❌ <b>Close!</b>\n\nIn IELTS Writing/Speaking, <b>"alleviate congestion"</b> scores higher Lexical Resource than "make smaller".';
 
     const keyboard = {
       inline_keyboard: [
         [{ text: '➡️ Next Drill', callback_data: 'drill:next' }],
-        buildLaunchRow('🚀 Open BandQuest Mini App'),
+        buildLaunchRow('🚀 Open Premium Academic Mini App'),
       ],
     };
 
@@ -416,7 +416,7 @@ export default async function (callbackQuery) {
       );
       if (messageId) {
         const msgText = isAccept
-          ? `You and <b>${escapeHtml(res.peerName || 'your friend')}</b> are now friends on BandQuest.`
+          ? `You and <b>${escapeHtml(res.peerName || 'your friend')}</b> are now friends on Premium Academic.`
           : `Friend request from <b>${escapeHtml(res.peerName || 'player')}</b> declined.`;
         await safeEditMessage(
           chatId,

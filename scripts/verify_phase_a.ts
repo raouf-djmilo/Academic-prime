@@ -128,7 +128,14 @@ import {
   updateRfc3550Jitter,
 } from '../src/games/voice/voiceMath';
 // @ts-ignore JS shared server module
-import { buildFriendRequestCardSvg, buildVsRoomCardSvg } from '../tgcloud/lib/inviteCards.js';
+import {
+  buildCanonicalCardSignPayload,
+  buildExternalCardImageUrl,
+  buildFriendRequestCardSvg,
+  buildVsRoomCardSvg,
+  hmacSha256Base64Url,
+  isAllowedTelegramAvatarUrl,
+} from '../tgcloud/lib/inviteCards.js';
 import { buildRoomPreviewSvgDataUri } from '../src/games/core/vsCard';
 
 const ROOT = process.cwd();
@@ -1208,7 +1215,13 @@ function testRevision22LobbyAndNotifications(): void {
   assert.ok(frSrc.includes('dmSent'), 'sendFriendRequest must return dmSent');
 
   const iqSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/handlers/inline_query.js'), 'utf8');
-  assert.ok(iqSrc.includes('hostAvatarUrl') && iqSrc.includes('opponentAvatarUrl'), 'inline_query must pass avatar URLs');
+  const scSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/shareCards.js'), 'utf8');
+  assert.ok(
+    iqSrc.includes('buildRoomInlineCard') &&
+      scSrc.includes('hostAvatarUrl') &&
+      scSrc.includes('opponentAvatarUrl'),
+    'inline_query/shareCards must pass avatar URLs'
+  );
 
   const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
   assert.ok(lobbySrc.includes('items-start'), 'VS grid must use items-start so avatars align horizontally');
@@ -1218,6 +1231,98 @@ function testRevision22LobbyAndNotifications(): void {
   assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/startGameRoom.js')), 'Missing startGameRoom endpoint');
 
   console.log('PASS Revision 22 Host/Guest Lobby, Unified Notifications, Env Forwarding & Avatar Cards');
+}
+
+function testRevision225EdgeCardsAndPreparedShare(): void {
+  // 1) Pure-JS HMAC-SHA256 matches Node crypto.createHmac('sha256') bit-for-bit (short & >64-byte secrets)
+  const shortSecret = 'super-secret-card-key-1234567890';
+  const longSecret = 'a'.repeat(80) + '-long-hmac-secret-key';
+  for (const secret of [shortSecret, longSecret]) {
+    const payload = '/card.jpg?exp=1800000000&hostName=Raouf&roomCode=L9PD7F&type=room';
+    const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    assert.equal(hmacSha256Base64Url(payload, secret), expected, 'Pure-JS HMAC must match node:crypto');
+  }
+
+  // 2) Signed external card URLs fail closed without URL or secret, preserve >80-char Telegram avatars, and strip SSRF URLs
+  assert.equal(
+    buildExternalCardImageUrl('room', { roomCode: 'L9PD7F' }, { CARD_RENDER_BASE_URL: 'https://cards.example.workers.dev' }),
+    null,
+    'Must fail closed when CARD_RENDER_SECRET is missing'
+  );
+  const longTgAvatar =
+    'https://t.me/i/userpic/320/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789.jpg';
+  assert.ok(longTgAvatar.length > 95);
+  assert.equal(isAllowedTelegramAvatarUrl(longTgAvatar), true);
+  assert.equal(isAllowedTelegramAvatarUrl('https://evil.example/avatar.jpg'), false);
+
+  const signedUrl = buildExternalCardImageUrl(
+    'room',
+    {
+      roomCode: 'L9PD7F',
+      hostName: 'Raouf',
+      hostAvatarUrl: longTgAvatar,
+      opponentAvatarUrl: 'https://169.254.169.254/latest/meta-data/',
+    },
+    {
+      CARD_RENDER_BASE_URL: 'https://cards.example.workers.dev/',
+      CARD_RENDER_SECRET: shortSecret,
+    },
+    { format: 'jpg', nowSec: 1_750_000_000 }
+  );
+  assert.ok(signedUrl && signedUrl.startsWith('https://cards.example.workers.dev/card.jpg?'));
+  const parsed = new URL(signedUrl!);
+  assert.equal(parsed.searchParams.get('hostAvatarUrl'), longTgAvatar, 'Must preserve full Telegram avatar URL');
+  assert.equal(parsed.searchParams.get('opponentAvatarUrl'), null, 'Must strip non-Telegram SSRF avatar URL');
+  const canonical = buildCanonicalCardSignPayload(parsed.pathname, Array.from(parsed.searchParams.entries()));
+  const expectedSig = crypto.createHmac('sha256', shortSecret).update(canonical).digest('base64url');
+  assert.equal(parsed.searchParams.get('sig'), expectedSig, 'Signed URL sig must verify against canonical payload');
+
+  // 3) Bot API 8.0 savePreparedInlineMessage + Telegram.WebApp.shareMessage wiring
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/prepareShareCard.js')), 'Missing prepareShareCard endpoint');
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/lib/shareCards.js')), 'Missing shareCards module');
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/lib/cardConfig.js')), 'Missing cardConfig module');
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/tasks/setCardRenderer.js')), 'Missing setCardRenderer admin task');
+  const shareCardsSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/shareCards.js'), 'utf8');
+  assert.ok(shareCardsSrc.includes('api.savePreparedInlineMessage'), 'Must call Bot API savePreparedInlineMessage');
+
+  const tgServSrc = fs.readFileSync(path.join(ROOT, 'src/services/tgServerless.ts'), 'utf8');
+  assert.ok(tgServSrc.includes('shareMessage?:'), 'TelegramWebApp type must declare shareMessage');
+  const roomClientSrc = fs.readFileSync(path.join(ROOT, 'src/games/core/roomClient.ts'), 'utf8');
+  assert.ok(
+    roomClientSrc.includes('prepareAndShareTelegramRoomInvite') &&
+      roomClientSrc.includes('prepareAndShareTelegramFriendLink'),
+    'roomClient must export Bot API 8.0 prepared share helpers'
+  );
+
+  // 4) Cloudflare Worker card-renderer artifacts present
+  assert.ok(fs.existsSync(path.join(ROOT, 'workers/card-renderer/wrangler.jsonc')), 'Missing Worker wrangler.jsonc');
+  assert.ok(fs.existsSync(path.join(ROOT, 'workers/card-renderer/src/index.ts')), 'Missing Worker entrypoint');
+  assert.ok(fs.existsSync(path.join(ROOT, 'workers/card-renderer/src/security.ts')), 'Missing Worker HMAC/SSRF security module');
+
+  // 5) Zero user-facing legacy BandQuest brand strings across app & bot files
+  const brandAuditFiles = [
+    'index.html',
+    'metadata.json',
+    'src/games/core/roomClient.ts',
+    'src/games/ui/GameStageShell.tsx',
+    'src/games/ui/FriendsTab.tsx',
+    'tgcloud/lib/botUx.js',
+    'tgcloud/lib/inviteCards.js',
+    'tgcloud/lib/shareCards.js',
+    'tgcloud/lib/friendRequests.js',
+    'tgcloud/handlers/inline_query.js',
+    'tgcloud/handlers/message.js',
+    'tgcloud/handlers/callback_query.js',
+    'tgcloud/tasks/daily.js',
+  ];
+  for (const rel of brandAuditFiles) {
+    const raw = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    // Ignore internal localStorage compatibility keys (bandquest_*)
+    const scrubbed = raw.replace(/bandquest_[a-z0-9_]+/g, '');
+    assert.ok(!/bandquest/i.test(scrubbed), `Legacy BandQuest brand string found in ${rel}`);
+  }
+
+  console.log('PASS Revision 22.5 Edge Card Renderer (HMAC + SSRF), Prepared Inline Share & Premium Academic Branding');
 }
 
 testSpriteManifest();
@@ -1235,5 +1340,6 @@ testRevision19BGamePlatform();
 testRevision20AIdentityAndVoice();
 testRevision21VoiceCardsAndSeparation();
 testRevision22LobbyAndNotifications();
+testRevision225EdgeCardsAndPreparedShare();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 VERIFICATION CHECKS PASSED');

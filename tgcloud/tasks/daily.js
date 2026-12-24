@@ -100,7 +100,7 @@ export default async function () {
         nextMissedCount = missedNotifCount + 1;
       } else if (missedDays >= 7 && lastNotifStage !== 'winback_7d') {
         // Stage 3b: Final pause notice on day 7 -> dormant (days 4-6 stay completely silent)
-        messageText = `<b>${safeName}</b>, we have paused your daily reminders so we do not clutter your chat. Open BandQuest or tap /reminders anytime to turn them back on.`;
+        messageText = `<b>${safeName}</b>, we have paused your daily reminders so we do not clutter your chat. Open Premium Academic or tap /reminders anytime to turn them back on.`;
         nextStage = 'dormant';
         nextMissedCount = missedNotifCount + 1;
       }

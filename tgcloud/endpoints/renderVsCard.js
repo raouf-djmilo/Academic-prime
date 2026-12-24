@@ -5,6 +5,7 @@ import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
 import { normalizeRoomCode } from '../lib/gameHandlers.js';
+import { resolveCardRendererEnv } from '../lib/cardConfig.js';
 import {
   buildExternalCardImageUrl,
   buildFriendRequestCardSvg,
@@ -20,7 +21,7 @@ const GAME_TITLES = {
 };
 
 export default async function (input = {}, ctx = {}) {
-  const env = (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+  const env = await resolveCardRendererEnv(ctx);
   const type = String(input.type || 'room').trim().toLowerCase();
 
   if (type === 'friend') {
@@ -40,7 +41,8 @@ export default async function (input = {}, ctx = {}) {
     return {
       ok: true,
       mimeType: 'image/svg+xml',
-      pngUrl: buildExternalCardImageUrl('friend', params, env),
+      pngUrl: buildExternalCardImageUrl('friend', params, env, { format: 'png' }),
+      jpgUrl: buildExternalCardImageUrl('friend', params, env, { format: 'jpg' }),
       svg: buildFriendRequestCardSvg(params),
     };
   }
@@ -113,7 +115,8 @@ export default async function (input = {}, ctx = {}) {
   return {
     ok: true,
     mimeType: 'image/svg+xml',
-    pngUrl: buildExternalCardImageUrl('room', cardParams, env),
+    pngUrl: buildExternalCardImageUrl('room', cardParams, env, { format: 'png' }),
+    jpgUrl: buildExternalCardImageUrl('room', cardParams, env, { format: 'jpg' }),
     svg: buildVsRoomCardSvg(cardParams),
   };
 }

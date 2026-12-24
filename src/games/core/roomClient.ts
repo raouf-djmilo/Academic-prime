@@ -1,0 +1,642 @@
+// Clean Room & Friends Client Adapter (Revision 19B) — Pure TypeScript, zero React JSX.
+// Talks to tgcloud endpoints inside Telegram WebView and mirrors flows locally in web preview.
+import { callServerlessEndpoint, getTelegramWebApp } from '../../services/tgServerless';
+import type { UnitModule } from '../../types/ielts';
+import type {
+  FriendPresence,
+  GameHostSDK,
+  GameMatchSummary,
+  GameNetworkMode,
+  GameParticipant,
+  GamePlayerIdentity,
+  GameProfile,
+  GameRoomRecord,
+  PlayerIdentityCard,
+  RankTier,
+} from './types';
+
+const LOCAL_STORE_KEY = 'bandquest_games_platform_v2';
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
+const BOT_INVITE_BASE = 'https://t.me/premium_academic_bot/app';
+
+export function computeRankTier(arcadeXp: number): RankTier {
+  const xp = Math.max(0, Number(arcadeXp || 0));
+  if (xp >= 2500) return 'Master';
+  if (xp >= 1500) return 'Diamond';
+  if (xp >= 900) return 'Platinum';
+  if (xp >= 450) return 'Gold';
+  if (xp >= 150) return 'Silver';
+  return 'Bronze';
+}
+
+export function normalizePlayerIdentity(
+  raw: Partial<PlayerIdentityCard> & {
+    telegramId?: string;
+    photoUrl?: string;
+  }
+): PlayerIdentityCard {
+  const arcadeXp = Math.max(0, Number(raw.arcadeXp || 0));
+  return {
+    userId: String(raw.userId || raw.telegramId || 'unknown'),
+    displayName: (raw.displayName || 'Player').trim() || 'Player',
+    username: raw.username || '',
+    avatarUrl: raw.avatarUrl || raw.photoUrl || '',
+    arcadeXp,
+    tokens: Math.max(0, Number(raw.tokens || 0)),
+    rankTier: raw.rankTier || computeRankTier(arcadeXp),
+    wins: Math.max(0, Number(raw.wins || 0)),
+    losses: Math.max(0, Number(raw.losses || 0)),
+    isOnline: Boolean(raw.isOnline),
+  };
+}
+
+export function participantToIdentity(p: GameParticipant): PlayerIdentityCard {
+  return normalizePlayerIdentity({
+    userId: p.userId,
+    displayName: p.displayName,
+    username: p.username,
+    avatarUrl: p.avatarUrl || p.photoUrl,
+    arcadeXp: p.arcadeXp,
+    tokens: p.tokens,
+    rankTier: p.rankTier,
+    wins: p.wins,
+    losses: p.losses,
+    isOnline: p.isOnline,
+  });
+}
+
+interface LocalGamesStore {
+  profile: GameProfile;
+  friends: FriendPresence[];
+  rooms: Record<string, GameRoomRecord>;
+}
+
+const DEFAULT_PROFILE: GameProfile = {
+  arcadeXp: 0,
+  tokens: 0,
+  rankTier: 'Bronze',
+  wins: 0,
+  losses: 0,
+  draws: 0,
+  winStreak: 0,
+  bestWinStreak: 0,
+  perGameRatings: {},
+  updatedAt: 0,
+};
+
+function readLocalStore(): LocalGamesStore {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LocalGamesStore>;
+      return {
+        profile: parsed.profile ? { ...DEFAULT_PROFILE, ...parsed.profile } : { ...DEFAULT_PROFILE },
+        friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+        rooms: parsed.rooms && typeof parsed.rooms === 'object' ? parsed.rooms : {},
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { profile: { ...DEFAULT_PROFILE }, friends: [], rooms: {} };
+}
+
+function writeLocalStore(store: LocalGamesStore): void {
+  try {
+    localStorage.setItem(LOCAL_STORE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function normalizeRoomCode(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^room_/i, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function generateLocalRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < 6; i += 1) {
+    code += ROOM_ALPHABET[Math.floor(Math.random() * ROOM_ALPHABET.length)];
+  }
+  return code;
+}
+
+export function buildRoomInviteUrl(roomCode: string): string {
+  return `${BOT_INVITE_BASE}?startapp=room_${normalizeRoomCode(roomCode)}`;
+}
+
+export function parseRoomStartParam(overrideRaw?: string): string | null {
+  let raw = overrideRaw || '';
+  if (!raw) {
+    raw = getTelegramWebApp()?.initDataUnsafe?.start_param || '';
+  }
+  if (!raw && typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    raw = params.get('startapp') || params.get('tgWebAppStartParam') || '';
+  }
+  if (!raw || !/^room_/i.test(raw.trim())) return null;
+  const code = normalizeRoomCode(raw);
+  return code.length >= 4 ? code : null;
+}
+
+/**
+ * Opens Telegram's real native contact/chat picker (switchInlineQuery / share URL).
+ */
+export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string): {
+  method: 'telegram_share' | 'clipboard';
+} {
+  const inviteUrl = room.inviteUrl || buildRoomInviteUrl(room.roomCode);
+  const shareText = `Join my ${gameTitle} match on BandQuest. Room ${room.roomCode}`;
+  const tg = getTelegramWebApp();
+
+  if (tg?.openTelegramLink) {
+    try {
+      const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(shareText)}`;
+      tg.openTelegramLink(shareUrl);
+      return { method: 'telegram_share' };
+    } catch {
+      // fall through
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(`${shareText}\n${inviteUrl}`).catch(() => {});
+  }
+  return { method: 'clipboard' };
+}
+
+export async function createGameRoom(params: {
+  gameId: string;
+  networkMode: GameNetworkMode;
+  currentUser: GamePlayerIdentity;
+  config?: Record<string, unknown>;
+}): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; room: GameRoomRecord }> {
+  const mappedMode: 'async' | 'realtime' =
+    params.networkMode === 'realtime-go' ? 'realtime' : 'async';
+
+  const res = await callServerlessEndpoint<{ ok: boolean; room?: GameRoomRecord }>(
+    'createGameRoom',
+    { gameId: params.gameId, networkMode: mappedMode, config: params.config || {} }
+  );
+  if (res.source === 'tgcloud' && res.data?.ok && res.data.room) {
+    return { ok: true, source: 'tgcloud', room: res.data.room };
+  }
+
+  const now = Date.now();
+  const roomCode = generateLocalRoomCode();
+  const room: GameRoomRecord = {
+    roomCode,
+    gameId: params.gameId,
+    hostUserId: params.currentUser.telegramId,
+    networkMode: mappedMode,
+    status: 'waiting',
+    seed: Math.floor(Math.random() * 2147483640) + 1,
+    config: params.config || {},
+    realtimeEndpoint: null,
+    expiresAt: now + ROOM_TTL_MS,
+    createdAt: now,
+    inviteUrl: buildRoomInviteUrl(roomCode),
+    participants: [
+      {
+        userId: params.currentUser.telegramId,
+        displayName: params.currentUser.displayName,
+        username: params.currentUser.username,
+        photoUrl: params.currentUser.photoUrl,
+        avatarUrl: params.currentUser.photoUrl,
+        arcadeXp: readLocalStore().profile.arcadeXp,
+        tokens: readLocalStore().profile.tokens,
+        rankTier: readLocalStore().profile.rankTier,
+        wins: readLocalStore().profile.wins,
+        losses: readLocalStore().profile.losses,
+        isOnline: true,
+        role: 'host',
+        status: 'joined',
+        score: 0,
+        timeMs: 0,
+        accuracyPct: 0,
+        payload: {},
+        submittedAt: null,
+      },
+    ],
+  };
+
+  const store = readLocalStore();
+  store.rooms[roomCode] = room;
+  writeLocalStore(store);
+  return { ok: true, source: 'local-preview', room };
+}
+
+export async function getGameRoom(
+  roomCodeRaw: string
+): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; room: GameRoomRecord | null }> {
+  const code = normalizeRoomCode(roomCodeRaw);
+  const res = await callServerlessEndpoint<{ ok: boolean; room?: GameRoomRecord }>(
+    'getGameRoom',
+    { roomCode: code }
+  );
+  if (res.source === 'tgcloud') {
+    return {
+      ok: Boolean(res.data?.ok && res.data.room),
+      source: 'tgcloud',
+      room: res.data?.room || null,
+    };
+  }
+  const store = readLocalStore();
+  const room = store.rooms[code] || null;
+  return { ok: Boolean(room), source: 'local-preview', room };
+}
+
+export async function joinGameRoom(params: {
+  roomCode: string;
+  currentUser: GamePlayerIdentity;
+}): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; room: GameRoomRecord | null }> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{ ok: boolean; room?: GameRoomRecord }>(
+    'joinGameRoom',
+    { roomCode: code }
+  );
+  if (res.source === 'tgcloud') {
+    return {
+      ok: Boolean(res.data?.ok && res.data.room),
+      source: 'tgcloud',
+      room: res.data?.room || null,
+    };
+  }
+
+  const store = readLocalStore();
+  const now = Date.now();
+  let room = store.rooms[code];
+  if (!room) {
+    room = {
+      roomCode: code,
+      gameId: 'arch-ping',
+      hostUserId: 'invite-host',
+      networkMode: 'async',
+      status: 'active',
+      seed: Array.from(code).reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) >>> 0,
+      config: {},
+      realtimeEndpoint: null,
+      expiresAt: now + ROOM_TTL_MS,
+      createdAt: now,
+      inviteUrl: buildRoomInviteUrl(code),
+      participants: [
+        {
+          userId: 'invite-host',
+          displayName: 'Telegram Friend',
+          avatarUrl: '',
+          arcadeXp: 0,
+          tokens: 0,
+          rankTier: 'Bronze',
+          wins: 0,
+          losses: 0,
+          isOnline: true,
+          role: 'host',
+          status: 'joined',
+          score: 0,
+          timeMs: 0,
+          accuracyPct: 0,
+          payload: {},
+          submittedAt: null,
+        },
+      ],
+    };
+  }
+
+  if (!room.participants.some((p) => p.userId === params.currentUser.telegramId)) {
+    room.participants.push({
+      userId: params.currentUser.telegramId,
+      displayName: params.currentUser.displayName,
+      username: params.currentUser.username,
+      photoUrl: params.currentUser.photoUrl,
+      avatarUrl: params.currentUser.photoUrl,
+      arcadeXp: store.profile.arcadeXp,
+      tokens: store.profile.tokens,
+      rankTier: store.profile.rankTier,
+      wins: store.profile.wins,
+      losses: store.profile.losses,
+      isOnline: true,
+      role: 'guest',
+      status: 'joined',
+      score: 0,
+      timeMs: 0,
+      accuracyPct: 0,
+      payload: {},
+      submittedAt: null,
+    });
+  }
+
+  if (room.hostUserId !== params.currentUser.telegramId) {
+    room.status = 'active';
+    const hostP = room.participants.find((p) => p.userId === room.hostUserId);
+    if (hostP && !store.friends.some((f) => f.telegramId === hostP.userId)) {
+      store.friends.unshift({
+        telegramId: hostP.userId,
+        displayName: hostP.displayName,
+        username: hostP.username,
+        photoUrl: hostP.photoUrl,
+        avatarUrl: hostP.avatarUrl || hostP.photoUrl,
+        source: 'invite_link',
+        matchesPlayed: 0,
+        lastPlayedAt: 0,
+        createdAt: now,
+        arcadeXp: hostP.arcadeXp || 0,
+        tokens: hostP.tokens || 0,
+        rankTier: hostP.rankTier || computeRankTier(hostP.arcadeXp || 0),
+        wins: hostP.wins || 0,
+        losses: hostP.losses || 0,
+        lastSeenAt: now,
+        isOnline: true,
+      });
+    }
+  }
+
+  store.rooms[code] = room;
+  writeLocalStore(store);
+  return { ok: true, source: 'local-preview', room };
+}
+
+export async function submitGameResult(params: {
+  roomCode: string;
+  currentUser: GamePlayerIdentity;
+  summary: GameMatchSummary;
+}): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  room?: GameRoomRecord;
+  winnerUserId?: string | null;
+  gameProfile?: GameProfile;
+}> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    room?: GameRoomRecord;
+    winnerUserId?: string | null;
+    gameProfile?: GameProfile;
+  }>('submitGameResult', {
+    roomCode: code,
+    score: params.summary.score,
+    timeMs: params.summary.timeMs,
+    accuracyPct: params.summary.accuracyPct,
+    details: params.summary.details || {},
+    soloMode: Boolean(params.summary.soloMode),
+  });
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return { ...res.data, ok: true, source: 'tgcloud' };
+  }
+
+  const store = readLocalStore();
+  const now = Date.now();
+  const room = store.rooms[code];
+  if (!room) return { ok: false, source: 'local-preview' };
+
+  const target = room.participants.find((p) => p.userId === params.currentUser.telegramId);
+  if (target) {
+    target.status = 'submitted';
+    target.score = Math.max(0, Math.round(params.summary.score));
+    target.timeMs = Math.max(0, Math.round(params.summary.timeMs));
+    target.accuracyPct = Math.max(0, Math.min(100, Math.round(params.summary.accuracyPct)));
+    target.payload = params.summary.details || {};
+    target.submittedAt = now;
+  }
+
+  const submitted = room.participants.filter((p) => p.status === 'submitted');
+  let winnerUserId: string | null = null;
+  if (submitted.length >= 2) {
+    room.status = 'finished';
+    const [a, b] = submitted;
+    if (a.score > b.score || (a.score === b.score && a.timeMs < b.timeMs)) winnerUserId = a.userId;
+    else if (b.score > a.score || (b.score === a.score && b.timeMs < a.timeMs)) winnerUserId = b.userId;
+    const isWin = winnerUserId === params.currentUser.telegramId;
+    const isDraw = winnerUserId === null;
+    store.profile.arcadeXp += isWin ? 40 : isDraw ? 25 : 15;
+    store.profile.tokens += isWin ? 30 : isDraw ? 15 : 5;
+    store.profile.rankTier = computeRankTier(store.profile.arcadeXp);
+    store.profile.wins += isWin ? 1 : 0;
+    store.profile.draws += isDraw ? 1 : 0;
+    store.profile.losses += !isWin && !isDraw ? 1 : 0;
+    store.profile.winStreak = isWin ? store.profile.winStreak + 1 : 0;
+    store.profile.bestWinStreak = Math.max(store.profile.bestWinStreak, store.profile.winStreak);
+    store.profile.updatedAt = now;
+  } else if (params.summary.soloMode) {
+    store.profile.arcadeXp += 10;
+    store.profile.tokens += 5;
+    store.profile.rankTier = computeRankTier(store.profile.arcadeXp);
+    store.profile.updatedAt = now;
+  }
+
+  store.rooms[code] = room;
+  writeLocalStore(store);
+  return { ok: true, source: 'local-preview', room, winnerUserId, gameProfile: store.profile };
+}
+
+export async function closeGameRoom(
+  roomCodeRaw: string
+): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview' }> {
+  const code = normalizeRoomCode(roomCodeRaw);
+  const res = await callServerlessEndpoint<{ ok: boolean }>('closeGameRoom', { roomCode: code });
+  if (res.source === 'tgcloud') {
+    return { ok: Boolean(res.data?.ok), source: 'tgcloud' };
+  }
+  const store = readLocalStore();
+  if (store.rooms[code]) {
+    store.rooms[code] = { ...store.rooms[code], status: 'expired' };
+    writeLocalStore(store);
+  }
+  return { ok: true, source: 'local-preview' };
+}
+
+export async function getGameFriendsAndRooms(): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  gameProfile: GameProfile;
+  friends: FriendPresence[];
+  rooms: GameRoomRecord[];
+}> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    gameProfile?: GameProfile;
+    friends?: FriendPresence[];
+    rooms?: GameRoomRecord[];
+  }>('getGameFriends', {});
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return {
+      ok: true,
+      source: 'tgcloud',
+      gameProfile: res.data.gameProfile || { ...DEFAULT_PROFILE },
+      friends: res.data.friends || [],
+      rooms: res.data.rooms || [],
+    };
+  }
+  const store = readLocalStore();
+  const profile: GameProfile = {
+    ...DEFAULT_PROFILE,
+    ...store.profile,
+    rankTier: store.profile.rankTier || computeRankTier(store.profile.arcadeXp),
+  };
+  const friends = store.friends.map((f) => ({
+    ...f,
+    avatarUrl: f.avatarUrl || f.photoUrl || '',
+    tokens: Number(f.tokens || 0),
+    rankTier: f.rankTier || computeRankTier(f.arcadeXp),
+  }));
+  const rooms = Object.values(store.rooms)
+    .filter((r) => r.status !== 'expired')
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, 12);
+  return {
+    ok: true,
+    source: 'local-preview',
+    gameProfile: profile,
+    friends,
+    rooms,
+  };
+}
+
+export async function addFriendByUsername(usernameRaw: string): Promise<{
+  ok: boolean;
+  friend?: FriendPresence;
+  error?: string;
+}> {
+  const clean = usernameRaw.trim().replace(/^@+/, '').toLowerCase();
+  if (clean.length < 3) {
+    return { ok: false, error: 'Enter a valid Telegram @username.' };
+  }
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    friend?: FriendPresence;
+    error?: string;
+  }>('addGameFriendByUsername', { username: clean });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return {
+    ok: false,
+    error: 'Direct @username lookup runs inside Telegram once your friend has opened the bot.',
+  };
+}
+
+function playTone(frequencyHz: number, durationMs = 90): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = frequencyHz;
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationMs / 1000);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + durationMs / 1000 + 0.02);
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, durationMs + 100);
+  } catch {
+    // ignore audio block
+  }
+}
+
+export function buildGameHostSdk(params: {
+  currentUser: GamePlayerIdentity;
+  room: GameRoomRecord;
+  networkMode: GameNetworkMode;
+  units: UnitModule[];
+  onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
+  registerCleanup: (fn: () => void) => void;
+  onMatchFinished: (payload: {
+    summary: GameMatchSummary;
+    room?: GameRoomRecord;
+    winnerUserId?: string | null;
+    gameProfile?: GameProfile;
+  }) => void;
+  onExit: () => void;
+}): GameHostSDK {
+  const findUnitVocab = (lemma: string): UnitModule['guidebookVocab'][number] | null => {
+    const clean = lemma.trim().toLowerCase();
+    for (const unit of params.units) {
+      const hit = unit.guidebookVocab.find((v) => v.word.trim().toLowerCase() === clean);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const saveWordsToSrs = (lemmas: string[]): number => {
+    let saved = 0;
+    const seen = new Set<string>();
+    for (const raw of lemmas) {
+      const clean = raw.trim().toLowerCase();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      const found = findUnitVocab(clean);
+      params.onSaveToSrs(
+        found || {
+          word: raw.trim(),
+          ipa: '',
+          pos: 'academic',
+          bandLevel: 'Band 7+',
+          meaningAr: '',
+          meaningEn: 'Saved from a competitive game round for review.',
+          collocation: raw.trim(),
+          example: `Review "${raw.trim()}" in context to use it accurately under exam pressure.`,
+        }
+      );
+      saved += 1;
+    }
+    return saved;
+  };
+
+  const submitResult = async (summary: GameMatchSummary) => {
+    const res = await submitGameResult({
+      roomCode: params.room.roomCode,
+      currentUser: params.currentUser,
+      summary,
+    });
+    return {
+      ok: res.ok,
+      room: res.room,
+      winnerUserId: res.winnerUserId,
+      gameProfile: res.gameProfile,
+    };
+  };
+
+  return {
+    currentUser: params.currentUser,
+    room: params.room,
+    audio: {
+      stopAll: () => {
+        if (typeof window !== 'undefined') window.speechSynthesis?.cancel();
+      },
+      playTone,
+      isMicSupported: () =>
+        typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia),
+    },
+    lexicon: { saveWordsToSrs, findUnitVocab },
+    transport: {
+      mode: params.networkMode,
+      roomCode: params.room.roomCode,
+      submitResult,
+      refreshRoom: async () => (await getGameRoom(params.room.roomCode)).room,
+    },
+    onComplete: async (summary) => {
+      const res = await submitResult(summary);
+      params.onMatchFinished({
+        summary,
+        room: res.room,
+        winnerUserId: res.winnerUserId,
+        gameProfile: res.gameProfile,
+      });
+    },
+    onExit: params.onExit,
+    registerCleanup: params.registerCleanup,
+  };
+}

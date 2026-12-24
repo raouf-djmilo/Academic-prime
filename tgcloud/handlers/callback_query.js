@@ -4,6 +4,7 @@ import { db, api } from 'sdk';
 import { eq, sql } from 'sdk/db';
 import { users, drillClaims } from '../schema.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
+import { handleDeclineInviteCallback } from '../lib/gameInviteQueue.js';
 import {
   buildDailyReminderCopy,
   buildDrillKeyboard,
@@ -373,6 +374,26 @@ export default async function (callbackQuery) {
       await safeEditMessage(chatId, messageId, updatedText, updatedKeyboard);
     } else {
       await api.sendMessage({ chat_id: chatId, text: updatedText, parse_mode: 'HTML', reply_markup: updatedKeyboard });
+    }
+    return;
+  }
+
+  // 7) Game Invite Decline callback — inv_decline:<invite_id>
+  if (data.startsWith('inv_decline:')) {
+    const inviteId = data.slice('inv_decline:'.length).trim();
+    const res = await handleDeclineInviteCallback(inviteId, callbackQuery.from);
+    if (res.ok) {
+      await safeAnswer(callbackQuery.id, 'Invite declined.');
+      if (messageId) {
+        await safeEditMessage(
+          chatId,
+          messageId,
+          `Invite to room <code>${escapeHtml(res.roomCode || '')}</code> declined.`,
+          { inline_keyboard: [] }
+        );
+      }
+    } else {
+      await safeAnswer(callbackQuery.id, 'Invite already expired or handled.');
     }
     return;
   }

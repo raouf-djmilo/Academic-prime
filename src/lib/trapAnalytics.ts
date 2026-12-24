@@ -20,20 +20,26 @@ export const TRAP_LABELS: Record<ListeningTrapType, string> = {
   price_number: 'Numbers & prices',
   spelling: 'Spelling dictation',
   self_correction: 'Self-correction',
+  revised_detail: 'Revised detail',
   paraphrase: 'Paraphrase',
+  exclusion: 'Exclusions & exceptions',
   map_direction: 'Map directions',
   speaker_attitude: 'Speaker attitude',
   signposting: 'Signposting',
+  detail_scan: 'Key detail scan',
 };
 
 export const TRAP_PREFERRED_UNITS: Record<ListeningTrapType, string> = {
   price_number: 'unit-1',
   spelling: 'unit-1',
   self_correction: 'unit-11',
+  revised_detail: 'unit-1',
   paraphrase: 'unit-4',
+  exclusion: 'unit-1',
   map_direction: 'unit-7',
   speaker_attitude: 'unit-6',
   signposting: 'unit-5',
+  detail_scan: 'unit-3',
 };
 
 export function readListeningTraps(meta?: Record<string, unknown>): ListeningTrapsMap {

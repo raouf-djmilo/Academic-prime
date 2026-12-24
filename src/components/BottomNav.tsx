@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Home, Target, UserCircle } from 'lucide-react';
+import { BookOpen, Gamepad2, Home, UserCircle } from 'lucide-react';
 import { TabId } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 
@@ -15,7 +15,7 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }[] = [
   { id: 'learn', label: 'Learn', icon: Home },
-  { id: 'practice', label: 'Practice', icon: Target },
+  { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'vocab', label: 'Words', icon: BookOpen },
   { id: 'profile', label: 'Profile', icon: UserCircle },
 ];

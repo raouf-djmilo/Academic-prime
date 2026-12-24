@@ -43,7 +43,7 @@ export function TopHud({
       : 'text-[#64748B]';
 
   return (
-    <header className="sticky top-0 z-30 pt-safe top-hud-fade pointer-events-none">
+    <header className="sticky top-0 z-30 pt-safe pb-1.5 top-hud-fade pointer-events-none">
       <div className="max-w-5xl mx-auto px-4 h-[54px] flex items-center justify-between gap-2">
         {/* Left: Avatar Glass Bubble (Clean — no EN/Coming Soon dropdown) */}
         <div className="flex items-center gap-2 shrink-0 pointer-events-auto">

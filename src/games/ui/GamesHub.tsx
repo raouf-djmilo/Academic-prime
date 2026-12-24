@@ -1,0 +1,322 @@
+// Premium GamesHub Shell (Revision 20A)
+// Liquid Glass header stats (Tokens · XP · W-L), 2 tabs (Arena | Friends),
+// and persistent VoiceSessionProvider wrapped above GameStageShell.
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { UnitModule } from '../../types/ielts';
+import { haptics } from '../../services/tgServerless';
+import { GAME_REGISTRY, getGameManifest } from '../core/registry';
+import { sendGameInvite } from '../core/inviteClient';
+import {
+  closeGameRoom,
+  createGameRoom,
+  getGameFriendsAndRooms,
+  joinGameRoom,
+  normalizeRoomCode,
+  shareTelegramRoomInvite,
+} from '../core/roomClient';
+import { VoiceSessionProvider } from '../voice/VoiceSessionProvider';
+import { ArenaTab } from './ArenaTab';
+import { FriendsTab } from './FriendsTab';
+import { TokenCoinEmblem, XpBoltEmblem } from './GameIcons';
+import { GameStageShell } from './GameStageShell';
+import type {
+  FriendPresence,
+  GameManifest,
+  GamePlayerIdentity,
+  GameProfile,
+  GameRoomRecord,
+} from '../core/types';
+
+interface GamesHubProps {
+  currentUser: GamePlayerIdentity;
+  units: UnitModule[];
+  pendingRoomCode?: string | null;
+  onPendingRoomHandled?: () => void;
+  onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
+}
+
+const EMPTY_PROFILE: GameProfile = {
+  arcadeXp: 0,
+  tokens: 0,
+  rankTier: 'Bronze',
+  wins: 0,
+  losses: 0,
+  draws: 0,
+  winStreak: 0,
+  bestWinStreak: 0,
+  perGameRatings: {},
+  updatedAt: 0,
+};
+
+export function GamesHub({
+  currentUser,
+  units,
+  pendingRoomCode,
+  onPendingRoomHandled,
+  onSaveToSrs,
+}: GamesHubProps) {
+  const [section, setSection] = useState<'arena' | 'friends'>('arena');
+  const [profile, setProfile] = useState<GameProfile>(EMPTY_PROFILE);
+  const [friends, setFriends] = useState<FriendPresence[]>([]);
+  const [rooms, setRooms] = useState<GameRoomRecord[]>([]);
+  const [activeRoom, setActiveRoom] = useState<GameRoomRecord | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice(null), 2800);
+  }, []);
+
+  const loadHub = useCallback(async () => {
+    const res = await getGameFriendsAndRooms();
+    setProfile(res.gameProfile);
+    setFriends(res.friends);
+    setRooms(res.rooms);
+  }, []);
+
+  useEffect(() => {
+    loadHub();
+  }, [loadHub]);
+
+  useEffect(() => {
+    if (!pendingRoomCode) return;
+    let cancelled = false;
+    joinGameRoom({ roomCode: pendingRoomCode, currentUser }).then((res) => {
+      if (cancelled) return;
+      onPendingRoomHandled?.();
+      if (res.room) {
+        setActiveRoom(res.room);
+        loadHub();
+      } else {
+        showNotice(`Room ${normalizeRoomCode(pendingRoomCode)} was not found or expired.`);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingRoomCode, currentUser, onPendingRoomHandled, loadHub, showNotice]);
+
+  const launchGame = async (game: GameManifest, openPicker = false) => {
+    if (busy || !game.loader) return;
+    setBusy(true);
+    haptics.tap('medium');
+    try {
+      // Reuse existing empty waiting room for the same game so stale rooms never pile up
+      const reusable = rooms.find(
+        (r) =>
+          r.gameId === game.id &&
+          r.status === 'waiting' &&
+          r.hostUserId === currentUser.telegramId &&
+          r.participants.length <= 1
+      );
+      if (reusable) {
+        if (openPicker) shareTelegramRoomInvite(reusable, game.title);
+        setActiveRoom(reusable);
+        return;
+      }
+
+      const res = await createGameRoom({
+        gameId: game.id,
+        networkMode: game.networkMode,
+        currentUser,
+      });
+      if (openPicker) shareTelegramRoomInvite(res.room, game.title);
+      setRooms((prev) => [res.room, ...prev.filter((r) => r.roomCode !== res.room.roomCode)]);
+      setActiveRoom(res.room);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleJoinCode = async (code: string) => {
+    setBusy(true);
+    haptics.tap('medium');
+    try {
+      const res = await joinGameRoom({ roomCode: code, currentUser });
+      if (res.room) {
+        setActiveRoom(res.room);
+        loadHub();
+      } else {
+        showNotice(`Room ${code} was not found or expired.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCloseRoom = async (room: GameRoomRecord) => {
+    haptics.tap('light');
+    setRooms((prev) => prev.filter((r) => r.roomCode !== room.roomCode));
+    await closeGameRoom(room.roomCode);
+    showNotice(`Closed room ${room.roomCode}.`);
+  };
+
+  const handleInviteFriend = async (friend: FriendPresence) => {
+    setBusy(true);
+    haptics.tap('medium');
+    try {
+      const manifest = getGameManifest('arch-ping') || GAME_REGISTRY[0];
+      const created = await createGameRoom({
+        gameId: manifest.id,
+        networkMode: manifest.networkMode,
+        currentUser,
+      });
+      const sent = await sendGameInvite({
+        hostUserId: currentUser.telegramId,
+        targetUserId: friend.telegramId,
+        roomCode: created.room.roomCode,
+        gameId: manifest.id,
+      });
+      showNotice(
+        sent.ok
+          ? `Challenge sent to ${friend.displayName}.`
+          : sent.error || 'Please wait a moment before sending another invite.'
+      );
+      setRooms((prev) => [created.room, ...prev.filter((r) => r.roomCode !== created.room.roomCode)]);
+      setActiveRoom(created.room);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const peerUserIds = useMemo(() => {
+    if (!activeRoom) return [];
+    return activeRoom.participants
+      .map((p) => p.userId)
+      .filter((id) => id !== currentUser.telegramId);
+  }, [activeRoom, currentUser.telegramId]);
+
+  const tabs = [
+    { id: 'arena' as const, label: 'Arena' },
+    { id: 'friends' as const, label: `Friends (${friends.length})` },
+  ];
+  const activeIdx = section === 'arena' ? 0 : 1;
+
+  return (
+    <div className="max-w-3xl mx-auto px-4 pt-4 pb-nav-safe space-y-4">
+      {/* Header + Liquid Glass Stats Pill */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[22px] font-black text-[#0F172A] tracking-tight leading-tight">
+            Game Arena
+          </h1>
+          <p className="text-xs font-bold text-[#64748B] truncate">
+            {profile.rankTier} Tier · {profile.wins}W–{profile.losses}L
+          </p>
+        </div>
+
+        <div className="liquid-glass-bar px-3 py-1.5 flex items-center gap-2.5 shrink-0">
+          <div className="relative z-10 flex items-center gap-1">
+            <TokenCoinEmblem className="w-[18px] h-[18px]" />
+            <span className="text-[13px] font-black text-[#0F172A] num-tabular">
+              {profile.tokens}
+            </span>
+          </div>
+          <div className="relative z-10 w-px h-4 bg-slate-900/10" aria-hidden="true" />
+          <div className="relative z-10 flex items-center gap-1">
+            <XpBoltEmblem className="w-[18px] h-[18px]" />
+            <span className="text-[13px] font-black text-[#0284C7] num-tabular">
+              {profile.arcadeXp}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Liquid Glass Segmented Switcher */}
+      <div
+        role="tablist"
+        aria-label="Game Arena sections"
+        className="liquid-glass-bar w-full grid grid-cols-2 p-1"
+        style={{ ['--active-idx' as string]: activeIdx }}
+      >
+        <div
+          aria-hidden="true"
+          className="liquid-glass-lens pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] z-[1]"
+          style={{ transform: 'translateX(calc(var(--active-idx) * 100%))' }}
+        />
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={section === t.id}
+            onClick={() => {
+              haptics.select();
+              setSection(t.id);
+            }}
+            className={`relative z-10 h-9 rounded-full text-xs whitespace-nowrap flex items-center justify-center liquid-glass-press-subtle num-tabular ${
+              section === t.id ? 'font-extrabold text-[#0F172A]' : 'font-bold text-[#64748B]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {notice && (
+        <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3.5 py-2.5 text-xs font-extrabold text-[#0369A1]">
+          {notice}
+        </div>
+      )}
+
+      {section === 'arena' ? (
+        <ArenaTab
+          rooms={rooms}
+          busyAction={busy}
+          onQuickInvite={() => launchGame(getGameManifest('arch-ping') || GAME_REGISTRY[0], true)}
+          onLaunchGame={(g) => launchGame(g, false)}
+          onJoinCode={handleJoinCode}
+          onOpenRoom={setActiveRoom}
+          onCloseRoom={handleCloseRoom}
+          onNotice={showNotice}
+        />
+      ) : (
+        <FriendsTab
+          friends={friends}
+          profile={profile}
+          busyAction={busy}
+          onInviteFriend={handleInviteFriend}
+          onInviteFromTelegram={() =>
+            launchGame(getGameManifest('arch-ping') || GAME_REGISTRY[0], true)
+          }
+          onFriendAdded={loadHub}
+          onNotice={showNotice}
+        />
+      )}
+
+      {/* VoiceSessionProvider mounted ABOVE GameStageShell so audio stays live continuously */}
+      {activeRoom && (
+        <VoiceSessionProvider
+          roomCode={activeRoom.roomCode}
+          currentUserId={currentUser.telegramId}
+          peerUserIds={peerUserIds}
+        >
+          <GameStageShell
+            room={activeRoom}
+            currentUser={currentUser}
+            units={units}
+            onSaveToSrs={onSaveToSrs}
+            onRoomUpdated={(u) => {
+              setActiveRoom(u);
+              setRooms((p) =>
+                p.some((r) => r.roomCode === u.roomCode)
+                  ? p.map((r) => (r.roomCode === u.roomCode ? u : r))
+                  : [u, ...p]
+              );
+            }}
+            onProfileUpdated={setProfile}
+            onRematch={(gameId) => {
+              setActiveRoom(null);
+              launchGame(getGameManifest(gameId) || GAME_REGISTRY[0], false);
+            }}
+            onClose={() => {
+              setActiveRoom(null);
+              loadHub();
+            }}
+          />
+        </VoiceSessionProvider>
+      )}
+    </div>
+  );
+}

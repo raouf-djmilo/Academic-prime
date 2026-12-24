@@ -1,6 +1,6 @@
 export type SkillId = 'listening' | 'reading' | 'writing' | 'speaking';
 
-export type TabId = 'learn' | 'practice' | 'vocab' | 'profile';
+export type TabId = 'learn' | 'games' | 'vocab' | 'profile';
 
 export type NativeLang = 'ar' | 'en' | 'fr';
 export type TargetTrack = 'en-ielts' | 'fr-tcf' | 'es-dele';
@@ -11,10 +11,15 @@ export type ListeningTrapType =
   | 'price_number'
   | 'spelling'
   | 'self_correction'
+  | 'revised_detail'
   | 'paraphrase'
+  | 'exclusion'
   | 'map_direction'
   | 'speaker_attitude'
-  | 'signposting';
+  | 'signposting'
+  | 'detail_scan';
+
+export type ListeningMode = 'core' | 'bonus' | 'dictation' | 'transcript';
 
 export interface BlindDictationItem {
   turnIdx: number;
@@ -28,6 +33,11 @@ export interface ListeningQuestion {
   trapType?: ListeningTrapType;
   focusCue?: string;
   isBonus?: boolean;
+  turnIndex?: number;
+  proofStartSec?: number;
+  proofEndSec?: number;
+  testedFactKey?: string;
+  proofQuote?: string;
   prompt: string;
   options?: string[];
   correctAnswer: string;

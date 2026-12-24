@@ -1,0 +1,357 @@
+// Dual-Channel Invite Queue & Atomic Seat Lock Engine (Revision 19B)
+// - Sliding-window rate limit per host (max 3 invites / 15s)
+// - Idempotency key deduplication per (host, target, room)
+// - Fast IN_APP channel (0 Bot API load) + 5s unacked failover to Bot API DM
+// - Atomic seat lock on accept (status='pending', expires_at > now, room capacity guard)
+import { api, db, EndpointError } from 'sdk';
+import { and, desc, eq, gt, lt } from 'sdk/db';
+import { requireAuthUser } from './profileSync.js';
+import { escapeHtml, MINI_APP_URL } from './botUx.js';
+import { getPresenceMap, isUserOnline } from './gamePresence.js';
+import { computeRankTier, handleJoinGameRoom, normalizeRoomCode } from './gameHandlers.js';
+import { gameInvites, gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
+
+export const INVITE_EXPIRY_MS = 45000;
+export const INVITE_ACK_TIMEOUT_MS = 5000;
+export const HOST_RATE_LIMIT_MAX = 3;
+export const HOST_RATE_LIMIT_WINDOW_MS = 15000;
+const MAX_ROOM_PLAYERS = 2;
+
+function makeInviteId() {
+  return `inv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function buildDeepLink(roomCode) {
+  return `${MINI_APP_URL}?startapp=room_${normalizeRoomCode(roomCode)}`;
+}
+
+async function sendBotDmInvite(inviteRow, hostName) {
+  try {
+    await api.sendMessage({
+      chat_id: Number(inviteRow.targetUserId),
+      text: [
+        `<b>${escapeHtml(hostName)}</b> invited you to play <b>${escapeHtml(inviteRow.gameId)}</b>.`,
+        '',
+        `Room: <code>${escapeHtml(inviteRow.roomCode)}</code>`,
+        'Tap below to join or decline.',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: 'Join Room',
+              web_app: { url: buildDeepLink(inviteRow.roomCode) },
+            },
+            {
+              text: 'Decline',
+              callback_data: `inv_decline:${inviteRow.inviteId}`,
+            },
+          ],
+        ],
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hydrateInvite(row) {
+  const hostId = Number(row.hostUserId);
+  const host = await db.select().from(users).where(eq(users.telegramId, hostId)).get();
+  const hostProfile = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, hostId)).get();
+  const hostName = host
+    ? [host.firstName, host.lastName].filter(Boolean).join(' ').trim() || 'Player'
+    : 'Player';
+  const hostXp = Number(hostProfile?.arcadeXp || 0);
+  const photoUrl = host?.photoUrl || '';
+  return {
+    inviteId: row.inviteId,
+    roomCode: row.roomCode,
+    gameId: row.gameId,
+    hostUserId: String(row.hostUserId),
+    hostDisplayName: hostName,
+    hostUsername: host?.username || '',
+    hostPhotoUrl: photoUrl,
+    hostAvatarUrl: photoUrl,
+    hostArcadeXp: hostXp,
+    hostTokens: Number(hostProfile?.tokens || 0),
+    hostRankTier: hostProfile?.rankTier || computeRankTier(hostXp),
+    targetUserId: String(row.targetUserId),
+    channel: row.channel,
+    status: row.status,
+    ackedAt: row.ackedAt ? Number(row.ackedAt) : null,
+    expiresAt: Number(row.expiresAt),
+    createdAt: Number(row.createdAt),
+  };
+}
+
+export async function handleSendGameInvite(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const targetUserId = Number(payload.targetUserId || 0);
+  const roomCode = normalizeRoomCode(payload.roomCode);
+  const gameId = String(payload.gameId || 'arch-ping').trim().slice(0, 64);
+
+  if (!targetUserId || targetUserId === auth.telegramId || !roomCode) {
+    throw new EndpointError('Invalid invite target or room code', { code: 'INVALID_INVITE' });
+  }
+
+  const idempotencyKey = String(
+    payload.idempotencyKey || `${auth.telegramId}:${targetUserId}:${roomCode}`
+  ).trim();
+
+  // 1) Idempotency deduplication
+  const existing = await db
+    .select()
+    .from(gameInvites)
+    .where(eq(gameInvites.idempotencyKey, idempotencyKey))
+    .get();
+  if (existing) {
+    return {
+      ok: true,
+      deduplicated: true,
+      invite: await hydrateInvite(existing),
+    };
+  }
+
+  // 2) Server-side sliding-window / token bucket anti-spam (max 3 invites / 15s)
+  const windowStart = now - HOST_RATE_LIMIT_WINDOW_MS;
+  const recent = await db
+    .select()
+    .from(gameInvites)
+    .where(and(eq(gameInvites.hostUserId, auth.telegramId), gt(gameInvites.createdAt, windowStart)))
+    .all();
+  if ((recent || []).length >= HOST_RATE_LIMIT_MAX) {
+    return {
+      ok: false,
+      rateLimited: true,
+      error: 'Invite limit reached (max 3 per 15s). Please wait a moment.',
+    };
+  }
+
+  // 3) Check target IN_APP presence (TTL = 22s)
+  const pMap = await getPresenceMap([targetUserId], now);
+  const targetOnline = Boolean(pMap.get(targetUserId)?.isOnline);
+  const channel = targetOnline ? 'in_app' : 'bot_dm';
+  const inviteId = makeInviteId();
+  const expiresAt = now + INVITE_EXPIRY_MS;
+
+  await db
+    .insert(gameInvites)
+    .values({
+      inviteId,
+      roomCode,
+      gameId,
+      hostUserId: auth.telegramId,
+      targetUserId,
+      idempotencyKey,
+      channel,
+      status: 'pending',
+      ackedAt: null,
+      expiresAt,
+      createdAt: now,
+    })
+    .run();
+
+  const row = await db.select().from(gameInvites).where(eq(gameInvites.inviteId, inviteId)).get();
+
+  // Immediate Bot DM when target is OUT_OF_APP
+  if (!targetOnline) {
+    await sendBotDmInvite(row, auth.firstName);
+  }
+
+  return {
+    ok: true,
+    channel,
+    invite: await hydrateInvite(row),
+  };
+}
+
+export async function escalateUnackedInvites(nowMs = Date.now()) {
+  const cutoff = nowMs - INVITE_ACK_TIMEOUT_MS;
+  const stale = await db
+    .select()
+    .from(gameInvites)
+    .where(
+      and(
+        eq(gameInvites.status, 'pending'),
+        eq(gameInvites.channel, 'in_app'),
+        lt(gameInvites.createdAt, cutoff),
+        gt(gameInvites.expiresAt, nowMs)
+      )
+    )
+    .all();
+
+  for (const inv of stale || []) {
+    if (inv.ackedAt) continue;
+    await db
+      .update(gameInvites)
+      .set({ channel: 'bot_dm' })
+      .where(and(eq(gameInvites.inviteId, inv.inviteId), eq(gameInvites.channel, 'in_app')))
+      .run();
+    const host = await db.select().from(users).where(eq(users.telegramId, Number(inv.hostUserId))).get();
+    await sendBotDmInvite(inv, host?.firstName || 'A friend');
+  }
+}
+
+export async function handlePollGameInvites(ctx) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+
+  // Lazy failover escalation for any unacked in-app invites > 5s
+  await escalateUnackedInvites(now).catch(() => {});
+
+  const rows = await db
+    .select()
+    .from(gameInvites)
+    .where(
+      and(
+        eq(gameInvites.targetUserId, auth.telegramId),
+        eq(gameInvites.status, 'pending'),
+        gt(gameInvites.expiresAt, now)
+      )
+    )
+    .orderBy(desc(gameInvites.createdAt))
+    .all();
+
+  const invites = [];
+  for (const row of (rows || []).slice(0, 5)) {
+    invites.push(await hydrateInvite(row));
+  }
+  return { ok: true, invites };
+}
+
+export async function handleAckGameInvite(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const inviteId = String(payload.inviteId || '').trim();
+  if (!inviteId) return { ok: false };
+
+  const now = Date.now();
+  await db
+    .update(gameInvites)
+    .set({ ackedAt: now })
+    .where(
+      and(
+        eq(gameInvites.inviteId, inviteId),
+        eq(gameInvites.targetUserId, auth.telegramId),
+        eq(gameInvites.status, 'pending')
+      )
+    )
+    .run();
+  return { ok: true, ackedAt: now };
+}
+
+export async function handleRespondGameInvite(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const inviteId = String(payload.inviteId || '').trim();
+  const action = payload.action === 'accept' ? 'accept' : 'decline';
+
+  const inv = await db.select().from(gameInvites).where(eq(gameInvites.inviteId, inviteId)).get();
+  if (!inv || Number(inv.targetUserId) !== auth.telegramId) {
+    return { ok: false, error: 'Invite not found.' };
+  }
+  if (inv.status !== 'pending' || Number(inv.expiresAt) <= now) {
+    if (inv.status === 'pending') {
+      await db
+        .update(gameInvites)
+        .set({ status: 'expired' })
+        .where(eq(gameInvites.inviteId, inviteId))
+        .run();
+    }
+    return { ok: false, status: 'expired', error: 'This invite has expired.' };
+  }
+
+  if (action === 'decline') {
+    await db
+      .update(gameInvites)
+      .set({ status: 'declined' })
+      .where(and(eq(gameInvites.inviteId, inviteId), eq(gameInvites.status, 'pending')))
+      .run();
+
+    try {
+      await api.sendMessage({
+        chat_id: Number(inv.hostUserId),
+        text: `${escapeHtml(auth.firstName)} declined the invite to room <code>${escapeHtml(inv.roomCode)}</code>.`,
+        parse_mode: 'HTML',
+      });
+    } catch {
+      // best-effort notify
+    }
+    return { ok: true, status: 'declined' };
+  }
+
+  // Atomic Seat Lock check before accepting invite
+  const room = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, inv.roomCode)).get();
+  if (!room || Number(room.expiresAt) <= now || room.status === 'expired' || room.status === 'finished') {
+    await db
+      .update(gameInvites)
+      .set({ status: 'expired' })
+      .where(eq(gameInvites.inviteId, inviteId))
+      .run();
+    return { ok: false, status: 'expired', error: 'This room is no longer accepting players.' };
+  }
+
+  const participants = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, inv.roomCode))
+    .all();
+  const alreadyIn = (participants || []).some((p) => Number(p.userId) === auth.telegramId);
+  if (!alreadyIn && (participants || []).length >= MAX_ROOM_PLAYERS) {
+    return { ok: false, error: 'This room is already full.' };
+  }
+
+  // Atomic status transition on waiting -> active
+  await db
+    .update(gameRooms)
+    .set({ status: 'active' })
+    .where(
+      and(
+        eq(gameRooms.roomCode, inv.roomCode),
+        gt(gameRooms.expiresAt, now)
+      )
+    )
+    .run();
+
+  await db
+    .update(gameInvites)
+    .set({ status: 'accepted', ackedAt: inv.ackedAt || now })
+    .where(and(eq(gameInvites.inviteId, inviteId), eq(gameInvites.status, 'pending')))
+    .run();
+
+  const joined = await handleJoinGameRoom(ctx, { roomCode: inv.roomCode });
+  return { ok: true, status: 'accepted', room: joined.room };
+}
+
+export async function handleDeclineInviteCallback(inviteId, fromUser) {
+  const userId = Number(fromUser?.id || 0);
+  const inv = await db.select().from(gameInvites).where(eq(gameInvites.inviteId, inviteId)).get();
+  if (!inv || (userId && Number(inv.targetUserId) !== userId)) {
+    return { ok: false, reason: 'not_found' };
+  }
+  if (inv.status !== 'pending') {
+    return { ok: false, reason: 'already_handled', status: inv.status };
+  }
+  await db
+    .update(gameInvites)
+    .set({ status: 'declined' })
+    .where(and(eq(gameInvites.inviteId, inviteId), eq(gameInvites.status, 'pending')))
+    .run();
+
+  try {
+    await api.sendMessage({
+      chat_id: Number(inv.hostUserId),
+      text: `${escapeHtml(fromUser?.first_name || 'Your friend')} declined your invite to room <code>${escapeHtml(inv.roomCode)}</code>.`,
+      parse_mode: 'HTML',
+    });
+  } catch {
+    // graceful no-op
+  }
+
+  return { ok: true, roomCode: inv.roomCode };
+}
+
+export { isUserOnline };

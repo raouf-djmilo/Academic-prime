@@ -14,8 +14,15 @@ import {
   LISTENING_BONUS_PACKS,
   LISTENING_DICTATION_PACKS,
 } from './listeningBonusPacks';
+import listeningManifestRaw from './listeningAudioManifest.json';
 import { READING_PACKS } from './readingPacks';
 import { CORE_READING_META, READING_BONUS_PACKS } from './readingBonusPacks';
+
+type ManifestSegments = Record<
+  string,
+  { segments?: { startSec: number; endSec: number }[] }
+>;
+const MANIFEST_SEGMENTS = listeningManifestRaw as ManifestSegments;
 
 const UNIT_ONE: UnitModule[] = [
   {
@@ -247,15 +254,33 @@ export const UNIT_MODULES: UnitModule[] = [
   ...EXTENDED_UNITS,
 ].map((unit) => {
   const baseListening = LISTENING_PACKS[unit.id] || unit.listening;
+  const segs = MANIFEST_SEGMENTS[unit.id]?.segments || [];
+  const withTimings = (q: typeof baseListening.questions[number]) => {
+    const seg = typeof q.turnIndex === 'number' ? segs[q.turnIndex] : undefined;
+    return seg
+      ? { ...q, proofStartSec: seg.startSec, proofEndSec: seg.endSec }
+      : q;
+  };
   return {
     ...unit,
     listening: {
       ...baseListening,
       questions: baseListening.questions.map((q) => {
         const meta = CORE_LISTENING_META[q.id];
-        return meta ? { ...q, trapType: meta.trapType, focusCue: meta.focusCue } : q;
+        return withTimings(
+          meta
+            ? {
+                ...q,
+                trapType: meta.trapType,
+                focusCue: meta.focusCue,
+                turnIndex: meta.turnIndex,
+                testedFactKey: meta.testedFactKey,
+                proofQuote: meta.proofQuote,
+              }
+            : q
+        );
       }),
-      bonusQuestions: LISTENING_BONUS_PACKS[unit.id] || [],
+      bonusQuestions: (LISTENING_BONUS_PACKS[unit.id] || []).map(withTimings),
       dictationItems: LISTENING_DICTATION_PACKS[unit.id] || [],
     },
     reading: (() => {

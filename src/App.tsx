@@ -61,11 +61,22 @@ import { AppSplash } from './components/AppSplash';
 import { SectionOpener } from './components/SectionOpener';
 import { ConfettiBurst } from './components/TactileIcons';
 
+import { parseRoomStartParam } from './games/core/roomClient';
+import { startPresenceLoop } from './games/core/presenceEngine';
+import {
+  ackIncomingInvite,
+  pollIncomingInvites,
+  respondToInvite,
+} from './games/core/inviteClient';
+import type { GameInvite } from './games/core/types';
+import { isTelegramServerlessLive } from './services/tgServerless';
+import { InviteGlassModal } from './games/ui/InviteGlassModal';
+
 const LessonModal = lazy(() =>
   import('./components/LessonModal').then((m) => ({ default: m.LessonModal }))
 );
-const PracticeHub = lazy(() =>
-  import('./components/PracticeHub').then((m) => ({ default: m.PracticeHub }))
+const GamesHub = lazy(() =>
+  import('./games/ui/GamesHub').then((m) => ({ default: m.GamesHub }))
 );
 const VocabSrs = lazy(() =>
   import('./components/VocabSrs').then((m) => ({ default: m.VocabSrs }))
@@ -95,6 +106,9 @@ export default function App() {
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
   const [justIgnited, setJustIgnited] = useState(false);
+  const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
+  const [incomingInvite, setIncomingInvite] = useState<GameInvite | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
 
   // Sync live learning preferences (audio speed, gloss language, exam mode, haptics)
@@ -122,7 +136,14 @@ export default function App() {
       })
       .catch(() => {})
       .finally(() => {
-        if (!cancelled) setBootstrapReady(true);
+        if (!cancelled) {
+          setBootstrapReady(true);
+          const deepLinkRoom = parseRoomStartParam();
+          if (deepLinkRoom) {
+            setPendingRoomCode(deepLinkRoom);
+            setActiveTab('games');
+          }
+        }
       });
 
     return () => {
@@ -130,6 +151,33 @@ export default function App() {
       cleanupFreeze();
     };
   }, []);
+
+  // Revision 19B: Visibility-aware Presence Heartbeat (8s visible, paused hidden)
+  // + adaptive incoming invite poller for global Liquid Glass InviteGlassModal.
+  useEffect(() => {
+    if (!bootstrapReady || !isTelegramServerlessLive()) return;
+    const stopPresence = startPresenceLoop(() => pendingRoomCode);
+
+    let active = true;
+    const poll = async () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      const list = await pollIncomingInvites();
+      if (!active) return;
+      const next = list[0] || null;
+      if (next && next.inviteId !== incomingInvite?.inviteId) {
+        setIncomingInvite(next);
+        ackIncomingInvite(next.inviteId);
+      }
+    };
+
+    poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      stopPresence();
+    };
+  }, [bootstrapReady, pendingRoomCode, incomingInvite?.inviteId]);
 
   useEffect(() => {
     saveUserStateLocal(user);
@@ -498,31 +546,20 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'practice' && (
+        {activeTab === 'games' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <PracticeHub
+              <GamesHub
+                currentUser={{
+                  telegramId: user.telegramUserId || 'local-learner',
+                  displayName: user.displayName || 'Learner',
+                  username: user.username,
+                  photoUrl: user.photoUrl,
+                }}
                 units={UNIT_MODULES}
-                selectedUnitId={selectedUnitId}
-                onOpenInfiniteListening={(unitId) => {
-                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
-                  setSelectedUnitId(target.id);
-                  openLesson({
-                    unit: target,
-                    mode: 'listening',
-                    initialListeningMode: 'infinite',
-                  });
-                }}
-                onOpenLongReading={(unitId) => {
-                  const target = UNIT_MODULES.find((u) => u.id === unitId) || UNIT_MODULES[0];
-                  setSelectedUnitId(target.id);
-                  openLesson({
-                    unit: target,
-                    mode: 'reading',
-                    initialReadingMode: 'core',
-                    initialPassageLength: 'long',
-                  });
-                }}
+                pendingRoomCode={pendingRoomCode}
+                onPendingRoomHandled={() => setPendingRoomCode(null)}
+                onSaveToSrs={handleSaveToSrs}
               />
             </Suspense>
           </LazyErrorBoundary>
@@ -596,6 +633,28 @@ export default function App() {
       </main>
 
       <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} dueVocabCount={dueVocabCount} />
+
+      <InviteGlassModal
+        invite={incomingInvite}
+        busy={inviteBusy}
+        onDecline={async (inv) => {
+          setIncomingInvite(null);
+          await respondToInvite({ inviteId: inv.inviteId, action: 'decline' });
+        }}
+        onAccept={async (inv) => {
+          setInviteBusy(true);
+          try {
+            const res = await respondToInvite({ inviteId: inv.inviteId, action: 'accept' });
+            setIncomingInvite(null);
+            if (res.ok) {
+              setPendingRoomCode(inv.roomCode);
+              setActiveTab('games');
+            }
+          } finally {
+            setInviteBusy(false);
+          }
+        }}
+      />
 
       {streakOpen && (
         <LazyErrorBoundary>

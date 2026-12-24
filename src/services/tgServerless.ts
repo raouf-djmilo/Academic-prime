@@ -6,6 +6,7 @@ interface TelegramWebApp {
   version?: string;
   isVersionAtLeast?: (version: string) => boolean;
   initDataUnsafe?: {
+    start_param?: string;
     user?: {
       id: number;
       first_name: string;
@@ -21,6 +22,13 @@ interface TelegramWebApp {
   disableVerticalSwipes?: () => void;
   setHeaderColor?: (color: string) => void;
   setBackgroundColor?: (color: string) => void;
+  openTelegramLink?: (url: string) => void;
+  openLink?: (url: string) => void;
+  switchInlineQuery?: (
+    query: string,
+    chooseChatTypes?: Array<'users' | 'bots' | 'groups' | 'channels'>
+  ) => void;
+  requestWriteAccess?: (callback?: (granted: boolean) => void) => void;
   BackButton?: {
     isVisible?: boolean;
     show: () => void;

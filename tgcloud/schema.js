@@ -128,3 +128,129 @@ export const drillClaims = table(
     userCreatedIdx: index('idx_drill_claims_user').on(t.telegramId, t.createdAt),
   })
 );
+
+// ============================================================================
+// REVISION 19 — MULTI-ENGINE GAME PLATFORM TABLES (Isolated from IELTS Band)
+// ============================================================================
+
+export const userFriends = table(
+  'user_friends',
+  {
+    pairKey: text('pair_key').primaryKey(), // canonical "${minId}:${maxId}"
+    userId: integer('user_id').notNull(), // strictly < friendId
+    friendId: integer('friend_id').notNull(),
+    source: text('source').notNull().default('invite_link'), // 'invite_link' | 'match'
+    matchesPlayed: integer('matches_played').notNull().default(0),
+    lastPlayedAt: integer('last_played_at').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    pairUniqueIdx: uniqueIndex('uidx_user_friends_pair').on(t.userId, t.friendId),
+    userIdx: index('idx_user_friends_user').on(t.userId),
+    friendIdx: index('idx_user_friends_friend').on(t.friendId),
+  })
+);
+
+export const gameRooms = table(
+  'game_rooms',
+  {
+    roomCode: text('room_code').primaryKey(), // e.g. 'A7K9P2'
+    gameId: text('game_id').notNull(),
+    hostUserId: integer('host_user_id').notNull(),
+    networkMode: text('network_mode').notNull().default('async'), // 'async' | 'realtime'
+    status: text('status').notNull().default('waiting'), // 'waiting' | 'active' | 'finished' | 'expired'
+    seed: integer('seed').notNull(),
+    configJson: text('config_json').notNull().default('{}'),
+    realtimeEndpoint: text('realtime_endpoint'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    hostIdx: index('idx_game_rooms_host').on(t.hostUserId, t.createdAt),
+    statusIdx: index('idx_game_rooms_status').on(t.status, t.expiresAt),
+  })
+);
+
+export const gameParticipants = table(
+  'game_participants',
+  {
+    participantKey: text('participant_key').primaryKey(), // "${roomCode}:${userId}"
+    roomCode: text('room_code').notNull(),
+    userId: integer('user_id').notNull(),
+    role: text('role').notNull().default('guest'), // 'host' | 'guest'
+    status: text('status').notNull().default('joined'), // 'invited' | 'joined' | 'ready' | 'submitted'
+    score: integer('score').notNull().default(0),
+    timeMs: integer('time_ms').notNull().default(0),
+    accuracyPct: integer('accuracy_pct').notNull().default(0),
+    payloadJson: text('payload_json').notNull().default('{}'),
+    submittedAt: integer('submitted_at'),
+  },
+  (t) => ({
+    roomUserUniqueIdx: uniqueIndex('uidx_game_participants_room_user').on(t.roomCode, t.userId),
+    userIdx: index('idx_game_participants_user').on(t.userId),
+    roomIdx: index('idx_game_participants_room').on(t.roomCode),
+  })
+);
+
+// Completely isolated from skill_progress / IELTS Band ratings!
+export const gameProfiles = table('game_profiles', {
+  userId: integer('user_id').primaryKey(),
+  arcadeXp: integer('arcade_xp').notNull().default(0),
+  tokens: integer('tokens').notNull().default(0),
+  rankTier: text('rank_tier').notNull().default('Bronze'),
+  wins: integer('wins').notNull().default(0),
+  losses: integer('losses').notNull().default(0),
+  draws: integer('draws').notNull().default(0),
+  winStreak: integer('win_streak').notNull().default(0),
+  bestWinStreak: integer('best_win_streak').notNull().default(0),
+  perGameRatingJson: text('per_game_rating_json').notNull().default('{}'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+// Revision 19B — Dual-Channel Presence & Invite Queue (Additive only!)
+export const userPresence = table('user_presence', {
+  userId: integer('user_id').primaryKey(),
+  lastSeenAt: integer('last_seen_at').notNull().default(0),
+  inRoomCode: text('in_room_code'),
+});
+
+export const gameInvites = table(
+  'game_invites',
+  {
+    inviteId: text('invite_id').primaryKey(),
+    roomCode: text('room_code').notNull(),
+    gameId: text('game_id').notNull(),
+    hostUserId: integer('host_user_id').notNull(),
+    targetUserId: integer('target_user_id').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    channel: text('channel').notNull().default('in_app'), // 'in_app' | 'bot_dm'
+    status: text('status').notNull().default('pending'), // 'pending' | 'accepted' | 'declined' | 'expired'
+    ackedAt: integer('acked_at'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    idemUniqueIdx: uniqueIndex('uidx_game_invites_idem').on(t.idempotencyKey),
+    targetStatusIdx: index('idx_game_invites_target').on(t.targetUserId, t.status, t.expiresAt),
+    hostCreatedIdx: index('idx_game_invites_host').on(t.hostUserId, t.createdAt),
+  })
+);
+
+// Revision 20A — Ephemeral WebRTC Voice Signaling Relay (TTL 60s, additive only!)
+export const voiceSignals = table(
+  'voice_signals',
+  {
+    signalId: text('signal_id').primaryKey(),
+    roomCode: text('room_code').notNull(),
+    senderUserId: integer('sender_user_id').notNull(),
+    targetUserId: integer('target_user_id').notNull(),
+    signalType: text('signal_type').notNull(), // 'offer' | 'answer' | 'ice' | 'leave'
+    payloadJson: text('payload_json').notNull().default('{}'),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    roomTargetIdx: index('idx_voice_signals_room_target').on(t.roomCode, t.targetUserId, t.createdAt),
+    expiresIdx: index('idx_voice_signals_expires').on(t.expiresAt),
+  })
+);

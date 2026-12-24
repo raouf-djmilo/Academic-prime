@@ -237,7 +237,7 @@ export function LearnHub({
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 pt-3 pb-nav-safe space-y-2.5">
+    <div className="max-w-3xl mx-auto px-4 pt-4 pb-nav-safe space-y-2.5">
       {/* ZONE 2A — Optical Liquid Glass Unit Selector Bar (12+ Open Modular IELTS Units) */}
       <div className="flex items-center gap-2.5">
         <button
@@ -377,10 +377,10 @@ export function LearnHub({
               }}
             >
               {/* Top Row: Clean 4-State Icon Geometry + Single Compact 24px Mastery Pill */}
-              <div className="flex items-start justify-between gap-1.5 w-full min-w-0">
+              <div className="flex items-start justify-between gap-1 w-full min-w-0">
                 {isInProgress ? (
                   /* In Progress (1-59%): Compact circular progress arc */
-                  <div className="w-[44px] h-[44px] relative flex items-center justify-center shrink-0">
+                  <div className="w-[40px] h-[40px] sm:w-[44px] sm:h-[44px] relative flex items-center justify-center shrink-0">
                     <svg
                       viewBox="0 0 48 48"
                       width="44"
@@ -426,7 +426,7 @@ export function LearnHub({
 
                 {isPrimaryContinue ? (
                   <span
-                    className="cta-pulse h-[24px] px-2 rounded-full text-white text-[10.5px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
+                    className="cta-pulse h-[22px] sm:h-[24px] px-1.5 sm:px-2 max-w-[92px] rounded-full text-white text-[9.5px] sm:text-[10.5px] font-extrabold tracking-wide uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center truncate"
                     style={{
                       backgroundColor: meta.bg,
                       boxShadow: `0 2px 0 ${meta.lip}`,
@@ -436,7 +436,7 @@ export function LearnHub({
                   </span>
                 ) : isPrimaryStart ? (
                   <span
-                    className="cta-pulse h-[24px] px-2 rounded-full text-white text-[10.5px] font-extrabold tracking-wider uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center"
+                    className="cta-pulse h-[22px] sm:h-[24px] px-1.5 sm:px-2 max-w-[92px] rounded-full text-white text-[9.5px] sm:text-[10.5px] font-extrabold tracking-wider uppercase whitespace-nowrap shrink-0 inline-flex items-center justify-center truncate"
                     style={{
                       backgroundColor: meta.bg,
                       boxShadow: `0 2px 0 ${meta.lip}`,
@@ -446,7 +446,7 @@ export function LearnHub({
                   </span>
                 ) : isInProgress ? (
                   <span
-                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center gap-1"
+                    className="h-[22px] sm:h-[24px] px-1.5 sm:px-2 max-w-[92px] rounded-full text-[9.5px] sm:text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center gap-1"
                     style={{
                       backgroundColor: '#F3E8FF',
                       color: '#6B21A8',
@@ -463,7 +463,7 @@ export function LearnHub({
                   </span>
                 ) : isPassed ? (
                   <span
-                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center justify-center"
+                    className="h-[22px] sm:h-[24px] px-1.5 sm:px-2 max-w-[92px] rounded-full text-[9.5px] sm:text-[10.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center justify-center truncate"
                     style={{
                       backgroundColor: '#ECFEFF',
                       color: '#0F766E',
@@ -475,7 +475,7 @@ export function LearnHub({
                   </span>
                 ) : isMastered ? (
                   <span
-                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                    className="h-[22px] sm:h-[24px] px-1.5 sm:px-2 max-w-[96px] rounded-full text-[9.5px] sm:text-[10.5px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-0.5 sm:gap-1"
                     style={{
                       backgroundColor: '#DCFCE7',
                       color: '#15803D',
@@ -483,12 +483,12 @@ export function LearnHub({
                       boxShadow: '0 2px 0 #4ADE80',
                     }}
                   >
-                    <Check className="w-3 h-3 stroke-[2.75]" />
-                    <span>Mastered</span>
+                    <Check className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[2.75] shrink-0" />
+                    <span className="truncate">Mastered</span>
                   </span>
                 ) : (
                   <span
-                    className="h-[24px] px-2 rounded-full text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
+                    className="h-[22px] sm:h-[24px] px-1.5 sm:px-2 rounded-full text-[9.5px] sm:text-[10.5px] font-extrabold whitespace-nowrap shrink-0 num-tabular inline-flex items-center justify-center"
                     style={{
                       backgroundColor: '#F1F5F9',
                       color: '#64748B',
@@ -502,8 +502,8 @@ export function LearnHub({
               </div>
 
               {/* Bottom Row: Skill Title + Official IELTS Sub-Skill Technique (+ % when Resume/Passed) */}
-              <div className="mt-2.5 space-y-0.5 min-w-0">
-                <h2 className="text-[14.5px] sm:text-[15.5px] font-black text-[#0F172A] leading-tight truncate">
+              <div className="mt-2.5 space-y-0.5 w-full min-w-0 overflow-hidden">
+                <h2 className="text-[14px] sm:text-[15.5px] font-black text-[#0F172A] leading-tight truncate">
                   {meta.title}
                 </h2>
                 <p className="text-[11px] font-bold text-[#64748B] leading-tight truncate num-tabular">

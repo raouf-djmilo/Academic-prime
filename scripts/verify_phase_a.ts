@@ -98,6 +98,27 @@ import {
 } from '../src/lib/proceduralListening';
 // @ts-ignore JS shared server module
 import { mergeUserMeta, SEEN_ITEMS_LIMIT, SEEN_SURNAMES_LIMIT } from '../tgcloud/lib/metaMerge.js';
+import { PRESENCE_TTL_MS, isUserOnline } from '../src/games/core/presenceEngine';
+import {
+  buildIdempotencyKey,
+  consumeInviteToken,
+  createTokenBucket,
+  isInviteExpired,
+} from '../src/games/core/inviteClient';
+import { computeRankTier, normalizePlayerIdentity } from '../src/games/core/roomClient';
+import { formatPlayerRange } from '../src/games/core/registry';
+import {
+  computeEwmaVoiceEnergy,
+  computeSpeakerArcStates,
+  estimateOpusBandwidthKbps,
+  getDuckingGain,
+  isVoiceSpeaking,
+  normalizeDbLoudness,
+  shouldAutoMuteForListening,
+  stepAttackRelease,
+  tuneOpusSdp,
+  updateRfc3550Jitter,
+} from '../src/games/voice/voiceMath';
 
 const ROOT = process.cwd();
 
@@ -726,7 +747,29 @@ function testZeroEmojis(): void {
     'src/data/speakingPacks.ts',
     'src/data/checkpointPacks.ts',
     'src/lib/userPrefs.ts',
-    'src/components/PracticeHub.tsx',
+    'src/games/core/types.ts',
+    'src/games/core/registry.ts',
+    'src/games/core/presenceEngine.ts',
+    'src/games/core/inviteClient.ts',
+    'src/games/core/roomClient.ts',
+    'src/games/core/seededRng.ts',
+    'src/games/ui/GamesHub.tsx',
+    'src/games/ui/ArenaTab.tsx',
+    'src/games/ui/FriendsTab.tsx',
+    'src/games/ui/GameIcons.tsx',
+    'src/games/ui/PlayerAvatar.tsx',
+    'src/games/ui/ReactiveVoiceIcons.tsx',
+    'src/games/ui/VoiceGlassDock.tsx',
+    'src/games/ui/InviteGlassModal.tsx',
+    'src/games/ui/RoomLobbyView.tsx',
+    'src/games/ui/GameStageShell.tsx',
+    'src/games/voice/voiceTypes.ts',
+    'src/games/voice/voiceMath.ts',
+    'src/games/voice/voiceSignaling.ts',
+    'src/games/voice/webrtcEngine.ts',
+    'src/games/voice/VoiceSessionProvider.tsx',
+    'src/games/cartridges/arch-ping/manifest.ts',
+    'src/games/cartridges/arch-ping/index.tsx',
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
     'src/components/BottomNav.tsx',
@@ -816,13 +859,11 @@ function testRevision16Integrity(): void {
   assert.equal(merged.mistakeTags['Spelling'], 5);
   assert.equal(Object.prototype.hasOwnProperty.call(merged.mistakeTags, '__proto__'), false);
 
-  // 3) PracticeHub & VocabSrs have zero robotic speakText and zero Try demo simulation
+  // 3) Legacy PracticeHub & SpeakClub fully retired; VocabSrs uses neural guideAudioPlayer
   assert.equal(fs.existsSync(path.join(ROOT, 'src/components/SpeakClub.tsx')), false, 'Legacy SpeakClub.tsx must be retired');
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/components/PracticeHub.tsx')), false, 'Legacy PracticeHub.tsx must be retired');
   const stripComments = (src: string) =>
     src.replace(/\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
-  const practiceCode = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/PracticeHub.tsx'), 'utf8'));
-  assert.ok(!/\bspeakText\b/.test(practiceCode), 'PracticeHub must NOT call speakText');
-  assert.ok(!/Try demo simulation|Peer Swap/i.test(practiceCode), 'PracticeHub must NOT expose demo simulation or Peer Swap');
 
   const vocabCode = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/VocabSrs.tsx'), 'utf8'));
   assert.ok(!/\bspeakText\b/.test(vocabCode), 'VocabSrs must NOT call speakText');
@@ -912,6 +953,127 @@ function testRevision16Integrity(): void {
   console.log('PASS Revision 16/17/18A/18B integrity (4-state Mastery, Continue priority, Words status, AppSplash guard, prefs LWW)');
 }
 
+function testRevision19BGamePlatform(): void {
+  const now = 1_700_000_100_000;
+  // Presence TTL = 2.5 * 8s + 2s = 22s
+  assert.equal(PRESENCE_TTL_MS, 22_000);
+  assert.equal(isUserOnline(now - 5_000, now), true);
+  assert.equal(isUserOnline(now - 22_000, now), true);
+  assert.equal(isUserOnline(now - 22_001, now), false);
+  assert.equal(isUserOnline(0, now), false);
+
+  // Token Bucket anti-spam: burst=3, refill=1/5s
+  let bucket = createTokenBucket(now);
+  const t1 = consumeInviteToken(bucket, now);
+  const t2 = consumeInviteToken(t1.nextState, now);
+  const t3 = consumeInviteToken(t2.nextState, now);
+  const t4 = consumeInviteToken(t3.nextState, now);
+  assert.equal(t1.allowed, true);
+  assert.equal(t2.allowed, true);
+  assert.equal(t3.allowed, true);
+  assert.equal(t4.allowed, false);
+  assert.ok(t4.retryAfterMs >= 4900 && t4.retryAfterMs <= 5000);
+  const t5 = consumeInviteToken(t4.nextState, now + 5_000);
+  assert.equal(t5.allowed, true, '1 token must refill after 5 seconds');
+
+  // Idempotency key deterministic per (host, target, room)
+  assert.equal(
+    buildIdempotencyKey('101', '202', 'a7k9p2'),
+    '101:202:A7K9P2'
+  );
+
+  // Expiry guard
+  assert.equal(isInviteExpired({ status: 'pending', expiresAt: now + 1000 }, now), false);
+  assert.equal(isInviteExpired({ status: 'pending', expiresAt: now - 1 }, now), true);
+  assert.equal(isInviteExpired({ status: 'declined', expiresAt: now + 1000 }, now), true);
+
+  console.log('PASS Revision 19B Game Platform (TTL=22s, Token Bucket, Idempotency, Expiry Guard)');
+}
+
+function testRevision20AIdentityAndVoice(): void {
+  // Rank tier thresholds
+  assert.equal(computeRankTier(0), 'Bronze');
+  assert.equal(computeRankTier(150), 'Silver');
+  assert.equal(computeRankTier(450), 'Gold');
+  assert.equal(computeRankTier(900), 'Platinum');
+  assert.equal(computeRankTier(1500), 'Diamond');
+  assert.equal(computeRankTier(2500), 'Master');
+
+  // Unified PlayerIdentityCard normalization fallback
+  const card = normalizePlayerIdentity({
+    telegramId: '777',
+    displayName: '   ',
+    photoUrl: 'https://t.me/i/userpic/320/test.jpg',
+    arcadeXp: 500,
+    tokens: 90,
+  });
+  assert.equal(card.userId, '777');
+  assert.equal(card.displayName, 'Player');
+  assert.equal(card.avatarUrl, 'https://t.me/i/userpic/320/test.jpg');
+  assert.equal(card.rankTier, 'Gold');
+  assert.equal(card.tokens, 90);
+
+  // EWMA voice energy: E_t = 0.75 * E_{t-1} + 0.25 * RMS_t
+  assert.ok(Math.abs(computeEwmaVoiceEnergy(0.2, 0.6) - 0.3) < 1e-9);
+  assert.equal(computeEwmaVoiceEnergy(-5, 9), 0.25);
+
+  // Hysteresis speaking detector
+  assert.equal(isVoiceSpeaking(0.07, false), true);
+  assert.equal(isVoiceSpeaking(0.05, false), false);
+  assert.equal(isVoiceSpeaking(0.05, true), true);
+  assert.equal(isVoiceSpeaking(0.03, true), false);
+
+  // RFC 3550 jitter estimator + clamp
+  assert.equal(updateRfc3550Jitter(0, 16), 1);
+  assert.ok(updateRfc3550Jitter(499, 10000) <= 500);
+
+  // Mobile Opus DTX bandwidth estimator
+  const dtxLow = estimateOpusBandwidthKbps({ dtxEnabled: true, speakingRatio: 0.4 });
+  const dtxOff = estimateOpusBandwidthKbps({ dtxEnabled: false, speakingRatio: 0.4 });
+  assert.ok(dtxLow < dtxOff && dtxLow <= 12 && dtxOff === 24);
+
+  // AudioArbiter ducking + IELTS listening auto-mute
+  assert.equal(getDuckingGain(true), 0.25);
+  assert.equal(getDuckingGain(false), 1.0);
+  assert.equal(shouldAutoMuteForListening(true), true);
+  assert.equal(shouldAutoMuteForListening(false), false);
+
+  // Opus SDP tuning appends FEC, DTX, maxaveragebitrate=24000
+  const sdp = 'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=0\r\n';
+  const tuned = tuneOpusSdp(sdp, 24_000);
+  assert.ok(tuned.includes('useinbandfec=1') && tuned.includes('usedtx=1') && tuned.includes('maxaveragebitrate=24000'));
+
+  // Revision 20B — Perceptual dB loudness [-52 dBFS, -12 dBFS] -> [0, 1]
+  assert.equal(normalizeDbLoudness(0), 0);
+  assert.equal(normalizeDbLoudness(Math.pow(10, -52 / 20)), 0);
+  assert.equal(normalizeDbLoudness(Math.pow(10, -60 / 20)), 0);
+  assert.ok(Math.abs(normalizeDbLoudness(Math.pow(10, -32 / 20)) - 0.5) < 1e-6);
+  assert.equal(normalizeDbLoudness(Math.pow(10, -12 / 20)), 1);
+  assert.equal(normalizeDbLoudness(0.9), 1);
+
+  // Asymmetric Attack/Release envelope (0.45 attack vs 0.14 release)
+  const attacked = stepAttackRelease(0, 1, 0.45, 0.14);
+  const released = stepAttackRelease(1, 0, 0.45, 0.14);
+  assert.ok(Math.abs(attacked - 0.45) < 1e-9);
+  assert.ok(Math.abs(released - 0.86) < 1e-9);
+  assert.ok(attacked > 1 - released, 'Attack must snap faster than release');
+
+  // 3-Arc Speaker Wave Simulator states (0 / 1 / 2 / 3)
+  assert.equal(computeSpeakerArcStates(0.05, false).activeCount, 0);
+  assert.equal(computeSpeakerArcStates(0.9, true).activeCount, 0);
+  assert.equal(computeSpeakerArcStates(0.2, false).activeCount, 1);
+  assert.equal(computeSpeakerArcStates(0.5, false).activeCount, 2);
+  assert.equal(computeSpeakerArcStates(0.8, false).activeCount, 3);
+
+  // Player range formatting (no "2-2 players" ever!)
+  assert.equal(formatPlayerRange(2, 2), '1v1');
+  assert.equal(formatPlayerRange(4, 4), '4 players');
+  assert.equal(formatPlayerRange(1, 2), '1–2 players');
+  assert.equal(formatPlayerRange(2, 4), '2–4 players');
+
+  console.log('PASS Revision 20A/20B Identity & Reactive Voice Math (dB Loudness, Attack/Release, 3-Arc, 1v1)');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -923,5 +1085,7 @@ testLexiconEngine();
 testWritingClinic();
 testSpeakingArena();
 testRevision16Integrity();
+testRevision19BGamePlatform();
+testRevision20AIdentityAndVoice();
 testZeroEmojis();
-console.log('ALL PHASE A VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A VERIFICATION CHECKS PASSED');

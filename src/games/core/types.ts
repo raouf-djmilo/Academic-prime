@@ -1,0 +1,200 @@
+// Pure Multi-Engine Game Platform Types (Revision 19B — zero React JSX except lazy component type)
+import type { ComponentType } from 'react';
+import type { UnitModule } from '../../types/ielts';
+
+export type GameSkillTag = 'L' | 'R' | 'W' | 'S';
+export type GameEngineType = 'react-2d' | 'three-3d' | 'rust-wasm';
+export type GameNetworkMode = 'async-tgcloud' | 'realtime-go' | 'solo';
+export type GameLifecycleStatus = 'live' | 'sandbox' | 'coming_soon';
+export type GameRoomStatus = 'waiting' | 'active' | 'finished' | 'expired';
+export type GameParticipantRole = 'host' | 'guest';
+export type GameParticipantStatus = 'invited' | 'joined' | 'ready' | 'submitted';
+export type InviteChannel = 'in_app' | 'bot_dm';
+export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'expired';
+
+export type RankTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Master';
+
+export interface PlayerIdentityCard {
+  userId: string;
+  displayName: string;
+  username?: string;
+  avatarUrl?: string;
+  arcadeXp: number;
+  tokens: number;
+  rankTier: RankTier;
+  wins: number;
+  losses: number;
+  isOnline: boolean;
+}
+
+export interface GamePlayerIdentity {
+  telegramId: string;
+  displayName: string;
+  username?: string;
+  photoUrl?: string;
+}
+
+export interface GameParticipant {
+  userId: string;
+  displayName: string;
+  username?: string;
+  photoUrl?: string;
+  avatarUrl?: string;
+  arcadeXp?: number;
+  tokens?: number;
+  rankTier?: RankTier;
+  wins?: number;
+  losses?: number;
+  isOnline?: boolean;
+  role: GameParticipantRole;
+  status: GameParticipantStatus;
+  score: number;
+  timeMs: number;
+  accuracyPct: number;
+  payload: Record<string, unknown>;
+  submittedAt: number | null;
+}
+
+export interface GameRoomRecord {
+  roomCode: string;
+  gameId: string;
+  hostUserId: string;
+  networkMode: 'async' | 'realtime';
+  status: GameRoomStatus;
+  seed: number;
+  config: Record<string, unknown>;
+  realtimeEndpoint: string | null;
+  expiresAt: number;
+  createdAt: number;
+  participants: GameParticipant[];
+  inviteUrl: string;
+}
+
+export interface FriendPresence {
+  telegramId: string;
+  displayName: string;
+  username?: string;
+  photoUrl?: string;
+  avatarUrl?: string;
+  source: 'invite_link' | 'match' | 'username';
+  matchesPlayed: number;
+  lastPlayedAt: number;
+  createdAt: number;
+  arcadeXp: number;
+  tokens: number;
+  rankTier: RankTier;
+  wins?: number;
+  losses?: number;
+  lastSeenAt: number;
+  isOnline: boolean;
+  inRoomCode?: string | null;
+}
+
+export interface GameInvite {
+  inviteId: string;
+  roomCode: string;
+  gameId: string;
+  hostUserId: string;
+  hostDisplayName: string;
+  hostUsername?: string;
+  hostPhotoUrl?: string;
+  hostAvatarUrl?: string;
+  hostArcadeXp?: number;
+  hostTokens?: number;
+  hostRankTier?: RankTier;
+  targetUserId: string;
+  channel: InviteChannel;
+  status: InviteStatus;
+  ackedAt: number | null;
+  expiresAt: number;
+  createdAt: number;
+}
+
+export interface GameProfile {
+  arcadeXp: number;
+  tokens: number;
+  rankTier: RankTier;
+  wins: number;
+  losses: number;
+  draws: number;
+  winStreak: number;
+  bestWinStreak: number;
+  perGameRatings: Record<string, number>;
+  updatedAt: number;
+}
+
+export interface GameMatchSummary {
+  score: number;
+  timeMs: number;
+  accuracyPct: number;
+  missedWords?: string[];
+  details?: Record<string, unknown>;
+  soloMode?: boolean;
+}
+
+export interface GameAudioBridge {
+  stopAll: () => void;
+  playTone: (frequencyHz: number, durationMs?: number) => void;
+  isMicSupported: () => boolean;
+}
+
+export interface GameLexiconBridge {
+  saveWordsToSrs: (lemmas: string[]) => number;
+  findUnitVocab: (lemma: string) => UnitModule['guidebookVocab'][number] | null;
+}
+
+export interface GameRealtimeSocket {
+  send: (event: string, payload?: Record<string, unknown>) => void;
+  on: (event: string, cb: (payload: unknown) => void) => () => void;
+  close: () => void;
+}
+
+export interface GameTransportBridge {
+  mode: GameNetworkMode;
+  roomCode: string;
+  submitResult: (summary: GameMatchSummary) => Promise<{
+    ok: boolean;
+    room?: GameRoomRecord;
+    winnerUserId?: string | null;
+    gameProfile?: GameProfile;
+  }>;
+  refreshRoom: () => Promise<GameRoomRecord | null>;
+  connectRealtime?: (endpoint: string) => Promise<GameRealtimeSocket>;
+}
+
+export interface GameHostSDK {
+  currentUser: GamePlayerIdentity;
+  room: GameRoomRecord;
+  audio: GameAudioBridge;
+  lexicon: GameLexiconBridge;
+  transport: GameTransportBridge;
+  onComplete: (summary: GameMatchSummary) => Promise<void>;
+  onExit: () => void;
+  registerCleanup: (fn: () => void) => void;
+}
+
+export interface GameCartridgeProps {
+  sdk: GameHostSDK;
+}
+
+export type GameCartridgeComponent = ComponentType<GameCartridgeProps>;
+
+export interface GameManifest {
+  id: string;
+  title: string;
+  tagline: string;
+  purpose: string;
+  skills: GameSkillTag[];
+  engine: GameEngineType;
+  networkMode: GameNetworkMode;
+  status: GameLifecycleStatus;
+  minPlayers: number;
+  maxPlayers: number;
+  estimatedSec: number;
+  assetBudgetMb: number;
+  accentColor: string;
+  accentLip: string;
+  accentBg: string;
+  iconImageUrl?: string;
+  loader?: () => Promise<{ default: GameCartridgeComponent }>;
+}

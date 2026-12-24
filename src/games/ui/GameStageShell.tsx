@@ -1,0 +1,331 @@
+// Isolated Fullscreen Game Stage Shell (Revision 20A)
+// Keeps VoiceGlassDock continuously mounted across Lobby -> Playing -> Summary
+// and auto-polls lobby updates every 2.5s while visible (no manual Refresh button).
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { BookmarkPlus, Check, Copy, RotateCcw, Share2, X } from 'lucide-react';
+import type { UnitModule } from '../../types/ielts';
+import { haptics } from '../../services/tgServerless';
+import { useTelegramBackButton } from '../../lib/telegramNative';
+import { LazyErrorBoundary, LazyLoadingFallback } from '../../components/LazyErrorBoundary';
+import { formatSkillBadgeLabel, getGameManifest } from '../core/registry';
+import {
+  buildGameHostSdk,
+  getGameRoom,
+  shareTelegramRoomInvite,
+} from '../core/roomClient';
+import { ArenaTrophyEmblem } from './GameIcons';
+import { RoomLobbyView } from './RoomLobbyView';
+import { VoiceGlassDock } from './VoiceGlassDock';
+import type {
+  GameMatchSummary,
+  GamePlayerIdentity,
+  GameProfile,
+  GameRoomRecord,
+} from '../core/types';
+
+interface GameStageShellProps {
+  room: GameRoomRecord;
+  currentUser: GamePlayerIdentity;
+  units: UnitModule[];
+  onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
+  onRoomUpdated: (room: GameRoomRecord) => void;
+  onProfileUpdated: (profile: GameProfile) => void;
+  onRematch: (gameId: string) => void;
+  onClose: () => void;
+}
+
+export function GameStageShell({
+  room: initialRoom,
+  currentUser,
+  units,
+  onSaveToSrs,
+  onRoomUpdated,
+  onProfileUpdated,
+  onRematch,
+  onClose,
+}: GameStageShellProps) {
+  const [room, setRoom] = useState<GameRoomRecord>(initialRoom);
+  const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
+  const [phase, setPhase] = useState<'lobby' | 'playing' | 'summary'>(
+    myParticipant?.status === 'submitted' || room.status === 'finished' ? 'summary' : 'lobby'
+  );
+  const [summary, setSummary] = useState<GameMatchSummary | null>(null);
+  const [winnerUserId, setWinnerUserId] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [shareHint, setShareHint] = useState<string | null>(null);
+  const [savedMissedCount, setSavedMissedCount] = useState<number | null>(null);
+  const cleanupFnsRef = useRef<Array<() => void>>([]);
+
+  const manifest = getGameManifest(room.gameId);
+  useTelegramBackButton(true, onClose);
+
+  useEffect(() => {
+    setRoom(initialRoom);
+  }, [initialRoom]);
+
+  // Visibility-aware silent 2.5s auto-poll while waiting in lobby or waiting for friend's turn
+  useEffect(() => {
+    if (phase === 'playing' || room.status === 'finished' || room.status === 'expired') return;
+    let active = true;
+    const poll = async () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      const res = await getGameRoom(room.roomCode);
+      if (active && res.room) {
+        setRoom(res.room);
+        onRoomUpdated(res.room);
+      }
+    };
+    const timer = window.setInterval(poll, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [phase, room.roomCode, room.status, onRoomUpdated]);
+
+  const LazyCartridge = useMemo(() => {
+    if (!manifest?.loader) return null;
+    return lazy(manifest.loader);
+  }, [manifest]);
+
+  const sdk = useMemo(
+    () =>
+      buildGameHostSdk({
+        currentUser,
+        room,
+        networkMode: manifest?.networkMode || 'async-tgcloud',
+        units,
+        onSaveToSrs,
+        registerCleanup: (fn) => {
+          cleanupFnsRef.current.push(fn);
+        },
+        onMatchFinished: ({ summary: s, room: nextRoom, winnerUserId: winner, gameProfile }) => {
+          setSummary(s);
+          setWinnerUserId(winner ?? null);
+          if (nextRoom) {
+            setRoom(nextRoom);
+            onRoomUpdated(nextRoom);
+          }
+          if (gameProfile) onProfileUpdated(gameProfile);
+          setPhase('summary');
+        },
+        onExit: onClose,
+      }),
+    [currentUser, room, manifest, units, onSaveToSrs, onRoomUpdated, onProfileUpdated, onClose]
+  );
+
+  useEffect(() => {
+    return () => {
+      sdk.audio.stopAll();
+      const fns = cleanupFnsRef.current.splice(0);
+      for (const fn of fns) {
+        try {
+          fn();
+        } catch {
+          // ignore cartridge cleanup error
+        }
+      }
+    };
+  }, [sdk]);
+
+  const peerNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of room.participants) {
+      map[p.userId] = p.displayName;
+    }
+    return map;
+  }, [room.participants]);
+
+  const handleInvite = () => {
+    haptics.tap('medium');
+    const res = shareTelegramRoomInvite(room, manifest?.title || 'BandQuest Match');
+    setShareHint(
+      res.method === 'clipboard'
+        ? 'Invite link copied — paste it in Telegram.'
+        : 'Choose a friend in Telegram to send this invite.'
+    );
+    window.setTimeout(() => setShareHint(null), 2600);
+  };
+
+  const myResult = room.participants.find((p) => p.userId === currentUser.telegramId);
+  const opponent = room.participants.find((p) => p.userId !== currentUser.telegramId);
+  const effectiveWinner =
+    winnerUserId !== null
+      ? winnerUserId
+      : room.status === 'finished' &&
+        myResult?.status === 'submitted' &&
+        opponent?.status === 'submitted'
+      ? myResult.score > opponent.score
+        ? myResult.userId
+        : opponent.score > myResult.score
+        ? opponent.userId
+        : null
+      : null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 canvas-dots flex flex-col overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label={manifest?.title || 'Match Room'}
+    >
+      <header className="pt-safe px-4 h-[58px] bg-white/90 border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            haptics.tap('light');
+            sdk.audio.stopAll();
+            onClose();
+          }}
+          className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[36px] h-[36px] flex items-center justify-center text-[#334155]"
+          aria-label="Leave match room"
+        >
+          <X className="relative z-10 w-4 h-4" strokeWidth={2.5} />
+        </button>
+
+        <div className="min-w-0 text-center">
+          <p className="text-[13px] font-black text-[#0F172A] truncate leading-tight">
+            {manifest?.title || 'Match Room'}
+          </p>
+          <p className="text-[10px] font-extrabold text-[#64748B] tracking-wide truncate">
+            {manifest ? formatSkillBadgeLabel(manifest.skills) : 'Friendly Match'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            haptics.tap('light');
+            navigator.clipboard?.writeText(room.roomCode).catch(() => {});
+            setCopiedCode(true);
+            window.setTimeout(() => setCopiedCode(false), 1800);
+          }}
+          className="h-8 px-2.5 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#0F172A] inline-flex items-center gap-1 num-tabular shrink-0"
+          aria-label="Copy room code"
+        >
+          {copiedCode ? <Check className="w-3 h-3 text-[#16A34A]" /> : <Copy className="w-3 h-3" />}
+          <span>{room.roomCode}</span>
+        </button>
+      </header>
+
+      <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col">
+        <div className="max-w-lg w-full mx-auto flex-1 flex flex-col space-y-4">
+          {phase === 'lobby' && (
+            <RoomLobbyView
+              room={room}
+              manifest={manifest}
+              currentUser={currentUser}
+              hasPlayableCartridge={Boolean(LazyCartridge)}
+              shareHint={shareHint}
+              onInvite={handleInvite}
+              onStart={() => {
+                haptics.tap('medium');
+                setPhase('playing');
+              }}
+            />
+          )}
+
+          {phase === 'playing' && LazyCartridge && (
+            <LazyErrorBoundary>
+              <Suspense fallback={<LazyLoadingFallback />}>
+                <LazyCartridge sdk={sdk} />
+              </Suspense>
+            </LazyErrorBoundary>
+          )}
+
+          {phase === 'summary' && (
+            <section className="tactile-25d rounded-3xl bg-white p-5 space-y-4">
+              <div className="text-center space-y-1.5">
+                <div className="w-14 h-14 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] mx-auto flex items-center justify-center">
+                  <ArenaTrophyEmblem className="w-9 h-9" />
+                </div>
+                <h2 className="text-xl font-black text-[#0F172A]">
+                  {room.status === 'finished'
+                    ? effectiveWinner === currentUser.telegramId
+                      ? 'Victory'
+                      : effectiveWinner === null
+                      ? 'Draw Match'
+                      : 'Match Complete'
+                    : 'Round Complete'}
+                </h2>
+                <p className="text-xs font-bold text-[#64748B]">
+                  {room.status === 'finished'
+                    ? 'Your Tokens and Arena XP have been updated.'
+                    : 'Share the room link or wait for your friend to finish their turn.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
+                  <p className="text-[9.5px] font-extrabold uppercase text-[#64748B]">Score</p>
+                  <p className="text-base font-black text-[#0F172A] num-tabular">
+                    {summary?.score ?? myResult?.score ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
+                  <p className="text-[9.5px] font-extrabold uppercase text-[#64748B]">Accuracy</p>
+                  <p className="text-base font-black text-[#0F172A] num-tabular">
+                    {summary?.accuracyPct ?? myResult?.accuracyPct ?? 0}%
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5">
+                  <p className="text-[9.5px] font-extrabold uppercase text-[#64748B]">Time</p>
+                  <p className="text-base font-black text-[#0F172A] num-tabular">
+                    {((summary?.timeMs ?? myResult?.timeMs ?? 0) / 1000).toFixed(1)}s
+                  </p>
+                </div>
+              </div>
+
+              {summary?.missedWords && summary.missedWords.length > 0 && (
+                <button
+                  type="button"
+                  disabled={savedMissedCount !== null}
+                  onClick={() => {
+                    if (!summary.missedWords?.length || savedMissedCount !== null) return;
+                    haptics.success();
+                    setSavedMissedCount(sdk.lexicon.saveWordsToSrs(summary.missedWords));
+                  }}
+                  className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#F0FDF4] border-[#86EFAC] text-[#15803D] text-xs font-black inline-flex items-center justify-center gap-1.5"
+                  style={{ ['--lip-color' as string]: '#4ADE80' }}
+                >
+                  <BookmarkPlus className="w-4 h-4" />
+                  <span>
+                    {savedMissedCount !== null
+                      ? `Saved ${savedMissedCount} Word${savedMissedCount === 1 ? '' : 's'} to Words`
+                      : `Save ${summary.missedWords.length} Missed Word${summary.missedWords.length === 1 ? '' : 's'}`}
+                  </span>
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleInvite}
+                  className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center justify-center gap-1.5"
+                  style={{ ['--lip-color' as string]: '#CBD5E1' }}
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>Invite Friend</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap('medium');
+                    onRematch(room.gameId);
+                  }}
+                  className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center justify-center gap-1.5"
+                  style={{ ['--lip-color' as string]: '#0284C7' }}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Rematch</span>
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+
+      {/* Persistent Continuous Voice Dock across Lobby -> Match -> Summary */}
+      <VoiceGlassDock peerNames={peerNames} />
+    </div>
+  );
+}

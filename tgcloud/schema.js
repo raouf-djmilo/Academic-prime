@@ -207,11 +207,12 @@ export const gameProfiles = table('game_profiles', {
   updatedAt: integer('updated_at').notNull(),
 });
 
-// Revision 19B — Dual-Channel Presence & Invite Queue (Additive only!)
+// Revision 19B/24 — Dual-Channel 4-State Presence & Invite Queue (Additive only!)
 export const userPresence = table('user_presence', {
   userId: integer('user_id').primaryKey(),
   lastSeenAt: integer('last_seen_at').notNull().default(0),
   inRoomCode: text('in_room_code'),
+  presenceState: text('presence_state').notNull().default('online'), // 'online' | 'away' | 'offline'
 });
 
 export const gameInvites = table(

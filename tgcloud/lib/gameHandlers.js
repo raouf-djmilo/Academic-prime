@@ -6,6 +6,7 @@ import { and, desc, eq, or, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { buildMiniAppDeepLink, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { getPresenceMap } from './gamePresence.js';
+import { isHostDisconnected, shouldAutoUnreadyGuest } from './presenceFsm.js';
 import {
   computeRankTier,
   evaluateMatchOutcome,
@@ -212,7 +213,8 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     if (gp) profileMap.set(uid, gp);
   }
 
-  const participants = (pRows || []).map((p) => {
+  const participants = [];
+  for (const p of pRows || []) {
     const uid = Number(p.userId);
     const pub = userMap.get(uid) || {
       telegramId: String(p.userId),
@@ -222,8 +224,36 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     };
     const gp = profileMap.get(uid);
     const arcadeXp = Number(gp?.arcadeXp || 0);
-    const pState = presenceMap.get(uid) || { lastSeenAt: 0, isOnline: false, inRoomCode: null };
-    return {
+    const pState = presenceMap.get(uid) || {
+      lastSeenAt: 0,
+      rawState: 'offline',
+      presenceStatus: 'offline',
+      isOnline: false,
+      inRoomCode: null,
+    };
+
+    let effectiveStatus = p.status;
+    // Auto-Unready Guard (Rev 24): if a Ready guest went away/offline > 8s, revert to Not Ready
+    if (
+      status === 'waiting' &&
+      shouldAutoUnreadyGuest({
+        role: p.role,
+        participantStatus: p.status,
+        presenceState: pState.rawState,
+        lastSeenAt: pState.lastSeenAt,
+        serverNowMs: now,
+      })
+    ) {
+      effectiveStatus = 'joined';
+      await db
+        .update(gameParticipants)
+        .set({ status: 'joined' })
+        .where(eq(gameParticipants.participantKey, p.participantKey))
+        .run()
+        .catch(() => {});
+    }
+
+    participants.push({
       userId: String(p.userId),
       displayName: pub.displayName,
       username: pub.username,
@@ -235,14 +265,27 @@ async function hydrateRoom(roomRow, now = Date.now()) {
       wins: Number(gp?.wins || 0),
       losses: Number(gp?.losses || 0),
       isOnline: Boolean(pState.isOnline),
+      presenceStatus: pState.presenceStatus,
+      lastSeenAt: pState.lastSeenAt,
       role: p.role,
-      status: p.status,
+      status: effectiveStatus,
       score: Number(p.score || 0),
       timeMs: Number(p.timeMs || 0),
       accuracyPct: Number(p.accuracyPct || 0),
       payload: safeParseJson(p.payloadJson, {}),
       submittedAt: p.submittedAt ? Number(p.submittedAt) : null,
-    };
+    });
+  }
+
+  const hostPresence = presenceMap.get(Number(roomRow.hostUserId)) || {
+    rawState: 'online',
+    lastSeenAt: 0,
+  };
+  const hostDisconnected = isHostDisconnected({
+    roomStatus: status,
+    presenceState: hostPresence.rawState,
+    lastSeenAt: hostPresence.lastSeenAt,
+    serverNowMs: now,
   });
 
   return {
@@ -251,6 +294,7 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     hostUserId: String(roomRow.hostUserId),
     networkMode: roomRow.networkMode,
     status,
+    hostDisconnected,
     seed: Number(roomRow.seed),
     config: safeParseJson(roomRow.configJson, {}),
     realtimeEndpoint: roomRow.realtimeEndpoint || null,
@@ -522,6 +566,21 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   }
 
   if (!isHost) {
+    // Rev 24: Mark any pending game_invites for (roomCode, auth.telegramId) as accepted
+    // so InviteGlassModal never pops up on top of the room the player already joined!
+    await db
+      .update(gameInvites)
+      .set({ status: 'accepted', ackedAt: now })
+      .where(
+        and(
+          eq(gameInvites.roomCode, code),
+          eq(gameInvites.targetUserId, auth.telegramId),
+          eq(gameInvites.status, 'pending')
+        )
+      )
+      .run()
+      .catch(() => {});
+
     // Strict separation (Rev 21): joining a room link NEVER silently creates a friendship.
     if (roomRow.status === 'waiting') {
       await db
@@ -746,7 +805,12 @@ export async function handleGetGameFriends(ctx) {
       .from(gameProfiles)
       .where(eq(gameProfiles.userId, fId))
       .get();
-    const pState = presenceMap.get(fId) || { lastSeenAt: 0, isOnline: false, inRoomCode: null };
+    const pState = presenceMap.get(fId) || {
+      lastSeenAt: 0,
+      presenceStatus: 'offline',
+      isOnline: false,
+      inRoomCode: null,
+    };
     const fXp = Number(fProfile?.arcadeXp || 0);
     friends.push({
       telegramId: pub.telegramId,
@@ -765,6 +829,7 @@ export async function handleGetGameFriends(ctx) {
       losses: Number(fProfile?.losses || 0),
       lastSeenAt: pState.lastSeenAt,
       isOnline: pState.isOnline,
+      presenceStatus: pState.presenceStatus,
       inRoomCode: pState.inRoomCode,
     });
   }

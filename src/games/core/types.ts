@@ -13,6 +13,7 @@ export type InviteChannel = 'in_app' | 'bot_dm';
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'expired';
 
 export type RankTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Master';
+export type PresenceStatus = 'online' | 'in_room' | 'away' | 'offline';
 
 export interface PlayerIdentityCard {
   userId: string;
@@ -25,6 +26,7 @@ export interface PlayerIdentityCard {
   wins: number;
   losses: number;
   isOnline: boolean;
+  presenceStatus?: PresenceStatus;
 }
 
 export interface GamePlayerIdentity {
@@ -46,6 +48,8 @@ export interface GameParticipant {
   wins?: number;
   losses?: number;
   isOnline?: boolean;
+  presenceStatus?: PresenceStatus;
+  lastSeenAt?: number;
   role: GameParticipantRole;
   status: GameParticipantStatus;
   score: number;
@@ -61,6 +65,7 @@ export interface GameRoomRecord {
   hostUserId: string;
   networkMode: 'async' | 'realtime';
   status: GameRoomStatus;
+  hostDisconnected?: boolean;
   seed: number;
   config: Record<string, unknown>;
   realtimeEndpoint: string | null;
@@ -87,6 +92,7 @@ export interface FriendPresence {
   losses?: number;
   lastSeenAt: number;
   isOnline: boolean;
+  presenceStatus?: PresenceStatus;
   inRoomCode?: string | null;
 }
 
@@ -129,6 +135,7 @@ export interface PublicPlayerProfile {
   bestWinStreak: number;
   memberSince: number;
   isOnline: boolean;
+  presenceStatus?: PresenceStatus;
   inRoomCode?: string | null;
   relationship: FriendRelationshipState;
   requestId?: string | null;

@@ -191,11 +191,17 @@ export default function App() {
       if (!active || document.visibilityState !== 'visible') return;
       const { invites, friendRequests } = await pollIncomingNotifications();
       if (!active) return;
-      setPendingGamesCount((invites?.length || 0) + (friendRequests?.length || 0));
-      const next = invites[0] || null;
+      const activeCode = (activeRoomCodeRef.current || pendingRoomCode || '').toUpperCase();
+      const filteredInvites = (invites || []).filter(
+        (inv) => !activeCode || inv.roomCode.toUpperCase() !== activeCode
+      );
+      setPendingGamesCount(filteredInvites.length + (friendRequests?.length || 0));
+      const next = filteredInvites[0] || null;
       if (next && next.inviteId !== incomingInvite?.inviteId) {
         setIncomingInvite(next);
         ackIncomingInvite(next.inviteId);
+      } else if (!next && incomingInvite) {
+        setIncomingInvite(null);
       }
       const nextFr =
         (friendRequests || []).find((r) => !dismissedFriendReqIdsRef.current.has(r.requestId)) ||
@@ -611,6 +617,12 @@ export default function App() {
                 onPendingRequestsCountChange={(count) => setPendingGamesCount(count)}
                 onActiveRoomChange={(code) => {
                   activeRoomCodeRef.current = code;
+                  if (code) {
+                    const upper = code.toUpperCase();
+                    setIncomingInvite((cur) =>
+                      cur && cur.roomCode.toUpperCase() === upper ? null : cur
+                    );
+                  }
                 }}
                 onSaveToSrs={handleSaveToSrs}
               />

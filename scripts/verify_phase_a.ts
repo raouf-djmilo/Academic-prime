@@ -164,6 +164,17 @@ import {
   IDLE_ROOM_TTL_MS,
   isRoomIdleExpired,
 } from '../tgcloud/lib/gameUtils.js';
+// @ts-ignore JS shared server module
+import {
+  AUTO_UNREADY_GRACE_MS,
+  HOST_DISCONNECTED_MS,
+  isHostDisconnected,
+  PRESENCE_TTL_AWAY_MS,
+  PRESENCE_TTL_DEFAULT_MS,
+  PRESENCE_TTL_ROOM_MS,
+  resolvePresenceStatus,
+  shouldAutoUnreadyGuest,
+} from '../tgcloud/lib/presenceFsm.js';
 
 const ROOT = process.cwd();
 
@@ -1003,11 +1014,11 @@ function testRevision16Integrity(): void {
 
 function testRevision19BGamePlatform(): void {
   const now = 1_700_000_100_000;
-  // Presence TTL = 2.5 * 8s + 2s = 22s
-  assert.equal(PRESENCE_TTL_MS, 22_000);
+  // Presence TTL updated in Rev 24 to 24s (general lists)
+  assert.equal(PRESENCE_TTL_MS, 24_000);
   assert.equal(isUserOnline(now - 5_000, now), true);
-  assert.equal(isUserOnline(now - 22_000, now), true);
-  assert.equal(isUserOnline(now - 22_001, now), false);
+  assert.equal(isUserOnline(now - 24_000, now), true);
+  assert.equal(isUserOnline(now - 24_001, now), false);
   assert.equal(isUserOnline(0, now), false);
 
   // Token Bucket anti-spam: burst=3, refill=1/5s
@@ -1653,6 +1664,94 @@ function testRevision23BRoomLifecycleAndHybridSearch(): void {
   console.log('PASS Revision 23B Room Lifecycle FSM, Host Close, Idle 15m TTL, Turn-Based Fairness & Hybrid Search');
 }
 
+function testRevision24PresenceFsmAndLobbyPolish(): void {
+  const now = 1_750_000_000_000;
+
+  // 1) 4-State Presence FSM (online | in_room | away | offline)
+  assert.equal(PRESENCE_TTL_ROOM_MS, 10_000);
+  assert.equal(PRESENCE_TTL_AWAY_MS, 25_000);
+  assert.equal(PRESENCE_TTL_DEFAULT_MS, 24_000);
+
+  assert.equal(
+    resolvePresenceStatus({ rawState: 'online', lastSeenAt: now - 3_000, inRoomCode: null, serverNowMs: now }),
+    'online'
+  );
+  assert.equal(
+    resolvePresenceStatus({ rawState: 'online', lastSeenAt: now - 5_000, inRoomCode: 'TEJ9AH', serverNowMs: now }),
+    'in_room'
+  );
+  assert.equal(
+    resolvePresenceStatus({ rawState: 'online', lastSeenAt: now - 11_000, inRoomCode: 'TEJ9AH', serverNowMs: now }),
+    'offline',
+    'In-room TTL is strictly 10s'
+  );
+  assert.equal(
+    resolvePresenceStatus({ rawState: 'away', lastSeenAt: now - 15_000, inRoomCode: 'TEJ9AH', serverNowMs: now }),
+    'away',
+    'Away keeps 25s grace window'
+  );
+  assert.equal(
+    resolvePresenceStatus({ rawState: 'away', lastSeenAt: now - 26_000, inRoomCode: null, serverNowMs: now }),
+    'offline'
+  );
+  assert.equal(
+    resolvePresenceStatus({ rawState: 'offline', lastSeenAt: now, inRoomCode: 'TEJ9AH', serverNowMs: now }),
+    'offline',
+    'Explicit beacon leave forces immediate offline'
+  );
+
+  // 2) Auto-Unready Guard (guest Ready -> away/offline > 8s reverts to Not Ready)
+  assert.equal(AUTO_UNREADY_GRACE_MS, 8_000);
+  assert.equal(
+    shouldAutoUnreadyGuest({ role: 'host', participantStatus: 'ready', presenceState: 'offline', lastSeenAt: now - 60_000, serverNowMs: now }),
+    false
+  );
+  assert.equal(
+    shouldAutoUnreadyGuest({ role: 'guest', participantStatus: 'ready', presenceState: 'away', lastSeenAt: now - 5_000, serverNowMs: now }),
+    false
+  );
+  assert.equal(
+    shouldAutoUnreadyGuest({ role: 'guest', participantStatus: 'ready', presenceState: 'away', lastSeenAt: now - 9_000, serverNowMs: now }),
+    true
+  );
+  assert.equal(
+    shouldAutoUnreadyGuest({ role: 'guest', participantStatus: 'ready', presenceState: 'offline', lastSeenAt: now - 1_000, serverNowMs: now }),
+    true
+  );
+
+  // 3) Host Abandon Guard (> 45s offline in waiting lobby)
+  assert.equal(HOST_DISCONNECTED_MS, 45_000);
+  assert.equal(
+    isHostDisconnected({ roomStatus: 'waiting', presenceState: 'offline', lastSeenAt: now - 10_000, serverNowMs: now }),
+    false
+  );
+  assert.equal(
+    isHostDisconnected({ roomStatus: 'waiting', presenceState: 'offline', lastSeenAt: now - 46_000, serverNowMs: now }),
+    true
+  );
+  assert.equal(
+    isHostDisconnected({ roomStatus: 'active', presenceState: 'offline', lastSeenAt: now - 60_000, serverNowMs: now }),
+    false
+  );
+
+  // 4) Backend leave endpoint + schema column + active-room invite suppression
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/presenceLeave.js')));
+  const schemaSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/schema.js'), 'utf8');
+  assert.ok(schemaSrc.includes("presenceState: text('presence_state')"), 'userPresence must persist presence_state');
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('inv.roomCode.toUpperCase() !== activeCode'), 'App must suppress InviteGlassModal for activeRoomCode');
+
+  const shellSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8');
+  assert.ok(!shellSrc.includes('buildRoomPreviewSvgDataUri'), 'Invite to Room sheet must use real PlayerAvatars, not SVG initials');
+  assert.ok(shellSrc.includes('currCount >= maxPlayers'), 'Invite to Room sheet must auto-close once opponent joins');
+
+  const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
+  assert.ok(lobbySrc.includes("'Listening'") && lobbySrc.includes('hostDisconnected'), 'RoomLobbyView must display Listening & hostDisconnected guard');
+
+  console.log('PASS Revision 24 4-State Presence FSM, Auto-Unready (8s), Host Guard (45s), Invite Suppression & Lobby Polish');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -1672,5 +1771,6 @@ testRevision225EdgeCardsAndPreparedShare();
 testRevision226ShareIsolationAndV8SafeCards();
 testRevision23APublicProfileAndDeepLinkQueue();
 testRevision23BRoomLifecycleAndHybridSearch();
+testRevision24PresenceFsmAndLobbyPolish();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B + REV 24 VERIFICATION CHECKS PASSED');

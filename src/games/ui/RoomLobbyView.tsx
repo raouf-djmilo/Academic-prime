@@ -87,15 +87,33 @@ export function RoomLobbyView({
   const amIReady = myParticipant?.status === 'ready';
 
   const isMicOff = snapshot.mode === 'muted';
+  const hasLinkedAudio = snapshot.peerConnectedCount > 0;
   const voiceModeLabel =
-    snapshot.mode === 'open'
+    snapshot.connectionState === 'reconnecting'
+      ? 'Reconnecting'
+      : snapshot.mode === 'open'
       ? 'Open Mic'
       : snapshot.mode === 'ptt'
-      ? 'Push-to-Talk'
+      ? 'PTT'
+      : hasLinkedAudio
+      ? 'Listening'
       : 'Voice Off';
+
+  const oppPresenceStatus =
+    oppP?.presenceStatus || (oppCard?.isOnline ? 'online' : 'offline');
+  const oppPresenceNotice =
+    snapshot.connectionState === 'reconnecting' && oppCard
+      ? 'Reconnecting...'
+      : oppPresenceStatus === 'away'
+      ? 'Away · Minimized'
+      : oppPresenceStatus === 'offline' && oppCard
+      ? 'Disconnected'
+      : null;
 
   const bannerTitle = !oppCard
     ? 'Waiting for Opponent'
+    : room.hostDisconnected && !isHost
+    ? 'Host Disconnected'
     : isGuestReady
     ? 'Both Players Ready'
     : isHost
@@ -103,11 +121,11 @@ export function RoomLobbyView({
     : 'Tap Ready When Set';
 
   return (
-    <div className="flex-1 flex flex-col justify-between gap-3">
-      <div className="space-y-3">
-        {/* Match Banner */}
+    <div className="flex-1 flex flex-col justify-between gap-2 pb-20">
+      <div className="space-y-2.5">
+        {/* Match Banner (compact for mobile viewport clearance) */}
         <section
-          className="tactile-25d rounded-3xl px-4 py-3 text-center space-y-1"
+          className="tactile-25d rounded-3xl px-4 py-2.5 text-center space-y-0.5"
           style={{
             backgroundColor: manifest?.accentBg || '#F0F9FF',
             borderColor: manifest?.accentColor || '#0EA5E9',
@@ -120,15 +138,15 @@ export function RoomLobbyView({
           >
             {manifest ? formatModeLabel(manifest.networkMode) : 'Turn-Based'} · Room {room.roomCode}
           </p>
-          <h2 className="text-lg font-black text-[#0F172A] leading-tight">{bannerTitle}</h2>
-          <p className="text-[11.5px] font-bold text-[#475569] leading-snug max-w-sm mx-auto">
+          <h2 className="text-[17px] font-black text-[#0F172A] leading-tight">{bannerTitle}</h2>
+          <p className="text-[11px] font-bold text-[#475569] leading-snug max-w-sm mx-auto line-clamp-2">
             {manifest?.purpose ||
               'Invite a friend from Telegram to play together in real time.'}
           </p>
         </section>
 
         {/* 2-Seat Face-Off Card (items-start guarantees identical avatar baseline on both sides) */}
-        <section className="tactile-25d rounded-3xl bg-white p-4">
+        <section className="tactile-25d rounded-3xl bg-white p-3.5">
           <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
             {/* Host Seat */}
             <div className="flex flex-col items-center text-center gap-1 min-w-0">
@@ -139,7 +157,8 @@ export function RoomLobbyView({
                     displayName={hostCard.displayName}
                     avatarUrl={hostCard.avatarUrl}
                     isOnline={true}
-                    size="xl"
+                    presenceStatus={hostP?.presenceStatus || 'in_room'}
+                    size="lg"
                   />
                   <p className="text-xs font-black text-[#0F172A] truncate w-full mt-1">
                     {hostCard.displayName}
@@ -180,7 +199,8 @@ export function RoomLobbyView({
                       displayName={oppCard.displayName}
                       avatarUrl={oppCard.avatarUrl}
                       isOnline={oppCard.isOnline}
-                      size="xl"
+                      presenceStatus={oppPresenceStatus}
+                      size="lg"
                     />
                     <p className="text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full mt-1 transition-colors">
                       {oppCard.displayName}
@@ -195,6 +215,19 @@ export function RoomLobbyView({
                       {oppCard.tokens}
                     </span>
                   </div>
+
+                  {/* Live presence notice (Away / Disconnected / Reconnecting) */}
+                  {oppPresenceNotice && (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold ${
+                        oppPresenceStatus === 'away'
+                          ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                          : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                      }`}
+                    >
+                      {oppPresenceNotice}
+                    </span>
+                  )}
 
                   {/* Guest Ready Pill */}
                   <span
@@ -250,8 +283,8 @@ export function RoomLobbyView({
                   onClick={onInvite}
                   className="group flex flex-col items-center gap-1 w-full"
                 >
-                  <div className="w-16 h-16 rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors">
-                    <Plus className="w-7 h-7" strokeWidth={2.4} />
+                  <div className="w-14 h-14 rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors">
+                    <Plus className="w-6 h-6" strokeWidth={2.4} />
                   </div>
                   <span className="text-xs font-black text-[#0284C7] mt-1">
                     Invite Friend
@@ -302,16 +335,23 @@ export function RoomLobbyView({
           </div>
         </section>
 
-        {/* Voice Check Tip when mic is off */}
+        {/* Host disconnected warning for Guest */}
+        {!isHost && room.hostDisconnected && (
+          <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-center text-[11px] font-extrabold text-[#B91C1C]">
+            Host appears disconnected — you can close this room anytime using the X button above.
+          </div>
+        )}
+
+        {/* Voice Check Tip when mic is off (compact single-line) */}
         {isMicOff && (
-          <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-2 flex items-center gap-2">
-            <div className="w-6 h-6 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
+          <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-1.5 flex items-center gap-2">
+            <div className="w-5 h-5 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
               <Mic className="w-3 h-3" strokeWidth={2.3} />
             </div>
-            <p className="text-[11px] font-bold text-[#0369A1] leading-snug">
-              {snapshot.peerConnectedCount > 0
-                ? 'Audio linked — you can listen now. Tap Mic below to talk.'
-                : 'Tap Mic below to talk live while waiting and playing.'}
+            <p className="text-[11px] font-bold text-[#0369A1] leading-snug truncate">
+              {hasLinkedAudio
+                ? 'Audio linked — listening live. Tap Mic below to talk.'
+                : 'Tap Mic below to talk live while waiting.'}
             </p>
           </div>
         )}

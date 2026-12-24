@@ -4,7 +4,7 @@
 //   to accepted friends OR shares a native Telegram Mini App deep link (t.me/premium_academic_bot?startapp=room_CODE)
 // - Persistent VoiceGlassDock across Lobby -> Playing -> Summary
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Check, Copy, RotateCcw, Send, Share2, X } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, Plus, RotateCcw, Send, Share2, X } from 'lucide-react';
 import type { UnitModule } from '../../types/ielts';
 import { haptics } from '../../services/tgServerless';
 import { useTelegramBackButton } from '../../lib/telegramNative';
@@ -25,7 +25,6 @@ import { PlayerAvatar } from './PlayerAvatar';
 import { PlayerProfileModal } from './PlayerProfileModal';
 import { RoomLobbyView } from './RoomLobbyView';
 import { VoiceGlassDock } from './VoiceGlassDock';
-import { buildRoomPreviewSvgDataUri } from '../core/vsCard';
 import type {
   FriendPresence,
   FriendRequestItem,
@@ -222,6 +221,25 @@ export function GameStageShell({
     setShareHint(msg);
     window.setTimeout(() => setShareHint(null), 2800);
   };
+
+  const prevParticipantCountRef = useRef(initialRoom.participants.length);
+
+  // Auto-close Invite to Room sheet as soon as opponent fills the seat
+  useEffect(() => {
+    const maxPlayers = manifest?.maxPlayers || 2;
+    const prevCount = prevParticipantCountRef.current;
+    const currCount = room.participants.length;
+    prevParticipantCountRef.current = currCount;
+    if (inviteSheetOpen && currCount >= maxPlayers) {
+      setInviteSheetOpen(false);
+    }
+    if (currCount > prevCount) {
+      const joinedPeer = room.participants.find((p) => p.userId !== currentUser.telegramId);
+      if (joinedPeer) {
+        flashHint(`${joinedPeer.displayName} joined the room.`);
+      }
+    }
+  }, [room.participants, manifest?.maxPlayers, inviteSheetOpen, currentUser.telegramId]);
 
   const handleShareTelegram = async () => {
     const now = Date.now();
@@ -636,18 +654,69 @@ export function GameStageShell({
               </button>
             </div>
 
-            <img
-              src={buildRoomPreviewSvgDataUri({
-                roomCode: room.roomCode,
-                gameTitle: manifest?.title || 'Premium Academic Match',
-                hostName:
-                  room.participants.find((p) => p.role === 'host')?.displayName ||
-                  currentUser.displayName,
-                opponentName: opponent?.displayName,
-              })}
-              alt={`VS Room preview ${room.roomCode}`}
-              className="w-full h-auto rounded-2xl border border-[#E2E8F0]"
-            />
+            {/* Native React VS Preview Card with real Telegram PlayerAvatars */}
+            {(() => {
+              const hostP =
+                room.participants.find((p) => p.role === 'host') ||
+                room.participants.find((p) => p.userId === room.hostUserId) ||
+                room.participants[0];
+              return (
+                <div className="w-full rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-black text-[#0F172A] truncate">
+                      {manifest?.title || 'Premium Academic Match'}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[10.5px] font-black tracking-widest num-tabular shrink-0">
+                      {room.roomCode}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
+                    <div className="flex flex-col items-center gap-1 min-w-0">
+                      <PlayerAvatar
+                        userId={hostP?.userId || currentUser.telegramId}
+                        displayName={hostP?.displayName || currentUser.displayName}
+                        avatarUrl={hostP?.avatarUrl || hostP?.photoUrl || currentUser.photoUrl}
+                        isOnline={true}
+                        presenceStatus={hostP?.presenceStatus || 'in_room'}
+                        size="md"
+                      />
+                      <span className="text-[11px] font-black text-[#0F172A] truncate max-w-full">
+                        {hostP?.displayName || currentUser.displayName}
+                      </span>
+                    </div>
+                    <div className="w-7 h-7 rounded-full bg-white border border-[#CBD5E1] flex items-center justify-center text-[10px] font-black text-[#334155] shrink-0">
+                      VS
+                    </div>
+                    <div className="flex flex-col items-center gap-1 min-w-0">
+                      {opponent ? (
+                        <>
+                          <PlayerAvatar
+                            userId={opponent.userId}
+                            displayName={opponent.displayName}
+                            avatarUrl={opponent.avatarUrl || opponent.photoUrl}
+                            isOnline={Boolean(opponent.isOnline)}
+                            presenceStatus={opponent.presenceStatus}
+                            size="md"
+                          />
+                          <span className="text-[11px] font-black text-[#0F172A] truncate max-w-full">
+                            {opponent.displayName}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <div className="w-11 h-11 rounded-full bg-[#E0F2FE] border-2 border-dashed border-[#38BDF8] flex items-center justify-center text-[#0284C7]">
+                            <Plus className="w-5 h-5" strokeWidth={2.5} />
+                          </div>
+                          <span className="text-[11px] font-extrabold text-[#0284C7]">
+                            Open Seat
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {invitableFriends.length > 0 && (
               <div className="max-h-52 overflow-y-auto space-y-2">
@@ -664,6 +733,7 @@ export function GameStageShell({
                           displayName={f.displayName}
                           avatarUrl={f.avatarUrl || f.photoUrl}
                           isOnline={f.isOnline}
+                          presenceStatus={f.presenceStatus}
                           size="sm"
                         />
                         <div className="min-w-0">
@@ -671,7 +741,11 @@ export function GameStageShell({
                             {f.displayName}
                           </p>
                           <p className="text-[10.5px] font-bold text-[#64748B]">
-                            {f.isOnline ? 'Online · Live popup' : 'Offline · Bot message'}
+                            {f.presenceStatus === 'away'
+                              ? 'Away · Bot message'
+                              : f.isOnline
+                              ? 'Online · Live popup'
+                              : 'Offline · Bot message'}
                           </p>
                         </div>
                       </div>

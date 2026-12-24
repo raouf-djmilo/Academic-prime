@@ -3,11 +3,14 @@
 // adds 0 bytes of voice code to the initial index.js bundle!
 import React, { useEffect, useState } from 'react';
 
+import type { PresenceStatus } from '../core/types';
+
 export interface PlayerAvatarProps {
   userId: string;
   displayName: string;
   avatarUrl?: string;
   isOnline?: boolean;
+  presenceStatus?: PresenceStatus;
   isSpeaking?: boolean;
   voiceEnergy?: number;
   ringRef?: React.RefObject<HTMLSpanElement | null>;
@@ -62,6 +65,7 @@ export function PlayerAvatar({
   displayName,
   avatarUrl,
   isOnline = false,
+  presenceStatus,
   isSpeaking = false,
   voiceEnergy = 0,
   ringRef,
@@ -135,14 +139,32 @@ export function PlayerAvatar({
         )}
       </div>
 
-      {showPresenceDot && (
-        <span
-          aria-label={isOnline ? 'Online' : 'Offline'}
-          className={`absolute -bottom-0.5 -right-0.5 rounded-full border-white ${DOT_CLASSES[size]} ${
-            isOnline ? 'bg-[#22C55E]' : 'bg-[#CBD5E1]'
-          }`}
-        />
-      )}
+      {showPresenceDot && (() => {
+        const resolved: PresenceStatus =
+          presenceStatus || (isOnline ? 'online' : 'offline');
+        const dotStyle =
+          resolved === 'in_room'
+            ? 'bg-[#0EA5E9] animate-pulse'
+            : resolved === 'online'
+            ? 'bg-[#22C55E]'
+            : resolved === 'away'
+            ? 'bg-[#F59E0B]'
+            : 'bg-[#CBD5E1]';
+        const ariaLabel =
+          resolved === 'in_room'
+            ? 'In Room'
+            : resolved === 'online'
+            ? 'Online'
+            : resolved === 'away'
+            ? 'Away'
+            : 'Offline';
+        return (
+          <span
+            aria-label={ariaLabel}
+            className={`absolute -bottom-0.5 -right-0.5 rounded-full border-white ${DOT_CLASSES[size]} ${dotStyle}`}
+          />
+        );
+      })()}
     </div>
   );
 }

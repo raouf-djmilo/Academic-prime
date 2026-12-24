@@ -272,6 +272,7 @@ export function PlayerProfileModal({
                 displayName={profile.displayName}
                 avatarUrl={profile.avatarUrl}
                 isOnline={profile.isOnline}
+                presenceStatus={profile.presenceStatus}
                 size="xl"
               />
               <div className="space-y-0.5 pt-1">
@@ -288,9 +289,21 @@ export function PlayerProfileModal({
                 <p className="text-xs font-bold text-[#0284C7]">
                   {profile.username ? `@${profile.username}` : 'Premium Academic Player'}
                   <span className="text-[#CBD5E1] mx-1.5">·</span>
-                  <span className={profile.isOnline ? 'text-[#059669]' : 'text-[#64748B]'}>
-                    {profile.inRoomCode
+                  <span
+                    className={
+                      profile.presenceStatus === 'in_room'
+                        ? 'text-[#0284C7]'
+                        : profile.presenceStatus === 'away'
+                        ? 'text-[#D97706]'
+                        : profile.isOnline
+                        ? 'text-[#059669]'
+                        : 'text-[#64748B]'
+                    }
+                  >
+                    {profile.presenceStatus === 'in_room' && profile.inRoomCode
                       ? `In Room ${profile.inRoomCode}`
+                      : profile.presenceStatus === 'away'
+                      ? 'Away'
                       : profile.isOnline
                       ? 'Online'
                       : 'Offline'}

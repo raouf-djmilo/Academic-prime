@@ -30,6 +30,8 @@ interface TelegramWebApp {
   ) => void;
   shareMessage?: (msgId: string, callback?: (sent: boolean) => void) => void;
   requestWriteAccess?: (callback?: (granted: boolean) => void) => void;
+  onEvent?: (eventType: string, eventHandler: () => void) => void;
+  offEvent?: (eventType: string, eventHandler: () => void) => void;
   BackButton?: {
     isVisible?: boolean;
     show: () => void;

@@ -118,6 +118,9 @@ export function projectPublicPlayerProfile(userRow, gameProfileRow, presenceRow,
     bestWinStreak: Math.max(0, Number(gameProfileRow?.bestWinStreak || 0)),
     memberSince: Math.max(0, Number(userRow?.createdAt || 0)),
     isOnline: Boolean(presenceRow?.isOnline),
+    presenceStatus:
+      presenceRow?.presenceStatus ||
+      (presenceRow?.inRoomCode ? 'in_room' : presenceRow?.isOnline ? 'online' : 'offline'),
     inRoomCode: presenceRow?.inRoomCode || null,
   };
 }

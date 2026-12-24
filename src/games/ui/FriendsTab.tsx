@@ -287,7 +287,7 @@ export function FriendsTab({
   };
 
   return (
-    <div className="space-y-4 pb-nav-safe">
+    <div className="space-y-4 pb-36">
       {/* Compact Stats Strip */}
       <section className="grid grid-cols-3 gap-2">
         <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2 text-center">
@@ -636,11 +636,29 @@ export function FriendsTab({
           <div className="space-y-2.5">
             {sortedFriends.map((friend) => {
               const rankClass = RANK_BADGE_STYLES[friend.rankTier] || RANK_BADGE_STYLES.Bronze;
-              const statusText = friend.inRoomCode
-                ? `In room ${friend.inRoomCode}`
-                : friend.isOnline
-                ? 'Online'
-                : 'Offline';
+              const pStatus =
+                friend.presenceStatus ||
+                (friend.inRoomCode && friend.isOnline
+                  ? 'in_room'
+                  : friend.isOnline
+                  ? 'online'
+                  : 'offline');
+              const statusText =
+                pStatus === 'in_room' && friend.inRoomCode
+                  ? `In room ${friend.inRoomCode}`
+                  : pStatus === 'online'
+                  ? 'Online'
+                  : pStatus === 'away'
+                  ? 'Away'
+                  : 'Offline';
+              const statusColor =
+                pStatus === 'in_room'
+                  ? 'text-[#0284C7]'
+                  : pStatus === 'online'
+                  ? 'text-[#059669]'
+                  : pStatus === 'away'
+                  ? 'text-[#D97706]'
+                  : 'text-[#64748B]';
               return (
                 <div
                   key={friend.telegramId}
@@ -659,6 +677,7 @@ export function FriendsTab({
                       displayName={friend.displayName}
                       avatarUrl={friend.avatarUrl || friend.photoUrl}
                       isOnline={friend.isOnline}
+                      presenceStatus={pStatus}
                       size="md"
                     />
                     <div className="min-w-0 space-y-0.5">
@@ -673,11 +692,7 @@ export function FriendsTab({
                         </span>
                       </div>
 
-                      <p
-                        className={`text-[11px] font-bold truncate leading-tight ${
-                          friend.isOnline ? 'text-[#059669]' : 'text-[#64748B]'
-                        }`}
-                      >
+                      <p className={`text-[11px] font-bold truncate leading-tight ${statusColor}`}>
                         {statusText}
                         {friend.username ? ` · @${friend.username}` : ''}
                       </p>

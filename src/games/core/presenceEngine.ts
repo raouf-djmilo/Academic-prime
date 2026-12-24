@@ -1,11 +1,16 @@
-// Presence TTL Engine (Revision 19B) — Pure TypeScript, zero React JSX.
-// Implements: TTL = 2.5 * T_hb + delta_jitter (8s * 2.5 + 2s = 22s).
-// Pauses immediately when document.visibilityState !== 'visible'.
-import { callServerlessEndpoint } from '../../services/tgServerless';
+// 4-State Adaptive Presence Engine (Revision 24) — Pure TypeScript, zero React JSX.
+// - Native Telegram WebApp events (`activated` / `deactivated`)
+// - Browser `visibilitychange` + `pagehide` + `beforeunload` with instant keepalive leave
+// - Adaptive heartbeat: 4s inside lobby/match, 10s outside rooms
+import { callServerlessEndpoint, getTelegramWebApp } from '../../services/tgServerless';
+import type { PresenceStatus } from './types';
 
-export const PRESENCE_HEARTBEAT_MS = 8_000;
+export const PRESENCE_HEARTBEAT_MS = 10_000; // Outside rooms
+export const PRESENCE_HEARTBEAT_LOBBY_MS = 4_000; // Inside lobby/match
 export const PRESENCE_JITTER_MS = 2_000;
-export const PRESENCE_TTL_MS = 2.5 * PRESENCE_HEARTBEAT_MS + PRESENCE_JITTER_MS; // 22_000 ms
+export const PRESENCE_TTL_ROOM_MS = 10_000;
+export const PRESENCE_TTL_AWAY_MS = 25_000;
+export const PRESENCE_TTL_MS = 24_000;
 
 export function isUserOnline(lastSeenAt: number, nowMs: number = Date.now()): boolean {
   if (!Number.isFinite(lastSeenAt) || lastSeenAt <= 0) return false;
@@ -13,17 +18,60 @@ export function isUserOnline(lastSeenAt: number, nowMs: number = Date.now()): bo
   return ageMs >= -PRESENCE_JITTER_MS && ageMs <= PRESENCE_TTL_MS;
 }
 
-export function sendPresenceHeartbeat(inRoomCode?: string | null): Promise<void> {
+export function resolveClientPresenceStatus(params: {
+  presenceStatus?: PresenceStatus;
+  isOnline?: boolean;
+  inRoomCode?: string | null;
+}): PresenceStatus {
+  if (params.presenceStatus) return params.presenceStatus;
+  if (params.inRoomCode && params.isOnline) return 'in_room';
+  if (params.isOnline) return 'online';
+  return 'offline';
+}
+
+export function sendPresenceHeartbeat(
+  inRoomCode?: string | null,
+  state: 'online' | 'away' | 'offline' = 'online'
+): Promise<void> {
   return callServerlessEndpoint('presenceHeartbeat', {
-    inRoomCode: inRoomCode || null,
+    inRoomCode: state === 'offline' ? null : inRoomCode || null,
+    state,
   })
     .then(() => {})
     .catch(() => {});
 }
 
 /**
- * Starts a visibility-aware heartbeat loop.
- * Sends immediately while visible, repeats every T_hb (8s), and halts on hidden/background.
+ * Best-effort instant offline signal when closing/leaving the Mini App.
+ * Uses tgcloud endpoint call AND a non-blocking keepalive fetch for /api/presenceLeave
+ * when inside a live Telegram WebView with initData.
+ */
+export function sendPresenceLeave(): void {
+  const tg = getTelegramWebApp();
+  try {
+    if (tg?.initData && typeof fetch === 'function') {
+      fetch('/api/presenceLeave', {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Telegram-Init-Data': tg.initData,
+        },
+        body: '{}',
+      }).catch(() => {});
+    }
+  } catch {
+    // Graceful no-op
+  }
+  callServerlessEndpoint('presenceLeave', {}).catch(() => {});
+}
+
+/**
+ * Starts an adaptive lifecycle-aware presence loop:
+ * - `activated` / `visible` -> state='online' immediately
+ * - `deactivated` / `hidden` -> state='away' immediately (keeps 25s grace window)
+ * - `pagehide` / `beforeunload` -> state='offline' immediately via keepalive/beacon
+ * - Adaptive interval: 4s when inside a room/lobby, 10s in general tabs
  */
 export function startPresenceLoop(getActiveRoomCode?: () => string | null): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -31,36 +79,87 @@ export function startPresenceLoop(getActiveRoomCode?: () => string | null): () =
   }
 
   let timerId: number | null = null;
+  let currentIntervalMs = 0;
+  let isActive = document.visibilityState === 'visible';
+  let left = false;
 
   const stopTimer = () => {
     if (timerId !== null) {
       window.clearInterval(timerId);
       timerId = null;
+      currentIntervalMs = 0;
     }
   };
 
-  const tick = () => {
-    if (document.visibilityState === 'visible') {
-      sendPresenceHeartbeat(getActiveRoomCode?.() || null);
-    }
-  };
-
-  const syncVisibility = () => {
-    if (document.visibilityState === 'visible') {
-      tick();
-      if (timerId === null) {
-        timerId = window.setInterval(tick, PRESENCE_HEARTBEAT_MS);
-      }
-    } else {
+  const ensureAdaptiveTimer = () => {
+    if (!isActive) {
       stopTimer();
+      return;
     }
+    const inRoom = Boolean(getActiveRoomCode?.());
+    const desiredMs = inRoom ? PRESENCE_HEARTBEAT_LOBBY_MS : PRESENCE_HEARTBEAT_MS;
+    if (timerId !== null && currentIntervalMs === desiredMs) return;
+    stopTimer();
+    currentIntervalMs = desiredMs;
+    timerId = window.setInterval(() => {
+      if (!isActive) return;
+      const roomCode = getActiveRoomCode?.() || null;
+      sendPresenceHeartbeat(roomCode, 'online');
+      ensureAdaptiveTimer();
+    }, desiredMs);
   };
 
-  syncVisibility();
-  document.addEventListener('visibilitychange', syncVisibility);
+  const markOnline = () => {
+    left = false;
+    isActive = true;
+    sendPresenceHeartbeat(getActiveRoomCode?.() || null, 'online');
+    ensureAdaptiveTimer();
+  };
+
+  const markAway = () => {
+    if (left) return;
+    isActive = false;
+    stopTimer();
+    sendPresenceHeartbeat(getActiveRoomCode?.() || null, 'away');
+  };
+
+  const markOffline = () => {
+    if (left) return;
+    left = true;
+    isActive = false;
+    stopTimer();
+    sendPresenceLeave();
+  };
+
+  const handleVisibility = () => {
+    if (document.visibilityState === 'visible') markOnline();
+    else markAway();
+  };
+
+  const tg = getTelegramWebApp();
+  if (isActive) markOnline();
+  else markAway();
+
+  document.addEventListener('visibilitychange', handleVisibility);
+  window.addEventListener('pagehide', markOffline);
+  window.addEventListener('beforeunload', markOffline);
+  try {
+    tg?.onEvent?.('activated', markOnline);
+    tg?.onEvent?.('deactivated', markAway);
+  } catch {
+    // Unsupported older client
+  }
 
   return () => {
     stopTimer();
-    document.removeEventListener('visibilitychange', syncVisibility);
+    document.removeEventListener('visibilitychange', handleVisibility);
+    window.removeEventListener('pagehide', markOffline);
+    window.removeEventListener('beforeunload', markOffline);
+    try {
+      tg?.offEvent?.('activated', markOnline);
+      tg?.offEvent?.('deactivated', markAway);
+    } catch {
+      // Ignore cleanup error
+    }
   };
 }

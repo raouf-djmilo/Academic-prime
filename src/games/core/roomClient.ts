@@ -51,6 +51,7 @@ export function normalizePlayerIdentity(
     wins: Math.max(0, Number(raw.wins || 0)),
     losses: Math.max(0, Number(raw.losses || 0)),
     isOnline: Boolean(raw.isOnline),
+    presenceStatus: raw.presenceStatus || (raw.isOnline ? 'online' : 'offline'),
   };
 }
 
@@ -66,6 +67,7 @@ export function participantToIdentity(p: GameParticipant): PlayerIdentityCard {
     wins: p.wins,
     losses: p.losses,
     isOnline: p.isOnline,
+    presenceStatus: p.presenceStatus,
   });
 }
 

@@ -66,10 +66,7 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
   const replyMarkup = {
     inline_keyboard: [
       ...(actionRow.length ? [actionRow] : []),
-      [
-        { text: 'Open Mini App', web_app: { url: buildWebAppUrl('friends') } },
-        { text: 'Open Bot', url: `https://t.me/${BOT_USERNAME}` },
-      ],
+      [{ text: 'View Profile & Friends', web_app: { url: buildWebAppUrl('friends') } }],
     ],
   };
 

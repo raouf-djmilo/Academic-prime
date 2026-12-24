@@ -1,18 +1,17 @@
-// Shared Rich Card Builder & Telegram Bot API 8.0 savePreparedInlineMessage Handler (Revision 22.5)
-// Powers BOTH:
-//   1) One-tap native sharing via endpoints/prepareShareCard -> Telegram.WebApp.shareMessage()
-//   2) Classic Telegram Inline Mode via handlers/inline_query (@premium_academic_bot room_CODE / friend_ID)
+// Shared Rich Card Builder & Telegram Bot API 8.0 savePreparedInlineMessage Handler (Revision 22.6)
+// Strictly separates Room Invites (`Join Room · CODE`) from Friend/Profile Invites (`View Profile & Add Friend`).
+// Multilingual Premium Academic branding (not restricted to IELTS).
 import { api, db } from 'sdk';
 import { eq } from 'sdk/db';
 import { gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
-import { BOT_USERNAME, buildMiniAppDeepLink, escapeHtml } from './botUx.js';
+import { buildMiniAppDeepLink, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
 import { normalizeRoomCode } from './gameHandlers.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { requireAuthUser } from './profileSync.js';
 
 export const GAME_CARD_META = {
-  'arch-ping': { title: 'Vocab Sprint', skill: 'Reading · Writing' },
+  'arch-ping': { title: 'Vocab Sprint', skill: 'Vocabulary · Speed' },
   'cue-duel': { title: 'Cue Card Duel', skill: 'Speaking' },
   'echo-relay': { title: 'Echo Relay', skill: 'Listening · Speaking' },
   'paraphrase-clash': { title: 'Paraphrase Clash', skill: 'Reading · Writing' },
@@ -66,9 +65,11 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
     }
   }
 
-  const joinUrl = buildMiniAppDeepLink(`room_${code}`);
-  const botUrl = `https://t.me/${BOT_USERNAME}?start=room_${code}`;
-  // InlineQueryResultPhoto strictly requires JPEG (image/jpeg)
+  const joinUrl = buildMiniAppDeepLink(`room_${code}`, {
+    shortName: cardEnv.MINI_APP_SHORT_NAME || '',
+  });
+
+  // InlineQueryResultPhoto requires JPEG (image/jpeg)
   const cardUrl = buildExternalCardImageUrl(
     'room',
     {
@@ -91,22 +92,32 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
   );
 
   const caption = [
-    `<b>${escapeHtml(meta.title)}</b> · Room <code>${escapeHtml(code)}</code>`,
+    `<b>${escapeHtml(hostName)}</b> invited you to <b>${escapeHtml(meta.title)}</b> · Room <code>${escapeHtml(code)}</code>`,
     '',
     oppName
       ? `<b>${escapeHtml(hostName)}</b> vs <b>${escapeHtml(oppName)}</b>`
-      : `<b>${escapeHtml(hostName)}</b> vs <i>Open Seat (Waiting for you)</i>`,
-    `${escapeHtml(meta.skill)} · Live voice inside Premium Academic`,
+      : 'Open seat waiting for you · Live voice inside Premium Academic',
   ].join('\n');
 
+  // Single clear room CTA (no duplicate Open Bot button)
   const replyMarkup = {
-    inline_keyboard: [
-      [{ text: `Join Room ${code}`, url: joinUrl }],
-      [{ text: 'Open Bot', url: botUrl }],
-    ],
+    inline_keyboard: [[{ text: `Join Room · ${code}`, url: joinUrl }]],
   };
 
-  const result = cardUrl
+  const articleResult = {
+    type: 'article',
+    id: `room_${code}`,
+    title: `Join ${meta.title} · Room ${code}`,
+    description: `${hostName} invited you to Room ${code} on Premium Academic.`,
+    input_message_content: {
+      message_text: caption,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    },
+    reply_markup: replyMarkup,
+  };
+
+  const photoResult = cardUrl
     ? {
         type: 'photo',
         id: `room_${code}`,
@@ -114,28 +125,18 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
         thumbnail_url: cardUrl,
         photo_width: 800,
         photo_height: 420,
-        title: `Invite to ${meta.title} (${code})`,
-        description: `${hostName} is waiting inside Room ${code}. Tap to send VS card.`,
+        title: `Join ${meta.title} · Room ${code}`,
+        description: `${hostName} is waiting inside Room ${code}.`,
         caption,
         parse_mode: 'HTML',
         reply_markup: replyMarkup,
       }
-    : {
-        type: 'article',
-        id: `room_${code}`,
-        title: `Invite to ${meta.title} · Room ${code}`,
-        description: 'Send interactive Join Room button to your friend in Telegram.',
-        input_message_content: {
-          message_text: caption,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        },
-        reply_markup: replyMarkup,
-      };
+    : null;
 
   return {
-    result,
-    hasPhotoCard: Boolean(cardUrl),
+    result: photoResult || articleResult,
+    articleResult,
+    hasPhotoCard: Boolean(photoResult),
     cardUrl,
     fallbackUrl: joinUrl,
     roomCode: code,
@@ -152,8 +153,10 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
     : fallbackSenderName;
   const rankTier = gp?.rankTier || 'Bronze';
   const tokens = Number(gp?.tokens || 0);
-  const friendUrl = buildMiniAppDeepLink(`friend_${uid}`);
-  const botUrl = `https://t.me/${BOT_USERNAME}?start=friend_${uid}`;
+
+  const friendUrl = buildMiniAppDeepLink(`friend_${uid}`, {
+    shortName: cardEnv.MINI_APP_SHORT_NAME || '',
+  });
 
   const cardUrl = buildExternalCardImageUrl(
     'friend',
@@ -170,20 +173,30 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
   );
 
   const caption = [
-    '<b>Premium Academic Friend Invite</b>',
+    `<b>${escapeHtml(displayName)}</b> wants to connect with you on <b>Premium Academic</b>.`,
     '',
-    `<b>${escapeHtml(displayName)}</b> (${escapeHtml(rankTier)} · ${tokens} Tokens) wants to add you as a friend.`,
-    'Tap below to open your Friends tab inside Telegram.',
+    `${escapeHtml(rankTier)} Tier · ${tokens} Tokens`,
   ].join('\n');
 
+  // Strict friend-only CTA (never Open Game Arena or duplicate Open Bot)
   const replyMarkup = {
-    inline_keyboard: [
-      [{ text: 'Accept & Open Mini App', url: friendUrl }],
-      [{ text: 'Open Bot', url: botUrl }],
-    ],
+    inline_keyboard: [[{ text: 'View Profile & Add Friend', url: friendUrl }]],
   };
 
-  const result = cardUrl
+  const articleResult = {
+    type: 'article',
+    id: `friend_${uid}`,
+    title: `${displayName} · Premium Academic Profile`,
+    description: 'Send your Profile Card with View Profile & Add Friend button.',
+    input_message_content: {
+      message_text: caption,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    },
+    reply_markup: replyMarkup,
+  };
+
+  const photoResult = cardUrl
     ? {
         type: 'photo',
         id: `friend_${uid}`,
@@ -191,28 +204,18 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
         thumbnail_url: cardUrl,
         photo_width: 800,
         photo_height: 420,
-        title: `Friend Invite from ${displayName}`,
-        description: 'Send interactive friend card with Accept button.',
+        title: `${displayName} · Premium Academic Profile`,
+        description: 'Send your Profile Card with View Profile & Add Friend button.',
         caption,
         parse_mode: 'HTML',
         reply_markup: replyMarkup,
       }
-    : {
-        type: 'article',
-        id: `friend_${uid}`,
-        title: `Friend Invite · ${displayName}`,
-        description: 'Send an interactive Friend Request button inside Telegram.',
-        input_message_content: {
-          message_text: caption,
-          parse_mode: 'HTML',
-          disable_web_page_preview: true,
-        },
-        reply_markup: replyMarkup,
-      };
+    : null;
 
   return {
-    result,
-    hasPhotoCard: Boolean(cardUrl),
+    result: photoResult || articleResult,
+    articleResult,
+    hasPhotoCard: Boolean(photoResult),
     cardUrl,
     fallbackUrl: friendUrl,
   };
@@ -220,13 +223,20 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
 
 /**
  * Prepares a one-tap Telegram Bot API 8.0 PreparedInlineMessage so the Mini App
- * can call Telegram.WebApp.shareMessage(preparedMessageId) directly.
+ * calls Telegram.WebApp.shareMessage(preparedMessageId) without leaving the app.
  */
 export async function handlePrepareShareCard(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const kind = String(payload.kind || 'room').trim().toLowerCase();
   const cardEnv = await resolveCardRendererEnv(ctx);
   const senderName = [auth.firstName, auth.lastName].filter(Boolean).join(' ').trim() || 'Player';
+
+  if (!cardEnv.CARD_RENDER_BASE_URL || !cardEnv.CARD_RENDER_SECRET) {
+    console.warn('prepareShareCard: card renderer config missing in tgcloud KV/env', {
+      hasBaseUrl: Boolean(cardEnv.CARD_RENDER_BASE_URL),
+      hasSecret: Boolean(cardEnv.CARD_RENDER_SECRET),
+    });
+  }
 
   let built;
   if (kind === 'friend') {
@@ -239,7 +249,8 @@ export async function handlePrepareShareCard(ctx, payload = {}) {
     built = await buildRoomInlineCard(code, senderName, cardEnv);
   }
 
-  const uniqueId = `prep_${built.result.id}_${Date.now().toString(36)}`.slice(0, 64);
+  const stamp = Date.now().toString(36);
+  const uniqueId = `prep_${built.result.id}_${stamp}`.slice(0, 64);
   const preparedResult = {
     ...built.result,
     id: uniqueId,
@@ -258,13 +269,52 @@ export async function handlePrepareShareCard(ctx, payload = {}) {
       preparedMessageId: String(prepared?.id || ''),
       expirationDate: Number(prepared?.expiration_date || 0),
       hasPhotoCard: built.hasPhotoCard,
+      cardUrl: built.cardUrl || null,
       fallbackUrl: built.fallbackUrl,
     };
   } catch (err) {
+    const photoErrCode = Number(err?.code || 0);
+    const photoErrDesc = String(err?.description || err?.message || 'savePreparedInlineMessage failed');
+    console.error('prepareShareCard: primary savePreparedInlineMessage failed', {
+      kind,
+      hasPhotoCard: built.hasPhotoCard,
+      code: photoErrCode,
+      description: photoErrDesc,
+    });
+
+    // If photo card failed (e.g., transient fetch timeout), retry with rich context article
+    // so Telegram.WebApp.shareMessage still works inside the Mini App (never a generic promo ad!)
+    if (built.hasPhotoCard && built.articleResult) {
+      try {
+        const retryPrepared = await api.savePreparedInlineMessage({
+          user_id: auth.telegramId,
+          result: {
+            ...built.articleResult,
+            id: `prep_txt_${built.articleResult.id}_${stamp}`.slice(0, 64),
+          },
+          allow_user_chats: true,
+          allow_group_chats: kind !== 'friend',
+        });
+        return {
+          ok: true,
+          preparedMessageId: String(retryPrepared?.id || ''),
+          expirationDate: Number(retryPrepared?.expiration_date || 0),
+          hasPhotoCard: false,
+          photoError: photoErrDesc,
+          fallbackUrl: built.fallbackUrl,
+        };
+      } catch (retryErr) {
+        console.error('prepareShareCard: article retry also failed', {
+          code: Number(retryErr?.code || 0),
+          description: String(retryErr?.description || retryErr?.message || ''),
+        });
+      }
+    }
+
     return {
       ok: false,
-      errorCode: Number(err?.code || 0),
-      error: String(err?.description || err?.message || 'Prepared share is not available yet.'),
+      errorCode: photoErrCode,
+      error: photoErrDesc,
       hasPhotoCard: built.hasPhotoCard,
       fallbackUrl: built.fallbackUrl,
     };

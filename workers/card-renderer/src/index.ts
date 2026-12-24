@@ -95,7 +95,7 @@ export default {
         svg = buildRoomCardSvg({
           roomCode: sp.get('roomCode') || 'ROOM',
           gameTitle: sp.get('gameTitle') || 'Premium Academic Match',
-          skillLabel: sp.get('skillLabel') || 'IELTS Arena',
+          skillLabel: sp.get('skillLabel') || 'Language Arena',
           hostName: sp.get('hostName') || 'Host Player',
           hostRank: sp.get('hostRank') || 'Bronze',
           hostTokens: parseBoundedInt(sp.get('hostTokens'), 0),

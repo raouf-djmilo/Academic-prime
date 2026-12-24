@@ -58,18 +58,12 @@ async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
     inline_keyboard: [
       [
         {
-          text: `Join Room ${inviteRow.roomCode}`,
+          text: `Join Room · ${inviteRow.roomCode}`,
           web_app: { url: buildDeepLink(inviteRow.roomCode) },
         },
         {
           text: 'Decline',
           callback_data: `inv_decline:${inviteRow.inviteId}`,
-        },
-      ],
-      [
-        {
-          text: 'Open Bot',
-          url: `https://t.me/${BOT_USERNAME}`,
         },
       ],
     ],

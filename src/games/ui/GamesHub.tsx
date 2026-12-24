@@ -12,8 +12,8 @@ import {
   getGameFriendsAndRooms,
   joinGameRoom,
   normalizeRoomCode,
+  prepareAndShareTelegramRoomInvite,
   sendFriendRequest,
-  shareTelegramRoomInvite,
 } from '../core/roomClient';
 import { VoiceSessionProvider } from '../voice/VoiceSessionProvider';
 import { ArenaTab } from './ArenaTab';
@@ -165,8 +165,10 @@ export function GamesHub({
           r.participants.length <= 1
       );
       if (reusable) {
-        if (openPicker) shareTelegramRoomInvite(reusable, game.title);
         setActiveRoom(reusable);
+        if (openPicker) {
+          prepareAndShareTelegramRoomInvite(reusable, game.title).catch(() => {});
+        }
         return;
       }
 
@@ -175,9 +177,11 @@ export function GamesHub({
         networkMode: game.networkMode,
         currentUser,
       });
-      if (openPicker) shareTelegramRoomInvite(res.room, game.title);
       setRooms((prev) => [res.room, ...prev.filter((r) => r.roomCode !== res.room.roomCode)]);
       setActiveRoom(res.room);
+      if (openPicker) {
+        prepareAndShareTelegramRoomInvite(res.room, game.title).catch(() => {});
+      }
     } finally {
       setBusy(false);
     }

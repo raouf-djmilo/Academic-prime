@@ -1325,6 +1325,36 @@ function testRevision225EdgeCardsAndPreparedShare(): void {
   console.log('PASS Revision 22.5 Edge Card Renderer (HMAC + SSRF), Prepared Inline Share & Premium Academic Branding');
 }
 
+function testRevision226ShareIsolationAndV8SafeCards(): void {
+  // 1) inviteCards.js must NEVER use URL or URLSearchParams (absent in tgcloud V8 isolate)
+  const icSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/inviteCards.js'), 'utf8');
+  assert.ok(!/\bnew\s+URL\s*\(/.test(icSrc), 'inviteCards.js must not call new URL()');
+  assert.ok(!/\bnew\s+URLSearchParams\s*\(/.test(icSrc), 'inviteCards.js must not call new URLSearchParams()');
+
+  // 2) Strict Room vs Friend button separation & zero IELTS Arena in share cards
+  const scSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/shareCards.js'), 'utf8');
+  assert.ok(scSrc.includes('Join Room · ${code}'), 'Room card must use Join Room CTA');
+  assert.ok(scSrc.includes('View Profile & Add Friend'), 'Friend card must use View Profile & Add Friend CTA');
+  assert.ok(!/text:\s*['"]Open Bot['"]/.test(scSrc), 'Share cards must not include redundant Open Bot button');
+  assert.ok(!scSrc.includes('IELTS Arena'), 'Share cards must use multilingual Premium Academic branding');
+
+  const iqSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/handlers/inline_query.js'), 'utf8');
+  assert.ok(!iqSrc.includes('IELTS Arena'), 'inline_query must not restrict Premium Academic to IELTS Arena');
+
+  const workerSvgSrc = fs.readFileSync(path.join(ROOT, 'workers/card-renderer/src/cardSvg.ts'), 'utf8');
+  assert.ok(!workerSvgSrc.includes('IELTS Arena'), 'Worker cardSvg must not hardcode IELTS Arena');
+
+  // 3) Frontend stays inside Mini App when Telegram.WebApp.shareMessage is available
+  const rcSrc = fs.readFileSync(path.join(ROOT, 'src/games/core/roomClient.ts'), 'utf8');
+  assert.ok(rcSrc.includes("typeof tg?.shareMessage === 'function'"), 'Must check shareMessage function directly');
+  assert.ok(rcSrc.includes('telegram_prepared_failed'), 'Must not fall back to switchInlineQuery when shareMessage exists');
+
+  const ghUiSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GamesHub.tsx'), 'utf8');
+  assert.ok(ghUiSrc.includes('prepareAndShareTelegramRoomInvite'), 'GamesHub must use prepareAndShareTelegramRoomInvite');
+
+  console.log('PASS Revision 22.6 V8-safe URL signing, Stay-in-App shareMessage, Room/Friend CTA Separation & Multilingual Cards');
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -1341,5 +1371,6 @@ testRevision20AIdentityAndVoice();
 testRevision21VoiceCardsAndSeparation();
 testRevision22LobbyAndNotifications();
 testRevision225EdgeCardsAndPreparedShare();
+testRevision226ShareIsolationAndV8SafeCards();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 VERIFICATION CHECKS PASSED');

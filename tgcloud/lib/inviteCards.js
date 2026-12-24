@@ -179,25 +179,21 @@ export function hmacSha256Base64Url(message, secret) {
   return bytesToBase64Url(sha256Bytes(outer));
 }
 
+const HTTPS_URL_RE = /^https:\/\/([^\/:?#@]+)(\/[^\s#]*)?$/i;
+
 export function isAllowedTelegramAvatarUrl(rawUrl) {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed || trimmed.length > 512) return false;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== 'https:') return false;
-  if (parsed.username || parsed.password || parsed.port !== '') return false;
-  const host = parsed.hostname.toLowerCase();
+  const match = HTTPS_URL_RE.exec(trimmed);
+  if (!match) return false;
+  const host = match[1].toLowerCase();
+  const pathAndQuery = match[2] || '/';
+  const pathname = pathAndQuery.split('?')[0];
+  if (pathname.includes('..')) return false;
   if (host === 't.me') {
-    return parsed.pathname.startsWith('/i/userpic/') && !parsed.pathname.includes('..');
+    return pathname.startsWith('/i/userpic/');
   }
-  if (ALLOWED_TELESCOPE_RE.test(host) || ALLOWED_TELEGRAM_CDN_RE.test(host)) {
-    return !parsed.pathname.includes('..');
-  }
-  return false;
+  return ALLOWED_TELESCOPE_RE.test(host) || ALLOWED_TELEGRAM_CDN_RE.test(host);
 }
 
 export function buildCanonicalCardSignPayload(pathname, entries) {
@@ -249,7 +245,7 @@ function truncateText(text, maxLen = 18) {
 export function buildVsRoomCardSvg({
   roomCode = 'ROOM',
   gameTitle = 'Premium Academic Match',
-  skillLabel = 'IELTS Arena',
+  skillLabel = 'Language Arena',
   hostName = 'Host Player',
   hostRank = 'Bronze',
   hostTokens = 0,
@@ -427,10 +423,10 @@ export function buildExternalCardImageUrl(type, params = {}, env = {}, options =
   const canonical = buildCanonicalCardSignPayload(pathname, entries);
   const sig = hmacSha256Base64Url(canonical, secret);
 
-  const qs = new URLSearchParams();
+  const queryParts = [];
   for (const [k, v] of entries) {
-    qs.set(k, v);
+    queryParts.push(`${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
   }
-  qs.set('sig', sig);
-  return `${base}${pathname}?${qs.toString()}`;
+  queryParts.push(`sig=${encodeURIComponent(sig)}`);
+  return `${base}${pathname}?${queryParts.join('&')}`;
 }

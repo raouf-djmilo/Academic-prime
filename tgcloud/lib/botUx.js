@@ -7,11 +7,20 @@ export const MINI_APP_URL = 'https://app9027137524.tgcloud.ai/';
 export const BOT_USERNAME = 'premium_academic_bot';
 export const BOT_SETUP_KEY = 'bot_setup_v4';
 
-/** Shareable Telegram link that opens the Mini App directly inside Telegram (never an external browser). */
-export function buildMiniAppDeepLink(startParam = '') {
+/**
+ * Shareable Telegram link that opens the Mini App directly inside Telegram (never an external browser).
+ * Supports both Main Mini App (`t.me/<bot>?startapp=...`) and Direct Link Mini App (`t.me/<bot>/<shortName>?startapp=...`).
+ */
+export function buildMiniAppDeepLink(startParam = '', options = {}) {
   const clean = String(startParam || '').trim();
-  if (!clean) return `https://t.me/${BOT_USERNAME}`;
-  return `https://t.me/${BOT_USERNAME}?startapp=${encodeURIComponent(clean)}`;
+  const shortName = String(options?.shortName || '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  const base = shortName
+    ? `https://t.me/${BOT_USERNAME}/${encodeURIComponent(shortName)}`
+    : `https://t.me/${BOT_USERNAME}`;
+  if (!clean) return shortName ? base : `${base}?startapp=arena`;
+  return `${base}?startapp=${encodeURIComponent(clean)}`;
 }
 
 /** Direct web_app URL for Telegram Bot inline_keyboard buttons (opens inside Telegram WebView with initData). */

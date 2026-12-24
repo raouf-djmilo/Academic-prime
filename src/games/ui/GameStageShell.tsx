@@ -224,6 +224,8 @@ export function GameStageShell({
         } else {
           flashHint('Share cancelled.');
         }
+      } else if (res.method === 'telegram_prepared_failed') {
+        flashHint(res.error || 'Could not prepare room card right now.');
       } else {
         flashHint(
           res.method === 'clipboard'

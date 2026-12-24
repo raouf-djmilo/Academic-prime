@@ -128,10 +128,12 @@ export function FriendsTab({
       if (res.method === 'telegram_prepared') {
         if (res.sent) {
           haptics.success();
-          onNotice('Friend Card shared in Telegram.');
+          onNotice('Profile Card shared in Telegram.');
         } else {
           onNotice('Share cancelled.');
         }
+      } else if (res.method === 'telegram_prepared_failed') {
+        onNotice(res.error || 'Could not prepare profile card right now.');
       } else {
         onNotice(
           res.method === 'clipboard'

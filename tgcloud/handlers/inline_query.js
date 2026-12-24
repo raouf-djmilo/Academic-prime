@@ -1,8 +1,8 @@
-// Telegram Inline Mode Handler (tgcloud/handlers/inline_query.js) — Revision 22.5
-// Allows sharing rich interactive VS Room cards & Friend Request cards to ANY Telegram chat
-// via @premium_academic_bot room_CODE or @premium_academic_bot friend_USERID.
+// Telegram Inline Mode Handler (tgcloud/handlers/inline_query.js) — Revision 22.6
+// Shares contextual Room Invite (`room_CODE`) or Profile/Friend (`friend_USERID`) cards
+// with multilingual Premium Academic branding and distinct single-purpose CTAs.
 import { api } from 'sdk';
-import { BOT_USERNAME, buildMiniAppDeepLink } from '../lib/botUx.js';
+import { buildMiniAppDeepLink } from '../lib/botUx.js';
 import { resolveCardRendererEnv } from '../lib/cardConfig.js';
 import { buildFriendInlineCard, buildRoomInlineCard } from '../lib/shareCards.js';
 
@@ -15,37 +15,44 @@ export default async function (inlineQuery, ctx = {}) {
     'Player';
   const results = [];
 
-  // 1) Inline Room Invite Card: @premium_academic_bot room_L9PD7F
-  if (/^room_[A-Za-z0-9]{4,10}$/i.test(q)) {
-    const built = await buildRoomInlineCard(q, senderName, cardEnv);
-    results.push(built.result);
+  try {
+    // 1) Inline Room Invite Card: @premium_academic_bot room_L9PD7F
+    if (/^room_[A-Za-z0-9]{4,10}$/i.test(q)) {
+      const built = await buildRoomInlineCard(q, senderName, cardEnv);
+      results.push(built.result);
+    }
+
+    // 2) Inline Friend / Profile Card: @premium_academic_bot friend_829963074
+    if (/^friend_\d{3,15}$/i.test(q)) {
+      const uid = Number(q.replace(/^friend_/i, ''));
+      const built = await buildFriendInlineCard(uid, senderName, cardEnv);
+      results.push(built.result);
+    }
+  } catch (err) {
+    console.error('inline_query card builder error', {
+      query: q,
+      error: String(err?.message || err),
+    });
   }
 
-  // 2) Inline Friend Request Card: @premium_academic_bot friend_829963074
-  if (/^friend_\d{3,15}$/i.test(q)) {
-    const uid = Number(q.replace(/^friend_/i, ''));
-    const built = await buildFriendInlineCard(uid, senderName, cardEnv);
-    results.push(built.result);
-  }
-
-  // Default fallback when user opens @premium_academic_bot with empty query
+  // Default fallback only when user explicitly invokes @premium_academic_bot with empty query
   if (results.length === 0) {
+    const appUrl = buildMiniAppDeepLink('arena', {
+      shortName: cardEnv.MINI_APP_SHORT_NAME || '',
+    });
     results.push({
       type: 'article',
-      id: 'open_arena',
-      title: 'Premium Academic Game Arena',
-      description: 'Open Premium Academic IELTS competitive games inside Telegram.',
+      id: 'open_premium_academic',
+      title: 'Premium Academic · Language Arena',
+      description: 'Open Premium Academic multiplayer language rooms inside Telegram.',
       input_message_content: {
         message_text:
-          '<b>Premium Academic IELTS Arena</b>\nChallenge your Telegram contacts to speaking, listening, and vocabulary duels with live voice.',
+          '<b>Premium Academic</b>\nPractice languages with live voice, head-to-head challenges, and friends inside Telegram.',
         parse_mode: 'HTML',
         disable_web_page_preview: true,
       },
       reply_markup: {
-        inline_keyboard: [
-          [{ text: 'Open Game Arena', url: buildMiniAppDeepLink('') }],
-          [{ text: 'Open Bot', url: `https://t.me/${BOT_USERNAME}` }],
-        ],
+        inline_keyboard: [[{ text: 'Open Premium Academic', url: appUrl }]],
       },
     });
   }
@@ -57,7 +64,10 @@ export default async function (inlineQuery, ctx = {}) {
       cache_time: 5,
       is_personal: true,
     });
-  } catch {
-    // ignore expired inline query
+  } catch (err) {
+    console.warn('inline_query answerInlineQuery failed', {
+      code: Number(err?.code || 0),
+      description: String(err?.description || err?.message || ''),
+    });
   }
 }

@@ -153,6 +153,7 @@ async function testRustResvgRendering(): Promise<void> {
   assert.equal(friendRendered.width, 800);
   assert.equal(friendRendered.height, 420);
   assert.deepEqual(Array.from(friendRendered.asPng().slice(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
+  assert.ok(!roomSvg.includes('IELTS Arena') && !friendSvg.includes('IELTS Arena'));
 
   console.log(
     `PASS Rust @resvg/resvg-wasm render: 800x420 PNG=${(pngBytes.byteLength / 1024).toFixed(1)}KB, JPEG=${(jpgEncoded.data.byteLength / 1024).toFixed(1)}KB in ${elapsedMs}ms`

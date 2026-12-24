@@ -62,7 +62,7 @@ export interface RoomCardInput {
 export function buildRoomCardSvg(input: RoomCardInput): string {
   const code = escapeXml(String(input.roomCode || 'ROOM').toUpperCase().slice(0, 10));
   const title = escapeXml(truncateText(input.gameTitle || 'Premium Academic Match', 26));
-  const skill = escapeXml(truncateText(input.skillLabel || 'IELTS Arena', 24));
+  const skill = escapeXml(truncateText(input.skillLabel || 'Language Arena', 24));
   const hName = escapeXml(truncateText(input.hostName || 'Host Player', 16));
   const hRank = escapeXml(
     `${input.hostRank || 'Bronze'} · ${Math.max(0, Number(input.hostTokens || 0))} Tokens`
@@ -205,14 +205,14 @@ export function buildFriendCardSvg(input: FriendCardInput): string {
   <rect x="64" y="48" width="672" height="336" rx="34" fill="#CBD5E1"/>
   <rect x="64" y="40" width="672" height="336" rx="34" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
 
-  <rect x="292" y="68" width="216" height="34" rx="17" fill="#DCFCE7" stroke="#86EFAC" stroke-width="1.5"/>
-  <text x="400" y="90" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="800" fill="#15803D">FRIEND REQUEST</text>
+  <rect x="272" y="68" width="256" height="34" rx="17" fill="#DCFCE7" stroke="#86EFAC" stroke-width="1.5"/>
+  <text x="400" y="90" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="800" fill="#15803D">PROFILE &amp; FRIEND INVITE</text>
 
   ${avatarMarkup}
 
   <text x="400" y="268" text-anchor="middle" font-family="Inter, sans-serif" font-size="28" font-weight="800" fill="#0F172A">${name}</text>
   <text x="400" y="296" text-anchor="middle" font-family="Inter, sans-serif" font-size="16" font-weight="700" fill="#0284C7">${handle}</text>
   <text x="400" y="328" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="800" fill="#64748B">${stats}</text>
-  <text x="400" y="358" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#475569">Premium Academic · Accept or Decline below</text>
+  <text x="400" y="358" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#475569">Premium Academic · Tap View Profile &amp; Add Friend</text>
 </svg>`;
 }

@@ -272,28 +272,37 @@ function invokeTelegramShareMessage(preparedMessageId: string): Promise<boolean>
 
 /**
  * One-tap Telegram Bot API 8.0 sharing (savePreparedInlineMessage -> Telegram.WebApp.shareMessage).
- * Opens the native Telegram contact picker directly with a rich VS Card + Join Room & Open Bot buttons.
- * Gracefully falls back to switchInlineQuery -> native share sheet -> clipboard on older clients.
+ * Opens the native Telegram contact picker INSIDE the Mini App (never kicks the user out).
+ * Only falls back to switchInlineQuery / share sheet / clipboard on older Telegram clients
+ * where Telegram.WebApp.shareMessage is not a function.
  */
 export async function prepareAndShareTelegramRoomInvite(
   room: GameRoomRecord,
   gameTitle: string
 ): Promise<{
-  method: 'telegram_prepared' | 'telegram_inline' | 'telegram_share' | 'clipboard';
+  method:
+    | 'telegram_prepared'
+    | 'telegram_prepared_failed'
+    | 'telegram_inline'
+    | 'telegram_share'
+    | 'clipboard';
   sent?: boolean;
   hasPhotoCard?: boolean;
+  error?: string;
   url: string;
 }> {
   const inviteUrl = room.inviteUrl?.startsWith('https://t.me/')
     ? room.inviteUrl
     : buildRoomInviteUrl(room.roomCode);
   const tg = getTelegramWebApp();
+  const supportsShareMessage = typeof tg?.shareMessage === 'function';
 
-  if (tg?.shareMessage && tg.isVersionAtLeast?.('8.0') && isTelegramServerlessLive()) {
+  if (supportsShareMessage && isTelegramServerlessLive()) {
     const prep = await callServerlessEndpoint<{
       ok: boolean;
       preparedMessageId?: string;
       hasPhotoCard?: boolean;
+      error?: string;
       fallbackUrl?: string;
     }>('prepareShareCard', {
       kind: 'room',
@@ -309,30 +318,48 @@ export async function prepareAndShareTelegramRoomInvite(
         url: prep.data.fallbackUrl || inviteUrl,
       };
     }
+
+    // Do NOT fall back to switchInlineQuery when shareMessage is supported,
+    // because switchInlineQuery closes/exits the Mini App.
+    return {
+      method: 'telegram_prepared_failed',
+      sent: false,
+      error: prep.data?.error || 'Could not prepare room card right now. Please try again.',
+      url: prep.data?.fallbackUrl || inviteUrl,
+    };
   }
 
   return shareTelegramRoomInvite(room, gameTitle);
 }
 
 /**
- * One-tap Telegram Bot API 8.0 friend card sharing (savePreparedInlineMessage -> Telegram.WebApp.shareMessage).
+ * One-tap Telegram Bot API 8.0 profile/friend card sharing (savePreparedInlineMessage -> Telegram.WebApp.shareMessage).
+ * Stays inside the Mini App; never falls back to switchInlineQuery on Bot API 8.0+ clients.
  */
 export async function prepareAndShareTelegramFriendLink(
   currentUser: GamePlayerIdentity
 ): Promise<{
-  method: 'telegram_prepared' | 'telegram_inline' | 'telegram_share' | 'clipboard';
+  method:
+    | 'telegram_prepared'
+    | 'telegram_prepared_failed'
+    | 'telegram_inline'
+    | 'telegram_share'
+    | 'clipboard';
   sent?: boolean;
   hasPhotoCard?: boolean;
+  error?: string;
   url: string;
 }> {
   const url = buildFriendInviteUrl(currentUser.telegramId);
   const tg = getTelegramWebApp();
+  const supportsShareMessage = typeof tg?.shareMessage === 'function';
 
-  if (tg?.shareMessage && tg.isVersionAtLeast?.('8.0') && isTelegramServerlessLive()) {
+  if (supportsShareMessage && isTelegramServerlessLive()) {
     const prep = await callServerlessEndpoint<{
       ok: boolean;
       preparedMessageId?: string;
       hasPhotoCard?: boolean;
+      error?: string;
       fallbackUrl?: string;
     }>('prepareShareCard', { kind: 'friend' });
 
@@ -345,6 +372,13 @@ export async function prepareAndShareTelegramFriendLink(
         url: prep.data.fallbackUrl || url,
       };
     }
+
+    return {
+      method: 'telegram_prepared_failed',
+      sent: false,
+      error: prep.data?.error || 'Could not prepare profile card right now. Please try again.',
+      url: prep.data?.fallbackUrl || url,
+    };
   }
 
   return shareTelegramFriendLink(currentUser);

@@ -11,12 +11,14 @@ interface VoiceGlassDockProps {
 }
 
 export function VoiceGlassDock({ peerNames = {} }: VoiceGlassDockProps) {
-  const { snapshot, setMode, setPttPressed, toggleSpeakerMuted } = useVoiceSession();
+  const { snapshot, setMode, setPttPressed, toggleSpeakerMuted, unlockAudio } = useVoiceSession();
   const isMicOpen = snapshot.mode === 'open';
   const isPttMode = snapshot.mode === 'ptt';
   const isMicMuted = snapshot.mode === 'muted';
   const isConnected = snapshot.connectionState === 'connected';
   const isConnecting = snapshot.connectionState === 'connecting';
+  const hasLinkedPeer = snapshot.peerConnectedCount > 0;
+  const isLocalPreview = snapshot.signalingMode === 'local';
 
   const speakingPeerEntry = Object.values(snapshot.remotePeers).find((p) => p.isSpeaking);
   const speakingName = speakingPeerEntry
@@ -24,7 +26,7 @@ export function VoiceGlassDock({ peerNames = {} }: VoiceGlassDockProps) {
     : null;
 
   const statusText = isConnecting
-    ? 'Connecting...'
+    ? 'Linking...'
     : snapshot.connectionState === 'permission_denied'
     ? 'Mic blocked'
     : snapshot.connectionState === 'unsupported'
@@ -35,13 +37,18 @@ export function VoiceGlassDock({ peerNames = {} }: VoiceGlassDockProps) {
     ? speakingName
     : snapshot.localSpeaking
     ? 'You'
-    : isConnected
+    : hasLinkedPeer
     ? snapshot.rttMs !== null
       ? `${snapshot.rttMs} ms`
+      : 'Audio linked'
+    : isConnected
+    ? isLocalPreview
+      ? 'Mic local'
       : 'Voice ready'
     : 'Voice off';
 
   const handleMicTap = () => {
+    unlockAudio();
     haptics.tap('light');
     if (isMicMuted) {
       setMode('open');

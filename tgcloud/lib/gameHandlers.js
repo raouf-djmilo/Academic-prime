@@ -4,7 +4,7 @@
 import { api, db, EndpointError } from 'sdk';
 import { and, desc, eq, or, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
-import { escapeHtml, MINI_APP_URL } from './botUx.js';
+import { buildMiniAppDeepLink, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { getPresenceMap } from './gamePresence.js';
 import {
   gameParticipants,
@@ -54,9 +54,9 @@ function canonicalFriendPair(a, b) {
 function buildDeepLink(roomCode, botUsername = '') {
   const startParam = `room_${roomCode}`;
   if (botUsername) {
-    return `https://t.me/${botUsername}/app?startapp=${startParam}`;
+    return `https://t.me/${botUsername}?startapp=${encodeURIComponent(startParam)}`;
   }
-  return `${MINI_APP_URL}?startapp=${startParam}`;
+  return buildMiniAppDeepLink(startParam);
 }
 
 export function computeRankTier(arcadeXp) {
@@ -327,8 +327,8 @@ async function notifyTelegramUser(targetUserId, text, roomCode) {
         inline_keyboard: [
           [
             {
-              text: '🎮 Open Match Room',
-              web_app: { url: buildDeepLink(roomCode) },
+              text: 'Open Match Room',
+              web_app: { url: buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`) },
             },
           ],
         ],
@@ -735,65 +735,24 @@ export async function handleGetGameFriends(ctx) {
   }
   rooms.sort((a, b) => b.createdAt - a.createdAt);
 
+  const { listFriendRequestsForUser } = await import('./friendRequests.js');
+  const friendReqs = await listFriendRequestsForUser(auth.telegramId);
+
   return {
     ok: true,
     gameProfile: formatGameProfile(profileRow),
     friends,
     rooms: rooms.slice(0, 12),
+    incomingFriendRequests: friendReqs.incoming,
+    outgoingFriendRequests: friendReqs.outgoing,
   };
 }
 
 export async function handleAddGameFriendByUsername(ctx, payload = {}) {
-  const auth = requireAuthUser(ctx);
-  const clean = String(payload.username || '').trim().replace(/^@+/, '').toLowerCase();
-  if (clean.length < 3) {
-    return { ok: false, error: 'Enter a valid Telegram @username.' };
-  }
-
-  const allMatches = await db.select().from(users).all();
-  const target = (allMatches || []).find(
-    (u) => String(u.username || '').toLowerCase() === clean
-  );
-  if (!target) {
-    return { ok: false, error: `@${clean} has not started BandQuest yet. Use Invite from Telegram instead.` };
-  }
-  if (Number(target.telegramId) === auth.telegramId) {
-    return { ok: false, error: 'You cannot add yourself.' };
-  }
-
-  const now = Date.now();
-  await upsertFriendship(auth.telegramId, target.telegramId, 'username', now, false);
-  const pMap = await getPresenceMap([target.telegramId], now);
-  const pState = pMap.get(Number(target.telegramId)) || { lastSeenAt: 0, isOnline: false, inRoomCode: null };
-  const fProfile = await db
-    .select()
-    .from(gameProfiles)
-    .where(eq(gameProfiles.userId, Number(target.telegramId)))
-    .get();
-
-  const targetXp = Number(fProfile?.arcadeXp || 0);
-  return {
-    ok: true,
-    friend: {
-      telegramId: String(target.telegramId),
-      displayName: [target.firstName, target.lastName].filter(Boolean).join(' ').trim() || 'Player',
-      username: target.username || '',
-      photoUrl: target.photoUrl || '',
-      avatarUrl: target.photoUrl || '',
-      source: 'username',
-      matchesPlayed: 0,
-      lastPlayedAt: 0,
-      createdAt: now,
-      arcadeXp: targetXp,
-      tokens: Number(fProfile?.tokens || 0),
-      rankTier: fProfile?.rankTier || computeRankTier(targetXp),
-      wins: Number(fProfile?.wins || 0),
-      losses: Number(fProfile?.losses || 0),
-      lastSeenAt: pState.lastSeenAt,
-      isOnline: pState.isOnline,
-      inRoomCode: pState.inRoomCode,
-    },
-  };
+  // Architectural separation: adding by @username ALWAYS sends a real Friend Request
+  // instead of silently creating a mutual friendship.
+  const { handleSendFriendRequest } = await import('./friendRequests.js');
+  return handleSendFriendRequest(ctx, payload);
 }
 
 export async function handleCloseGameRoom(ctx, payload = {}) {
@@ -837,40 +796,32 @@ export async function handleChallengeGameFriend(ctx, payload = {}) {
     throw new EndpointError('Invalid friend ID', { code: 'INVALID_FRIEND' });
   }
 
+  const gameId = payload.gameId || 'arch-ping';
   const created = await handleCreateGameRoom(ctx, {
-    gameId: payload.gameId || 'sandbox-ping',
+    gameId,
     networkMode: payload.networkMode || 'async',
     config: payload.config || {},
   });
   const roomCode = created.room.roomCode;
 
-  await db
-    .insert(gameParticipants)
-    .values({
-      participantKey: `${roomCode}:${friendId}`,
-      roomCode,
-      userId: friendId,
-      role: 'guest',
-      status: 'invited',
-      score: 0,
-      timeMs: 0,
-      accuracyPct: 0,
-      payloadJson: '{}',
-      submittedAt: null,
-    })
-    .onConflictDoNothing({ target: gameParticipants.participantKey })
-    .run();
-
-  await notifyTelegramUser(
-    friendId,
-    `⚔️ <b>${escapeHtml(auth.firstName)}</b> challenged you to a match! Room: <code>${roomCode}</code>`,
-    roomCode
-  );
+  // Route through dual-channel game_invites queue so IN_APP friends get the live InviteGlassModal popup
+  // and offline friends receive the Bot DM automatically.
+  const { handleSendGameInvite } = await import('./gameInviteQueue.js');
+  const inviteRes = await handleSendGameInvite(ctx, {
+    targetUserId: friendId,
+    roomCode,
+    gameId,
+  });
 
   const refreshed = await db
     .select()
     .from(gameRooms)
     .where(and(eq(gameRooms.roomCode, roomCode)))
     .get();
-  return { ok: true, room: await hydrateRoom(refreshed, Date.now()) };
+  return {
+    ok: true,
+    room: await hydrateRoom(refreshed, Date.now()),
+    invite: inviteRes?.invite || null,
+    channel: inviteRes?.channel || 'in_app',
+  };
 }

@@ -244,7 +244,7 @@ export const voiceSignals = table(
     roomCode: text('room_code').notNull(),
     senderUserId: integer('sender_user_id').notNull(),
     targetUserId: integer('target_user_id').notNull(),
-    signalType: text('signal_type').notNull(), // 'offer' | 'answer' | 'ice' | 'leave'
+    signalType: text('signal_type').notNull(), // 'ready' | 'offer' | 'answer' | 'ice' | 'leave'
     payloadJson: text('payload_json').notNull().default('{}'),
     expiresAt: integer('expires_at').notNull(),
     createdAt: integer('created_at').notNull(),
@@ -254,3 +254,22 @@ export const voiceSignals = table(
     expiresIdx: index('idx_voice_signals_expires').on(t.expiresAt),
   })
 );
+
+// Revision 20C — Dedicated Friend Requests (strictly separated from Match/Room Invites!)
+export const friendRequests = table(
+  'friend_requests',
+  {
+    requestId: text('request_id').primaryKey(),
+    fromUserId: integer('from_user_id').notNull(),
+    toUserId: integer('to_user_id').notNull(),
+    status: text('status').notNull().default('pending'), // 'pending' | 'accepted' | 'declined'
+    createdAt: integer('created_at').notNull(),
+    respondedAt: integer('responded_at'),
+  },
+  (t) => ({
+    pairUniqueIdx: uniqueIndex('uidx_friend_requests_pair').on(t.fromUserId, t.toUserId),
+    toStatusIdx: index('idx_friend_requests_to').on(t.toUserId, t.status, t.createdAt),
+    fromStatusIdx: index('idx_friend_requests_from').on(t.fromUserId, t.status, t.createdAt),
+  })
+);
+

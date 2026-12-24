@@ -6,7 +6,7 @@
 import { api, db, EndpointError } from 'sdk';
 import { and, desc, eq, gt, lt } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
-import { escapeHtml, MINI_APP_URL } from './botUx.js';
+import { buildWebAppUrl, escapeHtml } from './botUx.js';
 import { getPresenceMap, isUserOnline } from './gamePresence.js';
 import { computeRankTier, handleJoinGameRoom, normalizeRoomCode } from './gameHandlers.js';
 import { gameInvites, gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
@@ -22,7 +22,7 @@ function makeInviteId() {
 }
 
 function buildDeepLink(roomCode) {
-  return `${MINI_APP_URL}?startapp=room_${normalizeRoomCode(roomCode)}`;
+  return buildWebAppUrl(`room_${normalizeRoomCode(roomCode)}`);
 }
 
 async function sendBotDmInvite(inviteRow, hostName) {

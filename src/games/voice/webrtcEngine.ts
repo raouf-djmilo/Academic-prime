@@ -1,10 +1,8 @@
-// Isolated WebRTC P2P Opus Voice Engine (Revision 20B)
-// - Mobile Opus SDP tuning (24 kbps, FEC, DTX silence suppression)
-// - Perceptual dBFS loudness normalization ([-52 dB, -12 dB] -> [0, 1])
-// - Asymmetric Attack/Release envelope (0.45 attack / 0.14 release)
-// - Single shared requestAnimationFrame loop driving DOM/SVG refs at 120 FPS (ZERO React setState!)
-// - Default public STUN + env-driven TURN (VITE_TURN_URL / VITE_TURN_CREDENTIAL)
-// - Strict hardware teardown on exit/background
+// Isolated WebRTC P2P Opus Voice Engine (Revision 20C)
+// - Auto-connects in listen-only (recvonly) mode when 2+ players are in the room (zero mic prompt until user taps Mic)
+// - Perfect-negotiation glare handling + ICE candidate buffer queue + `ready` handshake retry
+// - Hidden DOM-mounted <audio playsinline autoplay> elements + gesture unlock for iOS/Android WebKit
+// - Perceptual dBFS loudness normalization + Attack/Release envelope + single 120 FPS rAF loop (ZERO React setState)
 import {
   OPUS_TARGET_BITRATE_BPS,
   getDuckingGain,
@@ -40,6 +38,7 @@ function buildIceServers(): VoiceIceServerConfig[] {
   const servers: VoiceIceServerConfig[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ];
   const turnUrl = (import.meta.env.VITE_TURN_URL as string | undefined)?.trim();
   const turnUser = (import.meta.env.VITE_TURN_USERNAME as string | undefined)?.trim();
@@ -61,7 +60,12 @@ export class WebRtcVoiceEngine {
 
   private transport: VoiceSignalTransport | null = null;
   private peers = new Map<string, RTCPeerConnection>();
+  private audioSenders = new Map<string, RTCRtpSender>();
+  private pendingIce = new Map<string, RTCIceCandidateInit[]>();
+  private makingOffer = new Map<string, boolean>();
+  private ignoreOffer = new Map<string, boolean>();
   private remoteAudioEls = new Map<string, HTMLAudioElement>();
+  private audioContainer: HTMLDivElement | null = null;
   private remoteSnapshots: Record<string, PeerVoiceSnapshot> = {};
   private remoteAnalysers = new Map<
     string,
@@ -78,15 +82,14 @@ export class WebRtcVoiceEngine {
   private speakerMuted = false;
   private pttPressed = false;
   private listeningAutoMuted = false;
+  private lastKnownPeers: string[] = [];
 
-  // High-frequency live meter values (updated in rAF, never triggers React setState!)
   private localLevel = 0;
   private remoteLevel = 0;
   private peerLevels: Record<string, number> = {};
   private lastLocalSpeechAt = 0;
   private frameListeners = new Set<VoiceFrameListener>();
 
-  // Discrete React snapshot values
   private localSpeaking = false;
   private rttMs: number | null = null;
   private jitterMs = 0;
@@ -94,6 +97,7 @@ export class WebRtcVoiceEngine {
 
   private rafId: number | null = null;
   private statsTimer: number | null = null;
+  private retryTimer: number | null = null;
   private disposed = false;
 
   constructor(params: {
@@ -121,7 +125,6 @@ export class WebRtcVoiceEngine {
 
   public subscribeVoiceFrames(listener: VoiceFrameListener): () => void {
     this.frameListeners.add(listener);
-    // Push one initial frame immediately so refs settle accurately
     listener({
       localLevel: this.localLevel,
       remoteLevel: this.getRemoteSpeakerLevel(),
@@ -135,6 +138,41 @@ export class WebRtcVoiceEngine {
       this.frameListeners.delete(listener);
       this.ensureRafState();
     };
+  }
+
+  private ensureAudioContainer(): HTMLDivElement | null {
+    if (typeof document === 'undefined') return null;
+    if (!this.audioContainer) {
+      const div = document.createElement('div');
+      div.setAttribute('data-voice-audio-sink', this.roomCode);
+      div.style.position = 'fixed';
+      div.style.width = '1px';
+      div.style.height = '1px';
+      div.style.opacity = '0';
+      div.style.pointerEvents = 'none';
+      div.style.overflow = 'hidden';
+      document.body.appendChild(div);
+      this.audioContainer = div;
+    }
+    return this.audioContainer;
+  }
+
+  /** Must be called inside a user gesture handler on iOS/Android WebKit to unlock audio output & analyser. */
+  public unlockAudio(): void {
+    if (this.localCtx && this.localCtx.state === 'suspended') {
+      this.localCtx.resume().catch(() => {});
+    }
+    for (const entry of this.remoteAnalysers.values()) {
+      if (entry.ctx.state === 'suspended') {
+        entry.ctx.resume().catch(() => {});
+      }
+    }
+    for (const el of this.remoteAudioEls.values()) {
+      el.muted = this.speakerMuted;
+      if (!this.speakerMuted && el.paused) {
+        el.play().catch(() => {});
+      }
+    }
   }
 
   private isEffectivelyMuted(): boolean {
@@ -151,7 +189,9 @@ export class WebRtcVoiceEngine {
   }
 
   public getSnapshot(): VoiceSessionSnapshot {
-    const anyRemoteSpeaking = Object.values(this.remoteSnapshots).some((p) => p.isSpeaking);
+    const peerList = Object.values(this.remoteSnapshots);
+    const anyRemoteSpeaking = peerList.some((p) => p.isSpeaking);
+    const peerConnectedCount = peerList.filter((p) => p.connected).length;
     return {
       connectionState: this.connectionState,
       mode: this.mode,
@@ -160,6 +200,7 @@ export class WebRtcVoiceEngine {
       localEnergy: this.localLevel,
       localSpeaking: this.localSpeaking,
       remotePeers: { ...this.remoteSnapshots },
+      peerConnectedCount,
       rttMs: this.rttMs,
       jitterMs: this.jitterMs,
       audioDuckGain: getDuckingGain(this.localSpeaking || anyRemoteSpeaking),
@@ -208,7 +249,6 @@ export class WebRtcVoiceEngine {
     if (this.disposed) return false;
     if (typeof window === 'undefined' || typeof document === 'undefined') return false;
     if (document.visibilityState === 'hidden') return false;
-    if (this.connectionState !== 'connected') return false;
     const hasLocal = !this.isEffectivelyMuted() && Boolean(this.localAnalyser);
     const hasRemote = !this.speakerMuted && this.remoteAnalysers.size > 0;
     const stillDecaying = this.localLevel > 0.004 || this.remoteLevel > 0.004;
@@ -237,7 +277,6 @@ export class WebRtcVoiceEngine {
     let discreteDirty = false;
     const now = Date.now();
 
-    // 1) Local Mic Perceptual dBFS + Attack/Release Envelope
     let targetLocal = 0;
     if (!this.isEffectivelyMuted() && this.localAnalyser && this.localData) {
       targetLocal = normalizeDbLoudness(this.computeRms(this.localAnalyser, this.localData));
@@ -253,7 +292,6 @@ export class WebRtcVoiceEngine {
       discreteDirty = true;
     }
 
-    // 2) Remote Peers Perceptual dBFS + Attack/Release Envelope
     let maxRemote = 0;
     for (const [uid, entry] of this.remoteAnalysers.entries()) {
       const targetRemote = this.speakerMuted
@@ -278,10 +316,8 @@ export class WebRtcVoiceEngine {
     }
     this.remoteLevel = stepAttackRelease(this.remoteLevel, maxRemote);
 
-    // Push directly to DOM/SVG refs (ZERO React setState!)
     this.notifyFrameListeners();
 
-    // Emit React snapshot ONLY on discrete speaking edge flips
     if (discreteDirty) {
       this.emit();
     }
@@ -291,8 +327,49 @@ export class WebRtcVoiceEngine {
     }
   };
 
+  /**
+   * Auto-starts signaling & receive-only WebRTC link whenever 2+ players are in the room
+   * so silent listeners can hear speakers immediately without being prompted for mic access.
+   */
+  public async ensureSignaling(peerUserIds: string[]): Promise<void> {
+    if (this.disposed) return;
+    const targets = Array.from(
+      new Set(peerUserIds.filter((id) => id && id !== this.currentUserId))
+    );
+    this.lastKnownPeers = targets;
+    if (targets.length === 0) return;
+
+    if (!this.transport) {
+      this.transport = createVoiceSignalTransport({
+        roomCode: this.roomCode,
+        currentUserId: this.currentUserId,
+      });
+      this.transport.start((pkt) => {
+        this.handleIncomingSignal(pkt).catch(() => {});
+      });
+      this.startStatsLoop();
+      this.startRetryLoop();
+    }
+
+    if (this.transport.mode === 'local') {
+      this.emit();
+      return;
+    }
+
+    if (this.connectionState === 'idle') {
+      this.connectionState = 'connecting';
+      this.emit();
+    }
+
+    await this.syncPeers(targets);
+  }
+
   public async connect(peerUserIds: string[]): Promise<void> {
     if (this.disposed) return;
+    this.lastKnownPeers = Array.from(
+      new Set(peerUserIds.filter((id) => id && id !== this.currentUserId))
+    );
+
     if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       this.connectionState = 'unsupported';
       this.errorHint = 'Microphone unavailable in this browser.';
@@ -300,8 +377,13 @@ export class WebRtcVoiceEngine {
       return;
     }
 
-    if (this.connectionState === 'connected' || this.connectionState === 'connecting') {
-      await this.syncPeers(peerUserIds);
+    // Create/resume AudioContext synchronously before awaiting getUserMedia (iOS WebKit gesture rule!)
+    this.prepareLocalAudioContext();
+
+    if (this.localStream) {
+      this.applyMicTrackState();
+      await this.ensureSignaling(this.lastKnownPeers);
+      this.emit();
       return;
     }
 
@@ -323,20 +405,48 @@ export class WebRtcVoiceEngine {
       this.lastLocalSpeechAt = Date.now();
       this.applyMicTrackState();
 
-      this.transport = createVoiceSignalTransport({
-        roomCode: this.roomCode,
-        currentUserId: this.currentUserId,
-      });
-      this.transport.start((pkt) => {
-        this.handleIncomingSignal(pkt).catch(() => {});
-      });
+      // Ensure signaling transport is active
+      if (!this.transport) {
+        this.transport = createVoiceSignalTransport({
+          roomCode: this.roomCode,
+          currentUserId: this.currentUserId,
+        });
+        this.transport.start((pkt) => {
+          this.handleIncomingSignal(pkt).catch(() => {});
+        });
+        this.startStatsLoop();
+        this.startRetryLoop();
+      }
+
+      // Attach live audio track onto all already-open receive-only peer connections!
+      const micTrack = this.localStream.getAudioTracks()[0];
+      if (micTrack) {
+        for (const [peerId, pc] of this.peers.entries()) {
+          const existingSender = this.audioSenders.get(peerId);
+          if (existingSender) {
+            await existingSender.replaceTrack(micTrack).catch(() => {});
+          } else {
+            const audioTransceiver = pc
+              .getTransceivers()
+              .find((t) => t.receiver.track.kind === 'audio');
+            if (audioTransceiver && audioTransceiver.sender) {
+              audioTransceiver.direction = 'sendrecv';
+              await audioTransceiver.sender.replaceTrack(micTrack).catch(() => {});
+              this.audioSenders.set(peerId, audioTransceiver.sender);
+            } else {
+              const added = pc.addTrack(micTrack, this.localStream);
+              this.audioSenders.set(peerId, added);
+            }
+          }
+          await this.sendOffer(peerId, pc);
+        }
+      }
 
       this.connectionState = 'connected';
-      this.startStatsLoop();
       this.ensureRafState();
       this.emit();
 
-      await this.syncPeers(peerUserIds);
+      await this.syncPeers(this.lastKnownPeers);
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -344,60 +454,60 @@ export class WebRtcVoiceEngine {
         this.errorHint = 'Allow microphone access in Telegram or browser settings to talk.';
       } else {
         this.connectionState = 'error';
-        this.errorHint = 'Could not start voice chat. Tap mic to retry.';
+        this.errorHint = 'Could not start microphone. Tap Mic to retry.';
       }
       this.emit();
     }
   }
 
   public async syncPeers(peerUserIds: string[]): Promise<void> {
-    if (this.disposed || !this.localStream) return;
+    if (this.disposed || !this.transport || this.transport.mode === 'local') return;
     const targets = Array.from(
       new Set(peerUserIds.filter((id) => id && id !== this.currentUserId))
     );
+    this.lastKnownPeers = targets;
+
     for (const targetId of targets) {
       if (!this.peers.has(targetId)) {
-        const isOfferer = this.currentUserId < targetId;
         const pc = this.createPeerConnection(targetId);
-        if (isOfferer) {
-          const offer = await pc.createOffer();
-          const tunedSdp = tuneOpusSdp(offer.sdp || '', OPUS_TARGET_BITRATE_BPS);
-          await pc.setLocalDescription({ type: 'offer', sdp: tunedSdp });
-          await this.transport?.send(targetId, 'offer', {
-            type: 'offer',
-            sdp: tunedSdp,
-          });
+        // Deterministic offerer sends initial offer; non-offerer sends `ready` so late joiners ALWAYS trigger a fresh offer!
+        if (this.currentUserId < targetId) {
+          await this.sendOffer(targetId, pc);
+        } else {
+          await this.transport.send(targetId, 'ready', { ts: Date.now() });
         }
       }
     }
   }
 
   public async setMode(nextMode: VoiceMode, peerUserIds: string[] = []): Promise<void> {
+    this.unlockAudio();
     this.mode = nextMode;
     this.pttPressed = false;
-    if (nextMode !== 'muted' && this.connectionState !== 'connected') {
+    if (nextMode !== 'muted') {
       await this.connect(peerUserIds);
-    }
-    if (this.localCtx && this.localCtx.state === 'suspended') {
-      this.localCtx.resume().catch(() => {});
+    } else if (peerUserIds.length > 0) {
+      await this.ensureSignaling(peerUserIds);
     }
     this.applyMicTrackState();
     this.emit();
   }
 
   public setPttPressed(pressed: boolean): void {
+    this.unlockAudio();
     this.pttPressed = pressed;
-    if (pressed && this.localCtx && this.localCtx.state === 'suspended') {
-      this.localCtx.resume().catch(() => {});
-    }
     this.applyMicTrackState();
     this.emit();
   }
 
   public toggleSpeakerMuted(): void {
+    this.unlockAudio();
     this.speakerMuted = !this.speakerMuted;
     for (const el of this.remoteAudioEls.values()) {
       el.muted = this.speakerMuted;
+      if (!this.speakerMuted && el.paused) {
+        el.play().catch(() => {});
+      }
     }
     if (this.speakerMuted) {
       this.remoteLevel = 0;
@@ -413,9 +523,32 @@ export class WebRtcVoiceEngine {
     this.emit();
   }
 
+  private async sendOffer(peerUserId: string, pc: RTCPeerConnection): Promise<void> {
+    if (this.disposed || !this.transport || this.transport.mode === 'local') return;
+    if (this.makingOffer.get(peerUserId)) return;
+    try {
+      this.makingOffer.set(peerUserId, true);
+      const offer = await pc.createOffer({ offerToReceiveAudio: true });
+      const tunedSdp = tuneOpusSdp(offer.sdp || '', OPUS_TARGET_BITRATE_BPS);
+      await pc.setLocalDescription({ type: 'offer', sdp: tunedSdp });
+      await this.transport.send(peerUserId, 'offer', {
+        type: 'offer',
+        sdp: tunedSdp,
+      });
+    } catch {
+      // retry loop will recover cleanly
+    } finally {
+      this.makingOffer.set(peerUserId, false);
+    }
+  }
+
   private createPeerConnection(peerUserId: string): RTCPeerConnection {
-    const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
+    const pc = new RTCPeerConnection({
+      iceServers: buildIceServers(),
+      iceCandidatePoolSize: 2,
+    });
     this.peers.set(peerUserId, pc);
+    this.pendingIce.set(peerUserId, []);
     this.remoteSnapshots[peerUserId] = {
       userId: peerUserId,
       energy: 0,
@@ -424,15 +557,35 @@ export class WebRtcVoiceEngine {
     };
     this.peerLevels[peerUserId] = 0;
 
-    if (this.localStream) {
-      for (const track of this.localStream.getTracks()) {
-        pc.addTrack(track, this.localStream);
-      }
+    // Always negotiate an audio transceiver so recvonly listeners can hear speakers immediately!
+    const micTrack = this.localStream?.getAudioTracks()[0];
+    if (micTrack && this.localStream) {
+      const sender = pc.addTrack(micTrack, this.localStream);
+      this.audioSenders.set(peerUserId, sender);
+    } else {
+      const transceiver = pc.addTransceiver('audio', { direction: 'recvonly' });
+      this.audioSenders.set(peerUserId, transceiver.sender);
     }
 
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
-        this.transport?.send(peerUserId, 'ice', ev.candidate.toJSON() as Record<string, unknown>);
+        this.transport
+          ?.send(peerUserId, 'ice', ev.candidate.toJSON() as Record<string, unknown>)
+          .catch(() => {});
+      }
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      const iceState = pc.iceConnectionState;
+      if (iceState === 'failed') {
+        try {
+          pc.restartIce?.();
+        } catch {
+          // ignore
+        }
+        if (this.currentUserId < peerUserId) {
+          this.sendOffer(peerUserId, pc).catch(() => {});
+        }
       }
     };
 
@@ -452,19 +605,22 @@ export class WebRtcVoiceEngine {
         this.connectionState = 'reconnecting';
       } else if (state === 'connected') {
         this.connectionState = 'connected';
+        this.errorHint = null;
       }
       this.ensureRafState();
       this.emit();
     };
 
     pc.ontrack = (ev) => {
-      const stream = ev.streams[0];
-      if (!stream) return;
+      const stream = ev.streams[0] || new MediaStream([ev.track]);
       let audioEl = this.remoteAudioEls.get(peerUserId);
       if (!audioEl) {
         audioEl = document.createElement('audio');
         audioEl.autoplay = true;
         audioEl.setAttribute('playsinline', 'true');
+        audioEl.setAttribute('webkit-playsinline', 'true');
+        audioEl.volume = 1;
+        this.ensureAudioContainer()?.appendChild(audioEl);
         this.remoteAudioEls.set(peerUserId, audioEl);
       }
       audioEl.srcObject = stream;
@@ -472,9 +628,19 @@ export class WebRtcVoiceEngine {
       audioEl.play().catch(() => {});
       this.setupRemoteAnalyser(peerUserId, stream);
       this.ensureRafState();
+      this.emit();
     };
 
     return pc;
+  }
+
+  private async flushPendingIce(peerUserId: string, pc: RTCPeerConnection): Promise<void> {
+    const queue = this.pendingIce.get(peerUserId);
+    if (!queue || queue.length === 0) return;
+    this.pendingIce.set(peerUserId, []);
+    for (const candidate of queue) {
+      await pc.addIceCandidate(candidate).catch(() => {});
+    }
   }
 
   private async handleIncomingSignal(pkt: VoiceSignalPacket): Promise<void> {
@@ -487,42 +653,87 @@ export class WebRtcVoiceEngine {
     }
 
     const pc = this.peers.get(fromId) || this.createPeerConnection(fromId);
+    const polite = this.currentUserId > fromId;
+
+    if (pkt.signalType === 'ready') {
+      // Peer just entered or retried — send a fresh offer if not connected yet
+      if (pc.connectionState !== 'connected') {
+        await this.sendOffer(fromId, pc);
+      }
+      return;
+    }
 
     if (pkt.signalType === 'offer' && typeof pkt.data.sdp === 'string') {
+      const offerCollision =
+        Boolean(this.makingOffer.get(fromId)) || pc.signalingState !== 'stable';
+      const shouldIgnore = !polite && offerCollision;
+      this.ignoreOffer.set(fromId, shouldIgnore);
+      if (shouldIgnore) return;
+
+      if (offerCollision && polite) {
+        await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+      }
       await pc.setRemoteDescription({ type: 'offer', sdp: pkt.data.sdp });
+      await this.flushPendingIce(fromId, pc);
+
       const answer = await pc.createAnswer();
       const tunedSdp = tuneOpusSdp(answer.sdp || '', OPUS_TARGET_BITRATE_BPS);
       await pc.setLocalDescription({ type: 'answer', sdp: tunedSdp });
       await this.transport?.send(fromId, 'answer', { type: 'answer', sdp: tunedSdp });
-    } else if (pkt.signalType === 'answer' && typeof pkt.data.sdp === 'string') {
-      if (pc.signalingState !== 'stable') {
+      return;
+    }
+
+    if (pkt.signalType === 'answer' && typeof pkt.data.sdp === 'string') {
+      if (pc.signalingState === 'have-local-offer') {
         await pc.setRemoteDescription({ type: 'answer', sdp: pkt.data.sdp });
+        await this.flushPendingIce(fromId, pc);
       }
-    } else if (pkt.signalType === 'ice' && pkt.data.candidate) {
-      await pc.addIceCandidate(pkt.data as unknown as RTCIceCandidateInit).catch(() => {});
+      return;
+    }
+
+    if (pkt.signalType === 'ice' && pkt.data.candidate) {
+      const candidateInit = pkt.data as unknown as RTCIceCandidateInit;
+      if (pc.remoteDescription && pc.remoteDescription.type) {
+        await pc.addIceCandidate(candidateInit).catch(() => {});
+      } else {
+        const list = this.pendingIce.get(fromId) || [];
+        list.push(candidateInit);
+        this.pendingIce.set(fromId, list.slice(-40));
+      }
     }
   }
 
-  private setupLocalAnalyser(stream: MediaStream): void {
+  private prepareLocalAudioContext(): void {
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
+      if (!this.localCtx) {
+        this.localCtx = new AudioCtx();
       }
+      if (this.localCtx.state === 'suspended') {
+        this.localCtx.resume().catch(() => {});
+      }
+    } catch {
+      // ignore if audio context blocked
+    }
+  }
+
+  private setupLocalAnalyser(stream: MediaStream): void {
+    try {
+      this.prepareLocalAudioContext();
+      const ctx = this.localCtx;
+      if (!ctx) return;
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.2;
       source.connect(analyser);
-      this.localCtx = ctx;
       this.localAnalyser = analyser;
       this.localData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     } catch {
-      // ignore if audio context blocked
+      // ignore
     }
   }
 
@@ -561,6 +772,25 @@ export class WebRtcVoiceEngine {
       sum += norm * norm;
     }
     return Math.sqrt(sum / buf.length);
+  }
+
+  private startRetryLoop(): void {
+    if (this.retryTimer !== null) return;
+    this.retryTimer = window.setInterval(() => {
+      if (this.disposed || !this.transport || this.transport.mode === 'local') return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      for (const peerId of this.lastKnownPeers) {
+        const pc = this.peers.get(peerId);
+        if (!pc) continue;
+        if (pc.connectionState !== 'connected' && pc.connectionState !== 'connecting') {
+          if (this.currentUserId < peerId) {
+            this.sendOffer(peerId, pc).catch(() => {});
+          } else {
+            this.transport.send(peerId, 'ready', { ts: Date.now() }).catch(() => {});
+          }
+        }
+      }
+    }, 6500);
   }
 
   private startStatsLoop(): void {
@@ -612,9 +842,14 @@ export class WebRtcVoiceEngine {
       }
       this.peers.delete(peerUserId);
     }
+    this.audioSenders.delete(peerUserId);
+    this.pendingIce.delete(peerUserId);
+    this.makingOffer.delete(peerUserId);
+    this.ignoreOffer.delete(peerUserId);
     const audioEl = this.remoteAudioEls.get(peerUserId);
     if (audioEl) {
       audioEl.srcObject = null;
+      audioEl.remove();
       this.remoteAudioEls.delete(peerUserId);
     }
     const remoteAn = this.remoteAnalysers.get(peerUserId);
@@ -630,6 +865,10 @@ export class WebRtcVoiceEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.stopStatsLoop();
+    if (this.retryTimer !== null) {
+      window.clearInterval(this.retryTimer);
+      this.retryTimer = null;
+    }
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -646,6 +885,11 @@ export class WebRtcVoiceEngine {
 
     for (const peerId of Array.from(this.peers.keys())) {
       this.closePeer(peerId);
+    }
+
+    if (this.audioContainer) {
+      this.audioContainer.remove();
+      this.audioContainer = null;
     }
 
     if (this.localStream) {

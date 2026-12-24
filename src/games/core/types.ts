@@ -76,7 +76,7 @@ export interface FriendPresence {
   username?: string;
   photoUrl?: string;
   avatarUrl?: string;
-  source: 'invite_link' | 'match' | 'username';
+  source: 'invite_link' | 'match' | 'username' | 'friend_request';
   matchesPlayed: number;
   lastPlayedAt: number;
   createdAt: number;
@@ -88,6 +88,24 @@ export interface FriendPresence {
   lastSeenAt: number;
   isOnline: boolean;
   inRoomCode?: string | null;
+}
+
+export interface FriendRequestPeer {
+  userId: string;
+  displayName: string;
+  username?: string;
+  avatarUrl?: string;
+  arcadeXp: number;
+  tokens: number;
+  rankTier: RankTier;
+}
+
+export interface FriendRequestItem {
+  requestId: string;
+  direction: 'incoming' | 'outgoing';
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: number;
+  peer: FriendRequestPeer;
 }
 
 export interface GameInvite {

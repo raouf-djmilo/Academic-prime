@@ -5,10 +5,10 @@ import { db, EndpointError } from 'sdk';
 import { and, asc, eq, gt, lt } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { normalizeRoomCode } from './gameHandlers.js';
-import { voiceSignals } from '../schema.js';
+import { gameParticipants, voiceSignals } from '../schema.js';
 
 export const VOICE_SIGNAL_TTL_MS = 60_000;
-const ALLOWED_TYPES = new Set(['offer', 'answer', 'ice', 'leave']);
+const ALLOWED_TYPES = new Set(['ready', 'offer', 'answer', 'ice', 'leave']);
 
 function makeSignalId() {
   return `vs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
@@ -26,6 +26,16 @@ export async function handleGameVoiceSignal(ctx, payload = {}) {
 
   if (!roomCode) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+
+  // Verify caller belongs to this room before relaying/reading voice packets
+  const membership = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.participantKey, `${roomCode}:${auth.telegramId}`))
+    .get();
+  if (!membership) {
+    return { ok: false, error: 'Join this room before connecting voice.' };
   }
 
   // Lazy TTL purge keeps SQLite tiny without cron overhead
@@ -71,8 +81,7 @@ export async function handleGameVoiceSignal(ctx, payload = {}) {
     return { ok: true };
   }
 
-  // action === 'poll'
-  const sinceTs = Math.max(0, Number(payload.sinceTs || 0));
+  // action === 'poll' — delivered signals are deleted atomically after read so no sinceTs cursor skips same-ms ICE packets
   const rows = await db
     .select()
     .from(voiceSignals)
@@ -80,14 +89,13 @@ export async function handleGameVoiceSignal(ctx, payload = {}) {
       and(
         eq(voiceSignals.roomCode, roomCode),
         eq(voiceSignals.targetUserId, auth.telegramId),
-        gt(voiceSignals.expiresAt, now),
-        gt(voiceSignals.createdAt, sinceTs)
+        gt(voiceSignals.expiresAt, now)
       )
     )
     .orderBy(asc(voiceSignals.createdAt))
     .all();
 
-  const signals = (rows || []).slice(0, 40).map((r) => {
+  const signals = (rows || []).slice(0, 60).map((r) => {
     let data = {};
     try {
       data = r.payloadJson ? JSON.parse(r.payloadJson) : {};
@@ -105,7 +113,6 @@ export async function handleGameVoiceSignal(ctx, payload = {}) {
     };
   });
 
-  // Acknowledge delivered signals so they are not replayed
   for (const s of signals) {
     await db.delete(voiceSignals).where(eq(voiceSignals.signalId, s.signalId)).run();
   }

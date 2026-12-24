@@ -73,11 +73,11 @@ export function RoomLobbyView({
       : 'Voice Off';
 
   return (
-    <div className="flex-1 flex flex-col justify-between gap-4">
-      <div className="space-y-3.5">
+    <div className="flex-1 flex flex-col justify-between gap-3">
+      <div className="space-y-3">
         {/* Match Banner */}
         <section
-          className="tactile-25d rounded-3xl p-4 text-center space-y-1.5"
+          className="tactile-25d rounded-3xl px-4 py-3 text-center space-y-1"
           style={{
             backgroundColor: manifest?.accentBg || '#F0F9FF',
             borderColor: manifest?.accentColor || '#0EA5E9',
@@ -85,25 +85,25 @@ export function RoomLobbyView({
           }}
         >
           <p
-            className="text-[10.5px] font-extrabold uppercase tracking-wider"
+            className="text-[10px] font-extrabold uppercase tracking-wider"
             style={{ color: manifest?.accentLip || '#0284C7' }}
           >
             {manifest ? formatModeLabel(manifest.networkMode) : 'Turn-Based'} · Room {room.roomCode}
           </p>
-          <h2 className="text-xl font-black text-[#0F172A]">
+          <h2 className="text-lg font-black text-[#0F172A] leading-tight">
             {oppCard ? 'Both Players Ready' : 'Waiting for Opponent'}
           </h2>
-          <p className="text-xs font-bold text-[#475569] leading-relaxed max-w-sm mx-auto">
+          <p className="text-[11.5px] font-bold text-[#475569] leading-snug max-w-sm mx-auto">
             {manifest?.purpose ||
               'Invite a friend from Telegram to play together in real time.'}
           </p>
         </section>
 
         {/* 2-Seat Face-Off Card (liveVoiceSync drives 120 FPS rings via DOM refs!) */}
-        <section className="tactile-25d rounded-3xl bg-white p-5">
+        <section className="tactile-25d rounded-3xl bg-white p-4">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
             {/* Host Seat */}
-            <div className="flex flex-col items-center text-center gap-1.5 min-w-0">
+            <div className="flex flex-col items-center text-center gap-1 min-w-0">
               {hostCard ? (
                 <>
                   <LiveVoiceAvatar
@@ -130,12 +130,12 @@ export function RoomLobbyView({
             </div>
 
             {/* Center VS Badge */}
-            <div className="w-10 h-10 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[11px] font-black text-[#475569] shrink-0">
+            <div className="w-9 h-9 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[10.5px] font-black text-[#475569] shrink-0">
               VS
             </div>
 
             {/* Opponent Seat or Interactive + Invite Slot */}
-            <div className="flex flex-col items-center text-center gap-1.5 min-w-0">
+            <div className="flex flex-col items-center text-center gap-1 min-w-0">
               {oppCard ? (
                 <>
                   <LiveVoiceAvatar
@@ -162,7 +162,7 @@ export function RoomLobbyView({
                 <button
                   type="button"
                   onClick={onInvite}
-                  className="group flex flex-col items-center gap-1.5 w-full py-0.5"
+                  className="group flex flex-col items-center gap-1 w-full py-0.5"
                 >
                   <div className="w-16 h-16 rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors">
                     <Plus className="w-7 h-7" strokeWidth={2.4} />
@@ -170,14 +170,14 @@ export function RoomLobbyView({
                   <span className="text-xs font-black text-[#0284C7] mt-0.5">
                     Invite Friend
                   </span>
-                  <span className="text-[10px] font-bold text-[#64748B]">Tap to share</span>
+                  <span className="text-[10px] font-bold text-[#64748B]">In-app or Telegram</span>
                 </button>
               )}
             </div>
           </div>
 
           {shareHint && (
-            <p className="text-[11px] font-extrabold text-[#0369A1] text-center mt-3 pt-2.5 border-t border-[#E2E8F0]">
+            <p className="text-[11px] font-extrabold text-[#0369A1] text-center mt-2.5 pt-2 border-t border-[#E2E8F0]">
               {shareHint}
             </p>
           )}
@@ -185,51 +185,57 @@ export function RoomLobbyView({
 
         {/* Compact Match Info Strip */}
         <section className="grid grid-cols-3 gap-2">
-          <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2.5 text-center space-y-0.5">
-            <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-1">
-              <Clock className="w-3 h-3" />
+          <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
+            <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+              <Clock className="w-3 h-3 shrink-0" />
               Round
             </p>
-            <p className="text-xs font-black text-[#0F172A] num-tabular">
+            <p className="text-[11.5px] font-black text-[#0F172A] num-tabular whitespace-nowrap">
               4 Qs · {manifest ? formatDurationLabel(manifest.estimatedSec) : '30s'}
             </p>
           </div>
-          <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2.5 text-center space-y-0.5">
-            <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-1">
-              <Trophy className="w-3 h-3 text-[#D97706]" />
-              Win Reward
+          <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
+            <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+              <Trophy className="w-3 h-3 text-[#D97706] shrink-0" />
+              Reward
             </p>
-            <p className="text-xs font-black text-[#B45309] num-tabular">+30 Tokens</p>
+            <p className="text-[11.5px] font-black text-[#B45309] num-tabular whitespace-nowrap">
+              +30 Tokens
+            </p>
           </div>
-          <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2.5 text-center space-y-0.5">
-            <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-1">
-              <Mic className="w-3 h-3 text-[#0284C7]" />
+          <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
+            <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+              <Mic className="w-3 h-3 text-[#0284C7] shrink-0" />
               Voice
             </p>
-            <p className="text-xs font-black text-[#0F172A] truncate">{voiceModeLabel}</p>
+            <p className="text-[11.5px] font-black text-[#0F172A] truncate whitespace-nowrap">
+              {voiceModeLabel}
+            </p>
           </div>
         </section>
 
         {/* Voice Check Tip when mic is off */}
         {isMicOff && (
-          <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3.5 py-2.5 flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
-              <Mic className="w-3.5 h-3.5" strokeWidth={2.3} />
+          <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-2 flex items-center gap-2">
+            <div className="w-6 h-6 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
+              <Mic className="w-3 h-3" strokeWidth={2.3} />
             </div>
-            <p className="text-[11.5px] font-bold text-[#0369A1] leading-snug">
-              Tap <span className="font-black">Mic</span> below to talk live while waiting and playing.
+            <p className="text-[11px] font-bold text-[#0369A1] leading-snug">
+              {snapshot.peerConnectedCount > 0
+                ? 'Audio linked — you can listen now. Tap Mic below to talk.'
+                : 'Tap Mic below to talk live while waiting and playing.'}
             </p>
           </div>
         )}
       </div>
 
       {/* Anchored Primary CTA */}
-      <div className="pt-2">
+      <div className="pt-1 pb-1">
         {hasPlayableCartridge ? (
           <button
             type="button"
             onClick={onStart}
-            className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black inline-flex items-center justify-center gap-2"
+            className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black inline-flex items-center justify-center gap-2"
             style={{ ['--lip-color' as string]: '#0284C7' }}
           >
             <Play className="w-4 h-4 fill-current" />

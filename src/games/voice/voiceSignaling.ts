@@ -1,6 +1,6 @@
-// Pluggable WebRTC Voice Signaling Transport (Revision 20A)
+// Pluggable WebRTC Voice Signaling Transport (Revision 20C)
 // Supports high-speed Go WebSocket relay (VITE_GO_VOICE_WS_URL) when configured,
-// with automatic tgcloud HTTP relay fallback (gameVoiceSignal endpoint, 60s TTL).
+// with reliable tgcloud HTTP relay fallback (gameVoiceSignal endpoint, atomic read-delete, zero dropped same-ms ICE).
 import { callServerlessEndpoint, isTelegramServerlessLive } from '../../services/tgServerless';
 import type { VoiceSignalPacket, VoiceSignalType } from './voiceTypes';
 
@@ -11,7 +11,7 @@ export interface VoiceSignalTransport {
   stop: () => void;
 }
 
-const POLL_INTERVAL_MS = 1600;
+const POLL_INTERVAL_MS = 1100;
 
 export function createVoiceSignalTransport(params: {
   roomCode: string;
@@ -77,27 +77,36 @@ export function createVoiceSignalTransport(params: {
   if (isTelegramServerlessLive()) {
     let timer: number | null = null;
     let stopped = false;
-    let lastTs = 0;
+    let inFlight = false;
 
     const pollOnce = async (onPacket: (packet: VoiceSignalPacket) => void) => {
-      if (stopped || typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      if (
+        stopped ||
+        inFlight ||
+        (typeof document !== 'undefined' && document.visibilityState !== 'visible')
+      ) {
         return;
       }
-      const res = await callServerlessEndpoint<{
-        ok: boolean;
-        signals?: VoiceSignalPacket[];
-        serverTime?: number;
-      }>('gameVoiceSignal', {
-        action: 'poll',
-        roomCode: params.roomCode,
-        sinceTs: lastTs,
-      });
-      if (stopped || res.source !== 'tgcloud' || !res.data?.ok) return;
-      if (Array.isArray(res.data.signals)) {
-        for (const pkt of res.data.signals) {
-          if (pkt.createdAt && pkt.createdAt > lastTs) lastTs = pkt.createdAt;
-          onPacket(pkt);
+      inFlight = true;
+      try {
+        const res = await callServerlessEndpoint<{
+          ok: boolean;
+          signals?: VoiceSignalPacket[];
+          serverTime?: number;
+        }>('gameVoiceSignal', {
+          action: 'poll',
+          roomCode: params.roomCode,
+        });
+        if (stopped || res.source !== 'tgcloud' || !res.data?.ok) return;
+        if (Array.isArray(res.data.signals)) {
+          for (const pkt of res.data.signals) {
+            if (pkt && pkt.senderUserId !== params.currentUserId) {
+              onPacket(pkt);
+            }
+          }
         }
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -111,13 +120,14 @@ export function createVoiceSignalTransport(params: {
         }, POLL_INTERVAL_MS);
       },
       send: async (targetUserId, signalType, data) => {
+        if (stopped) return;
         await callServerlessEndpoint('gameVoiceSignal', {
           action: 'send',
           roomCode: params.roomCode,
           targetUserId,
           signalType,
           data,
-        });
+        }).catch(() => {});
       },
       stop: () => {
         stopped = true;

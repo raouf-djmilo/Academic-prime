@@ -14,6 +14,7 @@ import {
   buildRemindersStatusMessage,
   buildSpeakingPromptMessage,
   buildStatsMessage,
+  buildWebAppUrl,
   ensureBotSetup,
   ensureUserRecord,
   escapeHtml,
@@ -42,7 +43,7 @@ export default async function (message) {
   );
   const safeName = escapeHtml(firstName);
 
-  // /start — New Learner Onboarding or Returning User Dashboard
+  // /start — Deep Links (room_CODE / friend_USERID / friends), Onboarding, or Returning User Dashboard
   if (matchCommand(text, 'start')) {
     if (userRow && (Number(userRow.botBlocked || 0) === 1 || userRow.lastNotifStage === 'dormant')) {
       await db
@@ -56,16 +57,56 @@ export default async function (message) {
         .where(eq(users.telegramId, userId))
         .run();
     }
+
+    const startArg = text.replace(/^\/start(?:@[A-Za-z0-9_]+)?\s*/i, '').trim();
+    if (/^room_[A-Za-z0-9]{4,10}$/i.test(startArg)) {
+      const code = startArg.replace(/^room_/i, '').toUpperCase();
+      await api.sendMessage({
+        chat_id: chatId,
+        text: [
+          `<b>Match Room ${escapeHtml(code)}</b>`,
+          '',
+          'Tap below to enter the room directly inside the Telegram Mini App with live voice.',
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: `Join Room ${code}`, web_app: { url: buildWebAppUrl(`room_${code}`) } }],
+          ],
+        },
+      });
+      return;
+    }
+
+    if (/^friend_\d{3,15}$/i.test(startArg) || startArg.toLowerCase() === 'friends') {
+      const targetParam = startArg.toLowerCase() === 'friends' ? 'friends' : startArg;
+      await api.sendMessage({
+        chat_id: chatId,
+        text: [
+          '<b>Friend Request on BandQuest</b>',
+          '',
+          'Tap below to open your Friends tab inside Telegram.',
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: 'Open Friends', web_app: { url: buildWebAppUrl(targetParam) } }],
+          ],
+        },
+      });
+      return;
+    }
+
     let greeting;
     if (isNew) {
       greeting = [
-        `Welcome to <b>BandQuest IELTS</b>, <b>${safeName}</b>! 🎓`,
+        `Welcome to <b>BandQuest IELTS</b>, <b>${safeName}</b>!`,
         '',
         'Prepare smarter for Band 7.5+ in two simple ways:',
         '• <b>Mini App:</b> Interactive Listening, Reading, Writing, Speaking &amp; FSRS Vocab lessons.',
         '• <b>Right here in Chat:</b> Daily 30-second drills &amp; voice note speaking feedback.',
         '',
-        'Tap below to launch your first session 👇',
+        'Tap below to launch your first session.',
       ].join('\n');
     } else {
       const hasProgress = Number(userRow?.xp ?? 0) > 0 && Number(userRow?.currentBand ?? 0) > 0;
@@ -75,9 +116,9 @@ export default async function (message) {
       const xp = Number(userRow?.xp ?? 0);
 
       greeting = [
-        `Welcome back, <b>${safeName}</b>! 👋`,
+        `Welcome back, <b>${safeName}</b>!`,
         '',
-        `🎯 Band <b>${bandText}</b> / ${target} • 🔥 <b>${streak}d</b> Streak • ⭐ <b>${xp} XP</b>`,
+        `Band <b>${bandText}</b> / ${target} · <b>${streak}d</b> Streak · <b>${xp} XP</b>`,
         '',
         'Your full IELTS progress is saved and ready to pick up where you left off.',
       ].join('\n');

@@ -4,7 +4,22 @@ import { eq } from 'sdk/db';
 import { users, skillProgress, botConfig } from '../schema.js';
 
 export const MINI_APP_URL = 'https://app9027137524.tgcloud.ai/';
+export const BOT_USERNAME = 'premium_academic_bot';
 export const BOT_SETUP_KEY = 'bot_setup_v3';
+
+/** Shareable Telegram link that opens the Mini App directly inside Telegram (never an external browser). */
+export function buildMiniAppDeepLink(startParam = '') {
+  const clean = String(startParam || '').trim();
+  if (!clean) return `https://t.me/${BOT_USERNAME}`;
+  return `https://t.me/${BOT_USERNAME}?startapp=${encodeURIComponent(clean)}`;
+}
+
+/** Direct web_app URL for Telegram Bot inline_keyboard buttons (opens inside Telegram WebView with initData). */
+export function buildWebAppUrl(startParam = '') {
+  const clean = String(startParam || '').trim();
+  if (!clean) return MINI_APP_URL;
+  return `${MINI_APP_URL}?startapp=${encodeURIComponent(clean)}`;
+}
 
 export const BOT_COMMANDS = [
   { command: 'start', description: 'Launch BandQuest & view your IELTS dashboard' },

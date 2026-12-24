@@ -1,22 +1,27 @@
-// Isolated Fullscreen Game Stage Shell (Revision 20A)
-// Keeps VoiceGlassDock continuously mounted across Lobby -> Playing -> Summary
-// and auto-polls lobby updates every 2.5s while visible (no manual Refresh button).
+// Isolated Fullscreen Game Stage Shell (Revision 20C)
+// - Solid frosted header (zero text bleed behind X button)
+// - In-Room Invite Sheet: sends direct dual-channel Room Invites (InviteGlassModal popup + Bot DM)
+//   to accepted friends OR shares a native Telegram Mini App deep link (t.me/premium_academic_bot?startapp=room_CODE)
+// - Persistent VoiceGlassDock across Lobby -> Playing -> Summary
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Check, Copy, RotateCcw, Share2, X } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, RotateCcw, Send, Share2, X } from 'lucide-react';
 import type { UnitModule } from '../../types/ielts';
 import { haptics } from '../../services/tgServerless';
 import { useTelegramBackButton } from '../../lib/telegramNative';
 import { LazyErrorBoundary, LazyLoadingFallback } from '../../components/LazyErrorBoundary';
 import { formatSkillBadgeLabel, getGameManifest } from '../core/registry';
+import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
   getGameRoom,
   shareTelegramRoomInvite,
 } from '../core/roomClient';
 import { ArenaTrophyEmblem } from './GameIcons';
+import { PlayerAvatar } from './PlayerAvatar';
 import { RoomLobbyView } from './RoomLobbyView';
 import { VoiceGlassDock } from './VoiceGlassDock';
 import type {
+  FriendPresence,
   GameMatchSummary,
   GamePlayerIdentity,
   GameProfile,
@@ -26,6 +31,7 @@ import type {
 interface GameStageShellProps {
   room: GameRoomRecord;
   currentUser: GamePlayerIdentity;
+  friends?: FriendPresence[];
   units: UnitModule[];
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
   onRoomUpdated: (room: GameRoomRecord) => void;
@@ -37,6 +43,7 @@ interface GameStageShellProps {
 export function GameStageShell({
   room: initialRoom,
   currentUser,
+  friends = [],
   units,
   onSaveToSrs,
   onRoomUpdated,
@@ -54,10 +61,19 @@ export function GameStageShell({
   const [copiedCode, setCopiedCode] = useState(false);
   const [shareHint, setShareHint] = useState<string | null>(null);
   const [savedMissedCount, setSavedMissedCount] = useState<number | null>(null);
+  const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
+  const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({});
+  const [invitingId, setInvitingId] = useState<string | null>(null);
   const cleanupFnsRef = useRef<Array<() => void>>([]);
 
   const manifest = getGameManifest(room.gameId);
-  useTelegramBackButton(true, onClose);
+  useTelegramBackButton(true, () => {
+    if (inviteSheetOpen) {
+      setInviteSheetOpen(false);
+      return;
+    }
+    onClose();
+  });
 
   useEffect(() => {
     setRoom(initialRoom);
@@ -135,16 +151,66 @@ export function GameStageShell({
     return map;
   }, [room.participants]);
 
-  const handleInvite = () => {
+  const flashHint = (msg: string) => {
+    setShareHint(msg);
+    window.setTimeout(() => setShareHint(null), 2800);
+  };
+
+  const handleShareTelegram = () => {
     haptics.tap('medium');
     const res = shareTelegramRoomInvite(room, manifest?.title || 'BandQuest Match');
-    setShareHint(
+    setInviteSheetOpen(false);
+    flashHint(
       res.method === 'clipboard'
-        ? 'Invite link copied — paste it in Telegram.'
-        : 'Choose a friend in Telegram to send this invite.'
+        ? 'Mini App room link copied — paste it in Telegram.'
+        : 'Choose a friend in Telegram to open this room.'
     );
-    window.setTimeout(() => setShareHint(null), 2600);
   };
+
+  const handleInvite = () => {
+    haptics.tap('medium');
+    const invitable = friends.filter((f) => !room.participants.some((p) => p.userId === f.telegramId));
+    if (invitable.length > 0) {
+      setInviteSheetOpen(true);
+    } else {
+      handleShareTelegram();
+    }
+  };
+
+  const handleDirectRoomInvite = async (friend: FriendPresence) => {
+    setInvitingId(friend.telegramId);
+    haptics.tap('medium');
+    try {
+      const sent = await sendGameInvite({
+        hostUserId: currentUser.telegramId,
+        targetUserId: friend.telegramId,
+        roomCode: room.roomCode,
+        gameId: room.gameId,
+      });
+      if (sent.ok) {
+        setInvitedFriendIds((prev) => ({ ...prev, [friend.telegramId]: true }));
+        haptics.success();
+        flashHint(
+          friend.isOnline
+            ? `Live popup sent to ${friend.displayName}.`
+            : `Room invite sent to ${friend.displayName}.`
+        );
+      } else {
+        flashHint(sent.error || 'Could not send invite right now.');
+      }
+    } finally {
+      setInvitingId(null);
+    }
+  };
+
+  const invitableFriends = useMemo(
+    () =>
+      friends
+        .filter((f) => !room.participants.some((p) => p.userId === f.telegramId))
+        .slice()
+        .sort((a, b) => Number(b.isOnline) - Number(a.isOnline)),
+    [friends, room.participants]
+  );
 
   const myResult = room.participants.find((p) => p.userId === currentUser.telegramId);
   const opponent = room.participants.find((p) => p.userId !== currentUser.telegramId);
@@ -168,7 +234,7 @@ export function GameStageShell({
       aria-modal="true"
       aria-label={manifest?.title || 'Match Room'}
     >
-      <header className="pt-safe px-4 h-[58px] bg-white/90 border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
+      <header className="relative z-10 pt-safe px-4 h-[56px] bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -207,8 +273,8 @@ export function GameStageShell({
         </button>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col">
-        <div className="max-w-lg w-full mx-auto flex-1 flex flex-col space-y-4">
+      <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col">
+        <div className="max-w-lg w-full mx-auto flex-1 flex flex-col space-y-3">
           {phase === 'lobby' && (
             <RoomLobbyView
               room={room}
@@ -326,6 +392,94 @@ export function GameStageShell({
 
       {/* Persistent Continuous Voice Dock across Lobby -> Match -> Summary */}
       <VoiceGlassDock peerNames={peerNames} />
+
+      {/* In-Room Friend Invite Sheet (sends dual-channel Room Invite popup OR Telegram Mini App deep link) */}
+      {inviteSheetOpen && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-900/35 backdrop-blur-[4px] flex items-end justify-center p-3 pb-safe"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Invite friend to room"
+          onClick={() => setInviteSheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_20px_50px_rgba(15,23,42,0.22)] p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black text-[#0F172A]">Invite to Room {room.roomCode}</h3>
+                <p className="text-[11px] font-bold text-[#64748B]">
+                  Online friends receive a live popup inside the app.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInviteSheetOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#F1F5F9] text-[#475569] flex items-center justify-center"
+                aria-label="Close invite picker"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {invitableFriends.length > 0 && (
+              <div className="max-h-52 overflow-y-auto space-y-2">
+                {invitableFriends.map((f) => {
+                  const sent = Boolean(invitedFriendIds[f.telegramId]);
+                  return (
+                    <div
+                      key={f.telegramId}
+                      className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <PlayerAvatar
+                          userId={f.telegramId}
+                          displayName={f.displayName}
+                          avatarUrl={f.avatarUrl || f.photoUrl}
+                          isOnline={f.isOnline}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-[#0F172A] truncate">
+                            {f.displayName}
+                          </p>
+                          <p className="text-[10.5px] font-bold text-[#64748B]">
+                            {f.isOnline ? 'Online · Live popup' : 'Offline · Bot message'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sent || invitingId === f.telegramId}
+                        onClick={() => handleDirectRoomInvite(f)}
+                        className={`h-8 px-3 rounded-xl text-[11px] font-black inline-flex items-center gap-1 shrink-0 border ${
+                          sent
+                            ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                            : 'bg-[#0EA5E9] border-[#0284C7] text-white'
+                        }`}
+                      >
+                        {sent ? <Check className="w-3 h-3" /> : <Send className="w-3 h-3" />}
+                        <span>{sent ? 'Sent' : invitingId === f.telegramId ? '...' : 'Invite'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleShareTelegram}
+              className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center justify-center gap-1.5"
+              style={{ ['--lip-color' as string]: '#CBD5E1' }}
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Share Telegram Mini App Link</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

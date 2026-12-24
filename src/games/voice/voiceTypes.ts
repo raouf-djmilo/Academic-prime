@@ -11,7 +11,7 @@ export type VoiceConnectionState =
   | 'unsupported'
   | 'error';
 
-export type VoiceSignalType = 'offer' | 'answer' | 'ice' | 'leave';
+export type VoiceSignalType = 'ready' | 'offer' | 'answer' | 'ice' | 'leave';
 
 export interface VoiceSignalPacket {
   signalId?: string;
@@ -38,6 +38,7 @@ export interface VoiceSessionSnapshot {
   localEnergy: number;
   localSpeaking: boolean;
   remotePeers: Record<string, PeerVoiceSnapshot>;
+  peerConnectedCount: number;
   rttMs: number | null;
   jitterMs: number;
   audioDuckGain: number;

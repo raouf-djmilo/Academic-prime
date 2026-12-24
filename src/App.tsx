@@ -61,7 +61,11 @@ import { AppSplash } from './components/AppSplash';
 import { SectionOpener } from './components/SectionOpener';
 import { ConfettiBurst } from './components/TactileIcons';
 
-import { parseRoomStartParam } from './games/core/roomClient';
+import {
+  parseFriendStartParam,
+  parseFriendsTabStartParam,
+  parseRoomStartParam,
+} from './games/core/roomClient';
 import { startPresenceLoop } from './games/core/presenceEngine';
 import {
   ackIncomingInvite,
@@ -107,6 +111,8 @@ export default function App() {
   const [streakOpen, setStreakOpen] = useState(false);
   const [justIgnited, setJustIgnited] = useState(false);
   const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
+  const [pendingFriendId, setPendingFriendId] = useState<string | null>(null);
+  const [openFriendsTab, setOpenFriendsTab] = useState(false);
   const [incomingInvite, setIncomingInvite] = useState<GameInvite | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
@@ -139,8 +145,16 @@ export default function App() {
         if (!cancelled) {
           setBootstrapReady(true);
           const deepLinkRoom = parseRoomStartParam();
+          const deepLinkFriend = parseFriendStartParam();
           if (deepLinkRoom) {
             setPendingRoomCode(deepLinkRoom);
+            setActiveTab('games');
+          } else if (deepLinkFriend) {
+            setPendingFriendId(deepLinkFriend);
+            setOpenFriendsTab(true);
+            setActiveTab('games');
+          } else if (parseFriendsTabStartParam()) {
+            setOpenFriendsTab(true);
             setActiveTab('games');
           }
         }
@@ -152,8 +166,8 @@ export default function App() {
     };
   }, []);
 
-  // Revision 19B: Visibility-aware Presence Heartbeat (8s visible, paused hidden)
-  // + adaptive incoming invite poller for global Liquid Glass InviteGlassModal.
+  // Revision 19B/20C: Visibility-aware Presence Heartbeat (8s visible, paused hidden)
+  // + fast 3s incoming match-invite poller for global Liquid Glass InviteGlassModal.
   useEffect(() => {
     if (!bootstrapReady || !isTelegramServerlessLive()) return;
     const stopPresence = startPresenceLoop(() => pendingRoomCode);
@@ -171,7 +185,7 @@ export default function App() {
     };
 
     poll();
-    const timer = window.setInterval(poll, 5000);
+    const timer = window.setInterval(poll, 3000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -558,7 +572,10 @@ export default function App() {
                 }}
                 units={UNIT_MODULES}
                 pendingRoomCode={pendingRoomCode}
+                pendingFriendId={pendingFriendId}
+                openFriendsTab={openFriendsTab}
                 onPendingRoomHandled={() => setPendingRoomCode(null)}
+                onPendingFriendHandled={() => setPendingFriendId(null)}
                 onSaveToSrs={handleSaveToSrs}
               />
             </Suspense>

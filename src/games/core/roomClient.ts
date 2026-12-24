@@ -4,6 +4,7 @@ import { callServerlessEndpoint, getTelegramWebApp } from '../../services/tgServ
 import type { UnitModule } from '../../types/ielts';
 import type {
   FriendPresence,
+  FriendRequestItem,
   GameHostSDK,
   GameMatchSummary,
   GameNetworkMode,
@@ -18,7 +19,7 @@ import type {
 const LOCAL_STORE_KEY = 'bandquest_games_platform_v2';
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
-const BOT_INVITE_BASE = 'https://t.me/premium_academic_bot/app';
+export const BOT_DEEP_LINK_BASE = 'https://t.me/premium_academic_bot';
 
 export function computeRankTier(arcadeXp: number): RankTier {
   const xp = Math.max(0, Number(arcadeXp || 0));
@@ -126,11 +127,7 @@ function generateLocalRoomCode(): string {
   return code;
 }
 
-export function buildRoomInviteUrl(roomCode: string): string {
-  return `${BOT_INVITE_BASE}?startapp=room_${normalizeRoomCode(roomCode)}`;
-}
-
-export function parseRoomStartParam(overrideRaw?: string): string | null {
+function readRawStartParam(overrideRaw?: string): string {
   let raw = overrideRaw || '';
   if (!raw) {
     raw = getTelegramWebApp()?.initDataUnsafe?.start_param || '';
@@ -139,18 +136,50 @@ export function parseRoomStartParam(overrideRaw?: string): string | null {
     const params = new URLSearchParams(window.location.search);
     raw = params.get('startapp') || params.get('tgWebAppStartParam') || '';
   }
-  if (!raw || !/^room_/i.test(raw.trim())) return null;
+  return raw.trim();
+}
+
+export function buildRoomInviteUrl(roomCode: string): string {
+  return `${BOT_DEEP_LINK_BASE}?startapp=room_${normalizeRoomCode(roomCode)}`;
+}
+
+export function buildFriendInviteUrl(telegramUserId: string): string {
+  const clean = String(telegramUserId || '').replace(/[^0-9]/g, '');
+  if (!clean) return `${BOT_DEEP_LINK_BASE}?startapp=friends`;
+  return `${BOT_DEEP_LINK_BASE}?startapp=friend_${clean}`;
+}
+
+export function parseRoomStartParam(overrideRaw?: string): string | null {
+  const raw = readRawStartParam(overrideRaw);
+  if (!raw || !/^room_/i.test(raw)) return null;
   const code = normalizeRoomCode(raw);
   return code.length >= 4 ? code : null;
 }
 
+export function parseFriendStartParam(overrideRaw?: string): string | null {
+  const raw = readRawStartParam(overrideRaw);
+  if (!raw || !/^friend_\d{3,15}$/i.test(raw)) return null;
+  return raw.replace(/^friend_/i, '');
+}
+
+export function parseFriendsTabStartParam(overrideRaw?: string): boolean {
+  const raw = readRawStartParam(overrideRaw);
+  return raw.toLowerCase() === 'friends' || /^friend_\d{3,15}$/i.test(raw);
+}
+
 /**
- * Opens Telegram's real native contact/chat picker (switchInlineQuery / share URL).
+ * ALWAYS shares a native Telegram Mini App deep link (https://t.me/premium_academic_bot?startapp=room_CODE)
+ * so friends open the Mini App directly inside Telegram instead of an external browser website.
  */
 export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string): {
   method: 'telegram_share' | 'clipboard';
+  url: string;
 } {
-  const inviteUrl = room.inviteUrl || buildRoomInviteUrl(room.roomCode);
+  // Never leak raw https://app*.tgcloud.ai/ URLs into chats — always sanitize to t.me deep link!
+  const candidate = room.inviteUrl || '';
+  const inviteUrl = candidate.startsWith('https://t.me/')
+    ? candidate
+    : buildRoomInviteUrl(room.roomCode);
   const shareText = `Join my ${gameTitle} match on BandQuest. Room ${room.roomCode}`;
   const tg = getTelegramWebApp();
 
@@ -158,7 +187,7 @@ export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string)
     try {
       const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${encodeURIComponent(shareText)}`;
       tg.openTelegramLink(shareUrl);
-      return { method: 'telegram_share' };
+      return { method: 'telegram_share', url: inviteUrl };
     } catch {
       // fall through
     }
@@ -167,7 +196,31 @@ export function shareTelegramRoomInvite(room: GameRoomRecord, gameTitle: string)
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(`${shareText}\n${inviteUrl}`).catch(() => {});
   }
-  return { method: 'clipboard' };
+  return { method: 'clipboard', url: inviteUrl };
+}
+
+export function shareTelegramFriendLink(currentUser: GamePlayerIdentity): {
+  method: 'telegram_share' | 'clipboard';
+  url: string;
+} {
+  const url = buildFriendInviteUrl(currentUser.telegramId);
+  const shareText = `Add me as a friend on BandQuest Arena (${currentUser.displayName})`;
+  const tg = getTelegramWebApp();
+
+  if (tg?.openTelegramLink) {
+    try {
+      const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(shareText)}`;
+      tg.openTelegramLink(shareUrl);
+      return { method: 'telegram_share', url };
+    } catch {
+      // fall through
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(`${shareText}\n${url}`).catch(() => {});
+  }
+  return { method: 'clipboard', url };
 }
 
 export async function createGameRoom(params: {
@@ -456,12 +509,16 @@ export async function getGameFriendsAndRooms(): Promise<{
   gameProfile: GameProfile;
   friends: FriendPresence[];
   rooms: GameRoomRecord[];
+  incomingFriendRequests: FriendRequestItem[];
+  outgoingFriendRequests: FriendRequestItem[];
 }> {
   const res = await callServerlessEndpoint<{
     ok: boolean;
     gameProfile?: GameProfile;
     friends?: FriendPresence[];
     rooms?: GameRoomRecord[];
+    incomingFriendRequests?: FriendRequestItem[];
+    outgoingFriendRequests?: FriendRequestItem[];
   }>('getGameFriends', {});
   if (res.source === 'tgcloud' && res.data?.ok) {
     return {
@@ -470,6 +527,8 @@ export async function getGameFriendsAndRooms(): Promise<{
       gameProfile: res.data.gameProfile || { ...DEFAULT_PROFILE },
       friends: res.data.friends || [],
       rooms: res.data.rooms || [],
+      incomingFriendRequests: res.data.incomingFriendRequests || [],
+      outgoingFriendRequests: res.data.outgoingFriendRequests || [],
     };
   }
   const store = readLocalStore();
@@ -494,30 +553,78 @@ export async function getGameFriendsAndRooms(): Promise<{
     gameProfile: profile,
     friends,
     rooms,
+    incomingFriendRequests: [],
+    outgoingFriendRequests: [],
   };
 }
 
-export async function addFriendByUsername(usernameRaw: string): Promise<{
+export async function sendFriendRequest(params: {
+  username?: string;
+  targetUserId?: string;
+}): Promise<{
   ok: boolean;
-  friend?: FriendPresence;
+  alreadyFriends?: boolean;
+  alreadySent?: boolean;
+  autoAccepted?: boolean;
+  notFound?: boolean;
+  message?: string;
   error?: string;
 }> {
-  const clean = usernameRaw.trim().replace(/^@+/, '').toLowerCase();
-  if (clean.length < 3) {
-    return { ok: false, error: 'Enter a valid Telegram @username.' };
+  const payload: Record<string, unknown> = {};
+  if (params.targetUserId) {
+    payload.targetUserId = Number(params.targetUserId);
+  } else {
+    const clean = String(params.username || '').trim().replace(/^@+/, '').toLowerCase();
+    if (clean.length < 3) {
+      return { ok: false, error: 'Enter a valid Telegram @username.' };
+    }
+    payload.username = clean;
   }
+
   const res = await callServerlessEndpoint<{
     ok: boolean;
-    friend?: FriendPresence;
+    alreadyFriends?: boolean;
+    alreadySent?: boolean;
+    autoAccepted?: boolean;
+    notFound?: boolean;
+    message?: string;
     error?: string;
-  }>('addGameFriendByUsername', { username: clean });
+  }>('sendFriendRequest', payload);
+
   if (res.source === 'tgcloud' && res.data) {
     return res.data;
   }
   return {
     ok: false,
-    error: 'Direct @username lookup runs inside Telegram once your friend has opened the bot.',
+    error: 'Friend requests run inside Telegram once your friend has opened the bot.',
   };
+}
+
+export async function respondToFriendRequest(params: {
+  requestId: string;
+  action: 'accept' | 'decline';
+}): Promise<{ ok: boolean; status?: 'accepted' | 'declined'; error?: string }> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    status?: 'accepted' | 'declined';
+    error?: string;
+  }>('respondFriendRequest', {
+    requestId: params.requestId,
+    action: params.action,
+  });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return { ok: false, error: 'Open inside Telegram to respond to friend requests.' };
+}
+
+export async function addFriendByUsername(usernameRaw: string): Promise<{
+  ok: boolean;
+  friend?: FriendPresence;
+  message?: string;
+  error?: string;
+}> {
+  return sendFriendRequest({ username: usernameRaw });
 }
 
 function playTone(frequencyHz: number, durationMs = 90): void {

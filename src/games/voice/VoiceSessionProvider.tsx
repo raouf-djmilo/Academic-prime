@@ -1,4 +1,5 @@
-// Continuous Lobby-to-Game Voice Session Provider (Revision 20B)
+// Continuous Lobby-to-Game Voice Session Provider (Revision 20C)
+// Auto-connects receive-only WebRTC link when 2+ players share a room so listeners hear immediately.
 // Exposes zero-rerender 120 FPS voice frame subscription alongside discrete session state.
 import React, {
   createContext,
@@ -20,6 +21,7 @@ const INITIAL_SNAPSHOT: VoiceSessionSnapshot = {
   localEnergy: 0,
   localSpeaking: false,
   remotePeers: {},
+  peerConnectedCount: 0,
   rttMs: null,
   jitterMs: 0,
   audioDuckGain: 1,
@@ -32,6 +34,7 @@ interface VoiceSessionContextValue {
   setMode: (mode: VoiceMode) => Promise<void>;
   setPttPressed: (pressed: boolean) => void;
   toggleSpeakerMuted: () => void;
+  unlockAudio: () => void;
   setListeningClipActive: (active: boolean) => void;
   isUserSpeaking: (userId: string) => boolean;
   getUserEnergy: (userId: string) => number;
@@ -46,6 +49,7 @@ const VoiceSessionContext = createContext<VoiceSessionContextValue>({
   setMode: async () => {},
   setPttPressed: () => {},
   toggleSpeakerMuted: () => {},
+  unlockAudio: () => {},
   setListeningClipActive: () => {},
   isUserSpeaking: () => false,
   getUserEnergy: () => 0,
@@ -99,11 +103,12 @@ export function VoiceSessionProvider({
     };
   }, [roomCode, currentUserId]);
 
+  // Auto-connect receive-only signaling whenever a peer is present in the room!
   useEffect(() => {
-    if (engineRef.current && engineRef.current.getSnapshot().connectionState === 'connected') {
-      engineRef.current.syncPeers(peerUserIds).catch(() => {});
+    if (engineRef.current && peerUserIds.length > 0) {
+      engineRef.current.ensureSignaling(peerUserIds).catch(() => {});
     }
-  }, [peerIdsKey]);
+  }, [peerIdsKey, roomCode, currentUserId]);
 
   const setMode = useCallback(
     async (mode: VoiceMode) => {
@@ -118,6 +123,10 @@ export function VoiceSessionProvider({
 
   const toggleSpeakerMuted = useCallback(() => {
     engineRef.current?.toggleSpeakerMuted();
+  }, []);
+
+  const unlockAudio = useCallback(() => {
+    engineRef.current?.unlockAudio();
   }, []);
 
   const setListeningClipActive = useCallback((active: boolean) => {
@@ -145,6 +154,7 @@ export function VoiceSessionProvider({
       setMode,
       setPttPressed,
       toggleSpeakerMuted,
+      unlockAudio,
       setListeningClipActive,
       isUserSpeaking: (userId: string) =>
         userId === currentUserId
@@ -164,6 +174,7 @@ export function VoiceSessionProvider({
       setMode,
       setPttPressed,
       toggleSpeakerMuted,
+      unlockAudio,
       setListeningClipActive,
       currentUserId,
       getLocalMicLevel,

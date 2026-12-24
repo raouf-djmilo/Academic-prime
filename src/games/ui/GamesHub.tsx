@@ -12,6 +12,7 @@ import {
   getGameFriendsAndRooms,
   joinGameRoom,
   normalizeRoomCode,
+  sendFriendRequest,
   shareTelegramRoomInvite,
 } from '../core/roomClient';
 import { VoiceSessionProvider } from '../voice/VoiceSessionProvider';
@@ -21,6 +22,7 @@ import { TokenCoinEmblem, XpBoltEmblem } from './GameIcons';
 import { GameStageShell } from './GameStageShell';
 import type {
   FriendPresence,
+  FriendRequestItem,
   GameManifest,
   GamePlayerIdentity,
   GameProfile,
@@ -31,7 +33,10 @@ interface GamesHubProps {
   currentUser: GamePlayerIdentity;
   units: UnitModule[];
   pendingRoomCode?: string | null;
+  pendingFriendId?: string | null;
+  openFriendsTab?: boolean;
   onPendingRoomHandled?: () => void;
+  onPendingFriendHandled?: () => void;
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
 }
 
@@ -52,12 +57,17 @@ export function GamesHub({
   currentUser,
   units,
   pendingRoomCode,
+  pendingFriendId,
+  openFriendsTab,
   onPendingRoomHandled,
+  onPendingFriendHandled,
   onSaveToSrs,
 }: GamesHubProps) {
-  const [section, setSection] = useState<'arena' | 'friends'>('arena');
+  const [section, setSection] = useState<'arena' | 'friends'>(openFriendsTab ? 'friends' : 'arena');
   const [profile, setProfile] = useState<GameProfile>(EMPTY_PROFILE);
   const [friends, setFriends] = useState<FriendPresence[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequestItem[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestItem[]>([]);
   const [rooms, setRooms] = useState<GameRoomRecord[]>([]);
   const [activeRoom, setActiveRoom] = useState<GameRoomRecord | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -65,7 +75,7 @@ export function GamesHub({
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 2800);
+    window.setTimeout(() => setNotice(null), 3000);
   }, []);
 
   const loadHub = useCallback(async () => {
@@ -73,11 +83,38 @@ export function GamesHub({
     setProfile(res.gameProfile);
     setFriends(res.friends);
     setRooms(res.rooms);
+    setIncomingRequests(res.incomingFriendRequests || []);
+    setOutgoingRequests(res.outgoingFriendRequests || []);
   }, []);
 
   useEffect(() => {
     loadHub();
   }, [loadHub]);
+
+  useEffect(() => {
+    if (openFriendsTab) {
+      setSection('friends');
+    }
+  }, [openFriendsTab]);
+
+  useEffect(() => {
+    if (!pendingFriendId) return;
+    let cancelled = false;
+    setSection('friends');
+    sendFriendRequest({ targetUserId: pendingFriendId }).then((res) => {
+      if (cancelled) return;
+      onPendingFriendHandled?.();
+      if (res.ok) {
+        showNotice(res.message || 'Friend request sent.');
+        loadHub();
+      } else if (res.error) {
+        showNotice(res.error);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingFriendId, onPendingFriendHandled, loadHub, showNotice]);
 
   useEffect(() => {
     if (!pendingRoomCode) return;
@@ -187,9 +224,10 @@ export function GamesHub({
       .filter((id) => id !== currentUser.telegramId);
   }, [activeRoom, currentUser.telegramId]);
 
+  const friendsTabBadge = incomingRequests.length > 0 ? `${friends.length} · ${incomingRequests.length} new` : `${friends.length}`;
   const tabs = [
     { id: 'arena' as const, label: 'Arena' },
-    { id: 'friends' as const, label: `Friends (${friends.length})` },
+    { id: 'friends' as const, label: `Friends (${friendsTabBadge})` },
   ];
   const activeIdx = section === 'arena' ? 0 : 1;
 
@@ -273,14 +311,14 @@ export function GamesHub({
         />
       ) : (
         <FriendsTab
+          currentUser={currentUser}
           friends={friends}
+          incomingRequests={incomingRequests}
+          outgoingRequests={outgoingRequests}
           profile={profile}
           busyAction={busy}
           onInviteFriend={handleInviteFriend}
-          onInviteFromTelegram={() =>
-            launchGame(getGameManifest('arch-ping') || GAME_REGISTRY[0], true)
-          }
-          onFriendAdded={loadHub}
+          onRefresh={loadHub}
           onNotice={showNotice}
         />
       )}
@@ -295,6 +333,7 @@ export function GamesHub({
           <GameStageShell
             room={activeRoom}
             currentUser={currentUser}
+            friends={friends}
             units={units}
             onSaveToSrs={onSaveToSrs}
             onRoomUpdated={(u) => {

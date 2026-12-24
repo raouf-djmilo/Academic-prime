@@ -105,7 +105,14 @@ import {
   createTokenBucket,
   isInviteExpired,
 } from '../src/games/core/inviteClient';
-import { computeRankTier, normalizePlayerIdentity } from '../src/games/core/roomClient';
+import {
+  buildFriendInviteUrl,
+  buildRoomInviteUrl,
+  computeRankTier,
+  normalizePlayerIdentity,
+  parseFriendStartParam,
+  parseRoomStartParam,
+} from '../src/games/core/roomClient';
 import { formatPlayerRange } from '../src/games/core/registry';
 import {
   computeEwmaVoiceEnergy,
@@ -1071,7 +1078,18 @@ function testRevision20AIdentityAndVoice(): void {
   assert.equal(formatPlayerRange(1, 2), '1–2 players');
   assert.equal(formatPlayerRange(2, 4), '2–4 players');
 
-  console.log('PASS Revision 20A/20B Identity & Reactive Voice Math (dB Loudness, Attack/Release, 3-Arc, 1v1)');
+  // Revision 20C — Native Telegram Mini App deep links (never raw website URLs!)
+  const roomUrl = buildRoomInviteUrl('umd6yf');
+  assert.equal(roomUrl, 'https://t.me/premium_academic_bot?startapp=room_UMD6YF');
+  assert.ok(!roomUrl.includes('tgcloud.ai'), 'Shareable invite URL must NEVER be raw tgcloud.ai');
+  const friendUrl = buildFriendInviteUrl('123456789');
+  assert.equal(friendUrl, 'https://t.me/premium_academic_bot?startapp=friend_123456789');
+  assert.equal(parseRoomStartParam('room_UMD6YF'), 'UMD6YF');
+  assert.equal(parseRoomStartParam('friend_123456789'), null);
+  assert.equal(parseFriendStartParam('friend_123456789'), '123456789');
+  assert.equal(parseFriendStartParam('room_UMD6YF'), null);
+
+  console.log('PASS Revision 20A/20B/20C Identity, Deep Links & Reactive Voice Math');
 }
 
 testSpriteManifest();

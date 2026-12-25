@@ -3,12 +3,13 @@
 // - Idempotency key deduplication per (host, target, room)
 // - Fast IN_APP channel (0 Bot API load) + 5s unacked failover to Bot API DM
 // - Atomic seat lock on accept (status='pending', expires_at > now, room capacity guard)
-import { api, db, EndpointError } from 'sdk';
+import { api, cache, db, EndpointError } from 'sdk';
 import { and, desc, eq, gt, lt } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
+import { sendGuardedBotDm } from './notificationRouter.js';
 import { getPresenceMap, isUserOnline } from './gamePresence.js';
 import { computeRankTier, normalizeRoomCode } from './gameUtils.js';
 import { listFriendRequestsForUser } from './friendRequests.js';
@@ -26,7 +27,8 @@ export const HOST_RATE_LIMIT_WINDOW_MS = 15000;
 const MAX_ROOM_PLAYERS = 2;
 
 const GAME_TITLES = {
-  'arch-ping': 'Vocab Sprint',
+  'arch-ping': 'VoxDuel',
+  'vox-duel': 'VoxDuel',
   'cue-duel': 'Cue Card Duel',
   'echo-relay': 'Echo Relay',
   'paraphrase-clash': 'Paraphrase Clash',
@@ -50,7 +52,7 @@ async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
   const gameTitle = GAME_TITLES[inviteRow.gameId] || inviteRow.gameId;
   const rankLine =
     typeof hostMeta === 'object' && hostMeta.rankTier
-      ? `Host: <b>${escapeHtml(hostName)}</b> (${escapeHtml(hostMeta.rankTier)} · ${Number(hostMeta.tokens || 0)} Tokens)`
+      ? `Host: <b>${escapeHtml(hostName)}</b> (${escapeHtml(hostMeta.rankTier)} · ${Number(hostMeta.tokens || 0)} Coins)`
       : `Host: <b>${escapeHtml(hostName)}</b>`;
 
   const caption = [
@@ -85,36 +87,23 @@ async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
       hostTokens: typeof hostMeta === 'object' ? Number(hostMeta.tokens || 0) : 0,
       hostAvatarUrl: typeof hostMeta === 'object' ? hostMeta.avatarUrl || '' : '',
       hostSeed: String(inviteRow.hostUserId),
+      theme: typeof hostMeta === 'object' ? hostMeta.roomCardTheme || 'frost_glass' : 'frost_glass',
+      frame: typeof hostMeta === 'object' ? hostMeta.avatarFrame || 'clean_ring' : 'clean_ring',
     },
     env
   );
 
-  if (cardUrl) {
-    try {
-      await api.sendPhoto({
-        chat_id: Number(inviteRow.targetUserId),
-        photo: cardUrl,
-        caption,
-        parse_mode: 'HTML',
-        reply_markup: replyMarkup,
-      });
-      return true;
-    } catch {
-      // Fall through to structured HTML card if photo URL unavailable
-    }
-  }
-
-  try {
-    await api.sendMessage({
-      chat_id: Number(inviteRow.targetUserId),
-      text: caption,
-      parse_mode: 'HTML',
-      reply_markup: replyMarkup,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  const dmRes = await sendGuardedBotDm({
+    targetUserId: inviteRow.targetUserId,
+    actorUserId: inviteRow.hostUserId,
+    eventType: 'room_invites',
+    cardUrl,
+    caption,
+    replyMarkup,
+    roomStillWaiting: true,
+    forceWhenOfflineLegacy: true,
+  });
+  return Boolean(dmRes.sent);
 }
 
 async function hydrateInvite(row) {
@@ -138,6 +127,8 @@ async function hydrateInvite(row) {
     hostArcadeXp: hostXp,
     hostTokens: Number(hostProfile?.tokens || 0),
     hostRankTier: hostProfile?.rankTier || computeRankTier(hostXp),
+    hostCardTheme: hostProfile?.roomCardTheme || 'frost_glass',
+    hostAvatarFrame: hostProfile?.avatarFrame || 'clean_ring',
     targetUserId: String(row.targetUserId),
     channel: row.channel,
     status: row.status,
@@ -229,6 +220,8 @@ export async function handleSendGameInvite(ctx, payload = {}) {
         rankTier: hydrated.hostRankTier,
         tokens: hydrated.hostTokens,
         avatarUrl: hydrated.hostAvatarUrl,
+        roomCardTheme: hydrated.hostCardTheme,
+        avatarFrame: hydrated.hostAvatarFrame,
       },
       await getRuntimeEnv(ctx)
     );
@@ -276,6 +269,8 @@ export async function escalateUnackedInvites(nowMs = Date.now(), env = {}) {
         rankTier: hostProfile?.rankTier || computeRankTier(hostXp),
         tokens: Number(hostProfile?.tokens || 0),
         avatarUrl: host?.photoUrl || '',
+        roomCardTheme: hostProfile?.roomCardTheme || 'frost_glass',
+        avatarFrame: hostProfile?.avatarFrame || 'clean_ring',
       },
       env
     );
@@ -479,6 +474,100 @@ export async function handleChallengeGameFriend(ctx, payload = {}) {
     channel: inviteRes?.channel || 'in_app',
     dmSent: Boolean(inviteRes?.dmSent),
     deliveryStatus: inviteRes?.deliveryStatus || 'in_app_queued',
+  };
+}
+
+/**
+ * Atomic Rematch with Double-Tap Race Guard (Revision 26.2):
+ * Uses cache key rematch:{oldRoomCode} (TTL 60s).
+ * First caller creates a brand-new room (fresh roomCode, fresh seed, preserved config,
+ * zero inherited manifest/liveTurnState) and automatically sends a dual-channel invite
+ * to the previous opponent. Second simultaneous caller joins that exact room directly.
+ */
+export async function handleRematchRoom(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const oldRoomCode = normalizeRoomCode(payload.oldRoomCode || payload.roomCode);
+  const gameId = String(payload.gameId || 'vox-duel').trim().slice(0, 64);
+  const preservedConfig =
+    payload.config && typeof payload.config === 'object'
+      ? {
+          totalRounds: payload.config.totalRounds,
+          roleMode: payload.config.roleMode,
+          paceMode: payload.config.paceMode,
+        }
+      : {};
+  const cacheKey = oldRoomCode ? `rematch:${oldRoomCode}` : '';
+
+  // Fast path: if opponent already created the rematch room within 60s, join it directly
+  if (cacheKey) {
+    const existingCode = await cache.get(cacheKey).catch(() => null);
+    if (existingCode && typeof existingCode === 'string' && existingCode !== 'LOCK') {
+      const joined = await handleJoinGameRoom(ctx, { roomCode: existingCode }).catch(() => null);
+      if (joined?.room) {
+        return {
+          ok: true,
+          joinedExisting: true,
+          room: joined.room,
+          deliveryStatus: 'joined_existing',
+        };
+      }
+    }
+  }
+
+  // Create fresh room with new roomCode + seed + preserved match config only
+  const created = await handleCreateGameRoom(ctx, {
+    gameId,
+    networkMode: payload.networkMode === 'realtime' ? 'realtime' : 'async',
+    config: preservedConfig,
+  });
+  const newRoomCode = created.room.roomCode;
+
+  if (cacheKey) {
+    const won = await cache.add(cacheKey, newRoomCode, { ttl: 60 }).catch(() => true);
+    if (!won) {
+      const winnerCode = await cache.get(cacheKey).catch(() => null);
+      if (winnerCode && typeof winnerCode === 'string' && winnerCode !== newRoomCode) {
+        const joined = await handleJoinGameRoom(ctx, { roomCode: winnerCode }).catch(() => null);
+        if (joined?.room) {
+          return {
+            ok: true,
+            joinedExisting: true,
+            room: joined.room,
+            deliveryStatus: 'joined_existing',
+          };
+        }
+      }
+    }
+  }
+
+  // Auto-invite the previous opponent (from payload or old room participants)
+  let opponentId = Number(payload.opponentUserId || 0);
+  if (!opponentId && oldRoomCode) {
+    const oldParticipants = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, oldRoomCode))
+      .all()
+      .catch(() => []);
+    const opp = (oldParticipants || []).find((p) => Number(p.userId) !== auth.telegramId);
+    if (opp) opponentId = Number(opp.userId);
+  }
+
+  let inviteRes = null;
+  if (opponentId && opponentId !== auth.telegramId) {
+    inviteRes = await handleSendGameInvite(ctx, {
+      targetUserId: opponentId,
+      roomCode: newRoomCode,
+      gameId,
+    }).catch(() => null);
+  }
+
+  return {
+    ok: true,
+    joinedExisting: false,
+    room: created.room,
+    invite: inviteRes?.invite || null,
+    deliveryStatus: inviteRes?.deliveryStatus || 'no_opponent',
   };
 }
 

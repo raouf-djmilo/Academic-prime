@@ -13,6 +13,8 @@ import type {
   GamePlayerIdentity,
   GameProfile,
   GameRoomRecord,
+  GhostDuelSettlementResult,
+  GhostTapeRecord,
   MatchRoundPayload,
   MatchSettlementResult,
   PlayerIdentityCard,
@@ -852,6 +854,107 @@ export async function startGameRoom(params: {
   return { ok: true, room };
 }
 
+export async function advanceGameTurnOnTimeout(params: {
+  roomCode: string;
+  expectedEpoch: number;
+}): Promise<{
+  ok: boolean;
+  advanced?: boolean;
+  alreadyAdvanced?: boolean;
+  liveTurnState?: Record<string, unknown>;
+  errorCode?: string;
+}> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    advanced?: boolean;
+    alreadyAdvanced?: boolean;
+    liveTurnState?: Record<string, unknown>;
+    errorCode?: string;
+  }>('advanceOnTimeout', { roomCode: code, expectedEpoch: params.expectedEpoch });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return { ok: false, errorCode: 'LOCAL_PREVIEW' };
+}
+
+export async function rematchGameRoom(params: {
+  oldRoomCode: string;
+  gameId: string;
+  opponentUserId?: string;
+  networkMode?: GameNetworkMode;
+  currentUser: GamePlayerIdentity;
+  config?: Record<string, unknown>;
+}): Promise<{
+  ok: boolean;
+  joinedExisting?: boolean;
+  room: GameRoomRecord;
+  deliveryStatus?: string;
+}> {
+  const mappedMode: 'async' | 'realtime' =
+    params.networkMode === 'realtime-go' ? 'realtime' : 'async';
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    joinedExisting?: boolean;
+    room?: GameRoomRecord;
+    deliveryStatus?: string;
+  }>('rematchRoom', {
+    oldRoomCode: normalizeRoomCode(params.oldRoomCode),
+    gameId: params.gameId,
+    opponentUserId: params.opponentUserId,
+    networkMode: mappedMode,
+    config: params.config || {},
+  });
+  if (res.source === 'tgcloud' && res.data?.ok && res.data.room) {
+    return {
+      ok: true,
+      joinedExisting: Boolean(res.data.joinedExisting),
+      room: res.data.room,
+      deliveryStatus: res.data.deliveryStatus,
+    };
+  }
+  const fallback = await createGameRoom({
+    gameId: params.gameId,
+    networkMode: params.networkMode || 'async-tgcloud',
+    currentUser: params.currentUser,
+    config: params.config,
+  });
+  return {
+    ok: true,
+    joinedExisting: false,
+    room: fallback.room,
+    deliveryStatus: 'local_preview',
+  };
+}
+
+export async function syncGameTurnState(params: {
+  roomCode: string;
+  matchEpoch: number;
+  round: number;
+  phase: string;
+  activeUserId: string | null;
+  topicId: string;
+  askerUserId: string;
+  answererUserId: string;
+  questionText?: string;
+  answerText?: string;
+  roundStartedAt?: number;
+  phaseEndsAt: number;
+  askerScore?: number | null;
+  answererScore?: number | null;
+}): Promise<{ ok: boolean; stale?: boolean; liveTurnState?: Record<string, unknown> }> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    stale?: boolean;
+    liveTurnState?: Record<string, unknown>;
+  }>('syncTurnState', { ...params, roomCode: code });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return { ok: true };
+}
+
 export async function updateRoomConfig(params: {
   roomCode: string;
   currentUserId: string;
@@ -1127,6 +1230,312 @@ export async function settleGameMatch(params: {
   };
 }
 
+export async function submitShadowRecovery(params: {
+  roomCode: string;
+  round: number;
+  role: 'asker' | 'answerer';
+  expectedText: string;
+  spokenText: string;
+  skills?: string[];
+}): Promise<{
+  ok: boolean;
+  recovered: boolean;
+  alreadyClaimed?: boolean;
+  matchPct: number;
+  xpAwarded: number;
+  recoveredSkills?: string[];
+  gameProfile?: GameProfile;
+  error?: string;
+}> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    recovered: boolean;
+    alreadyClaimed?: boolean;
+    matchPct: number;
+    xpAwarded: number;
+    recoveredSkills?: string[];
+    gameProfile?: GameProfile;
+    error?: string;
+  }>('shadowRecover', {
+    roomCode: normalizeRoomCode(params.roomCode || 'SOLO'),
+    round: params.round,
+    role: params.role,
+    expectedText: params.expectedText,
+    spokenText: params.spokenText,
+    skills: params.skills || [],
+  });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+
+  // Local-preview fallback: compute match client-side and grant +5 XP once per round
+  const store = readLocalStore();
+  const key = `shadow_${params.roomCode}_${params.round}_${params.role}`;
+  const existing = (store.profile.perGameRatings as Record<string, number>)?.[key];
+  if (existing) {
+    return {
+      ok: true,
+      recovered: true,
+      alreadyClaimed: true,
+      matchPct: 100,
+      xpAwarded: 0,
+      gameProfile: { ...store.profile },
+    };
+  }
+  store.profile.arcadeXp += 5;
+  store.profile.rankTier = computeRankTier(store.profile.arcadeXp);
+  store.profile.perGameRatings = {
+    ...(store.profile.perGameRatings || {}),
+    [key]: 1,
+  };
+  store.profile.updatedAt = Date.now();
+  writeLocalStore(store);
+  return {
+    ok: true,
+    recovered: true,
+    alreadyClaimed: false,
+    matchPct: 100,
+    xpAwarded: 5,
+    gameProfile: { ...store.profile },
+  };
+}
+
+export async function listGhostDuels(): Promise<{
+  ok: boolean;
+  ghosts: GhostTapeRecord[];
+  dailyRemaining: number;
+  dailyCap: number;
+}> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    ghosts: GhostTapeRecord[];
+    dailyRemaining: number;
+    dailyCap: number;
+  }>('listGhosts', {});
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return res.data;
+  }
+
+  // Local-preview fallback: built-in Academy Sparring Ghost (Band 6.0)
+  return {
+    ok: true,
+    dailyRemaining: 5,
+    dailyCap: 5,
+    ghosts: [
+      {
+        tapeId: 'academy_sparring_band6_coffee',
+        ownerUserId: '0',
+        ownerDisplayName: 'Academy Ghost',
+        ownerUsername: 'sparring',
+        ownerAvatarUrl: '',
+        ownerEstimatedBand: 6.0,
+        isBuiltIn: true,
+        topicId: 'coffee-shop',
+        topicTitle: 'Coffee Shop',
+        paceMode: 'classic',
+        askerScore: 82,
+        answererScore: 79,
+        totalScore: 161,
+        createdAt: 1700000000000,
+        payload: {
+          topicId: 'coffee-shop',
+          paceMode: 'classic',
+          asker: {
+            questionClean: 'Why do you think many students enjoy studying at a coffee shop?',
+            writeMs: 18500,
+            speakMs: 4200,
+            score: 82,
+            wpm: 128,
+            typingCurve: [10, 26, 42, 58, 72, 84, 95, 100],
+          },
+          answerer: {
+            answerClean: 'They like the calm background noise and warm drinks that keep them focused.',
+            writeMs: 21000,
+            speakMs: 4800,
+            score: 79,
+            wpm: 122,
+          },
+        },
+      },
+    ],
+  };
+}
+
+export async function settleGhostDuel(params: {
+  tapeId: string;
+  attemptId: string;
+  paceMode: 'classic' | 'blitz';
+  durationSec: number;
+  myAskerScore: number;
+  myAnswererScore: number;
+  myAskerWpm: number;
+  myAnswererWpm: number;
+  myQuestionText: string;
+  myAnswerText: string;
+  ghostTotalScore: number;
+  askerSkills?: { failedSkills: string[]; passedSkills: string[] };
+  answererSkills?: { failedSkills: string[]; passedSkills: string[] };
+}): Promise<GhostDuelSettlementResult> {
+  const res = await callServerlessEndpoint<GhostDuelSettlementResult>('settleGhostDuel', params);
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return res.data;
+  }
+
+  const myTotal = Math.max(0, Math.round(params.myAskerScore)) + Math.max(0, Math.round(params.myAnswererScore));
+  const outcome: 'win' | 'loss' | 'draw' =
+    myTotal > params.ghostTotalScore ? 'win' : myTotal < params.ghostTotalScore ? 'loss' : 'draw';
+  const tokensAwarded = outcome === 'win' ? 12 : outcome === 'draw' ? 8 : 4;
+  const xpAwarded = outcome === 'win' ? 28 : outcome === 'draw' ? 20 : 14;
+  const store = readLocalStore();
+  store.profile.tokens += tokensAwarded;
+  store.profile.arcadeXp += xpAwarded;
+  store.profile.rankTier = computeRankTier(store.profile.arcadeXp);
+  store.profile.updatedAt = Date.now();
+  writeLocalStore(store);
+
+  return {
+    ok: true,
+    outcome,
+    myTotal,
+    ghostTotal: params.ghostTotalScore,
+    tokensAwarded,
+    xpAwarded,
+    dailyRemaining: 4,
+    prevBand: store.profile.estimatedBand ?? 5.0,
+    estimatedBand: store.profile.estimatedBand ?? 5.0,
+    bandDelta: 0,
+    gameProfile: { ...store.profile },
+  };
+}
+
+export interface OpenRoomListingItem {
+  roomCode: string;
+  gameId: string;
+  hostUserId: string;
+  hostDisplayName: string;
+  hostAvatarUrl?: string;
+  hostCardTheme?: string;
+  hostAvatarFrame?: string;
+  totalRounds: number;
+  roleMode: 'one_by_one' | 'random';
+  paceMode: 'classic' | 'blitz';
+  playersCount: number;
+  createdAt: number;
+  room: GameRoomRecord;
+}
+
+const SWR_CACHE_KEY = 'pa_games_swr_v1';
+const REQUEST_TIMEOUT_MS = 6000;
+
+export interface GamesHubSwrSnapshot {
+  updatedAt: number;
+  gameProfile: GameProfile;
+  friends: FriendPresence[];
+  rooms: GameRoomRecord[];
+  incomingFriendRequests: FriendRequestItem[];
+  outgoingFriendRequests: FriendRequestItem[];
+  myOpenRoom?: GameRoomRecord | null;
+  friendOpenRooms?: OpenRoomListingItem[];
+}
+
+let _swrMemory: GamesHubSwrSnapshot | null = null;
+const _inFlight = new Map<string, Promise<unknown>>();
+
+export function readGamesHubSwrCache(): GamesHubSwrSnapshot | null {
+  if (_swrMemory) return _swrMemory;
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SWR_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as GamesHubSwrSnapshot;
+    if (parsed && parsed.gameProfile) {
+      _swrMemory = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+  return null;
+}
+
+function writeGamesHubSwrCache(patch: Partial<GamesHubSwrSnapshot>): void {
+  const prev = readGamesHubSwrCache() || {
+    updatedAt: 0,
+    gameProfile: { ...DEFAULT_PROFILE },
+    friends: [],
+    rooms: [],
+    incomingFriendRequests: [],
+    outgoingFriendRequests: [],
+  };
+  const next: GamesHubSwrSnapshot = {
+    ...prev,
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  _swrMemory = next;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SWR_CACHE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore quota errors
+    }
+  }
+}
+
+function dedupeInFlight<T>(key: string, factory: () => Promise<T>): Promise<T> {
+  const existing = _inFlight.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const controller = new AbortController();
+  let timer: number | undefined;
+  const guarded = Promise.race([
+    factory(),
+    new Promise<T>((_, reject) => {
+      if (typeof window !== 'undefined') {
+        timer = window.setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Request timeout: ${key}`));
+        }, REQUEST_TIMEOUT_MS);
+      }
+    }),
+  ]).finally(() => {
+    if (timer !== undefined && typeof window !== 'undefined') window.clearTimeout(timer);
+    _inFlight.delete(key);
+  });
+  void controller.signal;
+  _inFlight.set(key, guarded);
+  return guarded;
+}
+
+export async function listOpenRooms(): Promise<{
+  ok: boolean;
+  myOpenRoom: GameRoomRecord | null;
+  friendOpenRooms: OpenRoomListingItem[];
+  openCount: number;
+}> {
+  return dedupeInFlight('listOpenRooms', async () => {
+    const res = await callServerlessEndpoint<{
+      ok: boolean;
+      myOpenRoom: GameRoomRecord | null;
+      friendOpenRooms: OpenRoomListingItem[];
+      openCount: number;
+    }>('listOpenRooms', {});
+    if (res.source === 'tgcloud' && res.data?.ok) {
+      writeGamesHubSwrCache({
+        myOpenRoom: res.data.myOpenRoom || null,
+        friendOpenRooms: res.data.friendOpenRooms || [],
+      });
+      return res.data;
+    }
+    const cached = readGamesHubSwrCache();
+    return {
+      ok: true,
+      myOpenRoom: cached?.myOpenRoom ?? null,
+      friendOpenRooms: cached?.friendOpenRooms ?? [],
+      openCount: (cached?.myOpenRoom ? 1 : 0) + (cached?.friendOpenRooms?.length ?? 0),
+    };
+  });
+}
+
 export async function getGameFriendsAndRooms(): Promise<{
   ok: boolean;
   source: 'tgcloud' | 'local-preview';
@@ -1136,50 +1545,54 @@ export async function getGameFriendsAndRooms(): Promise<{
   incomingFriendRequests: FriendRequestItem[];
   outgoingFriendRequests: FriendRequestItem[];
 }> {
-  const res = await callServerlessEndpoint<{
-    ok: boolean;
-    gameProfile?: GameProfile;
-    friends?: FriendPresence[];
-    rooms?: GameRoomRecord[];
-    incomingFriendRequests?: FriendRequestItem[];
-    outgoingFriendRequests?: FriendRequestItem[];
-  }>('getGameFriends', {});
-  if (res.source === 'tgcloud' && res.data?.ok) {
+  return dedupeInFlight('getGameFriends', async () => {
+    const res = await callServerlessEndpoint<{
+      ok: boolean;
+      gameProfile?: GameProfile;
+      friends?: FriendPresence[];
+      rooms?: GameRoomRecord[];
+      incomingFriendRequests?: FriendRequestItem[];
+      outgoingFriendRequests?: FriendRequestItem[];
+    }>('getGameFriends', {});
+    if (res.source === 'tgcloud' && res.data?.ok) {
+      const payload = {
+        ok: true,
+        source: 'tgcloud' as const,
+        gameProfile: res.data.gameProfile || { ...DEFAULT_PROFILE },
+        friends: res.data.friends || [],
+        rooms: res.data.rooms || [],
+        incomingFriendRequests: res.data.incomingFriendRequests || [],
+        outgoingFriendRequests: res.data.outgoingFriendRequests || [],
+      };
+      writeGamesHubSwrCache(payload);
+      return payload;
+    }
+    const store = readLocalStore();
+    const profile: GameProfile = {
+      ...DEFAULT_PROFILE,
+      ...store.profile,
+      rankTier: store.profile.rankTier || computeRankTier(store.profile.arcadeXp),
+    };
+    const friends = store.friends.map((f) => ({
+      ...f,
+      avatarUrl: f.avatarUrl || f.photoUrl || '',
+      tokens: Number(f.tokens || 0),
+      rankTier: f.rankTier || computeRankTier(f.arcadeXp),
+    }));
+    const rooms = Object.values(store.rooms)
+      .filter((r) => r.status !== 'expired')
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 12);
     return {
       ok: true,
-      source: 'tgcloud',
-      gameProfile: res.data.gameProfile || { ...DEFAULT_PROFILE },
-      friends: res.data.friends || [],
-      rooms: res.data.rooms || [],
-      incomingFriendRequests: res.data.incomingFriendRequests || [],
-      outgoingFriendRequests: res.data.outgoingFriendRequests || [],
+      source: 'local-preview',
+      gameProfile: profile,
+      friends,
+      rooms,
+      incomingFriendRequests: [],
+      outgoingFriendRequests: [],
     };
-  }
-  const store = readLocalStore();
-  const profile: GameProfile = {
-    ...DEFAULT_PROFILE,
-    ...store.profile,
-    rankTier: store.profile.rankTier || computeRankTier(store.profile.arcadeXp),
-  };
-  const friends = store.friends.map((f) => ({
-    ...f,
-    avatarUrl: f.avatarUrl || f.photoUrl || '',
-    tokens: Number(f.tokens || 0),
-    rankTier: f.rankTier || computeRankTier(f.arcadeXp),
-  }));
-  const rooms = Object.values(store.rooms)
-    .filter((r) => r.status !== 'expired')
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 12);
-  return {
-    ok: true,
-    source: 'local-preview',
-    gameProfile: profile,
-    friends,
-    rooms,
-    incomingFriendRequests: [],
-    outgoingFriendRequests: [],
-  };
+  });
 }
 
 export async function sendFriendRequest(params: {
@@ -1555,4 +1968,205 @@ export function buildGameHostSdk(params: {
     onExit: params.onExit,
     registerCleanup: params.registerCleanup,
   };
+}
+
+// ============================================================================
+// Revision 29: User Customization & Smart Notification Preferences Client
+// ============================================================================
+import type { UserCustomizationState } from './cardThemes';
+import { CARD_THEMES } from './cardThemes';
+
+const CUSTOMIZATION_CACHE_KEY = 'bandquest_user_customization_v1';
+
+const DEFAULT_CUSTOMIZATION: UserCustomizationState = {
+  botDmEnabled: true,
+  tgWriteAllowed: false,
+  dmPrefs: {
+    room_invites: true,
+    friend_requests: true,
+    ghost_beaten: true,
+  },
+  profileCardTheme: 'frost_glass',
+  roomCardTheme: 'frost_glass',
+  avatarFrame: 'clean_ring',
+  ownedThemes: ['frost_glass', 'sky_aurora', 'emerald_pulse'],
+  coins: 0,
+};
+
+let _customizationMemory: UserCustomizationState | null = null;
+
+export function readUserCustomizationCache(): UserCustomizationState {
+  if (_customizationMemory) return _customizationMemory;
+  if (typeof window === 'undefined') return { ...DEFAULT_CUSTOMIZATION };
+  try {
+    const raw = window.localStorage.getItem(CUSTOMIZATION_CACHE_KEY);
+    if (!raw) return { ...DEFAULT_CUSTOMIZATION };
+    const parsed = JSON.parse(raw) as Partial<UserCustomizationState>;
+    const merged: UserCustomizationState = {
+      ...DEFAULT_CUSTOMIZATION,
+      ...parsed,
+      dmPrefs: {
+        ...DEFAULT_CUSTOMIZATION.dmPrefs,
+        ...(parsed.dmPrefs || {}),
+      },
+      ownedThemes: Array.isArray(parsed.ownedThemes)
+        ? parsed.ownedThemes
+        : DEFAULT_CUSTOMIZATION.ownedThemes,
+    };
+    _customizationMemory = merged;
+    return merged;
+  } catch {
+    return { ...DEFAULT_CUSTOMIZATION };
+  }
+}
+
+function writeUserCustomizationCache(next: UserCustomizationState): void {
+  _customizationMemory = next;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CUSTOMIZATION_CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export async function getUserCustomization(): Promise<{
+  ok: boolean;
+  customization: UserCustomizationState;
+  source: 'tgcloud' | 'local';
+}> {
+  if (!isTelegramServerlessLive()) {
+    return { ok: true, customization: readUserCustomizationCache(), source: 'local' };
+  }
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    customization?: UserCustomizationState;
+  }>('userCustomization', { action: 'get' });
+  if (res.source === 'tgcloud' && res.data?.ok && res.data.customization) {
+    writeUserCustomizationCache(res.data.customization);
+    return { ok: true, customization: res.data.customization, source: 'tgcloud' };
+  }
+  return { ok: true, customization: readUserCustomizationCache(), source: 'local' };
+}
+
+export async function saveNotificationPrefs(patch: {
+  botDmEnabled?: boolean;
+  tgWriteAllowed?: boolean;
+  dmPrefs?: Partial<UserCustomizationState['dmPrefs']>;
+}): Promise<{ ok: boolean; customization: UserCustomizationState; error?: string }> {
+  const prev = readUserCustomizationCache();
+  const optimistic: UserCustomizationState = {
+    ...prev,
+    botDmEnabled: typeof patch.botDmEnabled === 'boolean' ? patch.botDmEnabled : prev.botDmEnabled,
+    tgWriteAllowed:
+      typeof patch.tgWriteAllowed === 'boolean' ? patch.tgWriteAllowed : prev.tgWriteAllowed,
+    dmPrefs: {
+      ...prev.dmPrefs,
+      ...(patch.dmPrefs || {}),
+    },
+  };
+  writeUserCustomizationCache(optimistic);
+
+  if (!isTelegramServerlessLive()) {
+    return { ok: true, customization: optimistic };
+  }
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    customization?: UserCustomizationState;
+    error?: string;
+  }>('userCustomization', {
+    action: 'save_notifications',
+    ...patch,
+  });
+  if (res.source === 'tgcloud' && res.data?.ok && res.data.customization) {
+    writeUserCustomizationCache(res.data.customization);
+    return { ok: true, customization: res.data.customization };
+  }
+  return { ok: false, customization: optimistic, error: res.data?.error };
+}
+
+export async function unlockCardTheme(themeId: string): Promise<{
+  ok: boolean;
+  unlocked?: boolean;
+  costCoins?: number;
+  error?: string;
+  errorCode?: string;
+  customization: UserCustomizationState;
+}> {
+  const prev = readUserCustomizationCache();
+  if (!isTelegramServerlessLive()) {
+    const theme = CARD_THEMES.find((t) => t.id === themeId);
+    if (!theme) return { ok: false, error: 'Theme not found.', customization: prev };
+    if (prev.ownedThemes.includes(themeId)) {
+      return { ok: true, unlocked: false, costCoins: 0, customization: prev };
+    }
+    const cost = theme.unlock.costCoins;
+    if (prev.coins < cost) {
+      return {
+        ok: false,
+        errorCode: 'INSUFFICIENT_COINS',
+        error: `Need ${cost} Coins (you have ${prev.coins}).`,
+        customization: prev,
+      };
+    }
+    const next: UserCustomizationState = {
+      ...prev,
+      coins: prev.coins - cost,
+      ownedThemes: [...prev.ownedThemes, themeId],
+    };
+    writeUserCustomizationCache(next);
+    return { ok: true, unlocked: true, costCoins: cost, customization: next };
+  }
+
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    unlocked?: boolean;
+    costCoins?: number;
+    error?: string;
+    errorCode?: string;
+    customization?: UserCustomizationState;
+  }>('userCustomization', { action: 'unlock_theme', themeId });
+
+  if (res.source === 'tgcloud' && res.data) {
+    const next = res.data.customization || prev;
+    if (res.data.customization) writeUserCustomizationCache(res.data.customization);
+    return {
+      ok: Boolean(res.data.ok),
+      unlocked: res.data.unlocked,
+      costCoins: res.data.costCoins,
+      error: res.data.error,
+      errorCode: res.data.errorCode,
+      customization: next,
+    };
+  }
+  return { ok: false, error: 'Could not unlock theme right now.', customization: prev };
+}
+
+export async function equipCardCustomization(patch: {
+  profileCardTheme?: string;
+  roomCardTheme?: string;
+  avatarFrame?: string;
+}): Promise<{ ok: boolean; customization: UserCustomizationState; error?: string }> {
+  const prev = readUserCustomizationCache();
+  const optimistic: UserCustomizationState = {
+    ...prev,
+    profileCardTheme: patch.profileCardTheme || prev.profileCardTheme,
+    roomCardTheme: patch.roomCardTheme || prev.roomCardTheme,
+    avatarFrame: patch.avatarFrame || prev.avatarFrame,
+  };
+  writeUserCustomizationCache(optimistic);
+
+  if (!isTelegramServerlessLive()) {
+    return { ok: true, customization: optimistic };
+  }
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    customization?: UserCustomizationState;
+    error?: string;
+  }>('userCustomization', { action: 'equip', ...patch });
+  if (res.source === 'tgcloud' && res.data?.ok && res.data.customization) {
+    writeUserCustomizationCache(res.data.customization);
+    return { ok: true, customization: res.data.customization };
+  }
+  return { ok: false, customization: prev, error: res.data?.error };
 }

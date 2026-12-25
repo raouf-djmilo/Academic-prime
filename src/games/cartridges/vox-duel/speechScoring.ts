@@ -574,7 +574,7 @@ export function classifyPaceBand(wpm: number): {
   if (wpm < 90) return { paceLabel: 'Slow', paceHint: 'Try linking words smoothly' };
   if (wpm < 110) return { paceLabel: 'Steady', paceHint: 'Clear and measured' };
   if (wpm <= 155) return { paceLabel: 'Natural & Confident', paceHint: 'Target fluency band' };
-  if (wpm <= 165) return { paceLabel: 'Steady', paceHint: 'Slightly brisk' };
+  if (wpm <= 170) return { paceLabel: 'Brisk', paceHint: 'Slightly brisk — ease up a little' };
   return { paceLabel: 'Fast', paceHint: 'Slow down slightly' };
 }
 

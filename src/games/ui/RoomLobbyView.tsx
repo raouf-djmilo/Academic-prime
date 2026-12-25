@@ -26,6 +26,7 @@ import {
   formatScheduleSummary,
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
+import { warmVoxAuditWorker } from '../cartridges/vox-duel/auditContract';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar, type PlayerAvatarProps } from './PlayerAvatar';
 import type {
@@ -119,6 +120,12 @@ export function RoomLobbyView({
   const isHost = currentUser.telegramId === room.hostUserId;
   const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
   const isVoxDuel = room.gameId === 'vox-duel';
+
+  useEffect(() => {
+    if (isVoxDuel) {
+      warmVoxAuditWorker();
+    }
+  }, [isVoxDuel]);
   const matchConfig = normalizeVoxMatchConfig(room.config);
   const currentConfigVersion = Math.max(1, Number(matchConfig.configVersion || 1));
   const isGuestReady =
@@ -211,7 +218,7 @@ export function RoomLobbyView({
             <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#F1F5F9]">
               <p className="text-[12px] font-black text-[#0F172A] truncate">{bannerTitle}</p>
               <span className="text-[10px] font-extrabold text-[#B45309] inline-flex items-center gap-0.5 num-tabular shrink-0">
-                <Trophy className="w-3 h-3 text-[#D97706]" strokeWidth={2.3} />+{estWinTokens} Tokens
+                <Trophy className="w-3 h-3 text-[#D97706]" strokeWidth={2.3} />+{estWinTokens} Coins
               </span>
             </div>
           )}
@@ -573,7 +580,7 @@ export function RoomLobbyView({
                 Win Est.
               </p>
               <p className="text-[11.5px] font-black text-[#B45309] num-tabular whitespace-nowrap">
-                +30 Tokens
+                +30 Coins
               </p>
             </div>
             <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
@@ -628,20 +635,12 @@ export function RoomLobbyView({
                 <Plus className="w-4 h-4" strokeWidth={2.6} />
                 <span>Invite Friend</span>
               </button>
-              <button
-                type="button"
-                disabled={busyLobbyAction}
-                onClick={() => onStart(true)}
-                className="w-full h-8 rounded-xl text-xs font-extrabold text-[#475569] hover:text-[#0F172A] transition-colors"
-              >
-                Practice Solo While Waiting
-              </button>
               {onHostCloseRoom && (
                 <button
                   type="button"
                   disabled={busyLobbyAction}
                   onClick={onHostCloseRoom}
-                  className="w-full h-7 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  className="w-full h-8 rounded-xl text-[11.5px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
                 >
                   Close Room
                 </button>

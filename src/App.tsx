@@ -75,6 +75,8 @@ import {
 import type { FriendRequestItem, GameInvite, GameRoomRecord } from './games/core/types';
 import { isTelegramServerlessLive } from './services/tgServerless';
 import { InviteGlassModal } from './games/ui/InviteGlassModal';
+import { StreakSheet } from './components/StreakSheet';
+import { readGamesHubSwrCache } from './games/core/roomClient';
 
 const LessonModal = lazy(() =>
   import('./components/LessonModal').then((m) => ({ default: m.LessonModal }))
@@ -87,9 +89,6 @@ const VocabSrs = lazy(() =>
 );
 const ProfileHub = lazy(() =>
   import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
-);
-const StreakSheet = lazy(() =>
-  import('./components/StreakSheet').then((m) => ({ default: m.StreakSheet }))
 );
 
 export default function App() {
@@ -124,6 +123,14 @@ export default function App() {
   const [incomingInvite, setIncomingInvite] = useState<GameInvite | null>(null);
   const [incomingFriendReq, setIncomingFriendReq] = useState<FriendRequestItem | null>(null);
   const [pendingGamesCount, setPendingGamesCount] = useState(0);
+  const [gameHudStats, setGameHudStats] = useState<{ coins: number; arcadeXp: number }>(() => {
+    const cached = readGamesHubSwrCache();
+    return {
+      coins: Number(cached?.gameProfile?.tokens || 0),
+      arcadeXp: Number(cached?.gameProfile?.arcadeXp || 0),
+    };
+  });
+  const [gamesMounted, setGamesMounted] = useState<boolean>(() => activeTab === 'games');
   const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
@@ -179,6 +186,39 @@ export default function App() {
       cleanupFreeze();
     };
   }, []);
+
+  // Keep GamesHub mounted after first visit (instant <16ms tab switch) + idle-prefetch its chunk
+  useEffect(() => {
+    if (activeTab === 'games' && !gamesMounted) setGamesMounted(true);
+  }, [activeTab, gamesMounted]);
+
+  useEffect(() => {
+    if (!bootstrapReady) return;
+    const t = window.setTimeout(() => {
+      import('./games/ui/GamesHub').catch(() => {});
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [bootstrapReady]);
+
+  // Hydrate Global TopHud Coins & Arcade XP lazily once auth bootstrap finishes
+  useEffect(() => {
+    if (!bootstrapReady) return;
+    let cancelled = false;
+    import('./games/core/roomClient')
+      .then((mod) => mod.getGameFriendsAndRooms())
+      .then((res) => {
+        if (!cancelled && res?.gameProfile) {
+          setGameHudStats({
+            coins: Number(res.gameProfile.tokens || 0),
+            arcadeXp: Number(res.gameProfile.arcadeXp || 0),
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapReady]);
 
   // Revision 19B/20C: Visibility-aware Presence Heartbeat (8s visible, paused hidden)
   // + fast 3s incoming match-invite poller for global Liquid Glass InviteGlassModal.
@@ -568,12 +608,15 @@ export default function App() {
         user={user}
         flameState={flameState}
         justIgnited={justIgnited}
+        coins={gameHudStats.coins}
+        arcadeXp={gameHudStats.arcadeXp}
         onOpenBandRadar={() => {
           setAutoExpandRadar(true);
           setActiveTab('profile');
         }}
         onOpenProfile={() => setActiveTab('profile')}
         onOpenStreak={() => setStreakOpen(true)}
+        onOpenArena={() => setActiveTab('games')}
       />
 
       <main className="flex-1">
@@ -589,45 +632,51 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'games' && (
-          <LazyErrorBoundary>
-            <Suspense fallback={<LazyLoadingFallback />}>
-              <GamesHub
-                currentUser={{
-                  telegramId: user.telegramUserId || 'local-learner',
-                  displayName: user.displayName || 'Learner',
-                  username: user.username,
-                  photoUrl: user.photoUrl,
-                }}
-                units={UNIT_MODULES}
-                pendingRoomCode={pendingRoomCode}
-                pendingAcceptedRoom={pendingAcceptedRoom}
-                pendingDeepLink={pendingDeepLink}
-                authReady={bootstrapReady}
-                splashDone={splashDone}
-                consumedDeepLinks={consumedDeepLinksRef.current}
-                openFriendsTab={openFriendsTab}
-                friendsRefreshNonce={friendsRefreshNonce}
-                onPendingRoomHandled={() => setPendingRoomCode(null)}
-                onPendingAcceptedRoomHandled={() => setPendingAcceptedRoom(null)}
-                onConsumeDeepLink={(key) => {
-                  consumedDeepLinksRef.current.add(key);
-                  setPendingDeepLink((cur) => (cur?.key === key ? null : cur));
-                }}
-                onPendingRequestsCountChange={(count) => setPendingGamesCount(count)}
-                onActiveRoomChange={(code) => {
-                  activeRoomCodeRef.current = code;
-                  if (code) {
-                    const upper = code.toUpperCase();
-                    setIncomingInvite((cur) =>
-                      cur && cur.roomCode.toUpperCase() === upper ? null : cur
-                    );
+        {gamesMounted && (
+          <div className={activeTab === 'games' ? '' : 'hidden'} aria-hidden={activeTab !== 'games'}>
+            <LazyErrorBoundary>
+              <Suspense fallback={<LazyLoadingFallback />}>
+                <GamesHub
+                  isVisible={activeTab === 'games'}
+                  currentUser={{
+                    telegramId: user.telegramUserId || 'local-learner',
+                    displayName: user.displayName || 'Learner',
+                    username: user.username,
+                    photoUrl: user.photoUrl,
+                  }}
+                  units={UNIT_MODULES}
+                  pendingRoomCode={pendingRoomCode}
+                  pendingAcceptedRoom={pendingAcceptedRoom}
+                  pendingDeepLink={pendingDeepLink}
+                  authReady={bootstrapReady}
+                  splashDone={splashDone}
+                  consumedDeepLinks={consumedDeepLinksRef.current}
+                  openFriendsTab={openFriendsTab}
+                  friendsRefreshNonce={friendsRefreshNonce}
+                  onPendingRoomHandled={() => setPendingRoomCode(null)}
+                  onPendingAcceptedRoomHandled={() => setPendingAcceptedRoom(null)}
+                  onConsumeDeepLink={(key) => {
+                    consumedDeepLinksRef.current.add(key);
+                    setPendingDeepLink((cur) => (cur?.key === key ? null : cur));
+                  }}
+                  onPendingRequestsCountChange={(count) => setPendingGamesCount(count)}
+                  onGameProfileChange={(gp) =>
+                    setGameHudStats({ coins: gp.tokens, arcadeXp: gp.arcadeXp })
                   }
-                }}
-                onSaveToSrs={handleSaveToSrs}
-              />
-            </Suspense>
-          </LazyErrorBoundary>
+                  onActiveRoomChange={(code) => {
+                    activeRoomCodeRef.current = code;
+                    if (code) {
+                      const upper = code.toUpperCase();
+                      setIncomingInvite((cur) =>
+                        cur && cur.roomCode.toUpperCase() === upper ? null : cur
+                      );
+                    }
+                  }}
+                  onSaveToSrs={handleSaveToSrs}
+                />
+              </Suspense>
+            </LazyErrorBoundary>
+          </div>
         )}
 
         {activeTab === 'vocab' && (
@@ -651,6 +700,10 @@ export default function App() {
                 user={user}
                 units={UNIT_MODULES}
                 selectedUnitId={selectedUnitId}
+                coins={gameHudStats.coins}
+                onCoinsChange={(nextCoins) =>
+                  setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
+                }
                 autoExpandRadar={autoExpandRadar}
                 onRadarAutoExpanded={() => setAutoExpandRadar(false)}
                 onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
@@ -756,24 +809,20 @@ export default function App() {
       />
 
       {streakOpen && (
-        <LazyErrorBoundary>
-          <Suspense fallback={<LazyLoadingFallback variant="overlay" />}>
-            <StreakSheet
-              open={streakOpen}
-              user={user}
-              flameState={flameState}
-              justIgnited={justIgnited}
-              onClose={() => setStreakOpen(false)}
-              onUpdateSettings={(patch) =>
-                setUser((prev) => ({
-                  ...prev,
-                  ...patch,
-                  timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
-                }))
-              }
-            />
-          </Suspense>
-        </LazyErrorBoundary>
+        <StreakSheet
+          open={streakOpen}
+          user={user}
+          flameState={flameState}
+          justIgnited={justIgnited}
+          onClose={() => setStreakOpen(false)}
+          onUpdateSettings={(patch) =>
+            setUser((prev) => ({
+              ...prev,
+              ...patch,
+              timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
+            }))
+          }
+        />
       )}
 
       {activeLesson && (() => {

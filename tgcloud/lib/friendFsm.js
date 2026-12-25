@@ -116,6 +116,9 @@ export function projectPublicPlayerProfile(userRow, gameProfileRow, presenceRow,
     wins: Math.max(0, Number(gameProfileRow?.wins || 0)),
     losses: Math.max(0, Number(gameProfileRow?.losses || 0)),
     bestWinStreak: Math.max(0, Number(gameProfileRow?.bestWinStreak || 0)),
+    estimatedBand: Number.isFinite(Number(gameProfileRow?.estimatedBand))
+      ? Number(gameProfileRow.estimatedBand)
+      : 5.0,
     memberSince: Math.max(0, Number(userRow?.createdAt || 0)),
     isOnline: Boolean(presenceRow?.isOnline),
     presenceStatus:

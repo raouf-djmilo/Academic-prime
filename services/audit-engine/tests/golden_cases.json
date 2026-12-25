@@ -1,0 +1,339 @@
+[
+  {
+    "id": "asker_clean_sleep",
+    "role": "asker",
+    "topic": {
+      "id": "night-sleep",
+      "title": "Night Sleep",
+      "conceptGraph": { "core": ["sleep", "bedtime"], "actions": ["wake", "rest"], "objects": ["night", "bed"] }
+    },
+    "writtenText": "What time did you go to sleep last night?",
+    "spokenText": "What time did you go to sleep last night",
+    "acoustics": { "durationSec": 3.8, "activeSpeechSec": 3.6, "voicedSec": 3.0 },
+    "expect": { "minWrite": 90, "minTopic": 80, "minCoherence": 80, "maxFixes": 0 }
+  },
+  {
+    "id": "asker_word_order_much_like_bus",
+    "role": "asker",
+    "topic": {
+      "id": "public-transport",
+      "title": "Public Transport",
+      "conceptGraph": { "core": ["bus", "transport"], "actions": ["ride", "commute"], "objects": ["ticket", "station"] }
+    },
+    "writtenText": "How do you much like bus?",
+    "spokenText": "How do you much like bus",
+    "acoustics": { "durationSec": 3.0, "activeSpeechSec": 2.8, "voicedSec": 2.2 },
+    "expect": { "maxWrite": 65, "maxCoherenceProb": 0.45, "mustFixSource": "coherence" }
+  },
+  {
+    "id": "asker_doing_morining_cofe",
+    "role": "asker",
+    "topic": {
+      "id": "morning-routine",
+      "title": "Morning Routine",
+      "conceptGraph": { "core": ["morning", "routine"], "actions": ["wake", "drink"], "objects": ["coffee", "breakfast"] }
+    },
+    "writtenText": "What do you doing in the morining after cofe?",
+    "spokenText": "What do you do in the morning after coffee",
+    "acoustics": { "durationSec": 4.2, "activeSpeechSec": 4.0, "voicedSec": 3.2 },
+    "expect": {
+      "maxWrite": 65,
+      "mustFixPair": ["doing", "do"],
+      "mustContainUpgrade": "What do you do in the morning after coffee?"
+    }
+  },
+  {
+    "id": "asker_voice_guided_mayzin",
+    "role": "asker",
+    "topic": {
+      "id": "ocean-beaches",
+      "title": "Ocean Beaches",
+      "conceptGraph": { "core": ["beach", "ocean"], "actions": ["swim", "relax"], "objects": ["sand", "summer"] }
+    },
+    "writtenText": "Do you think the beach looks mayzin in summer?",
+    "spokenText": "Do you think the beach looks amazing in summer",
+    "acoustics": { "durationSec": 4.0, "activeSpeechSec": 3.9, "voicedSec": 3.1 },
+    "expect": {
+      "mustFixPair": ["mayzin", "amazing"],
+      "mustFixSource": "phonetic_repair"
+    }
+  },
+  {
+    "id": "asker_voice_guided_enghaf",
+    "role": "asker",
+    "topic": {
+      "id": "night-sleep",
+      "title": "Night Sleep",
+      "conceptGraph": { "core": ["sleep", "rest"], "actions": ["get", "need"], "objects": ["hours", "night"] }
+    },
+    "writtenText": "Do you get enghaf sleep every night?",
+    "spokenText": "Do you get enough sleep every night",
+    "acoustics": { "durationSec": 3.2, "activeSpeechSec": 3.0, "voicedSec": 2.4 },
+    "expect": {
+      "mustFixPair": ["enghaf", "enough"],
+      "mustFixSource": "phonetic_repair"
+    }
+  },
+  {
+    "id": "asker_in_future_collocation",
+    "role": "asker",
+    "topic": {
+      "id": "dream-career",
+      "title": "Dream Career",
+      "conceptGraph": { "core": ["career", "future"], "actions": ["want", "work"], "objects": ["job", "goal"] }
+    },
+    "writtenText": "What do you want to do in future?",
+    "spokenText": "What do you want to do in the future",
+    "acoustics": { "durationSec": 3.6, "activeSpeechSec": 3.4, "voicedSec": 2.8 },
+    "expect": {
+      "mustFixPair": ["in future", "in the future"],
+      "mustContainUpgrade": "in the future"
+    }
+  },
+  {
+    "id": "asker_go_to_beach_collocation",
+    "role": "asker",
+    "topic": {
+      "id": "ocean-beaches",
+      "title": "Ocean Beaches",
+      "conceptGraph": { "core": ["beach", "ocean"], "actions": ["go", "swim"], "objects": ["summer", "waves"] }
+    },
+    "writtenText": "How often do you go to beach?",
+    "spokenText": "How often do you go to the beach",
+    "acoustics": { "durationSec": 3.0, "activeSpeechSec": 2.8, "voicedSec": 2.2 },
+    "expect": {
+      "mustFixPair": ["go to beach", "go to the beach"],
+      "mustContainUpgrade": "go to the beach"
+    }
+  },
+  {
+    "id": "asker_is_it_you_sleep_overlap",
+    "role": "asker",
+    "topic": {
+      "id": "night-sleep",
+      "title": "Night Sleep",
+      "conceptGraph": { "core": ["sleep", "bed"], "actions": ["go", "wake"], "objects": ["night", "time"] }
+    },
+    "writtenText": "What time is it you sleep last night?",
+    "spokenText": "What time do you sleep last night",
+    "acoustics": { "durationSec": 3.5, "activeSpeechSec": 3.3, "voicedSec": 2.6 },
+    "expect": { "maxWrite": 65, "mustContainUpgrade": "did you go to sleep last night" }
+  },
+  {
+    "id": "asker_manager_noun_in_verb_slot",
+    "role": "asker",
+    "topic": {
+      "id": "time-management",
+      "title": "Time Management",
+      "conceptGraph": { "core": ["time", "schedule"], "actions": ["manage", "plan"], "objects": ["morning", "tasks"] }
+    },
+    "writtenText": "How do you manager your time after morning?",
+    "spokenText": "How do you manage your time in the morning",
+    "acoustics": { "durationSec": 4.0, "activeSpeechSec": 3.8, "voicedSec": 3.0 },
+    "expect": { "maxWrite": 75, "mustFixPair": ["manager", "manage"], "mustContainUpgrade": "in the morning" }
+  },
+  {
+    "id": "asker_missing_of_coffee",
+    "role": "asker",
+    "topic": {
+      "id": "coffee-shop",
+      "title": "Coffee Shop",
+      "conceptGraph": { "core": ["coffee", "cafe"], "actions": ["drink", "order"], "objects": ["morning", "cup"] }
+    },
+    "writtenText": "What taype cofe do you like in the morning?",
+    "spokenText": "What type of coffee do you like in the morning",
+    "acoustics": { "durationSec": 4.1, "activeSpeechSec": 3.9, "voicedSec": 3.1 },
+    "expect": { "maxWrite": 70, "mustFixPair": ["cofe", "coffee"], "mustContainUpgrade": "type of coffee" }
+  },
+  {
+    "id": "asker_what_the_time_extra_article",
+    "role": "asker",
+    "topic": {
+      "id": "night-sleep",
+      "title": "Night Sleep",
+      "conceptGraph": { "core": ["sleep", "night"], "actions": ["go", "rest"], "objects": ["time", "bed"] }
+    },
+    "writtenText": "What the time do you sleep?",
+    "spokenText": "What time do you sleep",
+    "acoustics": { "durationSec": 2.8, "activeSpeechSec": 2.6, "voicedSec": 2.0 },
+    "expect": { "maxWrite": 88, "mustFixPair": ["what the time", "what time"] }
+  },
+  {
+    "id": "asker_missing_subject_do_like",
+    "role": "asker",
+    "topic": {
+      "id": "city-parks",
+      "title": "City Parks",
+      "conceptGraph": { "core": ["park", "city"], "actions": ["walk", "relax"], "objects": ["trees", "weekend"] }
+    },
+    "writtenText": "Do like to walk in the park?",
+    "spokenText": "Do you like to walk in the park",
+    "acoustics": { "durationSec": 3.0, "activeSpeechSec": 2.8, "voicedSec": 2.3 },
+    "expect": { "maxWrite": 88, "mustContainUpgrade": "Do you like" }
+  },
+  {
+    "id": "asker_did_you_going_ing_error",
+    "role": "asker",
+    "topic": {
+      "id": "gym-exercise",
+      "title": "Gym Exercise",
+      "conceptGraph": { "core": ["gym", "exercise"], "actions": ["go", "train"], "objects": ["workout", "yesterday"] }
+    },
+    "writtenText": "Did you going to the gym yesterday?",
+    "spokenText": "Did you go to the gym yesterday",
+    "acoustics": { "durationSec": 3.2, "activeSpeechSec": 3.0, "voicedSec": 2.4 },
+    "expect": { "maxWrite": 80, "mustFixPair": ["going", "go"] }
+  },
+  {
+    "id": "asker_off_topic_spaceship",
+    "role": "asker",
+    "topic": {
+      "id": "barber-shop",
+      "title": "Barber Shop",
+      "conceptGraph": { "core": ["barber", "haircut"], "actions": ["trim", "visit"], "objects": ["salon", "hair"] }
+    },
+    "writtenText": "When did you buy that spaceship rocket yesterday?",
+    "spokenText": "When did you buy that spaceship rocket yesterday",
+    "acoustics": { "durationSec": 3.8, "activeSpeechSec": 3.6, "voicedSec": 2.8 },
+    "expect": { "maxTopic": 30 }
+  },
+  {
+    "id": "answerer_truncated_nothing_in_the_m",
+    "role": "answerer",
+    "topic": {
+      "id": "morning-routine",
+      "title": "Morning Routine",
+      "conceptGraph": { "core": ["morning", "routine"], "actions": ["drink", "wake"], "objects": ["coffee", "breakfast"] }
+    },
+    "questionContext": "What do you do in the morning after coffee?",
+    "writtenText": "Nothing in the m",
+    "spokenText": "Nothing in the",
+    "acoustics": { "durationSec": 2.0, "activeSpeechSec": 1.8, "voicedSec": 1.4 },
+    "expect": { "maxWrite": 50, "expectIncomplete": true, "expectNoUpgrade": true }
+  },
+  {
+    "id": "answerer_broken_beach_clause",
+    "role": "answerer",
+    "topic": {
+      "id": "ocean-beaches",
+      "title": "Ocean Beaches",
+      "conceptGraph": { "core": ["beach", "summer"], "actions": ["visit", "swim"], "objects": ["ocean", "water"] }
+    },
+    "questionContext": "Why do you like the beach?",
+    "writtenText": "The beach in the summer its amazing I liked.",
+    "spokenText": "The beach in the summer it's amazing I liked",
+    "acoustics": { "durationSec": 4.2, "activeSpeechSec": 4.0, "voicedSec": 3.2 },
+    "expect": { "maxWrite": 65, "maxCoherenceProb": 0.45, "mustFixSource": "coherence" }
+  },
+  {
+    "id": "answerer_clean_past_time",
+    "role": "answerer",
+    "topic": {
+      "id": "night-sleep",
+      "title": "Night Sleep",
+      "conceptGraph": { "core": ["sleep", "night"], "actions": ["went", "rest"], "objects": ["bed", "tired"] }
+    },
+    "questionContext": "What time did you go to sleep last night?",
+    "writtenText": "I went to sleep around eleven last night because I was tired.",
+    "spokenText": "I went to sleep around eleven last night because I was tired",
+    "acoustics": { "durationSec": 5.5, "activeSpeechSec": 5.2, "voicedSec": 4.3 },
+    "expect": { "minWrite": 90, "minQaMatch": 85 }
+  },
+  {
+    "id": "answerer_echo_penalty",
+    "role": "answerer",
+    "topic": {
+      "id": "time-management",
+      "title": "Time Management",
+      "conceptGraph": { "core": ["time", "manage"], "actions": ["plan", "schedule"], "objects": ["tasks", "day"] }
+    },
+    "questionContext": "How do you manage your morning time?",
+    "writtenText": "How do you manage your morning time?",
+    "spokenText": "How do you manage your morning time",
+    "acoustics": { "durationSec": 3.2, "activeSpeechSec": 3.0, "voicedSec": 2.4 },
+    "expect": { "maxQaMatch": 35, "maxOverall": 48 }
+  },
+  {
+    "id": "answerer_clean_reason",
+    "role": "answerer",
+    "topic": {
+      "id": "coffee-shop",
+      "title": "Coffee Shop",
+      "conceptGraph": { "core": ["coffee", "morning"], "actions": ["drink", "focus"], "objects": ["work", "cup"] }
+    },
+    "questionContext": "Why do you drink coffee in the morning?",
+    "writtenText": "Because it helps me wake up and focus clearly at work.",
+    "spokenText": "Because it helps me wake up and focus clearly at work",
+    "acoustics": { "durationSec": 4.8, "activeSpeechSec": 4.5, "voicedSec": 3.7 },
+    "expect": { "minWrite": 90, "minQaMatch": 85 }
+  },
+  {
+    "id": "task_past_simple_pass",
+    "role": "asker",
+    "topic": {
+      "id": "night-sleep",
+      "title": "Night Sleep",
+      "conceptGraph": { "core": ["sleep", "night"], "actions": ["go", "wake"], "objects": ["bed", "time"] }
+    },
+    "taskSpec": { "kind": "past_simple", "label": "Past Simple" },
+    "writtenText": "What time did you go to sleep last night?",
+    "spokenText": "What time did you go to sleep last night",
+    "acoustics": { "durationSec": 3.8, "activeSpeechSec": 3.6, "voicedSec": 2.9 },
+    "expect": { "expectTaskPassed": true }
+  },
+  {
+    "id": "task_future_fail",
+    "role": "asker",
+    "topic": {
+      "id": "weekend-plans",
+      "title": "Weekend Plans",
+      "conceptGraph": { "core": ["weekend", "plans"], "actions": ["visit", "do"], "objects": ["family", "park"] }
+    },
+    "taskSpec": { "kind": "future", "label": "Future Tense" },
+    "writtenText": "What do you usually do on weekends?",
+    "spokenText": "What do you usually do on weekends",
+    "acoustics": { "durationSec": 3.2, "activeSpeechSec": 3.0, "voicedSec": 2.4 },
+    "expect": { "expectTaskPassed": false }
+  },
+  {
+    "id": "task_taboo_coffee_fail",
+    "role": "asker",
+    "topic": {
+      "id": "morning-routine",
+      "title": "Morning Routine",
+      "conceptGraph": { "core": ["morning", "routine"], "actions": ["drink", "wake"], "objects": ["coffee", "tea"] }
+    },
+    "taskSpec": { "kind": "taboo_forbid", "label": "No coffee", "tabooWords": ["coffee"] },
+    "writtenText": "Do you drink coffee every morning?",
+    "spokenText": "Do you drink coffee every morning",
+    "acoustics": { "durationSec": 3.0, "activeSpeechSec": 2.8, "voicedSec": 2.2 },
+    "expect": { "expectTaskPassed": false }
+  },
+  {
+    "id": "task_polite_indirect_pass",
+    "role": "asker",
+    "topic": {
+      "id": "libraries",
+      "title": "Libraries",
+      "conceptGraph": { "core": ["library", "books"], "actions": ["study", "read"], "objects": ["quiet", "desk"] }
+    },
+    "taskSpec": { "kind": "polite_indirect", "label": "Polite Indirect" },
+    "writtenText": "Could you tell me why you study at the library?",
+    "spokenText": "Could you tell me why you study at the library",
+    "acoustics": { "durationSec": 4.2, "activeSpeechSec": 4.0, "voicedSec": 3.2 },
+    "expect": { "expectTaskPassed": true, "minWrite": 90 }
+  },
+  {
+    "id": "pace_brisk_156_and_natural_130",
+    "role": "asker",
+    "topic": {
+      "id": "coffee-shop",
+      "title": "Coffee Shop",
+      "conceptGraph": { "core": ["coffee", "cafe"], "actions": ["drink", "order"], "objects": ["morning", "cup"] }
+    },
+    "writtenText": "What kind of coffee do you enjoy most every morning?",
+    "spokenText": "What kind of coffee do you enjoy most every morning",
+    "acoustics": { "durationSec": 3.85, "activeSpeechSec": 3.85, "voicedSec": 3.2 },
+    "expect": { "minWrite": 90, "expectPaceLabel": "Brisk" }
+  }
+]

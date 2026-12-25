@@ -8,6 +8,7 @@ import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
+import { sendGuardedBotDm } from './notificationRouter.js';
 import { friendRequests, gameProfiles, userFriends, users } from '../schema.js';
 import { computeRankTier } from './gameUtils.js';
 import { getPresenceMap } from './gamePresence.js';
@@ -49,6 +50,8 @@ async function hydrateFriendUser(uid) {
     arcadeXp,
     tokens: Number(gp?.tokens || 0),
     rankTier: gp?.rankTier || computeRankTier(arcadeXp),
+    profileCardTheme: gp?.profileCardTheme || 'frost_glass',
+    avatarFrame: gp?.avatarFrame || 'clean_ring',
   };
 }
 
@@ -63,7 +66,7 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
     `<b>Friend Request · Premium Academic</b>`,
     '',
     `<b>${escapeHtml(fromName)}</b>${usernameLine} wants to connect with you.`,
-    `Rank: <b>${escapeHtml(rank)}</b> · ${Number(peerMeta.tokens || 0)} Tokens`,
+    `Rank: <b>${escapeHtml(rank)}</b> · ${Number(peerMeta.tokens || 0)} Coins`,
     '',
     'Accept or decline right here, or open the Friends tab.',
   ].join('\n');
@@ -90,36 +93,21 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
       tokens: peerMeta.tokens || 0,
       avatarUrl: peerMeta.avatarUrl || '',
       userSeed: peerMeta.userId || fromName,
+      theme: peerMeta.profileCardTheme || 'frost_glass',
+      frame: peerMeta.avatarFrame || 'clean_ring',
     },
     env
   );
-  if (cardUrl) {
-    try {
-      await api.sendPhoto({
-        chat_id: Number(targetUserId),
-        photo: cardUrl,
-        caption,
-        parse_mode: 'HTML',
-        reply_markup: replyMarkup,
-      });
-      return true;
-    } catch {
-      // fall through to text message
-    }
-  }
-
-  try {
-    await api.sendMessage({
-      chat_id: Number(targetUserId),
-      text: caption,
-      parse_mode: 'HTML',
-      reply_markup: replyMarkup,
-    });
-    return true;
-  } catch {
-    // graceful no-op if target blocked bot or never started chat
-    return false;
-  }
+  const dmRes = await sendGuardedBotDm({
+    targetUserId,
+    actorUserId: peerMeta.userId || 0,
+    eventType: 'friend_requests',
+    cardUrl,
+    caption,
+    replyMarkup,
+    forceWhenOfflineLegacy: true,
+  });
+  return Boolean(dmRes.sent);
 }
 
 async function acceptMutualFriendship(idA, idB, now) {

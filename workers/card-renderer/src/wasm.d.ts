@@ -8,6 +8,16 @@ declare module '*.ttf' {
   export default fontBuffer;
 }
 
+declare module '*.png' {
+  const pngBuffer: ArrayBuffer;
+  export default pngBuffer;
+}
+
+declare module '*.jpg' {
+  const jpgBuffer: ArrayBuffer;
+  export default jpgBuffer;
+}
+
 declare module 'jpeg-js' {
   export interface RawImageData<T> {
     data: T;

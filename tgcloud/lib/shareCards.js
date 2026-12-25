@@ -11,7 +11,8 @@ import { buildExternalCardImageUrl } from './inviteCards.js';
 import { requireAuthUser } from './profileSync.js';
 
 export const GAME_CARD_META = {
-  'arch-ping': { title: 'Vocab Sprint', skill: 'Vocabulary · Speed' },
+  'vox-duel': { title: 'VoxDuel', skill: 'Live Voice · 500 Topics' },
+  'arch-ping': { title: 'VoxDuel', skill: 'Live Voice · 500 Topics' },
   'cue-duel': { title: 'Cue Card Duel', skill: 'Speaking' },
   'echo-relay': { title: 'Echo Relay', skill: 'Listening · Speaking' },
   'paraphrase-clash': { title: 'Paraphrase Clash', skill: 'Reading · Writing' },
@@ -29,6 +30,8 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
   let hostRank = 'Bronze';
   let hostTokens = 0;
   let hostSeed = code || 'host';
+  let roomTheme = 'frost_glass';
+  let avatarFrame = 'clean_ring';
   let oppName = '';
   let oppRank = '';
   let oppSeed = 'opp';
@@ -47,6 +50,8 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
     if (hp) {
       hostRank = hp.rankTier || 'Bronze';
       hostTokens = Number(hp.tokens || 0);
+      roomTheme = hp.roomCardTheme || 'frost_glass';
+      avatarFrame = hp.avatarFrame || 'clean_ring';
     }
     const parts = await db
       .select()
@@ -81,6 +86,8 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
       hostTokens,
       hostSeed,
       hostAvatarUrl,
+      theme: roomTheme,
+      frame: avatarFrame,
       opponentName: oppName,
       opponentRank: oppRank,
       opponentSeed: oppSeed,
@@ -153,6 +160,8 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
     : fallbackSenderName;
   const rankTier = gp?.rankTier || 'Bronze';
   const tokens = Number(gp?.tokens || 0);
+  const profileTheme = gp?.profileCardTheme || 'frost_glass';
+  const avatarFrame = gp?.avatarFrame || 'clean_ring';
 
   const friendUrl = buildMiniAppDeepLink(`friend_${uid}`, {
     shortName: cardEnv.MINI_APP_SHORT_NAME || '',
@@ -165,6 +174,8 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
       username: u?.username || '',
       rankTier,
       tokens,
+      theme: profileTheme,
+      frame: avatarFrame,
       avatarUrl: u?.photoUrl || '',
       userSeed: String(uid || displayName),
     },
@@ -175,7 +186,7 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
   const caption = [
     `<b>${escapeHtml(displayName)}</b> wants to connect with you on <b>Premium Academic</b>.`,
     '',
-    `${escapeHtml(rankTier)} Tier · ${tokens} Tokens`,
+    `${escapeHtml(rankTier)} Tier · ${tokens} Coins`,
   ].join('\n');
 
   // Strict friend-only CTA (never Open Game Arena or duplicate Open Bot)

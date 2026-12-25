@@ -554,19 +554,70 @@ export const VOX_TOPIC_DECK: TopicCard[] = [
   },
 ];
 
-export function drawSeededTopicDeck(seed: number): TopicCard[] {
-  const rng = createSeededRng((seed ^ 0x564f5844) >>> 0);
-  return seededShuffle(VOX_TOPIC_DECK, rng);
+// Runtime-hydrated 500-topic pool from VOX3 IndexedDB pack (0 KB added to React bundle!)
+let _packTopics: TopicCard[] | null = null;
+const _baseById = new Map<string, TopicCard>(VOX_TOPIC_DECK.map((t) => [t.id, t]));
+const _packById = new Map<string, TopicCard>();
+
+export function registerPackTopics(
+  rows: Array<{
+    id: string;
+    title: string;
+    category: string;
+    beta: number;
+    cefr: 'A2' | 'B1' | 'B2' | 'C1';
+    hlrFocus: string[];
+    hint: string;
+  }>
+): void {
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const hydrated: TopicCard[] = [];
+  _packById.clear();
+  for (const r of rows) {
+    const existing = _baseById.get(r.id);
+    const card: TopicCard = existing
+      ? { ...existing, cefr: r.cefr, beta: r.beta, hlrFocus: r.hlrFocus }
+      : {
+          id: r.id,
+          title: r.title,
+          category: (r.category as TopicCard['category']) || 'Daily Life',
+          hint: r.hint || 'Ask a clear, specific question about this topic.',
+          exampleStarter: 'How do you usually think about...',
+          cefr: r.cefr,
+          beta: r.beta,
+          hlrFocus: r.hlrFocus,
+          conceptGraph: {
+            core: r.title.toLowerCase().split(/\s+/).filter((w) => w.length >= 3),
+            actions: ['think', 'like', 'prefer', 'use', 'feel', 'plan', 'spend', 'try'],
+            objects: ['time', 'life', 'day', 'people', 'way', 'idea'],
+          },
+        };
+    hydrated.push(card);
+    _packById.set(r.id, card);
+  }
+  _packTopics = hydrated;
 }
 
-export function pickRoundTopic(seed: number, roundIndex = 0): TopicCard {
-  const deck = drawSeededTopicDeck(seed);
+export function getActiveTopicPool(category?: string): TopicCard[] {
+  const pool = _packTopics && _packTopics.length >= 44 ? _packTopics : VOX_TOPIC_DECK;
+  if (!category || category === 'all') return pool;
+  const filtered = pool.filter((t) => t.category === category);
+  return filtered.length > 0 ? filtered : pool;
+}
+
+export function drawSeededTopicDeck(seed: number, category?: string): TopicCard[] {
+  const rng = createSeededRng((seed ^ 0x564f5844) >>> 0);
+  return seededShuffle(getActiveTopicPool(category), rng);
+}
+
+export function pickRoundTopic(seed: number, roundIndex = 0, category?: string): TopicCard {
+  const deck = drawSeededTopicDeck(seed, category);
   const idx = ((roundIndex % deck.length) + deck.length) % deck.length;
   return deck[idx];
 }
 
 export function getTopicById(topicId: string): TopicCard | undefined {
-  return VOX_TOPIC_DECK.find((t) => t.id === topicId);
+  return _packById.get(topicId) || _baseById.get(topicId);
 }
 
 export function pickFirstAskerUserId(seed: number, participantUserIds: string[]): string {

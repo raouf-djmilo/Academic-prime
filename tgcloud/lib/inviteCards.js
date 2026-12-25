@@ -148,11 +148,15 @@ function bytesToBase64Url(bytes) {
   return out;
 }
 
-/**
- * Pure-JS RFC 2104 HMAC-SHA256 returning unpadded Base64URL string.
- * Matches Web Crypto HMAC-SHA256 and Node crypto.createHmac('sha256', secret) bit-for-bit.
- */
-export function hmacSha256Base64Url(message, secret) {
+function bytesToHex(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function hmacSha256Bytes(message, secret) {
   let keyBytes = utf8Bytes(secret);
   if (keyBytes.length > 64) {
     keyBytes = sha256Bytes(keyBytes);
@@ -176,7 +180,23 @@ export function hmacSha256Base64Url(message, secret) {
   const outer = new Uint8Array(64 + 32);
   outer.set(oPad, 0);
   outer.set(innerHash, 64);
-  return bytesToBase64Url(sha256Bytes(outer));
+  return sha256Bytes(outer);
+}
+
+/**
+ * Pure-JS RFC 2104 HMAC-SHA256 returning unpadded Base64URL string.
+ * Matches Web Crypto HMAC-SHA256 and Node crypto.createHmac('sha256', secret) bit-for-bit.
+ */
+export function hmacSha256Base64Url(message, secret) {
+  return bytesToBase64Url(hmacSha256Bytes(message, secret));
+}
+
+/**
+ * Pure-JS RFC 2104 HMAC-SHA256 returning lowercase hex digest.
+ * Used for signing requests to services/audit-engine (Rust Axum).
+ */
+export function hmacSha256Hex(message, secret) {
+  return bytesToHex(hmacSha256Bytes(message, secret));
 }
 
 const HTTPS_URL_RE = /^https:\/\/([^\/:?#@]+)(\/[^\s#]*)?$/i;
@@ -244,8 +264,8 @@ function truncateText(text, maxLen = 18) {
  */
 export function buildVsRoomCardSvg({
   roomCode = 'ROOM',
-  gameTitle = 'Premium Academic Match',
-  skillLabel = 'Language Arena',
+  gameTitle = 'VoxDuel',
+  skillLabel = 'Live Voice · 500 Topics',
   hostName = 'Host Player',
   hostRank = 'Bronze',
   hostTokens = 0,
@@ -254,16 +274,25 @@ export function buildVsRoomCardSvg({
   opponentRank = '',
   opponentSeed = 'opp',
   rewardTokens = 30,
+  bgStart = '#F0F9FF',
+  bgMid = '#F8FAFC',
+  bgEnd = '#E0F2FE',
+  cardSurface = '#FFFFFF',
+  borderColor = '#E2E8F0',
+  accentColor = '#0EA5E9',
+  textColor = '#0F172A',
+  mutedColor = '#64748B',
+  frameColor = '#FFFFFF',
 } = {}) {
   const code = escapeXml(String(roomCode).toUpperCase().slice(0, 10));
   const title = escapeXml(truncateText(gameTitle, 28));
   const skill = escapeXml(truncateText(skillLabel, 26));
   const hName = escapeXml(truncateText(hostName, 16));
-  const hRank = escapeXml(`${hostRank || 'Bronze'} · ${Math.max(0, Number(hostTokens || 0))} Tokens`);
+  const hRank = escapeXml(`${hostRank || 'Bronze'} · ${Math.max(0, Number(hostTokens || 0))} Coins`);
   const hasOpp = Boolean(String(opponentName || '').trim());
   const oName = hasOpp ? escapeXml(truncateText(opponentName, 16)) : 'Open Seat';
   const oSub = hasOpp ? escapeXml(opponentRank || 'Ready') : 'Tap Join Room';
-  const reward = escapeXml(`+${Math.max(0, Number(rewardTokens || 30))} Tokens`);
+  const reward = escapeXml(`+${Math.max(0, Number(rewardTokens || 30))} Coins`);
 
   const [hC1, hC2] = pickPalette(hostSeed || hostName);
   const [oC1, oC2] = pickPalette(opponentSeed || opponentName || roomCode);
@@ -273,9 +302,9 @@ export function buildVsRoomCardSvg({
   return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="800" y2="420" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0F9FF"/>
-      <stop offset="55%" stop-color="#F8FAFC"/>
-      <stop offset="100%" stop-color="#E0F2FE"/>
+      <stop offset="0%" stop-color="${escapeXml(bgStart)}"/>
+      <stop offset="55%" stop-color="${escapeXml(bgMid)}"/>
+      <stop offset="100%" stop-color="${escapeXml(bgEnd)}"/>
     </linearGradient>
     <linearGradient id="hGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="${hC1}"/>
@@ -286,54 +315,54 @@ export function buildVsRoomCardSvg({
       <stop offset="100%" stop-color="${oC2}"/>
     </linearGradient>
     <filter id="cardShadow" x="28" y="24" width="744" height="376" filterUnits="userSpaceOnUse">
-      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.14"/>
     </filter>
   </defs>
 
   <rect width="800" height="420" fill="url(#bg)"/>
 
-  <g fill="#0EA5E9" fill-opacity="0.09">
+  <g fill="${escapeXml(accentColor)}" fill-opacity="0.11">
     <circle cx="48" cy="48" r="2.5"/><circle cx="96" cy="48" r="2.5"/><circle cx="704" cy="48" r="2.5"/><circle cx="752" cy="48" r="2.5"/>
     <circle cx="48" cy="372" r="2.5"/><circle cx="96" cy="372" r="2.5"/><circle cx="704" cy="372" r="2.5"/><circle cx="752" cy="372" r="2.5"/>
   </g>
 
   <g filter="url(#cardShadow)">
-    <rect x="44" y="34" width="712" height="352" rx="34" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
+    <rect x="44" y="34" width="712" height="352" rx="34" fill="${escapeXml(cardSurface)}" stroke="${escapeXml(borderColor)}" stroke-width="2.2"/>
   </g>
 
-  <rect x="76" y="62" width="166" height="34" rx="17" fill="#E0F2FE" stroke="#BAE6FD" stroke-width="1.5"/>
-  <text x="159" y="84" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="#0369A1">${skill}</text>
+  <rect x="76" y="62" width="176" height="34" rx="17" fill="#E0F2FE" stroke="#BAE6FD" stroke-width="1.5"/>
+  <text x="164" y="84" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="#0369A1">${skill}</text>
 
-  <text x="400" y="85" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="900" fill="#0F172A">${title}</text>
+  <text x="400" y="85" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="900" fill="${escapeXml(textColor)}">${title}</text>
 
   <rect x="572" y="58" width="152" height="42" rx="21" fill="#0F172A"/>
   <text x="648" y="85" text-anchor="middle" font-family="ui-monospace, Menlo, monospace" font-size="18" font-weight="900" letter-spacing="2" fill="#FFFFFF">${code}</text>
 
-  <line x1="76" y1="118" x2="724" y2="118" stroke="#F1F5F9" stroke-width="2"/>
+  <line x1="76" y1="118" x2="724" y2="118" stroke="${escapeXml(borderColor)}" stroke-opacity="0.45" stroke-width="2"/>
 
-  <circle cx="216" cy="206" r="56" fill="url(#hGrad)" stroke="#FFFFFF" stroke-width="5"/>
+  <circle cx="216" cy="206" r="56" fill="url(#hGrad)" stroke="${escapeXml(frameColor)}" stroke-width="5"/>
   <text x="216" y="220" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="36" font-weight="900" fill="#FFFFFF">${hInit}</text>
-  <circle cx="256" cy="246" r="11" fill="#10B981" stroke="#FFFFFF" stroke-width="3.5"/>
-  <text x="216" y="294" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="900" fill="#0F172A">${hName}</text>
-  <text x="216" y="318" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="#64748B">${hRank}</text>
+  <circle cx="256" cy="246" r="11" fill="#10B981" stroke="${escapeXml(cardSurface)}" stroke-width="3.5"/>
+  <text x="216" y="294" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="900" fill="${escapeXml(textColor)}">${hName}</text>
+  <text x="216" y="318" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${escapeXml(mutedColor)}">${hRank}</text>
 
   <circle cx="400" cy="206" r="34" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="2"/>
   <text x="400" y="214" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="900" fill="#334155">VS</text>
 
   ${
     hasOpp
-      ? `<circle cx="584" cy="206" r="56" fill="url(#oGrad)" stroke="#FFFFFF" stroke-width="5"/>
+      ? `<circle cx="584" cy="206" r="56" fill="url(#oGrad)" stroke="${escapeXml(frameColor)}" stroke-width="5"/>
   <text x="584" y="220" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="36" font-weight="900" fill="#FFFFFF">${oInit}</text>
-  <circle cx="624" cy="246" r="11" fill="#10B981" stroke="#FFFFFF" stroke-width="3.5"/>`
-      : `<circle cx="584" cy="206" r="54" fill="#F0F9FF" stroke="#38BDF8" stroke-width="3.5" stroke-dasharray="10 8"/>
-  <text x="584" y="220" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="44" font-weight="700" fill="#0284C7">+</text>`
+  <circle cx="624" cy="246" r="11" fill="#10B981" stroke="${escapeXml(cardSurface)}" stroke-width="3.5"/>`
+      : `<circle cx="584" cy="206" r="54" fill="#F0F9FF" stroke="${escapeXml(accentColor)}" stroke-width="3.5" stroke-dasharray="10 8"/>
+  <text x="584" y="220" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="44" font-weight="700" fill="${escapeXml(accentColor)}">+</text>`
   }
-  <text x="584" y="294" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="900" fill="${hasOpp ? '#0F172A' : '#0284C7'}">${oName}</text>
-  <text x="584" y="318" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="#64748B">${oSub}</text>
+  <text x="584" y="294" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="900" fill="${hasOpp ? escapeXml(textColor) : escapeXml(accentColor)}">${oName}</text>
+  <text x="584" y="318" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${escapeXml(mutedColor)}">${oSub}</text>
 
-  <rect x="76" y="338" width="648" height="32" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
-  <text x="102" y="359" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="#0284C7">Premium Academic · Live Voice Arena</text>
-  <text x="698" y="359" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="#B45309">Reward: ${reward}</text>
+  <rect x="76" y="338" width="648" height="32" rx="16" fill="#F8FAFC" fill-opacity="0.16" stroke="${escapeXml(borderColor)}" stroke-width="1"/>
+  <text x="102" y="359" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="${escapeXml(accentColor)}">Premium Academic · Live Voice Arena</text>
+  <text x="698" y="359" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="#D97706">Reward: ${reward}</text>
 </svg>`;
 }
 
@@ -351,7 +380,7 @@ export function buildFriendRequestCardSvg({
   const handle = username
     ? escapeXml(`@${String(username).replace(/^@+/, '').slice(0, 22)}`)
     : 'Premium Academic Player';
-  const stats = escapeXml(`${rankTier || 'Bronze'} Tier · ${Math.max(0, Number(tokens || 0))} Tokens`);
+  const stats = escapeXml(`${rankTier || 'Bronze'} Tier · ${Math.max(0, Number(tokens || 0))} Coins`);
   const [c1, c2] = pickPalette(userSeed || fromName);
   const init = escapeXml(getInitials(fromName));
 

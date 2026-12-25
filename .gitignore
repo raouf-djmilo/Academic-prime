@@ -10,3 +10,5 @@ coverage/
 .wrangler/
 .dev.vars
 scripts/audition/
+services/audit-engine/target/
+services/audit-engine/.env

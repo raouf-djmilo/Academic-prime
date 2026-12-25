@@ -95,6 +95,9 @@ export interface FriendPresence {
   isOnline: boolean;
   presenceStatus?: PresenceStatus;
   inRoomCode?: string | null;
+  profileCardTheme?: string;
+  roomCardTheme?: string;
+  avatarFrame?: string;
 }
 
 export interface FriendRequestPeer {
@@ -134,6 +137,7 @@ export interface PublicPlayerProfile {
   wins: number;
   losses: number;
   bestWinStreak: number;
+  estimatedBand?: number;
   memberSince: number;
   isOnline: boolean;
   presenceStatus?: PresenceStatus;
@@ -160,6 +164,8 @@ export interface GameInvite {
   hostArcadeXp?: number;
   hostTokens?: number;
   hostRankTier?: RankTier;
+  hostCardTheme?: string;
+  hostAvatarFrame?: string;
   targetUserId: string;
   channel: InviteChannel;
   status: InviteStatus;
@@ -194,8 +200,75 @@ export interface MatchRoundPayload {
   answererAccuracy?: number;
   askerWpm?: number;
   answererWpm?: number;
+  askerSkills?: { failedSkills: string[]; passedSkills: string[] };
+  answererSkills?: { failedSkills: string[]; passedSkills: string[] };
   questionText: string;
   answerText: string;
+}
+
+export interface WeakestSkillInfo {
+  skillKey: string;
+  label: string;
+  tip: string;
+  pRecall: number;
+  halfLifeHours: number;
+  rightCount: number;
+  wrongCount: number;
+}
+
+export interface GhostTapePayload {
+  topicId: string;
+  paceMode: VoxPaceMode;
+  asker: {
+    questionClean: string;
+    writeMs: number;
+    speakMs: number;
+    score: number;
+    wpm: number;
+    typingCurve: number[];
+  };
+  answerer: {
+    answerClean: string;
+    writeMs: number;
+    speakMs: number;
+    score: number;
+    wpm: number;
+  };
+}
+
+export interface GhostTapeRecord {
+  tapeId: string;
+  ownerUserId: string;
+  ownerDisplayName: string;
+  ownerUsername?: string;
+  ownerAvatarUrl?: string;
+  ownerEstimatedBand: number;
+  isBuiltIn?: boolean;
+  topicId: string;
+  topicTitle: string;
+  paceMode: VoxPaceMode;
+  askerScore: number;
+  answererScore: number;
+  totalScore: number;
+  createdAt: number;
+  payload: GhostTapePayload;
+}
+
+export interface GhostDuelSettlementResult {
+  ok: boolean;
+  alreadySettled?: boolean;
+  outcome: 'win' | 'loss' | 'draw';
+  myTotal: number;
+  ghostTotal: number;
+  tokensAwarded: number;
+  xpAwarded: number;
+  capped?: boolean;
+  dailyRemaining?: number;
+  prevBand?: number;
+  estimatedBand?: number;
+  bandDelta?: number;
+  gameProfile?: GameProfile;
+  error?: string;
 }
 
 export interface MatchSettlementResult {
@@ -215,6 +288,9 @@ export interface MatchSettlementResult {
   p2TokensAwarded?: number;
   p1XpAwarded?: number;
   p2XpAwarded?: number;
+  prevBand?: number;
+  estimatedBand?: number;
+  bandDelta?: number;
   roundsCount?: number;
   settledAt?: number;
   gameProfile?: GameProfile;
@@ -235,6 +311,9 @@ export interface GameProfile {
   roundsPlayed?: number;
   avgAccuracy?: number;
   avgWpm?: number;
+  skillTheta?: number;
+  estimatedBand?: number;
+  weakestSkill?: WeakestSkillInfo | null;
   perGameRatings: Record<string, number>;
   updatedAt: number;
 }

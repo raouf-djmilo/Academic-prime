@@ -155,8 +155,60 @@ async function testRustResvgRendering(): Promise<void> {
   assert.deepEqual(Array.from(friendRendered.asPng().slice(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
   assert.ok(!roomSvg.includes('IELTS Arena') && !friendSvg.includes('IELTS Arena'));
 
+  // Test 3pc Layered Collectible Bundle (Royal Gold Crest) with real PNG/JPG data URIs
+  const assetDir = path.join(ROOT, 'assets/royal_gold_crest');
+  const rgcLayers = {
+    avatarDeco: `data:image/png;base64,${fs.readFileSync(path.join(assetDir, 'avatar_deco.png')).toString('base64')}`,
+    nameplate: `data:image/png;base64,${fs.readFileSync(path.join(assetDir, 'nameplate.png')).toString('base64')}`,
+    cardBackdrop: `data:image/jpeg;base64,${fs.readFileSync(path.join(assetDir, 'card_backdrop.jpg')).toString('base64')}`,
+    cardCrown: `data:image/png;base64,${fs.readFileSync(path.join(assetDir, 'card_crown.png')).toString('base64')}`,
+  };
+  const tRgc = Date.now();
+  const rgcRoomSvg = buildRoomCardSvg({
+    roomCode: 'VX30RG',
+    gameTitle: 'VoxDuel',
+    skillLabel: 'Live Voice · 500 Topics',
+    hostName: 'A7',
+    hostRank: 'Gold',
+    hostTokens: 120,
+    hostSeed: '829963074',
+    opponentName: '',
+    rewardTokens: 30,
+    theme: 'royal_gold_crest',
+    frame: 'gold_crest',
+    bundleLayers: rgcLayers,
+  });
+  const rgcRoomBytes = new Resvg(rgcRoomSvg, {
+    fitTo: { mode: 'width', value: 800 },
+    font: { loadSystemFonts: false, fontBuffers: [boldFont], defaultFontFamily: 'Inter' },
+  }).render().asPng();
+  const rgcFriendSvg = buildFriendCardSvg({
+    fromName: 'A7',
+    username: 'Raoufa7',
+    rankTier: 'Bronze',
+    tokens: 66,
+    userSeed: '829963074',
+    theme: 'royal_gold_crest',
+    frame: 'gold_crest',
+    bundleLayers: rgcLayers,
+  });
+  const rgcFriendBytes = new Resvg(rgcFriendSvg, {
+    fitTo: { mode: 'width', value: 800 },
+    font: { loadSystemFonts: false, fontBuffers: [boldFont], defaultFontFamily: 'Inter' },
+  }).render().asPng();
+  const rgcMs = Date.now() - tRgc;
+  assert.ok(rgcRoomBytes.byteLength > 20_000 && rgcFriendBytes.byteLength > 20_000);
+  assert.ok(!/\bTokens\b/.test(rgcRoomSvg) && !/\bTokens\b/.test(rgcFriendSvg));
+
+  // Optional visual preview dump when PREVIEW_DIR env var is set
+  if (process.env.PREVIEW_DIR) {
+    fs.mkdirSync(process.env.PREVIEW_DIR, { recursive: true });
+    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'rgc_room_preview.png'), rgcRoomBytes);
+    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'rgc_friend_preview.png'), rgcFriendBytes);
+  }
+
   console.log(
-    `PASS Rust @resvg/resvg-wasm render: 800x420 PNG=${(pngBytes.byteLength / 1024).toFixed(1)}KB, JPEG=${(jpgEncoded.data.byteLength / 1024).toFixed(1)}KB in ${elapsedMs}ms`
+    `PASS Rust @resvg/resvg-wasm render: 800x420 PNG=${(pngBytes.byteLength / 1024).toFixed(1)}KB, JPEG=${(jpgEncoded.data.byteLength / 1024).toFixed(1)}KB in ${elapsedMs}ms | 3pc RoyalGoldCrest room=${(rgcRoomBytes.byteLength / 1024).toFixed(1)}KB friend=${(rgcFriendBytes.byteLength / 1024).toFixed(1)}KB in ${rgcMs}ms`
   );
 }
 

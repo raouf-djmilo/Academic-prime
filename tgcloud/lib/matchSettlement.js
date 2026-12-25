@@ -14,7 +14,21 @@ import {
   computeRankTier,
   normalizeRoomCode,
   normalizeVoxMatchConfig,
+  validateSettlementSanityBounds,
 } from './gameUtils.js';
+import {
+  BIRDBRAIN_PARAMS,
+  applyTurnSkillsToHlr,
+  computeRoundDifficultyBeta,
+  estimateIeltsBand,
+  normalizeHlrMemory,
+  pickWeakestSkill,
+  updateBirdbrain,
+} from './learningBrain.js';
+import { saveGhostTapeIfEligible } from './ghostDuel.js';
+import { getTopicBeta } from './topicIndex500.js';
+
+export { validateSettlementSanityBounds };
 import {
   gameMatchHistory,
   gameMatchRounds,
@@ -31,8 +45,15 @@ function safeParseJson(raw, fallback) {
   }
 }
 
-function buildProfileResponse(row) {
+function buildProfileResponse(row, now = Date.now()) {
   const arcadeXp = Number(row?.arcadeXp || 0);
+  const skillTheta = Number.isFinite(Number(row?.skillTheta))
+    ? Number(row.skillTheta)
+    : BIRDBRAIN_PARAMS.defaultTheta;
+  const estimatedBand = Number.isFinite(Number(row?.estimatedBand))
+    ? Number(row.estimatedBand)
+    : estimateIeltsBand(skillTheta);
+  const hlrMemory = normalizeHlrMemory(row?.hlrMemoryJson);
   return {
     arcadeXp,
     tokens: Number(row?.tokens || 0),
@@ -47,8 +68,11 @@ function buildProfileResponse(row) {
     roundsPlayed: Number(row?.roundsPlayed || 0),
     avgAccuracy: Number(row?.avgAccuracy || 0),
     avgWpm: Number(row?.avgWpm || 0),
+    skillTheta,
+    estimatedBand,
+    weakestSkill: pickWeakestSkill(hlrMemory, now, { includeHealthy: true }),
     perGameRatings: safeParseJson(row?.perGameRatingJson, {}),
-    updatedAt: Number(row?.updatedAt || Date.now()),
+    updatedAt: Number(row?.updatedAt || now),
   };
 }
 
@@ -78,6 +102,9 @@ async function ensureProfileRow(dbClient, userId, now) {
       roundsPlayed: 0,
       avgAccuracy: 0,
       avgWpm: 0,
+      skillTheta: BIRDBRAIN_PARAMS.defaultTheta,
+      estimatedBand: BIRDBRAIN_PARAMS.defaultBand,
+      hlrMemoryJson: '{}',
       perGameRatingJson: '{}',
       updatedAt: now,
     })
@@ -156,6 +183,11 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
   }
 
+  const sanity = validateSettlementSanityBounds(payload, now);
+  if (!sanity.ok) {
+    throw new EndpointError(sanity.error, { code: sanity.errorCode });
+  }
+
   const isSolo = Boolean(payload.soloMode);
   const rawRounds = Array.isArray(payload.rounds) ? payload.rounds : [];
   const config = normalizeVoxMatchConfig(payload.config || {});
@@ -187,6 +219,27 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
         ? computeIncrementalMean(profileRow?.avgWpm, prevRounds, metrics.avgWpm)
         : Number(profileRow?.avgWpm || 0);
 
+    const avgTopicBeta =
+      rawRounds.length > 0
+        ? rawRounds.reduce((s, r) => s + getTopicBeta(r.topicId), 0) / rawRounds.length
+        : 0;
+    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5);
+    const bird = updateBirdbrain(
+      { skillTheta: profileRow?.skillTheta, estimatedBand: profileRow?.estimatedBand },
+      { scoreNorm: metrics.avgRoundScore / 100, beta, totalTurns: prevRounds + metrics.turns }
+    );
+    let nextHlr = normalizeHlrMemory(profileRow?.hlrMemoryJson);
+    for (const r of rawRounds) {
+      if (String(r.askerUserId ?? r.askerId ?? '') === uidStr && r.askerSkills) {
+        nextHlr = applyTurnSkillsToHlr(nextHlr, r.askerSkills, now);
+      }
+      if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills) {
+        nextHlr = applyTurnSkillsToHlr(nextHlr, r.answererSkills, now);
+      }
+      // Auto-capture eligible Solo rounds as GhostTapes (<=3.5KB, max 3 per owner)
+      await saveGhostTapeIfEligible(dbClient, uid, r, config.paceMode, now).catch(() => {});
+    }
+
     await dbClient
       .update(gameProfiles)
       .set({
@@ -197,6 +250,9 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
         roundsPlayed: prevRounds + Math.max(1, rawRounds.length),
         avgAccuracy: nextAvgAcc,
         avgWpm: nextAvgWpm,
+        skillTheta: bird.skillTheta,
+        estimatedBand: bird.estimatedBand,
+        hlrMemoryJson: JSON.stringify(nextHlr),
         updatedAt: now,
       })
       .where(eq(gameProfiles.userId, uid))
@@ -225,9 +281,12 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       p2TokensAwarded: 0,
       p1XpAwarded: reward.xp,
       p2XpAwarded: 0,
+      prevBand: bird.prevBand,
+      estimatedBand: bird.estimatedBand,
+      bandDelta: bird.deltaBand,
       roundsCount: rawRounds.length,
       settledAt: now,
-      gameProfile: buildProfileResponse(updatedProfile),
+      gameProfile: buildProfileResponse(updatedProfile, now),
     };
   }
 
@@ -386,8 +445,8 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
         answererScore: Math.max(0, Math.round(Number(r.answererScore || 0))),
         askerAccuracy: Math.max(0, Math.min(100, Math.round(Number(r.askerAccuracy || 0)))),
         answererAccuracy: Math.max(0, Math.min(100, Math.round(Number(r.answererAccuracy || 0)))),
-        askerWpm: Math.max(0, Math.round(Number(r.askerWpm || 0))),
-        answererWpm: Math.max(0, Math.round(Number(r.answererWpm || 0))),
+        askerWpm: Math.max(0, Math.min(260, Math.round(Number(r.askerWpm || 0)))),
+        answererWpm: Math.max(0, Math.min(260, Math.round(Number(r.answererWpm || 0)))),
         payloadJson: JSON.stringify({
           topicTitle: r.topicTitle || '',
           questionText: r.questionText || '',
@@ -399,6 +458,7 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
   }
 
   const updatePlayer = async (uid, outcome, reward, metrics) => {
+    const uidStr = String(uid);
     const row = await ensureProfileRow(dbClient, uid, now);
     const prevMatches = Number(row?.matchesPlayed || 0);
     const prevRounds = Number(row?.roundsPlayed || 0);
@@ -419,6 +479,25 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
         ? computeIncrementalMean(row?.avgWpm, prevRounds, metrics.avgWpm)
         : Number(row?.avgWpm || 0);
 
+    const avgTopicBeta =
+      rawRounds.length > 0
+        ? rawRounds.reduce((s, r) => s + getTopicBeta(r.topicId), 0) / rawRounds.length
+        : 0;
+    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5);
+    const bird = updateBirdbrain(
+      { skillTheta: row?.skillTheta, estimatedBand: row?.estimatedBand },
+      { scoreNorm: metrics.avgRoundScore / 100, beta, totalTurns: prevRounds + metrics.turns }
+    );
+    let nextHlr = normalizeHlrMemory(row?.hlrMemoryJson);
+    for (const r of rawRounds) {
+      if (String(r.askerUserId ?? r.askerId ?? '') === uidStr && r.askerSkills) {
+        nextHlr = applyTurnSkillsToHlr(nextHlr, r.askerSkills, now);
+      }
+      if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills) {
+        nextHlr = applyTurnSkillsToHlr(nextHlr, r.answererSkills, now);
+      }
+    }
+
     await dbClient
       .update(gameProfiles)
       .set({
@@ -434,14 +513,24 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
         roundsPlayed: prevRounds + rawRounds.length,
         avgAccuracy: nextAvgAcc,
         avgWpm: nextAvgWpm,
+        skillTheta: bird.skillTheta,
+        estimatedBand: bird.estimatedBand,
+        hlrMemoryJson: JSON.stringify(nextHlr),
         updatedAt: now,
       })
       .where(eq(gameProfiles.userId, uid))
       .run();
+    return bird;
   };
 
-  await updatePlayer(player1Id, p1Outcome, p1Reward, p1Metrics);
-  await updatePlayer(player2Id, p2Outcome, p2Reward, p2Metrics);
+  const p1Bird = await updatePlayer(player1Id, p1Outcome, p1Reward, p1Metrics);
+  const p2Bird = await updatePlayer(player2Id, p2Outcome, p2Reward, p2Metrics);
+
+  // Auto-capture eligible 1v1 rounds as GhostTapes for each round's asker (max 3 per user)
+  for (const r of rawRounds) {
+    const ownerUid = Number(r.askerUserId ?? r.askerId ?? player1Id);
+    await saveGhostTapeIfEligible(dbClient, ownerUid, r, config.paceMode, now).catch(() => {});
+  }
 
   await dbClient
     .update(gameRooms)
@@ -488,9 +577,12 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
     p2TokensAwarded: p2Reward.tokens,
     p1XpAwarded: p1Reward.xp,
     p2XpAwarded: p2Reward.xp,
+    prevBand: isP1 ? p1Bird.prevBand : p2Bird.prevBand,
+    estimatedBand: isP1 ? p1Bird.estimatedBand : p2Bird.estimatedBand,
+    bandDelta: isP1 ? p1Bird.deltaBand : p2Bird.deltaBand,
     roundsCount: rawRounds.length,
     settledAt: now,
-    gameProfile: buildProfileResponse(updatedMyProfile),
+    gameProfile: buildProfileResponse(updatedMyProfile, now),
   };
 }
 

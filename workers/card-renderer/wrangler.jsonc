@@ -9,7 +9,7 @@
   "rules": [
     {
       "type": "Data",
-      "globs": ["**/*.ttf"],
+      "globs": ["**/*.ttf", "**/*.png", "**/*.jpg"],
       "fallthrough": true
     }
   ],

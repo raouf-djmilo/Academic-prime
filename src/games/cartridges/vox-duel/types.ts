@@ -13,10 +13,20 @@ export type VoxPhase =
   | 'ANSWERER_AUDIT'
   | 'ANSWERER_VERDICT'
   | 'ROLE_SWAP'
+  | 'ROUND_CLASH'
   | 'MATCH_SUMMARY';
 
 export type VoxTopicCategory =
   | 'Daily Life'
+  | 'Food & Dining'
+  | 'Travel & Cities'
+  | 'Work & Careers'
+  | 'Education & Exams'
+  | 'Tech & AI'
+  | 'Health & Sports'
+  | 'Nature & Climate'
+  | 'Culture & Media'
+  | 'Society & Future'
   | 'Nature'
   | 'Tech'
   | 'Travel'
@@ -37,6 +47,9 @@ export interface TopicCard {
   category: VoxTopicCategory;
   hint: string;
   exampleStarter: string;
+  cefr?: 'A2' | 'B1' | 'B2' | 'C1';
+  beta?: number;
+  hlrFocus?: string[];
   conceptGraph: TopicConceptGraph;
 }
 
@@ -89,7 +102,8 @@ export interface GrammarIssue {
     | 'duplicate_word'
     | 'spelling'
     | 'mechanics'
-    | 'syntax';
+    | 'syntax'
+    | 'incomplete_answer';
   message: string;
   penalty: number;
   suggestion?: string;
@@ -162,7 +176,7 @@ export interface AcousticAuditResult {
   clarityScore: number; // 0..100
   pausePenalty: number; // 0..25
   prosody: ProsodyResult;
-  paceLabel: 'Slow' | 'Steady' | 'Natural & Confident' | 'Fast' | 'No Speech';
+  paceLabel: 'Slow' | 'Steady' | 'Natural & Confident' | 'Brisk' | 'Fast' | 'No Speech';
   paceHint: string;
 }
 
@@ -190,6 +204,9 @@ export interface AskerAuditResult {
   transcriptUsed: string;
   feedbackItems: FeedbackItem[];
   tip: string;
+  engine?: string;
+  coherenceProbability?: number;
+  turnSkills?: { failedSkills: string[]; passedSkills: string[] };
 }
 
 export interface AnswerAuditResult {
@@ -214,6 +231,9 @@ export interface AnswerAuditResult {
   transcriptUsed: string;
   feedbackItems: FeedbackItem[];
   tip: string;
+  engine?: string;
+  coherenceProbability?: number;
+  turnSkills?: { failedSkills: string[]; passedSkills: string[] };
 }
 
 export interface VoxRoundScore {
@@ -228,6 +248,8 @@ export interface VoxRoundScore {
   answererAccuracy?: number;
   askerWpm?: number;
   answererWpm?: number;
+  askerSkills?: { failedSkills: string[]; passedSkills: string[] };
+  answererSkills?: { failedSkills: string[]; passedSkills: string[] };
   questionText: string;
   answerText: string;
 }
@@ -249,10 +271,14 @@ export interface VoxSyncPhasePacket {
   phase: VoxPhase;
   topicId: string;
   askerUserId: string;
+  answererUserId?: string;
+  activeUserId?: string | null;
+  matchEpoch?: number;
   questionText?: string;
   answerText?: string;
   roundStartedAt?: number;
   phaseEndsAt: number;
+  roundScore?: VoxRoundScore | null;
   ts: number;
 }
 

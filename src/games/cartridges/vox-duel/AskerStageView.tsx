@@ -3,7 +3,7 @@
 // - Smooth AnimatePresence phase transitions (Write -> Speak -> Audit -> Verdict)
 // - Delegates Verdict card cleanly to shared animated RoundVerdictView
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, m } from 'framer-motion';
+import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   Clock,
@@ -41,6 +41,16 @@ interface AskerStageViewProps {
   auditResult: AskerAuditResult | null;
   opponentName: string | null;
   completeLabel?: string;
+  transitionCountdownSec?: number | null;
+  shadowRecovery?: {
+    enabled: boolean;
+    cloneLocalMicTrack?: () => MediaStreamTrack | null;
+    onRecover: (payload: {
+      expectedText: string;
+      spokenText: string;
+      skills: string[];
+    }) => Promise<{ ok: boolean; recovered: boolean; matchPct: number; xpAwarded: number; error?: string }>;
+  } | null;
   onChangeQuestion: (nextText: string) => void;
   onPasteBlocked: () => void;
   onLockQuestion: () => void;
@@ -73,6 +83,8 @@ export function AskerStageView({
   auditResult,
   opponentName,
   completeLabel = 'Continue to Answer Turn',
+  transitionCountdownSec = null,
+  shadowRecovery = null,
   onChangeQuestion,
   onPasteBlocked,
   onLockQuestion,
@@ -80,6 +92,12 @@ export function AskerStageView({
   onCompleteTurn,
 }: AskerStageViewProps) {
   const [showAngleHint, setShowAngleHint] = useState(false);
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
+  const oppShortLabel = useMemo(() => {
+    const raw = (scoreboard?.oppLabel || opponentName || 'Opp').trim().split(/\s+/)[0] || 'Opp';
+    return raw.length > 8 ? `${raw.slice(0, 7)}…` : raw;
+  }, [scoreboard?.oppLabel, opponentName]);
 
   const displayTokens = useMemo(() => {
     const raw = questionText
@@ -88,11 +106,11 @@ export function AskerStageView({
       .filter(Boolean);
     const out: string[] = [];
     for (const tok of raw) {
-      if (!/[a-z0-9]/i.test(tok) && out.length > 0) {
-        out[out.length - 1] += tok;
-      } else {
-        out.push(tok);
+      if (!/[a-z0-9]/i.test(tok)) {
+        if (out.length > 0) out[out.length - 1] += tok;
+        continue;
       }
+      out.push(tok);
     }
     return out;
   }, [questionText]);
@@ -103,6 +121,17 @@ export function AskerStageView({
     [questionText, liveTranscript]
   );
   const canLock = wordCount >= 5 && wordCount <= 26;
+
+  const stageMotion = prefersReducedMotion
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
+    : {
+        initial: { opacity: 0, x: 14 },
+        animate: { opacity: 1, x: 0 },
+        exit: { opacity: 0, x: -14 },
+      };
+  const stageTransition = prefersReducedMotion
+    ? { duration: 0.18 }
+    : { type: 'spring' as const, stiffness: 380, damping: 30 };
 
   const activeStepIndex =
     phase === 'ASKER_SPEAK'
@@ -120,69 +149,76 @@ export function AskerStageView({
 
   return (
     <div className="flex flex-col gap-3 pb-2">
-      {/* Unified Compact Top Bar: R{r}/{N} + 1..3 Steps + Live Scoreboard / Status */}
+      {/* Unified Compact Top Bar: 1..3 Steps + Live Scoreboard / Solo Pill */}
       <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1.5 min-w-0">
-          {opponentName && (
-            <span className="h-7 px-2 rounded-full bg-[#0F172A] text-white text-[10px] font-black num-tabular inline-flex items-center shrink-0">
-              R{round}/{totalRounds}
-            </span>
-          )}
-          <div
-            className="inline-flex items-center gap-1 p-1 rounded-full bg-white/85 backdrop-blur-md border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.04)]"
-            role="tablist"
-            aria-label="Round progress"
-          >
-            {STAGE_STEPS.map((step, idx) => {
-              const isCurrent = idx === activeStepIndex;
-              const isDone = idx < activeStepIndex;
-              return (
-                <span
-                  key={step.key}
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-black tracking-tight transition-colors ${
-                    isCurrent
-                      ? 'bg-[#0EA5E9] text-white'
-                      : isDone
-                      ? 'bg-[#E0F2FE] text-[#0369A1]'
-                      : 'text-[#64748B]'
-                  }`}
-                >
-                  {step.label}
-                </span>
-              );
-            })}
-          </div>
+        <div
+          className="inline-flex items-center gap-0.5 p-1 rounded-full bg-white/88 backdrop-blur-md border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.04)] shrink-0"
+          role="tablist"
+          aria-label="Round progress"
+        >
+          {STAGE_STEPS.map((step, idx) => {
+            const isCurrent = idx === activeStepIndex;
+            const isDone = idx < activeStepIndex;
+            return (
+              <span
+                key={step.key}
+                className={`px-2 py-0.5 rounded-full text-[9.5px] font-black tracking-tight transition-colors whitespace-nowrap ${
+                  isCurrent
+                    ? 'bg-[#0EA5E9] text-white'
+                    : isDone
+                    ? 'bg-[#E0F2FE] text-[#0369A1]'
+                    : 'text-[#64748B]'
+                }`}
+              >
+                {step.label}
+              </span>
+            );
+          })}
         </div>
 
         {scoreboard ? (
-          <div className="h-7 px-2.5 rounded-full bg-white/88 backdrop-blur-md border border-slate-900/10 text-[10.5px] font-black inline-flex items-center gap-1.5 num-tabular shrink-0 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
-            <span className="text-[#0284C7]">{scoreboard.myTotal}</span>
-            <span className="text-[#CBD5E1]">:</span>
-            <span className="text-[#059669]">{scoreboard.oppTotal}</span>
+          <div className="h-7 px-2.5 rounded-full bg-white/90 backdrop-blur-md border border-slate-900/10 text-[10px] font-black inline-flex items-center gap-1 num-tabular shrink-0 shadow-[0_2px_8px_rgba(15,23,42,0.04)] min-w-0 max-w-[54%]">
+            <span className="text-[#0F172A] shrink-0">R{round}/{totalRounds}</span>
+            <span className="text-[#CBD5E1]">·</span>
+            <span className="text-[#0284C7] shrink-0">You {scoreboard.myTotal}</span>
+            <span className="text-[#CBD5E1]">·</span>
+            <span className="text-[#059669] truncate">
+              {oppShortLabel} {scoreboard.oppTotal}
+            </span>
           </div>
         ) : (
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#475569] shrink-0">
+          <span className="h-7 px-2.5 rounded-full bg-white/88 backdrop-blur-md border border-[#BAE6FD] text-[10px] font-black text-[#0369A1] inline-flex items-center gap-1.5 num-tabular shrink-0">
             <span className="w-1.5 h-1.5 rounded-full bg-[#0EA5E9]" />
-            <span>Solo Training</span>
+            <span>R{round}/{totalRounds} · Solo</span>
           </span>
         )}
       </div>
 
-      {/* Topic Card + Timer */}
-      <div className="space-y-2">
-        <div className="rounded-3xl bg-white/90 backdrop-blur-md border border-[#BAE6FD] shadow-[0_8px_24px_rgba(14,165,233,0.08)] px-4 py-3 flex items-center justify-between gap-3">
+      {/* Topic Card + Timer (Keyboard-Safe Compact Padding) */}
+      <div className="space-y-1.5">
+        <div className="rounded-3xl bg-white/90 backdrop-blur-md border border-[#BAE6FD] shadow-[0_8px_22px_rgba(14,165,233,0.08)] px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#0284C7]">
-              <PenLine className="w-3 h-3" strokeWidth={2.3} />
+            <div className="flex items-center gap-1.5 text-[9.5px] font-black uppercase tracking-wider text-[#0284C7] flex-wrap">
+              <PenLine className="w-3 h-3 shrink-0" strokeWidth={2.3} />
               <span>{topic.category} · Asker</span>
+              {topic.cefr && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[8.5px] font-black text-[#0369A1] leading-none">
+                  {topic.cefr}
+                </span>
+              )}
             </div>
-            <h3 className="text-[19px] font-black text-[#0F172A] truncate leading-tight">
+            <h3 className="text-[17px] font-black text-[#0F172A] truncate leading-tight">
               {topic.title}
             </h3>
+            {topic.hlrFocus && topic.hlrFocus.length > 0 && (
+              <p className="text-[9.5px] font-bold text-[#64748B] truncate leading-none pt-0.5">
+                Focus: {topic.hlrFocus[0].replace(/_/g, ' ')}
+              </p>
+            )}
           </div>
           {(phase === 'ASKER_WRITE' || phase === 'ASKER_SPEAK') && (
             <div
-              className={`shrink-0 rounded-2xl border px-3 py-1.5 flex items-center gap-1.5 num-tabular transition-colors ${
+              className={`shrink-0 rounded-2xl border px-2.5 py-1 flex items-center gap-1 num-tabular transition-colors ${
                 timeLeftSec <= 7
                   ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
                   : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]'
@@ -215,19 +251,19 @@ export function AskerStageView({
         {phase === 'ASKER_WRITE' && (
           <m.div
             key="asker-write"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-            className="rounded-3xl bg-white/92 backdrop-blur-md border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-4 space-y-3"
+            initial={stageMotion.initial}
+            animate={stageMotion.animate}
+            exit={stageMotion.exit}
+            transition={stageTransition}
+            className="rounded-3xl bg-white/92 backdrop-blur-md border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-3.5 space-y-2.5 focus-within:border-[#38BDF8] transition-colors"
           >
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-sm font-black text-[#0F172A]">Write one clear question</p>
-                <p className="text-[11.5px] font-semibold text-[#64748B]">{topic.hint}</p>
+              <div className="min-w-0">
+                <p className="text-[13.5px] font-black text-[#0F172A] leading-tight">Write one clear question</p>
+                <p className="text-[11px] font-semibold text-[#64748B] truncate">{topic.hint}</p>
               </div>
               <span
-                className={`shrink-0 text-[11px] font-black num-tabular px-2 py-0.5 rounded-lg border ${
+                className={`shrink-0 text-[10.5px] font-black num-tabular px-2 py-0.5 rounded-lg border ${
                   wordCount > 26
                     ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
                     : wordCount >= 5
@@ -241,7 +277,7 @@ export function AskerStageView({
 
             <textarea
               value={questionText}
-              rows={4}
+              rows={3}
               autoFocus
               autoCorrect="off"
               spellCheck={false}
@@ -255,7 +291,7 @@ export function AskerStageView({
                 e.preventDefault();
                 onPasteBlocked();
               }}
-              className="w-full rounded-2xl border-2 border-[#CBD5E1] focus:border-[#0EA5E9] focus:outline-none bg-[#F8FAFC] p-3.5 text-[15.5px] font-bold text-[#0F172A] leading-relaxed resize-none transition-colors"
+              className="w-full rounded-2xl border-2 border-[#CBD5E1] focus:border-[#0EA5E9] focus:outline-none bg-[#F8FAFC] px-3.5 py-2.5 text-[15px] font-bold text-[#0F172A] leading-snug resize-none transition-colors"
             />
 
             {pasteWarning && (
@@ -283,13 +319,13 @@ export function AskerStageView({
         {phase === 'ASKER_SPEAK' && (
           <m.div
             key="asker-speak"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-            className="rounded-3xl bg-white/92 backdrop-blur-md border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-4 space-y-3.5"
+            initial={stageMotion.initial}
+            animate={stageMotion.animate}
+            exit={stageMotion.exit}
+            transition={stageTransition}
+            className="rounded-3xl bg-white/92 backdrop-blur-md border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-3.5 space-y-2.5"
           >
-            <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 space-y-2.5">
+            <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 space-y-2">
               <div className="flex items-center justify-between gap-2 text-[10px] font-black uppercase tracking-wider text-[#64748B]">
                 <span className="inline-flex items-center gap-1.5">
                   <Lock className="w-3 h-3" />
@@ -305,7 +341,7 @@ export function AskerStageView({
                   return (
                     <span
                       key={`${tok}-${idx}`}
-                      className={`rounded-xl px-2.5 py-1 text-[15.5px] font-black border transition-colors duration-150 ${
+                      className={`rounded-xl px-2.5 py-1 text-[15px] font-black border transition-colors duration-150 ${
                         hit
                           ? 'bg-[#DCFCE7] border-[#4ADE80] text-[#14532D]'
                           : 'bg-white border-[#E2E8F0] text-[#0F172A]'
@@ -318,12 +354,12 @@ export function AskerStageView({
               </div>
             </div>
 
-            <div className="flex justify-center py-0.5">
-              <LiveWaveform120 active={isRecording} getLevel={getLiveLevel} accentColor="#0F172A" />
+            <div className="flex justify-center">
+              <LiveWaveform120 active={isRecording} getLevel={getLiveLevel} accentColor="#0EA5E9" />
             </div>
 
             {liveTranscript ? (
-              <div className="rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] px-3.5 py-2 space-y-0.5">
+              <div className="rounded-2xl bg-[#F0FDF4] border border-[#BBF7D0] px-3 py-1.5 space-y-0.5">
                 <div className="flex items-center gap-1 text-[9.5px] font-black uppercase text-[#15803D]">
                   <Volume2 className="w-3 h-3" />
                   <span>Heard So Far</span>
@@ -331,7 +367,7 @@ export function AskerStageView({
                 <p className="text-xs font-bold text-[#14532D] leading-snug">{liveTranscript}</p>
               </div>
             ) : (
-              <p className="text-xs font-bold text-[#64748B] text-center">
+              <p className="text-[11.5px] font-bold text-[#64748B] text-center">
                 {isRecording
                   ? 'Read naturally — tap Stop when you finish.'
                   : 'Tap Record below and read your question aloud.'}
@@ -370,7 +406,13 @@ export function AskerStageView({
             key="asker-verdict"
             role="asker"
             auditResult={auditResult}
+            writtenText={questionText}
             comparison={scoreboard}
+            transitionStatus={
+              opponentName ? `Passing question to ${oppShortLabel}...` : null
+            }
+            transitionCountdownSec={transitionCountdownSec}
+            shadowRecovery={shadowRecovery}
           />
         )}
       </AnimatePresence>
@@ -426,7 +468,9 @@ export function AskerStageView({
             className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black"
             style={{ ['--lip-color' as string]: '#0284C7' }}
           >
-            {completeLabel}
+            {transitionCountdownSec && transitionCountdownSec > 0
+              ? `${completeLabel} (${transitionCountdownSec}s)`
+              : completeLabel}
           </button>
         )}
       </div>

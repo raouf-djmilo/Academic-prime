@@ -6,6 +6,8 @@ import { computeAnswerAudit } from './answerAudit';
 import { evaluateQuestionGate, tokenizeWords } from './grammarAudit';
 import { computeAskerAudit } from './speechScoring';
 import { detectQuestionIntent } from './answerAudit';
+import { registerPackTopics } from './topicDeck';
+import { callServerlessEndpoint, isTelegramServerlessLive } from '../../../services/tgServerless';
 import type {
   AcousticMetricsInput,
   AnswerAuditResult,
@@ -47,10 +49,12 @@ export interface TurnAuditAst {
 }
 
 export interface TurnAuditFix {
-  category: 'pos' | 'grammar' | 'spelling' | 'collocation' | 'mechanics' | 'alignment';
+  category: 'pos' | 'grammar' | 'spelling' | 'collocation' | 'mechanics' | 'alignment' | 'topic' | 'incomplete_answer' | 'syntax';
+  source?: string;
   wrong: string;
   fix: string;
   message: string;
+  penalty?: number;
 }
 
 export interface TurnAuditRequest {
@@ -69,11 +73,13 @@ export interface TurnAuditRequest {
 
 export interface TurnAuditResponse {
   contractVersion: '1.0';
-  engine: 'local-v3' | 'rust-axum';
+  engine: 'local-v3' | 'local-v4-worker' | 'rust-axum';
   role: TurnRole;
   overallScore: number;
   ast: TurnAuditAst;
   topicScore: number;
+  coherenceScore?: number;
+  coherenceProbability?: number;
   taskPassed: boolean;
   taskNote: string | null;
   qaMatchScore?: number;
@@ -84,6 +90,20 @@ export interface TurnAuditResponse {
   paceLabel: string;
   fixes: TurnAuditFix[];
   suggestedUpgrade: string | null;
+  telemetry?: {
+    engineVersion: string;
+    stagesMs: {
+      spell: number;
+      ast: number;
+      grammar: number;
+      coherence: number;
+      topic: number;
+      task: number;
+      speech: number;
+      totalMs: number;
+    };
+    totalMs: number;
+  };
   rawAskerAudit?: AskerAuditResult;
   rawAnswerAudit?: AnswerAuditResult;
 }
@@ -278,7 +298,127 @@ export function auditTurn(req: TurnAuditRequest): TurnAuditResponse {
   };
 }
 
-// Single async swap point for Stage 2 Rust Axum microservice (HMAC-signed POST /v1/audit-turn)
+// Lazy singleton Web Worker client (Path 2: zero server hosting, 120 FPS off-main-thread)
+let _auditWorker: Worker | null = null;
+let _workerDisabled = false;
+let _workerReqSeq = 1;
+const _workerPending = new Map<
+  number,
+  { resolve: (res: TurnAuditResponse | null) => void; timer: number }
+>();
+
+function getOrCreateAuditWorker(): Worker | null {
+  if (_workerDisabled || typeof Worker === 'undefined') return null;
+  if (_auditWorker) return _auditWorker;
+  try {
+    const w = new Worker(new URL('./worker/auditWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+    w.onmessage = (
+      ev: MessageEvent<{
+        id: number;
+        type?: string;
+        ok: boolean;
+        result?: TurnAuditResponse;
+        topicMeta?: Array<{
+          id: string;
+          title: string;
+          category: string;
+          beta: number;
+          cefr: 'A2' | 'B1' | 'B2' | 'C1';
+          hlrFocus: string[];
+          hint: string;
+        }>;
+      }>
+    ) => {
+      if (ev.data.type === 'warm' && ev.data.ok && Array.isArray(ev.data.topicMeta)) {
+        registerPackTopics(ev.data.topicMeta);
+        return;
+      }
+      const entry = _workerPending.get(ev.data.id);
+      if (!entry) return;
+      _workerPending.delete(ev.data.id);
+      window.clearTimeout(entry.timer);
+      entry.resolve(ev.data.ok && ev.data.result ? ev.data.result : null);
+    };
+    w.onerror = () => {
+      _workerDisabled = true;
+      for (const [, entry] of _workerPending) {
+        window.clearTimeout(entry.timer);
+        entry.resolve(null);
+      }
+      _workerPending.clear();
+    };
+    _auditWorker = w;
+    return w;
+  } catch {
+    _workerDisabled = true;
+    return null;
+  }
+}
+
+let _workerWarmed = false;
+
+export function warmVoxAuditWorker(): void {
+  if (_workerWarmed || typeof window === 'undefined') return;
+  const worker = getOrCreateAuditWorker();
+  if (!worker) return;
+  _workerWarmed = true;
+  const id = _workerReqSeq++;
+  worker.postMessage({ id, type: 'warm' });
+}
+
+// Single async entry point:
+//   1) On-Device Web Worker v4 (VOX1 binary pack + POS-Trigram + 256-bit SimHash + F_fluency)
+//   2) Optional tgcloud Rust Axum proxy (when explicitly enabled in live server)
+//   3) Instant synchronous local JS v3 fallback
 export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditResponse> {
-  return auditTurn(req);
+  const localBaseline = () => auditTurn(req);
+
+  const worker = getOrCreateAuditWorker();
+  if (worker) {
+    const id = _workerReqSeq++;
+    const workerResult = await new Promise<TurnAuditResponse | null>((resolve) => {
+      const timer = window.setTimeout(() => {
+        _workerPending.delete(id);
+        resolve(null);
+      }, 1500);
+      _workerPending.set(id, { resolve, timer });
+      worker.postMessage({ id, type: 'audit', req });
+    });
+    if (workerResult) {
+      const base = localBaseline();
+      return {
+        ...base,
+        ...workerResult,
+        rawAskerAudit: base.rawAskerAudit,
+        rawAnswerAudit: base.rawAnswerAudit,
+      };
+    }
+  }
+
+  if (isTelegramServerlessLive()) {
+    try {
+      const res = await Promise.race([
+        callServerlessEndpoint<{ ok: boolean; fallback?: boolean; result?: TurnAuditResponse }>(
+          'auditVoxTurn',
+          req as unknown as Record<string, unknown>
+        ),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+      ]);
+      if (res && res.source === 'tgcloud' && res.data?.ok && res.data.result?.engine === 'rust-axum') {
+        const base = localBaseline();
+        return {
+          ...base,
+          ...res.data.result,
+          rawAskerAudit: base.rawAskerAudit,
+          rawAnswerAudit: base.rawAnswerAudit,
+        };
+      }
+    } catch {
+      // Fall through cleanly to local JS v3
+    }
+  }
+
+  return localBaseline();
 }

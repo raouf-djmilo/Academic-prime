@@ -6,7 +6,7 @@
 // - Strictly 2 CTAs: "Rematch (Same Rules)" and "Back to Arena" — zero emojis.
 import React from 'react';
 import { m } from 'framer-motion';
-import { Award, Coins, Crown, Flame, Home, RotateCcw, Sparkles, Trophy } from 'lucide-react';
+import { ArrowUpRight, Award, Coins, Crown, Flame, Home, RotateCcw, Sparkles, Target, Trophy } from 'lucide-react';
 import { computeRankProgress } from '../../core/roomClient';
 import { PlayerAvatar } from '../../ui/PlayerAvatar';
 import type { GameParticipant, GameProfile, MatchSettlementResult, VoxDuelMatchConfig } from '../../core/types';
@@ -69,6 +69,10 @@ export function MatchFinishView({
   const tokensAwarded = settlement?.tokensAwarded ?? 0;
   const xpAwarded = settlement?.xpAwarded ?? 0;
   const maxSoloScore = Math.max(200, roundScores.length * 200);
+  const estBand = settlement?.estimatedBand ?? profile?.estimatedBand ?? 5.0;
+  const prevBand = settlement?.prevBand ?? estBand;
+  const bandImproved = (settlement?.bandDelta ?? 0) > 0 && estBand > prevBand;
+  const weakestSkill = profile?.weakestSkill || null;
 
   return (
     <section className="flex flex-col gap-3 pt-1 pb-4">
@@ -179,7 +183,7 @@ export function MatchFinishView({
                 </p>
               </div>
               <div className="space-y-0.5">
-                <p className="text-[8.5px] font-extrabold uppercase text-[#64748B]">Turns Won</p>
+                <p className="text-[8.5px] font-extrabold uppercase text-[#64748B]">Rounds Won</p>
                 <p className="text-[#0F172A]">
                   {myRoundsWon} / {oppRoundsWon}
                 </p>
@@ -210,7 +214,7 @@ export function MatchFinishView({
           <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#92400E]">
               <Coins className="w-4 h-4 text-[#D97706]" strokeWidth={2} />
-              <span>Tokens</span>
+              <span>Coins</span>
             </span>
             <span className="text-base font-black text-[#B45309]">+{tokensAwarded}</span>
           </div>
@@ -254,6 +258,26 @@ export function MatchFinishView({
               </span>
             )}
           </div>
+
+          <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] px-2.5 py-0.5 text-[10.5px] font-black text-[#0369A1] num-tabular">
+              <span>Est. Band {bandImproved ? `${prevBand.toFixed(1)} -> ${estBand.toFixed(1)}` : estBand.toFixed(1)}</span>
+              {bandImproved && <ArrowUpRight className="w-3 h-3 text-[#059669]" strokeWidth={2.5} />}
+            </span>
+            {weakestSkill && (
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#475569] min-w-0 truncate">
+                <Target className="w-3 h-3 text-[#0284C7] shrink-0" strokeWidth={2.2} />
+                <span className="truncate">
+                  Focus Next: <strong className="text-[#0F172A]">{weakestSkill.label}</strong>
+                </span>
+              </span>
+            )}
+          </div>
+          {weakestSkill?.tip && (
+            <p className="text-[10.5px] font-semibold text-[#64748B] leading-snug">
+              {weakestSkill.tip}
+            </p>
+          )}
         </div>
       </m.div>
 

@@ -11,10 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
-  RefreshCw,
-  Share2,
-  Trash2,
 } from 'lucide-react';
 import type { SkillId, UnitModule, UserProgressState } from '../types/ielts';
 import { haptics, isTelegramServerlessLive } from '../services/tgServerless';
@@ -29,15 +25,18 @@ import { getWeakestReadingTrap } from '../lib/readingAnalytics';
 import { getWeakestWritingTrap } from '../lib/writingGrader';
 import { getWeakestSpeakingTrap } from '../lib/speakingAcousticEngine';
 import { BandRadar } from './BandRadar';
+import { ProfileSettingsStudio } from './ProfileSettingsStudio';
 
 interface ProfileHubProps {
   user: UserProgressState;
   units: UnitModule[];
   selectedUnitId: string;
+  coins?: number;
   autoExpandRadar?: boolean;
   onRadarAutoExpanded?: () => void;
-  onUpdateSettings: (patch: Partial<UserProgressState>) => void;
-  onUpdatePrefs: (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => void;
+  onCoinsChange?: (nextCoins: number) => void;
+  onUpdateSettings?: (patch: Partial<UserProgressState>) => void;
+  onUpdatePrefs?: (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => void;
   onSyncNow: () => Promise<boolean>;
   onResetProgress: () => Promise<boolean>;
   onPracticeListeningTrap?: (unitId: string) => void;
@@ -46,7 +45,7 @@ interface ProfileHubProps {
   onPracticeSpeakingTrap?: (unitId: string) => void;
 }
 
-const APP_VERSION_LABEL = 'Rev 18B';
+const APP_VERSION_LABEL = 'Rev 29';
 
 function formatRelativeSync(ts?: number): string {
   if (!ts || ts <= 0) return 'Pending';
@@ -71,10 +70,10 @@ export function ProfileHub({
   user,
   units,
   selectedUnitId,
+  coins,
   autoExpandRadar = false,
   onRadarAutoExpanded,
-  onUpdateSettings,
-  onUpdatePrefs,
+  onCoinsChange,
   onSyncNow,
   onResetProgress,
   onPracticeListeningTrap,
@@ -86,10 +85,6 @@ export function ProfileHub({
   const [copiedId, setCopiedId] = useState(false);
   const [profileTab, setProfileTab] = useState<'overview' | 'settings'>('overview');
   const [radarOpen, setRadarOpen] = useState(autoExpandRadar);
-  const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'done' | 'offline'>('idle');
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
-  const [resetStep, setResetStep] = useState<0 | 1 | 2>(0);
-  const [resetBusy, setResetBusy] = useState(false);
   const radarSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -195,14 +190,6 @@ export function ProfileHub({
     }
   };
 
-  const handleSyncNow = async () => {
-    haptics.tap('light');
-    setSyncState('syncing');
-    const ok = await onSyncNow();
-    setSyncState(ok ? 'done' : 'offline');
-    window.setTimeout(() => setSyncState('idle'), 2200);
-  };
-
   const buildExportJson = () =>
     JSON.stringify(
       {
@@ -232,7 +219,6 @@ export function ProfileHub({
     const json = buildExportJson();
     const filename = `premium-academic-${user.telegramUserId}.json`;
 
-    // Prefer native share sheet on mobile WebViews when file sharing is supported
     try {
       const file = new File([json], filename, { type: 'application/json' });
       const nav = navigator as Navigator & {
@@ -240,8 +226,6 @@ export function ProfileHub({
       };
       if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
         await nav.share({ files: [file], title: 'Premium Academic Export' });
-        setExportNotice('Shared JSON backup');
-        window.setTimeout(() => setExportNotice(null), 2500);
         return;
       }
     } catch {
@@ -258,8 +242,6 @@ export function ProfileHub({
       a.click();
       document.body.removeChild(a);
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setExportNotice('Download triggered (use Copy JSON on iOS if blocked)');
-      window.setTimeout(() => setExportNotice(null), 3200);
     } catch {
       await handleCopyExportJson();
     }
@@ -269,23 +251,9 @@ export function ProfileHub({
     haptics.tap('light');
     try {
       await navigator.clipboard.writeText(buildExportJson());
-      setExportNotice('JSON copied to clipboard');
-      window.setTimeout(() => setExportNotice(null), 2500);
     } catch {
-      setExportNotice('Clipboard blocked — try Download');
-      window.setTimeout(() => setExportNotice(null), 2500);
+      // ignore clipboard errors on restricted WebViews
     }
-  };
-
-  const handleConfirmReset = async () => {
-    if (resetBusy) return;
-    setResetBusy(true);
-    haptics.error();
-    const ok = await onResetProgress();
-    setResetBusy(false);
-    setResetStep(0);
-    setExportNotice(ok ? 'Progress reset cleanly' : 'Reset failed — check connection');
-    window.setTimeout(() => setExportNotice(null), 3000);
   };
 
   return (
@@ -505,307 +473,18 @@ export function ProfileHub({
       </section>
       )}
 
-      {/* ================= TAB 2: SETTINGS (PARAMETERS & DATA) ================= */}
+      {/* ================= TAB 2: SETTINGS (CONTROL & CARD STUDIO · REV 29) ================= */}
       {profileTab === 'settings' && (
-      <section
-        className="tactile-25d rounded-3xl bg-white p-4 sm:p-5 space-y-4"
-        style={{ ['--lip-color' as string]: '#CBD5E1' }}
-      >
-        <p className="eyebrow-track text-[#64748B]">PARAMETERS &amp; DATA</p>
-
-        {/* Study Goal */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-black text-[#0F172A]">Target IELTS Band</span>
-            <span className="text-sm font-black text-[#0284C7] num-tabular">
-              {user.targetBand.toFixed(1)}
-            </span>
-          </div>
-          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
-            {[5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0].map((b) => {
-              const active = user.targetBand === b;
-              return (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => {
-                    haptics.select();
-                    onUpdateSettings({ targetBand: b });
-                  }}
-                  className={`py-1.5 rounded-xl text-xs font-black border num-tabular ${
-                    active
-                      ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
-                      : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155]'
-                  }`}
-                >
-                  {b.toFixed(1)}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-            <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
-              <span className="text-xs font-extrabold text-[#334155]">Daily XP Goal</span>
-              <div className="flex items-center gap-1">
-                {[20, 30, 50, 60].map((g) => {
-                  const active = (user.dailyXpGoal || 20) === g;
-                  return (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => {
-                        haptics.select();
-                        onUpdateSettings({ dailyXpGoal: g });
-                      }}
-                      className={`h-7 px-2 rounded-lg text-[11px] font-black num-tabular border ${
-                        active
-                          ? 'bg-[#0F172A] border-[#0F172A] text-white'
-                          : 'bg-white border-[#CBD5E1] text-[#475569]'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
-              <label htmlFor="profile-exam-date" className="text-xs font-extrabold text-[#334155]">
-                Exam Date
-              </label>
-              <input
-                id="profile-exam-date"
-                type="date"
-                value={prefs.examDate}
-                onChange={(e) => onUpdatePrefs({ examDate: e.target.value })}
-                className="h-7 rounded-lg bg-white border border-[#CBD5E1] px-2 text-[11px] font-bold text-[#0F172A]"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Live Learning Preferences (synced via meta.prefs) */}
-        <div className="space-y-2 pt-2 border-t border-[#F1F5F9]">
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
-            <span className="text-xs font-extrabold text-[#334155]">Default Audio Speed</span>
-            <div className="flex gap-1">
-              {([1.0, 0.85] as const).map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => {
-                    haptics.select();
-                    onUpdatePrefs({ audioSpeed: spd });
-                  }}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-black num-tabular border ${
-                    prefs.audioSpeed === spd
-                      ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#475569]'
-                  }`}
-                >
-                  {spd}x
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
-            <span className="text-xs font-extrabold text-[#334155]">Word Gloss Language</span>
-            <div className="flex gap-1">
-              {(
-                [
-                  { id: 'en_ar', label: 'EN + AR' },
-                  { id: 'en', label: 'EN Only' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.select();
-                    onUpdatePrefs({ glossLang: opt.id });
-                  }}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-black border ${
-                    prefs.glossLang === opt.id
-                      ? 'bg-[#1CB0F6] border-[#1899D6] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#475569]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
-            <span className="text-xs font-extrabold text-[#334155]">Default Practice Mode</span>
-            <div className="flex gap-1">
-              {(
-                [
-                  { id: 'guided', label: 'Guided' },
-                  { id: 'exam', label: 'Exam' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.select();
-                    onUpdatePrefs({ defaultPracticeMode: opt.id });
-                  }}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-black border ${
-                    prefs.defaultPracticeMode === opt.id
-                      ? 'bg-[#7E22CE] border-[#6B21A8] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#475569]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2">
-            <span className="text-xs font-extrabold text-[#334155]">Haptics</span>
-            <div className="flex gap-1">
-              {[true, false].map((on) => (
-                <button
-                  key={String(on)}
-                  type="button"
-                  onClick={() => onUpdatePrefs({ hapticsEnabled: on })}
-                  className={`h-7 px-3 rounded-lg text-[11px] font-black border ${
-                    prefs.hapticsEnabled === on
-                      ? 'bg-[#0F172A] border-[#0F172A] text-white'
-                      : 'bg-white border-[#CBD5E1] text-[#475569]'
-                  }`}
-                >
-                  {on ? 'On' : 'Off'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 px-1 pt-1 text-xs font-bold text-[#64748B]">
-            <span>Active Track</span>
-            <span className="font-black text-[#0F172A]">IELTS Academic</span>
-          </div>
-        </div>
-
-        {/* Data & Account Controls */}
-        <div className="space-y-2.5 pt-2 border-t border-[#F1F5F9]">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <button
-              type="button"
-              disabled={syncState === 'syncing'}
-              onClick={handleSyncNow}
-              className="tactile-25d tactile-25d-interactive h-10 px-3 rounded-xl bg-white border-[#CBD5E1] text-xs font-black text-[#0F172A] inline-flex items-center justify-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`} />
-              <span>
-                {syncState === 'syncing'
-                  ? 'Syncing...'
-                  : syncState === 'done'
-                  ? 'Synced!'
-                  : syncState === 'offline'
-                  ? 'Saved Locally'
-                  : 'Sync Now'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportDownload}
-              className="tactile-25d tactile-25d-interactive h-10 px-3 rounded-xl bg-white border-[#CBD5E1] text-xs font-black text-[#0F172A] inline-flex items-center justify-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export JSON</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCopyExportJson}
-              className="tactile-25d tactile-25d-interactive h-10 px-3 rounded-xl bg-[#F8FAFC] border-[#CBD5E1] text-xs font-black text-[#334155] inline-flex items-center justify-center gap-1.5"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Copy JSON</span>
-            </button>
-          </div>
-
-          {exportNotice && (
-            <p className="text-[11px] font-extrabold text-[#0284C7] text-center">{exportNotice}</p>
-          )}
-
-          {/* Double-Confirmed Reset Progress */}
-          {resetStep === 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap('medium');
-                setResetStep(1);
-              }}
-              className="w-full py-2 rounded-xl border border-[#FECACA] bg-[#FFF1F2] text-xs font-black text-[#BE123C] inline-flex items-center justify-center gap-1.5"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Reset Progress</span>
-            </button>
-          ) : resetStep === 1 ? (
-            <div className="rounded-2xl bg-[#FFF1F2] border border-[#FDA4AF] p-3 space-y-2">
-              <p className="text-xs font-black text-[#9F1239]">
-                Erase all XP, completed units, SRS cards, and focus stats?
-              </p>
-              <p className="text-[11px] font-bold text-[#BE123C]">
-                Your Telegram account stays linked, but all study progress will reset to zero.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setResetStep(0)}
-                  className="flex-1 py-2 rounded-xl bg-white border border-[#CBD5E1] text-xs font-black text-[#334155]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setResetStep(2)}
-                  className="flex-1 py-2 rounded-xl bg-[#E11D48] text-white text-xs font-black"
-                >
-                  Yes, Continue
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-[#FFF1F2] border-2 border-[#E11D48] p-3 space-y-2">
-              <p className="text-xs font-black text-[#9F1239]">
-                Final confirmation — this cannot be undone.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={resetBusy}
-                  onClick={() => setResetStep(0)}
-                  className="flex-1 py-2 rounded-xl bg-white border border-[#CBD5E1] text-xs font-black text-[#334155]"
-                >
-                  Keep Progress
-                </button>
-                <button
-                  type="button"
-                  disabled={resetBusy}
-                  onClick={handleConfirmReset}
-                  className="flex-1 py-2 rounded-xl bg-[#9F1239] text-white text-xs font-black"
-                >
-                  {resetBusy ? 'Resetting...' : 'Erase All Progress'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <p className="text-[10.5px] font-bold text-[#94A3B8] text-center pt-1">
-            Premium Academic · {APP_VERSION_LABEL}
-          </p>
-        </div>
-      </section>
+        <ProfileSettingsStudio
+          user={user}
+          coins={coins}
+          appVersionLabel={APP_VERSION_LABEL}
+          onCoinsChange={onCoinsChange}
+          onSyncNow={onSyncNow}
+          onExportDownload={handleExportDownload}
+          onCopyExportJson={handleCopyExportJson}
+          onResetProgress={onResetProgress}
+        />
       )}
     </div>
   );

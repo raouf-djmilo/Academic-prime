@@ -209,6 +209,16 @@ export const gameProfiles = table('game_profiles', {
   roundsPlayed: integer('rounds_played').notNull().default(0),
   avgAccuracy: integer('avg_accuracy').notNull().default(0),
   avgWpm: integer('avg_wpm').notNull().default(0),
+  skillTheta: real('skill_theta').notNull().default(-0.6),
+  estimatedBand: real('estimated_band').notNull().default(5.0),
+  hlrMemoryJson: text('hlr_memory_json').notNull().default('{}'),
+  botDmEnabled: integer('bot_dm_enabled').notNull().default(1),
+  tgWriteAllowed: integer('tg_write_allowed').notNull().default(0),
+  dmPrefsJson: text('dm_prefs_json').notNull().default('{"room_invites":true,"friend_requests":true,"ghost_beaten":true}'),
+  profileCardTheme: text('profile_card_theme').notNull().default('frost_glass'),
+  roomCardTheme: text('room_card_theme').notNull().default('frost_glass'),
+  avatarFrame: text('avatar_frame').notNull().default('clean_ring'),
+  ownedThemesJson: text('owned_themes_json').notNull().default('["frost_glass","sky_aurora","emerald_pulse"]'),
   perGameRatingJson: text('per_game_rating_json').notNull().default('{}'),
   updatedAt: integer('updated_at').notNull(),
 });
@@ -327,6 +337,26 @@ export const friendRequests = table(
     pairUniqueIdx: uniqueIndex('uidx_friend_requests_pair').on(t.fromUserId, t.toUserId),
     toStatusIdx: index('idx_friend_requests_to').on(t.toUserId, t.status, t.createdAt),
     fromStatusIdx: index('idx_friend_requests_from').on(t.fromUserId, t.status, t.createdAt),
+  })
+);
+
+// Phase B.2 — Ghost Duel Tapes (<= 3.5 KB per tape, max 3 tapes kept per player)
+export const voxGhostTapes = table(
+  'vox_ghost_tapes',
+  {
+    tapeId: text('tape_id').primaryKey(),
+    ownerUserId: integer('owner_user_id').notNull(),
+    topicId: text('topic_id').notNull(),
+    paceMode: text('pace_mode').notNull().default('classic'), // 'classic' | 'blitz'
+    askerScore: integer('asker_score').notNull().default(0),
+    answererScore: integer('answerer_score').notNull().default(0),
+    totalScore: integer('total_score').notNull().default(0),
+    payloadJson: text('payload_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    ownerCreatedIdx: index('idx_vox_ghost_owner').on(t.ownerUserId, t.createdAt),
+    totalIdx: index('idx_vox_ghost_total').on(t.totalScore),
   })
 );
 

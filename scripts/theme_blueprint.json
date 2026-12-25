@@ -1,0 +1,31 @@
+{
+  "version": "2.0",
+  "rules": ["2.5D_PAINTERLY", "NO_SQUASH", "NO_GREEN_CHROMA", "PERCH_AND_SHADOW", "BORDERLESS_NAMEPLATE", "MICRO_FX"],
+  "shareCard": {
+    "width": 800,
+    "height": 420,
+    "innerCardBox": { "x": 64, "y": 48, "w": 672, "h": 348, "rx": 30 },
+    "crownPlacement": { "x": 44, "y": -18, "w": 712, "h": 187 },
+    "headerSafeZone": { "x": 124, "y": 126, "w": 552, "h": 34 },
+    "centerSafeZone": { "x": 100, "y": 162, "w": 600, "h": 180 },
+    "footerSafeZone": { "x": 96, "y": 346, "w": 608, "h": 38 },
+    "forbiddenCrownAlphaBox": { "x": 136, "y": 132, "w": 528, "h": 252 }
+  },
+  "avatarDeco": {
+    "width": 256,
+    "height": 256,
+    "cx": 128,
+    "cy": 128,
+    "innerSafeRadius": 84,
+    "activeRingMaxRadius": 126,
+    "scaleSmall": 1.38,
+    "scaleLarge": 1.46
+  },
+  "nameplate": {
+    "width": 600,
+    "height": 120,
+    "textSafeRange": [0.0, 0.46],
+    "showcaseRange": [0.46, 0.76],
+    "buttonRange": [0.78, 1.0]
+  }
+}

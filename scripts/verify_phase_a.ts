@@ -113,6 +113,25 @@ import {
   parseFriendStartParam,
   parseRoomStartParam,
 } from '../src/games/core/roomClient';
+import {
+  ROUND_CLASH_MS,
+  VERDICT_HOLD_MS,
+  canUserEditPhase,
+  getNextLockstepPhase,
+  resolveActiveUserId,
+  resolveRoundClashWinner,
+  shouldAcceptEpochPacket,
+} from '../src/games/cartridges/vox-duel/lockstepFsm';
+// @ts-ignore JS shared server module
+import {
+  TIMEOUT_GRACE_MS,
+  buildMatchManifest,
+  canAdvanceOnTimeout,
+  computeMaxStreak,
+  createInitialTurnCursor,
+  nextCursor,
+  validateTurnSyncAuthority,
+} from '../tgcloud/lib/roleEngine.js';
 import { formatPlayerRange } from '../src/games/core/registry';
 import {
   computeEwmaVoiceEnergy,
@@ -892,14 +911,19 @@ function testZeroEmojis(): void {
     'src/games/cartridges/vox-duel/AnswererStageView.tsx',
     'src/games/cartridges/vox-duel/matchConfig.ts',
     'src/games/cartridges/vox-duel/RoundIntroView.tsx',
+    'src/games/cartridges/vox-duel/RoundClashView.tsx',
     'src/games/cartridges/vox-duel/RoundVerdictView.tsx',
+    'src/games/cartridges/vox-duel/lockstepFsm.ts',
+    'src/games/cartridges/vox-duel/roleEngine.ts',
     'src/games/cartridges/vox-duel/MatchFinishView.tsx',
     'src/games/cartridges/vox-duel/answerAudit.ts',
     'src/games/cartridges/vox-duel/answerIntent.ts',
     'src/games/cartridges/vox-duel/auditContract.ts',
     'src/games/cartridges/vox-duel/WatcherStageView.tsx',
     'src/games/cartridges/vox-duel/index.tsx',
-    'src/games/ui/SoloStageShell.tsx',
+    'src/games/ui/RoomsTab.tsx',
+    'src/games/ui/GhostDuelShell.tsx',
+    'src/components/GameHudIcons.tsx',
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
     'src/components/BottomNav.tsx',
@@ -1964,11 +1988,11 @@ function testRevision25AVoxDuel(): void {
   );
   assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/leaveGameRoom.js')));
 
-  const soloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/SoloStageShell.tsx'), 'utf8');
-  const soloCode = soloSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  assert.ok(!soloCode.includes('createGameRoom'), 'SoloStageShell must NEVER create a backend room');
-  assert.ok(!soloCode.includes('VoiceGlassDock'), 'SoloStageShell must NEVER mount VoiceGlassDock');
-  assert.ok(soloCode.includes('Practice Complete'), 'SoloStageShell must end on Practice Complete');
+  // Revision 28 replaced SoloStageShell with zero-WebRTC GhostDuelShell
+  const ghostSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GhostDuelShell.tsx'), 'utf8');
+  const ghostCode = ghostSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  assert.ok(!ghostCode.includes('createGameRoom'), 'GhostDuelShell must NEVER create a backend room');
+  assert.ok(!ghostCode.includes('VoiceGlassDock'), 'GhostDuelShell must NEVER mount VoiceGlassDock');
 
   // 10) Revision 25A.3 Deep Linguistic Audit v3 (POS Verb-Slot + Collocations + Cross-Modal Repair + Honest Pace + Pure Light Liquid Glass)
   const tmTopic = getTopicById('time-management')!;
@@ -2165,8 +2189,10 @@ function testRevision25BAnswererAndContract(): void {
 
   const idxSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
   assert.ok(
-    idxSrc.includes('auditTurn(') && idxSrc.includes('ROLE_SWAP') && idxSrc.includes('MATCH_SUMMARY'),
-    'VoxDuel index.tsx must route through auditTurn() and implement ROLE_SWAP + MATCH_SUMMARY'
+    (idxSrc.includes('auditTurn(') || idxSrc.includes('auditTurnAsync(')) &&
+      idxSrc.includes('ROLE_SWAP') &&
+      idxSrc.includes('MATCH_SUMMARY'),
+    'VoxDuel index.tsx must route through auditTurn()/auditTurnAsync() and implement ROLE_SWAP + MATCH_SUMMARY'
   );
   assert.ok(
     !idxSrc.includes('firstAskerId === sdk.currentUser.telegramId\n    ? otherId\n    : firstAskerId'),
@@ -2669,17 +2695,15 @@ function testRevision26Step1(): void {
     'RoomLobbyView must render dynamic summary, Start Match · N Rounds, and Confirm Ready (Updated Rules)'
   );
 
-  const soloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/SoloStageShell.tsx'), 'utf8');
+  // Revision 28: SoloStageShell removed; verify 3-tab RoomsTab & VoxDuel Hero exist instead
+  const roomsTabSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomsTab.tsx'), 'utf8');
   assert.ok(
-    soloSrc.includes('ALLOWED_SOLO_ROUNDS') &&
-      soloSrc.includes('Quick Practice Setup') &&
-      soloSrc.includes('Start Practice') &&
-      soloSrc.includes('soloConfigured: true'),
-    'SoloStageShell must provide quick pre-start picker for VoxDuel with zero room code'
+    roomsTabSrc.includes('Enter room code...') && roomsTabSrc.includes('Re-enter'),
+    'RoomsTab must provide Room Code Join & Re-enter for active room'
   );
 
   console.log(
-    `PASS Revision 26 Step 1 (6R unique=true, classicSpeak=20/25s, configVersionLock=true, debounce=220ms, soloPicker=true)`
+    `PASS Revision 26 Step 1 (6R unique=true, classicSpeak=20/25s, configVersionLock=true, debounce=220ms, rev28RoomsTab=true)`
   );
 }
 
@@ -2725,27 +2749,440 @@ function testRevision26Step2(): void {
 
   // 4) Step 1 Light Liquid Glass active pill unification (no dark #0F172A active pills)
   const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
-  const soloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/SoloStageShell.tsx'), 'utf8');
+  const arenaSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/ArenaTab.tsx'), 'utf8');
   assert.ok(
     !lobbySrc.includes('bg-[#0F172A] text-white') &&
       lobbySrc.includes('bg-[#E0F2FE]') &&
       lobbySrc.includes('bg-[#DCFCE7]'),
     'RoomLobbyView must use Light Liquid Glass sky/emerald active pills instead of dark #0F172A'
   );
+  const arenaCodeOnly = arenaSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   assert.ok(
-    !soloSrc.includes('bg-[#0F172A] text-white') &&
-      soloSrc.includes('bg-[#E0F2FE]') &&
-      soloSrc.includes('bg-[#DCFCE7]'),
-    'SoloStageShell must use Light Liquid Glass sky/emerald active pills instead of dark #0F172A'
+    !arenaCodeOnly.includes('Solo Practice') && arenaCodeOnly.includes('Ghost Duel'),
+    'ArenaTab must replace Solo Practice with Ghost Duel'
   );
 
-  // 5) Zero-emoji check on RoundIntroView & SoloStageShell
+  // 5) Zero-emoji check on RoundIntroView & ArenaTab
   const emojiRe = /\p{Extended_Pictographic}/u;
   assert.equal(emojiRe.test(introSrc), false, 'RoundIntroView must contain zero emojis');
-  assert.equal(emojiRe.test(soloSrc), false, 'SoloStageShell must contain zero emojis');
+  assert.equal(emojiRe.test(arenaSrc), false, 'ArenaTab must contain zero emojis');
 
   console.log(
     'PASS Revision 26 Step 2 (2600ms=true, reel4=unique, flip+swapArc=true, roundStartedAt=true, soloSkipOnly=true, glassPills=true)'
+  );
+}
+
+function testRevision26Step3(): void {
+  const sampleAcoustics = {
+    durationSec: 4.5,
+    activeSpeechSec: 4.2,
+    voicedSec: 3.4,
+    longPauseCount: 0,
+    pauseRatio: 0.08,
+    avgRmsDbfs: -25,
+    peakRms: 0.2,
+    estimatedSyllables: 12,
+    pitchF0Samples: [130, 145, 158, 165],
+  };
+
+  // 1) Aux + Subject + V-ing + spelling typos live screenshot regression
+  const morningTopic = getTopicById('morning-routine')!;
+  const doingAudit = computeAskerAudit({
+    questionText: 'What do you doing in the morining after cofe?',
+    topic: morningTopic,
+    spokenTranscript: 'What do you do in the morning after coffee',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 18,
+  });
+  assert.ok(
+    doingAudit.writing.grammarIssues.some(
+      (i) => i.code === 'pos_verb_slot' && i.suggestion === 'doing -> do'
+    ),
+    `Must catch "doing -> do" after "do you": ${JSON.stringify(doingAudit.writing.grammarIssues)}`
+  );
+  assert.ok(
+    doingAudit.writing.spellingFixes.some((f) => f.wrote === 'morining' && f.fix === 'morning'),
+    `Must catch "morining -> morning": ${JSON.stringify(doingAudit.writing.spellingFixes)}`
+  );
+  assert.ok(
+    doingAudit.writing.spellingFixes.some((f) => f.wrote === 'cofe' && f.fix === 'coffee'),
+    `Must catch "cofe -> coffee": ${JSON.stringify(doingAudit.writing.spellingFixes)}`
+  );
+  assert.equal(
+    doingAudit.writing.suggestedUpgrade,
+    'What do you do in the morning after coffee?',
+    `Expected clean upgraded question, got "${doingAudit.writing.suggestedUpgrade}"`
+  );
+  assert.ok(
+    doingAudit.writing.score <= 65,
+    `Expected WRITE <= 65%, got ${doingAudit.writing.score}%`
+  );
+
+  // Additional Aux + Subject + V-ing cases & false-positive safety guard
+  const goingWrite = evaluateWritingAudit('Did you going yesterday?', evaluateQuestionGate('Did you going yesterday?'));
+  assert.ok(
+    goingWrite.grammarIssues.some((i) => i.code === 'pos_verb_slot' && i.suggestion === 'going -> go'),
+    'Must catch "going -> go" after "Did you"'
+  );
+  const bringWrite = evaluateWritingAudit('Do you bring your laptop every day?', evaluateQuestionGate('Do you bring your laptop every day?'));
+  assert.ok(
+    !bringWrite.grammarIssues.some((i) => i.code === 'pos_verb_slot'),
+    'Must NOT falsely flag valid verb "bring"'
+  );
+
+  // 2) Truncated / incomplete Answerer guard live screenshot regression
+  const truncAudit = computeAnswerAudit({
+    questionText: 'What do you do in the morning after coffee?',
+    answerText: 'Nothing in the m',
+    topic: morningTopic,
+    spokenTranscript: 'Nothing in the',
+    acousticMetrics: {
+      ...sampleAcoustics,
+      durationSec: 2.0,
+      activeSpeechSec: 1.8,
+    },
+    writeRemainingSec: 0,
+  });
+  assert.ok(
+    truncAudit.writing.score <= 50,
+    `Truncated answer "Nothing in the m" must cap WRITE <= 50%, got ${truncAudit.writing.score}%`
+  );
+  assert.ok(
+    truncAudit.writing.grammarIssues.some((i) => i.code === 'incomplete_answer') &&
+      truncAudit.feedbackItems.some((f) => /incomplete answer/i.test(f.title)),
+    `Truncated answer must show explicit Incomplete Answer warning: ${JSON.stringify(truncAudit.feedbackItems)}`
+  );
+  assert.equal(
+    truncAudit.writing.suggestedUpgrade,
+    null,
+    'Truncated answer must NOT emit a broken suggestedUpgrade'
+  );
+
+  // 3) Calibrated PACE labels
+  assert.equal(classifyPaceBand(84).paceLabel, 'Slow');
+  assert.equal(classifyPaceBand(100).paceLabel, 'Steady');
+  assert.equal(classifyPaceBand(130).paceLabel, 'Natural & Confident');
+  assert.equal(classifyPaceBand(156).paceLabel, 'Brisk');
+  assert.equal(classifyPaceBand(170).paceLabel, 'Brisk');
+  assert.equal(classifyPaceBand(175).paceLabel, 'Fast');
+
+  // 4) UI structural integrity (Scoreboard pill, AnimatePresence, reduced motion, clean verdict, WebRTC intact)
+  const askerView = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AskerStageView.tsx'), 'utf8');
+  const answererView = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AnswererStageView.tsx'), 'utf8');
+  const watcherView = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/WatcherStageView.tsx'), 'utf8');
+  const verdictView = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundVerdictView.tsx'), 'utf8');
+  const rtcSrc = fs.readFileSync(path.join(ROOT, 'src/games/voice/webrtcEngine.ts'), 'utf8');
+
+  for (const [name, src] of [
+    ['AskerStageView', askerView],
+    ['AnswererStageView', answererView],
+    ['WatcherStageView', watcherView],
+  ] as const) {
+    assert.ok(
+      src.includes('AnimatePresence') && src.includes('useReducedMotion') && src.includes('You {scoreboard.myTotal}'),
+      `${name} must use AnimatePresence, useReducedMotion, and unified Live Scoreboard Pill`
+    );
+  }
+  assert.ok(
+    watcherView.includes('RoundVerdictView') &&
+      verdictView.includes('isIncompleteAnswer') &&
+      verdictView.includes('transitionCountdownSec') &&
+      verdictView.includes('#10B981') &&
+      verdictView.includes('#E11D48'),
+    'WatcherStageView and RoundVerdictView must share unified verdict ring tiers, incomplete guard, and 1v1 countdown'
+  );
+  assert.ok(
+    rtcSrc.includes('vox-sync') && rtcSrc.includes('cloneLocalMicTrack'),
+    'WebRTC voice core must remain intact'
+  );
+
+  console.log(
+    `PASS Revision 26 Step 3 (doing->do+upgrade="${doingAudit.writing.suggestedUpgrade}", doingWrite=${doingAudit.writing.score}%, truncWrite=${truncAudit.writing.score}%, 156wpm=Brisk, 130wpm=Natural)`
+  );
+}
+
+function testRevision26Step4(): void {
+  // 1) Strict single-writer lockstep invariants across ALL 8 stages
+  const p1 = '1001';
+  const p2 = '2002';
+  const stages = [
+    'COIN_FLIP',
+    'ASKER_WRITE',
+    'ASKER_SPEAK',
+    'ASKER_AUDIT',
+    'ASKER_VERDICT',
+    'ANSWERER_WRITE',
+    'ANSWERER_SPEAK',
+    'ANSWERER_AUDIT',
+    'ANSWERER_VERDICT',
+    'ROUND_CLASH',
+    'ROLE_SWAP',
+    'MATCH_SUMMARY',
+  ] as const;
+
+  for (const ph of stages) {
+    const active = resolveActiveUserId(ph, p1, p2);
+    const p1Edit = canUserEditPhase(p1, active, ph);
+    const p2Edit = canUserEditPhase(p2, active, ph);
+    assert.ok(!(p1Edit && p2Edit), `Single-writer violation in phase ${ph}: both players editable!`);
+
+    if (ph === 'ASKER_WRITE' || ph === 'ASKER_SPEAK') {
+      assert.equal(active, p1);
+      assert.equal(p1Edit, true);
+      assert.equal(p2Edit, false);
+    } else if (ph === 'ANSWERER_WRITE' || ph === 'ANSWERER_SPEAK') {
+      assert.equal(active, p2);
+      assert.equal(p1Edit, false);
+      assert.equal(p2Edit, true);
+    } else {
+      assert.equal(p1Edit, false, `Non-interactive phase ${ph} must block p1 edits`);
+      assert.equal(p2Edit, false, `Non-interactive phase ${ph} must block p2 edits`);
+    }
+  }
+
+  // Full deterministic FSM transition cycle (2-round 1v1 + Solo)
+  assert.equal(getNextLockstepPhase('COIN_FLIP', 1, 2, false), 'ASKER_WRITE');
+  assert.equal(getNextLockstepPhase('ASKER_WRITE', 1, 2, false), 'ASKER_SPEAK');
+  assert.equal(getNextLockstepPhase('ASKER_SPEAK', 1, 2, false), 'ASKER_AUDIT');
+  assert.equal(getNextLockstepPhase('ASKER_AUDIT', 1, 2, false), 'ASKER_VERDICT');
+  assert.equal(getNextLockstepPhase('ASKER_VERDICT', 1, 2, false), 'ANSWERER_WRITE');
+  assert.equal(getNextLockstepPhase('ANSWERER_WRITE', 1, 2, false), 'ANSWERER_SPEAK');
+  assert.equal(getNextLockstepPhase('ANSWERER_SPEAK', 1, 2, false), 'ANSWERER_AUDIT');
+  assert.equal(getNextLockstepPhase('ANSWERER_AUDIT', 1, 2, false), 'ANSWERER_VERDICT');
+  assert.equal(getNextLockstepPhase('ANSWERER_VERDICT', 1, 2, false), 'ROUND_CLASH');
+  assert.equal(getNextLockstepPhase('ROUND_CLASH', 1, 2, false), 'ROLE_SWAP');
+  assert.equal(getNextLockstepPhase('ROUND_CLASH', 2, 2, false), 'MATCH_SUMMARY');
+  assert.equal(getNextLockstepPhase('ANSWERER_VERDICT', 1, 1, true), 'MATCH_SUMMARY');
+
+  // Monotonic epoch guard rejects stale packets
+  assert.equal(shouldAcceptEpochPacket(5, 4), false);
+  assert.equal(shouldAcceptEpochPacket(5, 5), true);
+  assert.equal(shouldAcceptEpochPacket(5, 6), true);
+
+  // Timings match spec
+  assert.equal(VERDICT_HOLD_MS, 6000);
+  assert.equal(ROUND_CLASH_MS, 5000);
+
+  // 2) Round Clash winner math (Asker wins, Answerer wins, Tie)
+  assert.deepEqual(
+    resolveRoundClashWinner({ askerUserId: p1, answererUserId: p2, askerScore: 86, answererScore: 91 }),
+    { winnerUserId: p2, isTie: false, margin: 5 }
+  );
+  assert.deepEqual(
+    resolveRoundClashWinner({ askerUserId: p1, answererUserId: p2, askerScore: 92, answererScore: 74 }),
+    { winnerUserId: p1, isTie: false, margin: 18 }
+  );
+  assert.deepEqual(
+    resolveRoundClashWinner({ askerUserId: p1, answererUserId: p2, askerScore: 80, answererScore: 80 }),
+    { winnerUserId: null, isTie: true, margin: 0 }
+  );
+
+  // 3) Dual-Plane Sync endpoint + MatchFinishView + Settlement Idempotency + Zero Dynamic Import
+  assert.equal(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/syncTurnState.js')), true);
+  const handlersSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(
+    handlersSrc.includes('handleSyncTurnState') &&
+      handlersSrc.includes('liveTurnState') &&
+      handlersSrc.includes('validateTurnSyncAuthority'),
+    'gameHandlers.js must persist liveTurnState with monotonic matchEpoch guard via validateTurnSyncAuthority'
+  );
+
+  const settleSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/matchSettlement.js'), 'utf8');
+  assert.ok(
+    settleSrc.includes('onConflictDoNothing({ target: gameMatchHistory.roomCode })') &&
+      settleSrc.includes('alreadySettled: true') &&
+      settleSrc.includes('matchesPlayed') &&
+      settleSrc.includes('gameMatchRounds') &&
+      settleSrc.includes('wins: nextWins'),
+    'matchSettlement.js must enforce idempotent UNIQUE(room_code) lock and update wins, matchesPlayed, and gameMatchRounds'
+  );
+
+  const idxSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
+  assert.ok(
+    idxSrc.includes('RoundClashView') &&
+      idxSrc.includes('canUserEditPhase') &&
+      idxSrc.includes('syncGameTurnState') &&
+      idxSrc.includes('WATCHER_TIMEOUT_GRACE_MS') &&
+      idxSrc.includes('resolveRoundClashWinner'),
+    'VoxDuel index.tsx must enforce single-writer lockstep, dual-plane sync, anti-freeze timeout, and RoundClashView'
+  );
+
+  const finishSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/MatchFinishView.tsx'), 'utf8');
+  assert.ok(
+    finishSrc.includes('Rounds Won') &&
+      finishSrc.includes('Rematch (Same Rules)') &&
+      finishSrc.includes('Matches Played'),
+    'MatchFinishView must show Rounds Won, Matches Played, and Rematch (Same Rules)'
+  );
+
+  console.log(
+    'PASS Revision 26 Step 4 (lockstepSingleWriter=true, dualPlaneSync=true, roundClash=5s, verdictHold=6s, settleIdempotent=true)'
+  );
+}
+
+function testRevision262RoleEngineAndAuthority(): void {
+  // 1) Balanced Bag: exact 50/50 split & maxStreak <= 2 across 100 seeds for 2, 4, 6 rounds
+  for (const totalRounds of [2, 4, 6] as const) {
+    for (let s = 1; s <= 100; s += 1) {
+      const m = buildMatchManifest({
+        roomCode: 'TST123',
+        seed: s * 997 + totalRounds,
+        seats: ['100', '200'],
+        totalRounds,
+        roleMode: 'random',
+        randomStrategy: 'balanced_bag',
+        paceMode: 'classic',
+      });
+      assert.equal(m.randomStrategy, 'balanced_bag');
+      assert.equal(m.schedule.length, totalRounds);
+      assert.equal(
+        new Set(m.schedule.map((r: { topicId: string }) => r.topicId)).size,
+        totalRounds,
+        'All topics must be unique in MatchManifest'
+      );
+      const askers = m.schedule.map((r: { askerUserId: string }) => r.askerUserId);
+      const p0Count = askers.filter((id: string) => id === '100').length;
+      const p1Count = askers.filter((id: string) => id === '200').length;
+      assert.equal(p0Count, totalRounds / 2, `Balanced Bag ${totalRounds}R must give p0 exactly ${totalRounds / 2}`);
+      assert.equal(p1Count, totalRounds / 2, `Balanced Bag ${totalRounds}R must give p1 exactly ${totalRounds / 2}`);
+      assert.ok(
+        computeMaxStreak(askers) <= 2,
+        `Balanced Bag ${totalRounds}R violated maxStreak <= 2: ${JSON.stringify(askers)}`
+      );
+    }
+  }
+
+  // 2) One-by-One alternation + Guarded Streak strategy check
+  const mSeq = buildMatchManifest({
+    roomCode: 'SEQ123',
+    seed: 777123,
+    seats: ['10', '20'],
+    totalRounds: 6,
+    roleMode: 'one_by_one',
+    paceMode: 'blitz',
+  });
+  assert.equal(mSeq.schedule[0].reason, 'opening_draw');
+  assert.equal(mSeq.schedule[1].reason, 'alternation_swap');
+  assert.equal(mSeq.schedule[0].halfTurns[0].writeSec, 30);
+  assert.equal(mSeq.schedule[0].halfTurns[0].speakSec, 15);
+  assert.equal(mSeq.schedule[0].halfTurns[1].speakSec, 15);
+  for (let i = 1; i < mSeq.schedule.length; i += 1) {
+    assert.notEqual(mSeq.schedule[i].askerUserId, mSeq.schedule[i - 1].askerUserId);
+  }
+
+  for (let s = 1; s <= 50; s += 1) {
+    const mGuard = buildMatchManifest({
+      roomCode: 'GRD123',
+      seed: s * 313,
+      seats: ['10', '20'],
+      totalRounds: 6,
+      roleMode: 'random',
+      randomStrategy: 'guarded_streak',
+    });
+    const askers = mGuard.schedule.map((r: { askerUserId: string }) => r.askerUserId);
+    assert.ok(computeMaxStreak(askers) <= 2, 'Guarded Streak must never exceed 2 consecutive');
+  }
+
+  // 3) Server Authority Gate (rejects NOT_ACTIVE_ACTOR, rejects STALE_EPOCH, allows idempotency)
+  const r1Asker = mSeq.schedule[0].askerUserId;
+  const r1Answerer = mSeq.schedule[0].answererUserId;
+  const cur0 = createInitialTurnCursor(mSeq, 1000);
+  const curWrite = nextCursor(mSeq, cur0, 3600);
+  assert.equal(curWrite.phase, 'ASKER_WRITE');
+  assert.equal(curWrite.activeActorId, r1Asker);
+
+  const rejectNonActor = validateTurnSyncAuthority({
+    manifest: mSeq,
+    prevState: { matchEpoch: curWrite.matchEpoch, phase: curWrite.phase, round: 1, activeUserId: r1Asker },
+    incomingEpoch: curWrite.matchEpoch + 1,
+    incomingPhase: 'ASKER_SPEAK',
+    incomingRound: 1,
+    callerId: r1Answerer,
+  });
+  assert.equal(rejectNonActor.ok, false);
+  assert.equal(rejectNonActor.errorCode, 'NOT_ACTIVE_ACTOR');
+
+  const rejectStale = validateTurnSyncAuthority({
+    manifest: mSeq,
+    prevState: { matchEpoch: 5, phase: 'ASKER_SPEAK', round: 1, activeUserId: r1Asker },
+    incomingEpoch: 4,
+    incomingPhase: 'ASKER_WRITE',
+    incomingRound: 1,
+    callerId: r1Asker,
+  });
+  assert.equal(rejectStale.ok, false);
+  assert.equal(rejectStale.errorCode, 'STALE_EPOCH');
+
+  const allowIdem = validateTurnSyncAuthority({
+    manifest: mSeq,
+    prevState: { matchEpoch: 5, phase: 'ASKER_SPEAK', round: 1, activeUserId: r1Asker },
+    incomingEpoch: 5,
+    incomingPhase: 'ASKER_SPEAK',
+    incomingRound: 1,
+    callerId: r1Asker,
+  });
+  assert.equal(allowIdem.ok, true);
+  assert.equal(allowIdem.idempotent, true);
+
+  // 4) advanceOnTimeout checks (2500ms grace, participant guard)
+  assert.equal(TIMEOUT_GRACE_MS, 2500);
+  assert.equal(
+    canAdvanceOnTimeout({
+      cursor: curWrite,
+      callerId: r1Answerer,
+      participantIds: ['10', '20'],
+      serverNowMs: curWrite.phaseEndsAt + 1000,
+    }).errorCode,
+    'TIMEOUT_NOT_REACHED'
+  );
+  assert.equal(
+    canAdvanceOnTimeout({
+      cursor: curWrite,
+      callerId: r1Answerer,
+      participantIds: ['10', '20'],
+      serverNowMs: curWrite.phaseEndsAt + 2500,
+    }).ok,
+    true
+  );
+  assert.equal(
+    canAdvanceOnTimeout({
+      cursor: curWrite,
+      callerId: '999',
+      participantIds: ['10', '20'],
+      serverNowMs: curWrite.phaseEndsAt + 5000,
+    }).errorCode,
+    'NOT_IN_ROOM'
+  );
+
+  // 5) Endpoints + Rematch double-tap cache guard + auto-invite + zero dynamic imports
+  assert.equal(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/advanceOnTimeout.js')), true);
+  assert.equal(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/rematchRoom.js')), true);
+  const invQueueSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameInviteQueue.js'), 'utf8');
+  assert.ok(
+    invQueueSrc.includes('export async function handleRematchRoom') &&
+      invQueueSrc.includes('rematch:') &&
+      invQueueSrc.includes('cache.add(') &&
+      invQueueSrc.includes('handleSendGameInvite') &&
+      invQueueSrc.includes("'vox-duel': 'VoxDuel'"),
+    'gameInviteQueue.js must implement atomic rematchRoom with cache race guard and auto-invite'
+  );
+
+  const hubsSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GamesHub.tsx'), 'utf8');
+  assert.ok(hubsSrc.includes('rematchGameRoom'), 'GamesHub must invoke rematchGameRoom');
+
+  const tgDirs = ['tgcloud', 'tgcloud/lib', 'tgcloud/endpoints'];
+  for (const rel of tgDirs) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    for (const file of fs.readdirSync(abs)) {
+      if (!file.endsWith('.js')) continue;
+      const code = fs.readFileSync(path.join(abs, file), 'utf8');
+      assert.ok(!/\bimport\s*\(/.test(code), `Dynamic import() forbidden in ${rel}/${file}`);
+    }
+  }
+
+  console.log(
+    'PASS Revision 26.2 (balancedBag50_50=100seeds, maxStreak<=2, oneByOne=det, authorityGate=strict, timeoutGrace=2500ms, rematchRaceGuard=true)'
   );
 }
 
@@ -2775,5 +3212,8 @@ testRevision25C();
 testRevision26();
 testRevision26Step1();
 testRevision26Step2();
+testRevision26Step3();
+testRevision26Step4();
+testRevision262RoleEngineAndAuthority();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B + REV 24 + REV 25A.3 + REV 25B + REV 25C + REV 26 + STEP 1 + STEP 2 VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B + REV 24 + REV 25A.3 + REV 25B + REV 25C + REV 26 + STEP 1..4 + REV 26.2 VERIFICATION CHECKS PASSED');

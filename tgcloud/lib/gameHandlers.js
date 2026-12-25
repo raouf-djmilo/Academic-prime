@@ -8,6 +8,12 @@ import { buildMiniAppDeepLink, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { getPresenceMap } from './gamePresence.js';
 import { isHostDisconnected, shouldAutoUnreadyGuest } from './presenceFsm.js';
 import {
+  BIRDBRAIN_PARAMS,
+  estimateIeltsBand,
+  normalizeHlrMemory,
+  pickWeakestSkill,
+} from './learningBrain.js';
+import {
   computeRankTier,
   evaluateMatchOutcome,
   IDLE_ROOM_TTL_MS,
@@ -15,8 +21,16 @@ import {
   normalizeRoomCode,
   normalizeVoxMatchConfig,
 } from './gameUtils.js';
+import {
+  buildMatchManifest,
+  canAdvanceOnTimeout,
+  createInitialTurnCursor,
+  nextCursor,
+  validateTurnSyncAuthority,
+} from './roleEngine.js';
 import { handleSendFriendRequest, listFriendRequestsForUser } from './friendRequests.js';
 import { maybePurgeEmptyRoom, purgeRoomAtomic } from './gameRoomPurge.js';
+import { isZombieRoom, shouldKillRoomOnExit } from './zombieGuard.js';
 import {
   gameInvites,
   gameParticipants,
@@ -90,6 +104,9 @@ async function ensureGameProfile(userId, now) {
       roundsPlayed: 0,
       avgAccuracy: 0,
       avgWpm: 0,
+      skillTheta: BIRDBRAIN_PARAMS.defaultTheta,
+      estimatedBand: BIRDBRAIN_PARAMS.defaultBand,
+      hlrMemoryJson: '{}',
       perGameRatingJson: '{}',
       updatedAt: now,
     })
@@ -119,11 +136,21 @@ function formatGameProfile(row) {
       roundsPlayed: 0,
       avgAccuracy: 0,
       avgWpm: 0,
+      skillTheta: BIRDBRAIN_PARAMS.defaultTheta,
+      estimatedBand: BIRDBRAIN_PARAMS.defaultBand,
+      weakestSkill: null,
       perGameRatings: {},
       updatedAt: Date.now(),
     };
   }
   const arcadeXp = Number(row.arcadeXp || 0);
+  const skillTheta = Number.isFinite(Number(row.skillTheta))
+    ? Number(row.skillTheta)
+    : BIRDBRAIN_PARAMS.defaultTheta;
+  const estimatedBand = Number.isFinite(Number(row.estimatedBand))
+    ? Number(row.estimatedBand)
+    : estimateIeltsBand(skillTheta);
+  const hlrMemory = normalizeHlrMemory(row.hlrMemoryJson);
   return {
     arcadeXp,
     tokens: Number(row.tokens || 0),
@@ -138,6 +165,9 @@ function formatGameProfile(row) {
     roundsPlayed: Number(row.roundsPlayed || 0),
     avgAccuracy: Number(row.avgAccuracy || 0),
     avgWpm: Number(row.avgWpm || 0),
+    skillTheta,
+    estimatedBand,
+    weakestSkill: pickWeakestSkill(hlrMemory, Date.now(), { includeHealthy: true }),
     perGameRatings: safeParseJson(row.perGameRatingJson, {}),
     updatedAt: Number(row.updatedAt || Date.now()),
   };
@@ -429,6 +459,7 @@ async function notifyTelegramUser(targetUserId, text, roomCode) {
 export async function handleCreateGameRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
+  await sweepZombieRooms(now).catch(() => {});
   const gameId = String(payload.gameId || 'sandbox-ping').trim().slice(0, 64);
   const networkMode = payload.networkMode === 'realtime' ? 'realtime' : 'async';
   const rawConfig = payload.config && typeof payload.config === 'object' ? payload.config : {};
@@ -517,6 +548,7 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
 export async function handleGetGameRoom(ctx, payload = {}) {
   requireAuthUser(ctx);
   const now = Date.now();
+  await sweepZombieRooms(now).catch(() => {});
   const code = normalizeRoomCode(payload.roomCode || payload.code);
   if (!code) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
@@ -540,6 +572,7 @@ export async function handleGetGameRoom(ctx, payload = {}) {
 export async function handleJoinGameRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
+  await sweepZombieRooms(now).catch(() => {});
   const code = normalizeRoomCode(payload.roomCode || payload.code);
   if (!code) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
@@ -860,6 +893,9 @@ export async function handleGetGameFriends(ctx) {
       rankTier: fProfile?.rankTier || computeRankTier(fXp),
       wins: Number(fProfile?.wins || 0),
       losses: Number(fProfile?.losses || 0),
+      profileCardTheme: fProfile?.profileCardTheme || 'frost_glass',
+      roomCardTheme: fProfile?.roomCardTheme || 'frost_glass',
+      avatarFrame: fProfile?.avatarFrame || 'clean_ring',
       lastSeenAt: pState.lastSeenAt,
       isOnline: pState.isOnline,
       presenceStatus: pState.presenceStatus,
@@ -969,6 +1005,21 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
   }
 
+  const roomRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, code)).get();
+  const isHost = Boolean(roomRow && Number(roomRow.hostUserId) === auth.telegramId);
+  if (isHost) {
+    // Host Exit Kill: leaving as host immediately terminates the room for everyone
+    await purgeRoomAtomic(db, code);
+    return {
+      ok: true,
+      closed: true,
+      purged: true,
+      status: 'closed',
+      role: 'host',
+      roomCode: code,
+    };
+  }
+
   await db
     .delete(gameParticipants)
     .where(eq(gameParticipants.participantKey, `${code}:${auth.telegramId}`))
@@ -981,7 +1032,22 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
     .run()
     .catch(() => {});
 
-  const purged = await maybePurgeEmptyRoom(code, Date.now(), { checkRejoinGrace: false });
+  const remaining = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, code))
+    .all();
+  const exitDecision = shouldKillRoomOnExit({
+    isHost: false,
+    remainingParticipants: (remaining || []).length,
+  });
+  let purged = false;
+  if (exitDecision.kill) {
+    await purgeRoomAtomic(db, code);
+    purged = true;
+  } else {
+    purged = await maybePurgeEmptyRoom(code, Date.now(), { checkRejoinGrace: false });
+  }
   return {
     ok: true,
     closed: purged,
@@ -1054,6 +1120,19 @@ export async function handleSetRoomReady(ctx, payload = {}) {
   };
 }
 
+function generateCryptoSeed() {
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+      const buf = new Uint32Array(1);
+      globalThis.crypto.getRandomValues(buf);
+      return (buf[0] >>> 0) || 1;
+    }
+  } catch {
+    // fallback below
+  }
+  return Math.floor(Math.random() * 2147483640) + 1;
+}
+
 export async function handleStartGameRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
@@ -1113,17 +1192,73 @@ export async function handleStartGameRoom(ctx, payload = {}) {
       };
     }
   }
+  const matchSeed = generateCryptoSeed();
+  const normalizedVox = normalizeVoxMatchConfig(cfg);
+  let avgTheta = null;
+  if (roomRow.gameId === 'vox-duel' && guest && !payload.soloMode) {
+    const hostGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(roomRow.hostUserId))).get();
+    const guestGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(guest.userId))).get();
+    const hT = Number.isFinite(Number(hostGp?.skillTheta)) ? Number(hostGp.skillTheta) : BIRDBRAIN_PARAMS.defaultTheta;
+    const gT = Number.isFinite(Number(guestGp?.skillTheta)) ? Number(guestGp.skillTheta) : BIRDBRAIN_PARAMS.defaultTheta;
+    avgTheta = Number(((hT + gT) / 2).toFixed(3));
+  }
+  const manifest =
+    roomRow.gameId === 'vox-duel' && guest && !payload.soloMode
+      ? buildMatchManifest({
+          matchId: `mm_${code}_${matchSeed}`,
+          roomCode: code,
+          seed: matchSeed,
+          seats: [String(roomRow.hostUserId), String(guest.userId)],
+          totalRounds: normalizedVox.totalRounds,
+          roleMode: normalizedVox.roleMode,
+          randomStrategy: 'balanced_bag',
+          paceMode: normalizedVox.paceMode,
+          avgTheta,
+          topicCategory: typeof cfg.topicCategory === 'string' ? cfg.topicCategory : 'all',
+          createdAt: now,
+        })
+      : null;
+  const initialCursor = manifest ? createInitialTurnCursor(manifest, now) : null;
+  const initialLiveTurnState =
+    manifest && initialCursor
+      ? {
+          matchEpoch: initialCursor.matchEpoch,
+          round: initialCursor.roundIndex,
+          phase: initialCursor.phase,
+          activeUserId: initialCursor.activeActorId,
+          topicId: manifest.schedule[0]?.topicId || '',
+          askerUserId: manifest.schedule[0]?.askerUserId || String(roomRow.hostUserId),
+          answererUserId: manifest.schedule[0]?.answererUserId || String(guest?.userId || roomRow.hostUserId),
+          questionText: '',
+          answerText: '',
+          roundStartedAt: now,
+          phaseEndsAt: initialCursor.phaseEndsAt,
+          askerScore: null,
+          answererScore: null,
+          updatedBy: String(auth.telegramId),
+          updatedAt: now,
+        }
+      : undefined;
+
   const nextConfig = {
     ...cfg,
     phase: 'playing',
     matchStartedAt: now,
     soloPractice: !guest && Boolean(payload.soloMode),
+    ...(manifest
+      ? {
+          manifest,
+          turnCursor: initialCursor,
+          liveTurnState: initialLiveTurnState,
+        }
+      : {}),
   };
 
   await db
     .update(gameRooms)
     .set({
       status: 'active',
+      seed: manifest ? matchSeed : roomRow.seed,
       configJson: JSON.stringify(nextConfig),
     })
     .where(eq(gameRooms.roomCode, code))
@@ -1248,6 +1383,363 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
     configVersion: nextVersion,
     config: { ...normalized, configVersion: nextVersion, updatedAt: nextConfig.updatedAt },
     room: await hydrateRoom(updatedRow, now),
+  };
+}
+
+/**
+ * Dual-Plane Lockstep Sync (Revision 26 Step 4):
+ * Stores the latest monotonic turn snapshot inside game_rooms.config_json.liveTurnState
+ * so late-arriving peers, DataChannel drops, or refreshes converge instantaneously.
+ */
+export async function handleSyncTurnState(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const code = normalizeRoomCode(payload.roomCode || payload.code);
+  if (!code) {
+    throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+
+  const roomRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  if (!roomRow) {
+    return { ok: false, errorCode: 'ROOM_NOT_FOUND', error: 'Room not found.' };
+  }
+  if (roomRow.status === 'finished' || roomRow.status === 'closed' || roomRow.status === 'expired') {
+    return { ok: true, ignored: true, status: roomRow.status };
+  }
+
+  const existingP = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.participantKey, `${code}:${auth.telegramId}`))
+    .get();
+  if (!existingP && Number(roomRow.hostUserId) !== auth.telegramId) {
+    return { ok: false, errorCode: 'NOT_IN_ROOM', error: 'Not a room participant.' };
+  }
+
+  const existingCfg = safeParseJson(roomRow.configJson, {});
+  const manifest = existingCfg.manifest || null;
+  const prevState = existingCfg.liveTurnState || {};
+  const incomingEpoch = Math.max(0, Math.round(Number(payload.matchEpoch || 0)));
+  const incomingPhase = String(payload.phase || 'COIN_FLIP').slice(0, 32);
+  const incomingRound = Math.max(1, Math.round(Number(payload.round || 1)));
+
+  // Server Authority Gate (Rev 26.2): monotonic epoch + activeActorId enforcement + idempotency
+  const gate = validateTurnSyncAuthority({
+    manifest,
+    prevState,
+    incomingEpoch,
+    incomingPhase,
+    incomingRound,
+    callerId: auth.telegramId,
+  });
+  if (!gate.ok) {
+    return {
+      ok: false,
+      stale: gate.errorCode === 'STALE_EPOCH',
+      errorCode: gate.errorCode,
+      error: gate.error,
+      liveTurnState: prevState,
+    };
+  }
+  if (gate.idempotent) {
+    return { ok: true, idempotent: true, stale: false, liveTurnState: prevState };
+  }
+
+  const nextState = {
+    matchEpoch: incomingEpoch,
+    round: incomingRound,
+    phase: incomingPhase,
+    activeUserId: payload.activeUserId ? String(payload.activeUserId) : null,
+    topicId: String(payload.topicId || '').slice(0, 64),
+    askerUserId: String(payload.askerUserId || ''),
+    answererUserId: String(payload.answererUserId || ''),
+    questionText: typeof payload.questionText === 'string' ? payload.questionText.slice(0, 260) : prevState.questionText || '',
+    answerText: typeof payload.answerText === 'string' ? payload.answerText.slice(0, 320) : prevState.answerText || '',
+    roundStartedAt: Number(payload.roundStartedAt || prevState.roundStartedAt || 0),
+    phaseEndsAt: Number(payload.phaseEndsAt || 0),
+    askerScore: Number.isFinite(Number(payload.askerScore)) ? Math.round(Number(payload.askerScore)) : prevState.askerScore ?? null,
+    answererScore: Number.isFinite(Number(payload.answererScore)) ? Math.round(Number(payload.answererScore)) : prevState.answererScore ?? null,
+    updatedBy: String(auth.telegramId),
+    updatedAt: now,
+  };
+
+  const nextTurnCursor = {
+    matchEpoch: incomingEpoch,
+    roundIndex: incomingRound,
+    halfTurn: incomingPhase.startsWith('ANSWERER_') || incomingPhase === 'ROUND_CLASH' ? 2 : 1,
+    phase: incomingPhase,
+    activeActorId: nextState.activeUserId,
+    viewerId:
+      nextState.activeUserId && nextState.askerUserId && nextState.answererUserId
+        ? nextState.activeUserId === nextState.askerUserId
+          ? nextState.answererUserId
+          : nextState.askerUserId
+        : null,
+    phaseStartedAt: now,
+    phaseEndsAt: nextState.phaseEndsAt,
+  };
+
+  const nextConfig = {
+    ...existingCfg,
+    liveTurnState: nextState,
+    turnCursor: nextTurnCursor,
+  };
+
+  await db
+    .update(gameRooms)
+    .set({ configJson: JSON.stringify(nextConfig) })
+    .where(eq(gameRooms.roomCode, code))
+    .run();
+
+  return { ok: true, stale: false, liveTurnState: nextState, turnCursor: nextTurnCursor };
+}
+
+/**
+ * Authoritative Timeout Takeover (Revision 26.2):
+ * Allows a waiting viewer to close a stalled turn once serverNow >= phaseEndsAt + 2500ms.
+ */
+export async function handleAdvanceOnTimeout(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const code = normalizeRoomCode(payload.roomCode || payload.code);
+  if (!code) {
+    throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+
+  const roomRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  if (!roomRow) {
+    return { ok: false, errorCode: 'ROOM_NOT_FOUND', error: 'Room not found.' };
+  }
+
+  const pRows = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, code))
+    .all();
+  const participantIds = (pRows || []).map((p) => String(p.userId));
+  if (!participantIds.includes(String(roomRow.hostUserId))) {
+    participantIds.push(String(roomRow.hostUserId));
+  }
+
+  const cfg = safeParseJson(roomRow.configJson, {});
+  const manifest = cfg.manifest || null;
+  const cursor = cfg.turnCursor || (cfg.liveTurnState ? {
+    matchEpoch: Number(cfg.liveTurnState.matchEpoch || 1),
+    roundIndex: Number(cfg.liveTurnState.round || 1),
+    halfTurn: String(cfg.liveTurnState.phase || '').startsWith('ANSWERER_') ? 2 : 1,
+    phase: String(cfg.liveTurnState.phase || 'COIN_FLIP'),
+    activeActorId: cfg.liveTurnState.activeUserId || null,
+    viewerId: null,
+    phaseStartedAt: Number(cfg.liveTurnState.updatedAt || now),
+    phaseEndsAt: Number(cfg.liveTurnState.phaseEndsAt || 0),
+  } : null);
+
+  if (!cursor) {
+    return { ok: false, errorCode: 'NO_ACTIVE_CURSOR', error: 'No active turn cursor.' };
+  }
+
+  const expectedEpoch = Number(payload.expectedEpoch || 0);
+  if (expectedEpoch > 0 && expectedEpoch !== Number(cursor.matchEpoch || 0)) {
+    return {
+      ok: true,
+      alreadyAdvanced: true,
+      turnCursor: cursor,
+      liveTurnState: cfg.liveTurnState || null,
+    };
+  }
+
+  const check = canAdvanceOnTimeout({
+    cursor,
+    callerId: auth.telegramId,
+    participantIds,
+    serverNowMs: now,
+  });
+  if (!check.ok) {
+    return {
+      ok: false,
+      errorCode: check.errorCode,
+      error: check.error,
+      turnCursor: cursor,
+    };
+  }
+
+  const advanced = nextCursor(manifest, cursor, now);
+  const schedRound = manifest?.schedule?.[Math.max(0, advanced.roundIndex - 1)];
+  const prevLive = cfg.liveTurnState || {};
+  const nextLive = {
+    ...prevLive,
+    matchEpoch: advanced.matchEpoch,
+    round: advanced.roundIndex,
+    phase: advanced.phase,
+    activeUserId: advanced.activeActorId,
+    topicId: schedRound?.topicId || prevLive.topicId || '',
+    askerUserId: schedRound?.askerUserId || prevLive.askerUserId || '',
+    answererUserId: schedRound?.answererUserId || prevLive.answererUserId || '',
+    phaseEndsAt: advanced.phaseEndsAt,
+    timedOutBy: String(auth.telegramId),
+    updatedBy: String(auth.telegramId),
+    updatedAt: now,
+  };
+
+  await db
+    .update(gameRooms)
+    .set({
+      configJson: JSON.stringify({
+        ...cfg,
+        turnCursor: advanced,
+        liveTurnState: nextLive,
+      }),
+    })
+    .where(eq(gameRooms.roomCode, code))
+    .run();
+
+  return {
+    ok: true,
+    advanced: true,
+    turnCursor: advanced,
+    liveTurnState: nextLive,
+  };
+}
+
+/**
+ * Anti-Zombie Room Reaper (Revision 28):
+ * Automatically purges stale waiting (>3m without host heartbeat), stale playing (>15m),
+ * and zero-member rooms, clearing in_room_code pointers and cancelling pending invites.
+ */
+const ZOMBIE_SWEEP_CACHE_KEY = 'zombie_sweep_ts';
+const ZOMBIE_SWEEP_THROTTLE_MS = 20 * 1000; // 20s read-side throttle prevents SQLite write-lock storms
+
+export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
+  if (!options.force) {
+    try {
+      const lastRaw = await cache.get(ZOMBIE_SWEEP_CACHE_KEY);
+      const lastTs = Number(lastRaw || 0);
+      if (lastTs > 0 && nowMs - lastTs < ZOMBIE_SWEEP_THROTTLE_MS) {
+        return { reaped: 0, throttled: true };
+      }
+      await cache.set(ZOMBIE_SWEEP_CACHE_KEY, String(nowMs), { ttl: 60 });
+    } catch {
+      // proceed if cache is transiently unavailable
+    }
+  }
+
+  const activeRows = await db
+    .select()
+    .from(gameRooms)
+    .where(or(eq(gameRooms.status, 'waiting'), eq(gameRooms.status, 'active')))
+    .all();
+  if (!activeRows || activeRows.length === 0) return { reaped: 0 };
+
+  let reaped = 0;
+  for (const row of activeRows) {
+    const participants = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, row.roomCode))
+      .all();
+    const hostPresence = await db
+      .select()
+      .from(userPresence)
+      .where(eq(userPresence.userId, row.hostUserId))
+      .get();
+    const cfg = safeParseJson(row.configJson, {});
+    const roomUpdatedAt = Math.max(
+      Number(cfg?.liveTurnState?.updatedAt || 0),
+      Number(cfg?.configUpdatedAt || 0),
+      Number(cfg?.updatedAt || 0),
+      Number(row.createdAt || 0)
+    );
+    const check = isZombieRoom({
+      status: row.status,
+      hostLastSeenAt: Number(hostPresence?.lastSeenAt || 0),
+      roomCreatedAt: Number(row.createdAt || 0),
+      roomUpdatedAt,
+      participantCount: (participants || []).length,
+      nowMs,
+    });
+    if (check.zombie) {
+      await purgeRoomAtomic(db, row.roomCode);
+      reaped += 1;
+    }
+  }
+  return { reaped };
+}
+
+/**
+ * GET /api/games/rooms/open (Revision 28)
+ * Returns myOpenRoom + friendOpenRooms after running sweepZombieRooms().
+ */
+export async function handleListOpenRooms(ctx) {
+  const auth = requireAuthUser(ctx);
+  const uid = Number(auth.telegramId);
+  const now = Date.now();
+  await sweepZombieRooms(now).catch(() => {});
+
+  const friendRows = await db
+    .select()
+    .from(userFriends)
+    .where(or(eq(userFriends.userId, uid), eq(userFriends.friendId, uid)))
+    .all();
+  const friendIdSet = new Set();
+  for (const fr of friendRows || []) {
+    const other = Number(fr.userId) === uid ? Number(fr.friendId) : Number(fr.userId);
+    if (other > 0 && other !== uid) friendIdSet.add(other);
+  }
+
+  const openRows = await db
+    .select()
+    .from(gameRooms)
+    .where(or(eq(gameRooms.status, 'waiting'), eq(gameRooms.status, 'active')))
+    .orderBy(desc(gameRooms.createdAt))
+    .all();
+
+  let myOpenRoom = null;
+  const friendOpenRooms = [];
+  for (const r of openRows || []) {
+    const hostId = Number(r.hostUserId);
+    const isMine = hostId === uid;
+    const isFriendRoom = friendIdSet.has(hostId) && r.status === 'waiting';
+    if (!isMine && !isFriendRoom) continue;
+
+    const hydrated = await hydrateRoom(r, now);
+    const cfg = hydrated.config || {};
+    const vox = normalizeVoxMatchConfig(cfg);
+    if (isMine && !myOpenRoom) {
+      myOpenRoom = hydrated;
+    } else if (isFriendRoom && hydrated.participants.length < 2) {
+      const hostP = hydrated.participants.find((p) => Number(p.userId) === hostId) || hydrated.participants[0];
+      const hostGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, hostId)).get().catch(() => null);
+      friendOpenRooms.push({
+        roomCode: hydrated.roomCode,
+        gameId: hydrated.gameId,
+        hostUserId: String(hostId),
+        hostDisplayName: hostP?.displayName || 'Friend',
+        hostAvatarUrl: hostP?.avatarUrl || hostP?.photoUrl || '',
+        hostCardTheme: hostGp?.roomCardTheme || hostGp?.profileCardTheme || 'frost_glass',
+        hostAvatarFrame: hostGp?.avatarFrame || 'clean_ring',
+        totalRounds: vox.totalRounds,
+        roleMode: vox.roleMode,
+        paceMode: vox.paceMode,
+        playersCount: hydrated.participants.length,
+        createdAt: hydrated.createdAt,
+        room: hydrated,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    myOpenRoom,
+    friendOpenRooms,
+    openCount: (myOpenRoom ? 1 : 0) + friendOpenRooms.length,
   };
 }
 

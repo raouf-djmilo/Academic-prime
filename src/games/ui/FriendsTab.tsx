@@ -4,13 +4,17 @@
 // - Separate Pending Requests section (shown only when non-empty)
 // - Smart online-first sorting for Accepted Friends (Online -> In Room -> Name)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AtSign, Check, Clock, Search, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
+import { AtSign, Check, Clock, Ghost, Search, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { requestTelegramWriteAccess } from '../core/inviteClient';
+import { getBundleAssets } from '../core/cardThemes';
 import {
   cancelFriendRequest,
+  getUserCustomization,
   prepareAndShareTelegramFriendLink,
+  readUserCustomizationCache,
   respondToFriendRequest,
+  saveNotificationPrefs,
   searchGameFriends,
   sendFriendRequest,
 } from '../core/roomClient';
@@ -28,6 +32,7 @@ import type {
   FriendSearchResult,
   GamePlayerIdentity,
   GameProfile,
+  GhostTapeRecord,
 } from '../core/types';
 
 interface FriendsTabProps {
@@ -37,6 +42,8 @@ interface FriendsTabProps {
   outgoingRequests: FriendRequestItem[];
   profile: GameProfile;
   busyAction: boolean;
+  ghostByOwnerId?: Map<string, GhostTapeRecord>;
+  onChallengeGhost?: (ghost: GhostTapeRecord) => void;
   onInviteFriend: (friend: FriendPresence) => void;
   onInspectPlayer?: (userId: string) => void;
   onRefresh: () => void;
@@ -59,13 +66,31 @@ export function FriendsTab({
   outgoingRequests,
   profile,
   busyAction,
+  ghostByOwnerId,
+  onChallengeGhost,
   onInviteFriend,
   onInspectPlayer,
   onRefresh,
   onNotice,
 }: FriendsTabProps) {
   const [usernameInput, setUsernameInput] = useState('');
-  const [writeGranted, setWriteGranted] = useState(false);
+  const [writeGranted, setWriteGranted] = useState(() => {
+    const cached = readUserCustomizationCache();
+    return Boolean(cached.botDmEnabled && cached.tgWriteAllowed);
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    getUserCustomization()
+      .then((res) => {
+        if (cancelled) return;
+        setWriteGranted(Boolean(res.customization.botDmEnabled && res.customization.tgWriteAllowed));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [reqBusyId, setReqBusyId] = useState<string | null>(null);
   const [sendingReq, setSendingReq] = useState(false);
   const [sharingFriendCard, setSharingFriendCard] = useState(false);
@@ -151,8 +176,9 @@ export function FriendsTab({
     }
     if (res.granted) {
       setWriteGranted(true);
+      await saveNotificationPrefs({ botDmEnabled: true, tgWriteAllowed: true }).catch(() => {});
       haptics.success();
-      onNotice('Instant game alerts enabled.');
+      onNotice('Away bot DMs enabled.');
     } else {
       onNotice('Alerts stayed off. You can still challenge friends inside the app.');
     }
@@ -287,31 +313,31 @@ export function FriendsTab({
   };
 
   return (
-    <div className="space-y-4 pb-36">
-      {/* Compact Stats Strip */}
+    <div className="space-y-3 pb-4">
+      {/* Compact Stats Strip (distinguishes Win Streak from top daily Study Streak) */}
       <section className="grid grid-cols-3 gap-2">
-        <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2 text-center">
-          <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B]">
+        <div className="tactile-25d rounded-2xl bg-white px-2 py-1.5 text-center">
+          <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B]">
             Online
           </p>
-          <p className="text-base font-black text-[#16A34A] num-tabular leading-tight mt-0.5">
+          <p className="text-[15px] font-black text-[#16A34A] num-tabular leading-tight mt-0.5">
             {onlineCount}
           </p>
         </div>
-        <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2 text-center">
-          <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B]">
+        <div className="tactile-25d rounded-2xl bg-white px-2 py-1.5 text-center">
+          <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B]">
             Rank
           </p>
-          <p className="text-sm font-black text-[#0F172A] leading-tight mt-1 truncate">
+          <p className="text-[13.5px] font-black text-[#0F172A] leading-tight mt-0.5 truncate">
             {profile.rankTier}
           </p>
         </div>
-        <div className="tactile-25d rounded-2xl bg-white px-2.5 py-2 text-center">
-          <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+        <div className="tactile-25d rounded-2xl bg-white px-2 py-1.5 text-center">
+          <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
             <StreakFlameEmblem className="w-3 h-3 shrink-0" />
-            Streak
+            Win Streak
           </p>
-          <p className="text-base font-black text-[#EA580C] num-tabular leading-tight mt-0.5">
+          <p className="text-[15px] font-black text-[#EA580C] num-tabular leading-tight mt-0.5">
             {profile.bestWinStreak}
           </p>
         </div>
@@ -422,7 +448,7 @@ export function FriendsTab({
                         <p className="text-[10.5px] font-bold text-[#64748B] truncate">
                           {cand.username ? `@${cand.username}` : 'Premium Academic'}
                           {' · '}
-                          {cand.tokens} Tokens
+                          {cand.tokens} Coins
                         </p>
                       </div>
                     </button>
@@ -659,30 +685,50 @@ export function FriendsTab({
                   : pStatus === 'away'
                   ? 'text-[#D97706]'
                   : 'text-[#64748B]';
+              const fAssets = getBundleAssets(friend.profileCardTheme);
+              const hasNameplate = Boolean(fAssets?.nameplate);
+
               return (
                 <div
                   key={friend.telegramId}
-                  className="tactile-25d rounded-2xl bg-white p-3.5 flex items-center justify-between gap-3"
+                  className={`relative overflow-hidden rounded-2xl p-3.5 flex items-center justify-between gap-3 ${
+                    hasNameplate
+                      ? 'bg-[#12151E] shadow-[0_8px_22px_rgba(12,14,22,0.28)]'
+                      : 'tactile-25d bg-white'
+                  }`}
                 >
+                  {hasNameplate && fAssets?.nameplate && (
+                    <img
+                      src={fAssets.nameplate}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       haptics.tap('light');
                       onInspectPlayer?.(friend.telegramId);
                     }}
-                    className="flex items-center gap-3 min-w-0 text-left flex-1"
+                    className="relative z-10 flex items-center gap-3 min-w-0 text-left flex-1"
                   >
                     <PlayerAvatar
                       userId={friend.telegramId}
                       displayName={friend.displayName}
                       avatarUrl={friend.avatarUrl || friend.photoUrl}
+                      decorationUrl={fAssets?.avatarDeco}
                       isOnline={friend.isOnline}
                       presenceStatus={pStatus}
                       size="md"
                     />
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="text-sm font-black text-[#0F172A] truncate leading-tight">
+                        <p
+                          className={`text-sm font-black truncate leading-tight ${
+                            hasNameplate ? 'text-[#FFFBEB] drop-shadow-sm' : 'text-[#0F172A]'
+                          }`}
+                        >
                           {friend.displayName}
                         </p>
                         <span
@@ -692,17 +738,29 @@ export function FriendsTab({
                         </span>
                       </div>
 
-                      <p className={`text-[11px] font-bold truncate leading-tight ${statusColor}`}>
+                      <p
+                        className={`text-[11px] font-bold truncate leading-tight ${
+                          hasNameplate ? 'text-[#FDE68A]/90' : statusColor
+                        }`}
+                      >
                         {statusText}
                         {friend.username ? ` · @${friend.username}` : ''}
                       </p>
 
                       <div className="flex items-center gap-2.5 pt-0.5">
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-black text-[#0F172A] num-tabular">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10.5px] font-black num-tabular ${
+                            hasNameplate ? 'text-[#FEF3C7]' : 'text-[#0F172A]'
+                          }`}
+                        >
                           <TokenCoinEmblem className="w-3.5 h-3.5" />
                           {friend.tokens}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-black text-[#0284C7] num-tabular">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10.5px] font-black num-tabular ${
+                            hasNameplate ? 'text-[#7DD3FC]' : 'text-[#0284C7]'
+                          }`}
+                        >
                           <XpBoltEmblem className="w-3.5 h-3.5" />
                           {friend.arcadeXp} XP
                         </span>
@@ -710,16 +768,29 @@ export function FriendsTab({
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => onInviteFriend(friend)}
-                    className="tactile-25d tactile-25d-interactive h-9 px-3 rounded-xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center gap-1 shrink-0"
-                    style={{ ['--lip-color' as string]: '#0284C7' }}
-                  >
-                    <Swords className="w-3.5 h-3.5" />
-                    <span>Challenge</span>
-                  </button>
+                  <div className="relative z-10 flex flex-col items-end gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => onInviteFriend(friend)}
+                      className="tactile-25d tactile-25d-interactive h-9 px-3 rounded-xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center gap-1"
+                      style={{ ['--lip-color' as string]: '#0284C7' }}
+                    >
+                      <Swords className="w-3.5 h-3.5" />
+                      <span>Challenge</span>
+                    </button>
+                    {ghostByOwnerId?.get(friend.telegramId) && onChallengeGhost && (
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => onChallengeGhost(ghostByOwnerId.get(friend.telegramId)!)}
+                        className="h-6 px-2 rounded-lg bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-[9.5px] font-black inline-flex items-center gap-1 hover:bg-[#E0F2FE] transition-colors num-tabular"
+                      >
+                        <Ghost className="w-2.5 h-2.5" strokeWidth={2.3} />
+                        <span>Ghost · {ghostByOwnerId.get(friend.telegramId)!.totalScore}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -727,26 +798,24 @@ export function FriendsTab({
         )}
       </section>
 
-      {/* Compact Bot Alerts Strip at bottom — keeps Friends list uncluttered */}
-      <section className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <NotifyBellEmblem className="w-8 h-8 shrink-0" />
-          <p className="text-[11.5px] font-bold text-[#475569] leading-snug truncate">
-            {writeGranted ? 'Telegram match alerts are on' : 'Allow bot DMs when you are away'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleEnableWriteAccess}
-          className={`h-8 px-3 rounded-xl text-[11px] font-black shrink-0 border ${
-            writeGranted
-              ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
-              : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]'
-          }`}
-        >
-          {writeGranted ? 'On' : 'Enable'}
-        </button>
-      </section>
+      {/* Compact Bot Alerts Strip — auto-hides once away DMs are enabled & permitted */}
+      {!writeGranted && (
+        <section className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <NotifyBellEmblem className="w-8 h-8 shrink-0" />
+            <p className="text-[11.5px] font-bold text-[#475569] leading-snug truncate">
+              Allow bot DMs when you are away
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableWriteAccess}
+            className="h-8 px-3 rounded-xl text-[11px] font-black shrink-0 border bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]"
+          >
+            Enable
+          </button>
+        </section>
+      )}
     </div>
   );
 }

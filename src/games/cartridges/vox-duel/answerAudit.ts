@@ -219,11 +219,65 @@ export function evaluateQuestionAnswerMatch(
   };
 }
 
+const ANSWER_VERB_HINT_SET = new Set([
+  'am', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+  'do', 'does', 'did', 'done', 'have', 'has', 'had',
+  'can', 'could', 'will', 'would', 'shall', 'should', 'may', 'might', 'must',
+  'sleep', 'slept', 'wake', 'woke', 'go', 'went', 'come', 'came', 'eat', 'ate',
+  'drink', 'drank', 'work', 'study', 'read', 'write', 'wrote', 'speak', 'spoke',
+  'talk', 'listen', 'play', 'watch', 'walk', 'run', 'ran', 'drive', 'ride',
+  'buy', 'bought', 'cook', 'make', 'made', 'take', 'took', 'get', 'got',
+  'want', 'need', 'like', 'love', 'hate', 'prefer', 'feel', 'felt', 'think',
+  'thought', 'know', 'knew', 'live', 'stay', 'visit', 'travel', 'use', 'open',
+  'close', 'start', 'finish', 'stop', 'spend', 'spent', 'save', 'choose', 'chose',
+  'call', 'meet', 'met', 'check', 'clean', 'wash', 'brush', 'try', 'learn', 'find',
+  'found', 'keep', 'kept', 'bring', 'brought', 'forget', 'remember', 'enjoy',
+  'relax', 'rest', 'train', 'exercise', 'wear', 'wore', 'pay', 'paid', 'leave',
+  'left', 'arrive', 'plan', 'book', 'order', 'help', 'helps', 'share', 'give',
+  'gave', 'tell', 'told', 'ask', 'say', 'said', 'feel', 'feels', 'makes', 'takes',
+  'gives', 'keeps', 'works', 'studies', 'goes', 'comes', 'drinks', 'eats', 'sleeps',
+  'wakes', 'plays', 'watches', 'likes', 'loves', 'prefers', 'needs', 'wants', 'uses',
+  'starts', 'finishes', 'saves', 'lives', 'stays', 'visits', 'travels', 'depends',
+  'means', 'allows', 'improves', 'builds', 'reads', 'writes', 'speaks', 'listens',
+]);
+
+const NON_VERB_ING_WORDS = new Set([
+  'morning', 'evening', 'nothing', 'something', 'anything', 'everything',
+  'during', 'thing', 'building', 'ceiling', 'sibling', 'wedding', 'pudding',
+]);
+
+function isIncompleteOrTruncatedAnswer(correctedText: string, words: string[]): boolean {
+  if (words.length < 6) return true;
+  const lastWord = words[words.length - 1] || '';
+  if (lastWord.length === 1 && !/^[ia0-9]$/.test(lastWord)) return true;
+
+  const hasSubjectPronoun =
+    /\b(i|you|we|they|he|she|it|there|my|our|their|his|her|this|that|people|everyone|someone|nobody|most|many|some)\b/i.test(
+      correctedText
+    );
+  const hasVerb =
+    /\b(don't|doesn't|didn't|can't|won't|isn't|aren't|wasn't|weren't|i'm|it's|that's|there's|we're|they're|you're|i've|i'll|i'd)\b/i.test(
+      correctedText
+    ) ||
+    words.some((w) => {
+      if (ANSWER_VERB_HINT_SET.has(w)) return true;
+      const lem = lemmatizeLite(w);
+      if (ANSWER_VERB_HINT_SET.has(lem)) return true;
+      if (w.length >= 4 && w.endsWith('ed')) return true;
+      if (w.length >= 5 && w.endsWith('ing') && !NON_VERB_ING_WORDS.has(w)) return true;
+      return false;
+    });
+
+  if (!hasVerb) return true;
+  if (!hasSubjectPronoun && words.length < 7) return true;
+  return false;
+}
+
 function evaluateAnswerWriting(
   rawAnswer: string,
   questionText: string,
   priorityWords: Iterable<string>
-): WritingAuditResult & { tenseMismatch: boolean; isQuestionError: boolean } {
+): WritingAuditResult & { tenseMismatch: boolean; isQuestionError: boolean; isIncomplete: boolean } {
   const trimmed = String(rawAnswer || '').trim();
   const spellRes = spellCheckText(trimmed, priorityWords);
   const correctedText = spellRes.correctedText || trimmed;
@@ -364,7 +418,18 @@ function evaluateAnswerWriting(
     });
   }
 
+  // Gate 3: Truncated / Incomplete Answer Guard
+  const isIncomplete = isIncompleteOrTruncatedAnswer(correctedText, words);
+  if (isIncomplete) {
+    grammarIssues.push({
+      code: 'incomplete_answer',
+      message: 'Incomplete answer — write at least 6 words with a subject and verb.',
+      penalty: 50,
+    });
+  }
+
   // Honesty Cap Formula
+  const eIncomplete = isIncomplete ? 1 : 0;
   const ePos = grammarIssues.filter((i) => i.code === 'pos_verb_slot').length;
   const eSyntax = grammarIssues.filter((i) => i.code === 'syntax').length;
   const eTense = grammarIssues.filter((i) => i.code === 'tense_mismatch').length;
@@ -372,10 +437,11 @@ function evaluateAnswerWriting(
   const eSpell = typoCount;
   const eColloc = collocationFixes.length;
   const ePunct = grammarIssues.filter((i) => i.code === 'mechanics').length;
-  const eTotal = ePos + eSyntax + eTense + eGrammar + eSpell + eColloc + ePunct;
+  const eTotal = eIncomplete + ePos + eSyntax + eTense + eGrammar + eSpell + eColloc + ePunct;
 
   let rawScore =
     100 -
+    50 * eIncomplete -
     22 * ePos -
     20 * eSyntax -
     16 * eTense -
@@ -383,7 +449,8 @@ function evaluateAnswerWriting(
     12 * eSpell -
     10 * eColloc -
     8 * ePunct;
-  if (eTotal > 0) rawScore = Math.min(rawScore, 88);
+  if (eIncomplete > 0) rawScore = Math.min(rawScore, 50);
+  else if (eTotal > 0) rawScore = Math.min(rawScore, 88);
   const score = Math.round(clamp(rawScore, 10, 100));
 
   let upgraded = collocationRes.upgradedText || correctedText;
@@ -398,14 +465,22 @@ function evaluateAnswerWriting(
   if (upgraded && !/[.!]$/.test(upgraded)) upgraded += '.';
 
   const suggestedUpgrade =
-    eTotal > 0 && upgraded && upgraded.toLowerCase() !== trimmed.toLowerCase() ? upgraded : null;
+    !isIncomplete &&
+    words.length >= 6 &&
+    eTotal > 0 &&
+    upgraded &&
+    upgraded.toLowerCase() !== trimmed.toLowerCase()
+      ? upgraded
+      : null;
 
   const uniqueCount = new Set(words).size;
   const typeTokenRatio = words.length > 0 ? Number((uniqueCount / words.length).toFixed(2)) : 0;
 
   return {
     score,
-    grammarScore: Math.round(clamp(100 - 22 * ePos - 20 * eSyntax - 16 * eTense - 16 * eGrammar, 15, 100)),
+    grammarScore: Math.round(
+      clamp(100 - 50 * eIncomplete - 22 * ePos - 20 * eSyntax - 16 * eTense - 16 * eGrammar, 15, 100)
+    ),
     spellingScore: Math.round(spellingScore),
     mechanicsScore: Math.round(clamp(mechanics, 20, 100)),
     typeTokenRatio,
@@ -420,6 +495,7 @@ function evaluateAnswerWriting(
     suggestedUpgrade,
     tenseMismatch,
     isQuestionError,
+    isIncomplete,
   };
 }
 
@@ -535,17 +611,24 @@ export function computeAnswerAudit(params: {
   }
 
   const feedbackItems: FeedbackItem[] = [];
-  if (qaMatch.score < 60) {
+  if (writing.isIncomplete) {
+    feedbackItems.push({
+      kind: 'grammar',
+      title: 'Incomplete Answer',
+      detail: 'Incomplete answer — write at least 6 words with a subject and verb.',
+    });
+  } else if (qaMatch.score < 60) {
     feedbackItems.push({
       kind: 'topic',
       title: rawQaMatch.noveltyRatio < 0.35 ? 'Echo Penalty' : `Match ${qaMatch.label}`,
       detail: qaMatch.note,
     });
   }
-  const nonDuplicateIssues =
+  const nonDuplicateIssues = (
     writing.spellingFixes.length > 0
       ? writing.grammarIssues.filter((i) => i.code !== 'spelling')
-      : writing.grammarIssues;
+      : writing.grammarIssues
+  ).filter((i) => i.code !== 'incomplete_answer');
   if (nonDuplicateIssues.length > 0) {
     const primary =
       nonDuplicateIssues.find((i) => i.code === 'syntax') ||

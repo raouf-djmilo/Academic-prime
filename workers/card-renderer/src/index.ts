@@ -3,6 +3,7 @@
 //   GET /health   -> service health check
 //   GET /card.png -> HMAC-signed 800x420 PNG card (Bot DM sendPhoto)
 //   GET /card.jpg -> HMAC-signed 800x420 JPEG card (Telegram InlineQueryResultPhoto & savePreparedInlineMessage)
+import { getBundleLayerUris } from './bundleAssets';
 import { buildFriendCardSvg, buildRoomCardSvg } from './cardSvg';
 import { renderSvgCard } from './renderer';
 import { fetchTelegramAvatarDataUri, verifySignedCardRequest } from './security';
@@ -78,6 +79,7 @@ export default {
       let svg: string;
 
       if (type === 'friend') {
+        const themeId = sp.get('theme') || 'frost_glass';
         const avatarDataUri = await fetchTelegramAvatarDataUri(sp.get('avatarUrl') || '');
         svg = buildFriendCardSvg({
           fromName: sp.get('fromName') || 'Player',
@@ -86,16 +88,20 @@ export default {
           tokens: parseBoundedInt(sp.get('tokens'), 0),
           userSeed: sp.get('userSeed') || sp.get('fromName') || 'user',
           avatarDataUri,
+          theme: themeId,
+          frame: sp.get('frame') || 'clean_ring',
+          bundleLayers: getBundleLayerUris(themeId),
         });
       } else {
+        const themeId = sp.get('theme') || 'frost_glass';
         const [hostAvatarDataUri, opponentAvatarDataUri] = await Promise.all([
           fetchTelegramAvatarDataUri(sp.get('hostAvatarUrl') || ''),
           fetchTelegramAvatarDataUri(sp.get('opponentAvatarUrl') || ''),
         ]);
         svg = buildRoomCardSvg({
           roomCode: sp.get('roomCode') || 'ROOM',
-          gameTitle: sp.get('gameTitle') || 'Premium Academic Match',
-          skillLabel: sp.get('skillLabel') || 'Language Arena',
+          gameTitle: sp.get('gameTitle') || 'VoxDuel',
+          skillLabel: sp.get('skillLabel') || 'Live Voice · 500 Topics',
           hostName: sp.get('hostName') || 'Host Player',
           hostRank: sp.get('hostRank') || 'Bronze',
           hostTokens: parseBoundedInt(sp.get('hostTokens'), 0),
@@ -106,6 +112,9 @@ export default {
           opponentSeed: sp.get('opponentSeed') || sp.get('opponentName') || 'opp',
           opponentAvatarDataUri,
           rewardTokens: parseBoundedInt(sp.get('rewardTokens'), 30),
+          theme: themeId,
+          frame: sp.get('frame') || 'clean_ring',
+          bundleLayers: getBundleLayerUris(themeId),
         });
       }
 

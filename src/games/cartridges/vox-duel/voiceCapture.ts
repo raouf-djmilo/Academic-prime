@@ -5,6 +5,7 @@
 // - Exposes getLiveLevel() for zero-setState 120 FPS transform:scaleY DOM-ref waveform.
 // - Strict hardware teardown: stops cloned/owned mic tracks & STT immediately on stop/cancel/unmount.
 import { dedupeSpeechTranscript, estimatePitchF0Hz } from './speechScoring';
+import { dedupeOverlapStutter } from './dpAlign';
 import type { AcousticMetricsInput } from './types';
 
 export interface VoiceCaptureSnapshot {
@@ -383,16 +384,18 @@ export async function startVoxVoiceCapture(params: {
     }
     finished = true;
     const durationSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
-    // Give STT 120ms to flush trailing final word before shutting hardware down cleanly
+    // Give iOS WebKit STT 350ms flush drain to emit the trailing final word before teardown
     if (recognition) {
       try {
         recognition.stop();
       } catch {
         // ignore
       }
-      await new Promise((r) => window.setTimeout(r, 120));
+      await new Promise((r) => window.setTimeout(r, 350));
     }
-    const transcript = dedupeSpeechTranscript(`${finalTranscript} ${interimTranscript}`);
+    const transcript = dedupeOverlapStutter(
+      dedupeSpeechTranscript(`${finalTranscript} ${interimTranscript}`)
+    );
     cleanupHardware();
 
     const metrics = computeFinalMetrics(durationSec);

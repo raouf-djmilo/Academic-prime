@@ -713,7 +713,7 @@ export function GameStageShell({
                 </h2>
                 <p className="text-xs font-bold text-[#64748B]">
                   {matchSettled
-                    ? 'Both players finished. Your Tokens and Arena XP have been updated.'
+                    ? 'Both players finished. Your Coins and Arena XP have been updated.'
                     : opponent
                     ? `Waiting for ${opponent.displayName} to finish their turn.`
                     : 'Share the room link or wait for your friend to finish their turn.'}

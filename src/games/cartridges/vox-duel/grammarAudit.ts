@@ -316,6 +316,158 @@ const LIKELY_BASE_VERBS = new Set([
   'leave', 'arrive', 'plan', 'book', 'order', 'help', 'share', 'give', 'tell', 'ask', 'say',
 ]);
 
+const ING_TO_BASE_VERB: Record<string, string> = {
+  doing: 'do',
+  going: 'go',
+  being: 'be',
+  having: 'have',
+  making: 'make',
+  taking: 'take',
+  coming: 'come',
+  living: 'live',
+  giving: 'give',
+  using: 'use',
+  writing: 'write',
+  driving: 'drive',
+  waking: 'wake',
+  baking: 'bake',
+  moving: 'move',
+  leaving: 'leave',
+  saving: 'save',
+  loving: 'love',
+  hating: 'hate',
+  choosing: 'choose',
+  losing: 'lose',
+  creating: 'create',
+  organizing: 'organize',
+  managing: 'manage',
+  preparing: 'prepare',
+  sharing: 'share',
+  caring: 'care',
+  staring: 'stare',
+  smiling: 'smile',
+  improving: 'improve',
+  practicing: 'practice',
+  exercising: 'exercise',
+  sleeping: 'sleep',
+  working: 'work',
+  eating: 'eat',
+  drinking: 'drink',
+  playing: 'play',
+  studying: 'study',
+  reading: 'read',
+  speaking: 'speak',
+  listening: 'listen',
+  watching: 'watch',
+  walking: 'walk',
+  talking: 'talk',
+  looking: 'look',
+  calling: 'call',
+  cooking: 'cook',
+  cleaning: 'clean',
+  buying: 'buy',
+  trying: 'try',
+  running: 'run',
+  swimming: 'swim',
+  sitting: 'sit',
+  getting: 'get',
+  putting: 'put',
+  stopping: 'stop',
+  planning: 'plan',
+  shopping: 'shop',
+  chatting: 'chat',
+  traveling: 'travel',
+  travelling: 'travel',
+  beginning: 'begin',
+  forgetting: 'forget',
+  spending: 'spend',
+  starting: 'start',
+  finishing: 'finish',
+  staying: 'stay',
+  visiting: 'visit',
+  learning: 'learn',
+  feeling: 'feel',
+  thinking: 'think',
+  knowing: 'know',
+  finding: 'find',
+  keeping: 'keep',
+  waiting: 'wait',
+  wearing: 'wear',
+  paying: 'pay',
+  helping: 'help',
+  telling: 'tell',
+  asking: 'ask',
+  saying: 'say',
+  meeting: 'meet',
+  checking: 'check',
+  training: 'train',
+  enjoying: 'enjoy',
+  relaxing: 'relax',
+  resting: 'rest',
+  washing: 'wash',
+  brushing: 'brush',
+  opening: 'open',
+  closing: 'close',
+  booking: 'book',
+  ordering: 'order',
+  seeing: 'see',
+  dying: 'die',
+  lying: 'lie',
+  tying: 'tie',
+  riding: 'ride',
+  arriving: 'arrive',
+  deciding: 'decide',
+  changing: 'change',
+  focusing: 'focus',
+  explaining: 'explain',
+  describing: 'describe',
+  discussing: 'discuss',
+  teaching: 'teach',
+  building: 'build',
+  catching: 'catch',
+  holding: 'hold',
+  carrying: 'carry',
+  picking: 'pick',
+  entering: 'enter',
+  sending: 'send',
+  standing: 'stand',
+  hearing: 'hear',
+  turning: 'turn',
+  becoming: 'become',
+  hoping: 'hope',
+  wanting: 'want',
+  needing: 'need',
+  liking: 'like',
+};
+
+const SAFE_ING_WORDS = new Set([
+  'bring', 'sing', 'ring', 'cling', 'fling', 'sling', 'sting', 'swing', 'wring', 'spring',
+  'string', 'king', 'wing', 'ping', 'ding', 'thing', 'nothing', 'something', 'anything',
+  'everything', 'morning', 'evening', 'during', 'ceiling', 'sibling', 'wedding', 'pudding',
+  'warning', 'meaning', 'boring', 'interesting', 'exciting', 'amazing', 'tiring', 'confusing',
+  'surprising', 'worrying', 'annoying', 'challenging', 'disappointing', 'embarrassing',
+  'frustrating', 'fascinating', 'frightening', 'missing', 'following', 'remaining', 'including',
+  'regarding',
+]);
+
+function resolveIngBaseVerb(word: string): string | null {
+  const w = word.toLowerCase();
+  if (SAFE_ING_WORDS.has(w)) return null;
+  if (w in ING_TO_BASE_VERB) return ING_TO_BASE_VERB[w];
+  if (w.length < 5 || !w.endsWith('ing')) return null;
+  const stem = w.slice(0, -3);
+  if (LIKELY_BASE_VERBS.has(stem)) return stem;
+  if (LIKELY_BASE_VERBS.has(stem + 'e')) return stem + 'e';
+  if (
+    stem.length >= 4 &&
+    stem[stem.length - 1] === stem[stem.length - 2] &&
+    LIKELY_BASE_VERBS.has(stem.slice(0, -1))
+  ) {
+    return stem.slice(0, -1);
+  }
+  return null;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -707,6 +859,15 @@ export function evaluateWritingAudit(
       pushGrammar({
         code: 'pos_verb_slot',
         message: `Use base verb "${baseVerb}" instead of noun "${verb}" after "${aux} ${subj}".`,
+        penalty: 22,
+        suggestion: `${verb} -> ${baseVerb}`,
+      });
+    } else if (resolveIngBaseVerb(verb)) {
+      const baseVerb = resolveIngBaseVerb(verb)!;
+      posTrapFix = { wrote: verb, fix: baseVerb };
+      pushGrammar({
+        code: 'pos_verb_slot',
+        message: `Use base verb "${baseVerb}" instead of "${verb}" after "${aux} ${subj}".`,
         penalty: 22,
         suggestion: `${verb} -> ${baseVerb}`,
       });

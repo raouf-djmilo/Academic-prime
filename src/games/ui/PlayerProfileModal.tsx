@@ -285,6 +285,11 @@ export function PlayerProfileModal({
                   >
                     {profile.rankTier}
                   </span>
+                  {typeof profile.estimatedBand === 'number' && (
+                    <span className="px-2 py-0.5 rounded-full border bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1] text-[10px] font-black leading-none num-tabular">
+                      Est. Band {profile.estimatedBand.toFixed(1)}
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs font-bold text-[#0284C7]">
                   {profile.username ? `@${profile.username}` : 'Premium Academic Player'}
@@ -320,7 +325,7 @@ export function PlayerProfileModal({
             <div className="grid grid-cols-2 gap-2">
               <div className="tactile-25d rounded-2xl bg-[#F8FAFC] px-3 py-2.5 flex items-center justify-between">
                 <span className="text-[10.5px] font-extrabold uppercase tracking-wide text-[#64748B]">
-                  Tokens
+                  Coins
                 </span>
                 <span className="inline-flex items-center gap-1 text-sm font-black text-[#0F172A] num-tabular">
                   <TokenCoinEmblem className="w-4 h-4" />

@@ -6,6 +6,12 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Plus, UserPlus, X } from 'lucide-react';
 import type { FriendRequestItem, GameInvite } from '../core/types';
+import {
+  getAvatarFrameById,
+  getBundleAssets,
+  getCardThemeById,
+  isDarkTheme,
+} from '../core/cardThemes';
 import { getGameManifest } from '../core/registry';
 import { haptics } from '../../services/tgServerless';
 import { TokenCoinEmblem } from './GameIcons';
@@ -53,6 +59,10 @@ export function InviteGlassModal({
   // Priority 1: Time-sensitive Match Room Invite
   if (invite) {
     const manifest = getGameManifest(invite.gameId);
+    const hostTheme = getCardThemeById(invite.hostCardTheme);
+    const hostAssets = getBundleAssets(invite.hostCardTheme);
+    const hostFrame = getAvatarFrameById(invite.hostAvatarFrame);
+    const darkHostCard = isDarkTheme(hostTheme);
     const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
     const secondsLeft = Math.ceil(remainingMs / 1000);
 
@@ -73,43 +83,121 @@ export function InviteGlassModal({
           }}
         >
           <div className="px-4 pt-4 pb-3.5 text-center space-y-2.5 flex flex-col items-center">
-            {/* Native React VS Preview Card — renders real Telegram photo (never blocked by SVG data-URI CSP) */}
-            <div className="w-full rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] p-3 space-y-2.5">
+            {/* Native React VS Preview Card — Borderless Top-Perch w/ Contact Drop Shadow */}
+            <div
+              className={`relative w-full rounded-2xl ${
+                hostAssets?.cardCrown ? 'pt-8 px-2 pb-2 overflow-visible' : 'p-3 border overflow-hidden'
+              }`}
+              style={{
+                background: `linear-gradient(135deg, ${hostTheme.palette.bgGradient[0]} 0%, ${hostTheme.palette.bgGradient[1]} 55%, ${hostTheme.palette.bgGradient[2]} 100%)`,
+                borderColor: hostAssets?.cardCrown ? undefined : hostTheme.palette.borderGlow,
+              }}
+            >
+              {hostAssets?.cardBackdrop && (
+                <img
+                  src={hostAssets.cardBackdrop}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover rounded-2xl opacity-90 pointer-events-none"
+                />
+              )}
+              {hostAssets?.cardCrown && (
+                <img
+                  src={hostAssets.cardCrown}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute left-1/2 -translate-x-1/2 -top-4 w-[104%] max-w-none h-auto pointer-events-none z-20"
+                  style={{ filter: 'drop-shadow(0 8px 14px rgba(0,0,0,0.68))' }}
+                />
+              )}
+              <div
+                className={`relative z-10 space-y-2.5 ${
+                  hostAssets?.cardCrown ? 'rounded-xl p-2.5 pt-5 shadow-[0_10px_28px_rgba(0,0,0,0.45)]' : ''
+                }`}
+                style={
+                  hostAssets?.cardCrown
+                    ? { backgroundColor: `${hostTheme.palette.cardSurface}F0` }
+                    : undefined
+                }
+              >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-black text-[#0F172A] truncate">
-                  {manifest?.title || 'Friendly Match'}
+                <span
+                  className="text-[12px] font-black truncate"
+                  style={{ color: hostTheme.palette.textPrimary }}
+                >
+                  {manifest?.title || 'VoxDuel'}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[10.5px] font-black tracking-widest num-tabular shrink-0">
+                <span
+                  className="px-2.5 py-0.5 rounded-full text-[10.5px] font-black tracking-widest num-tabular shrink-0"
+                  style={{
+                    backgroundColor: darkHostCard ? hostTheme.palette.accentPrimary : '#0F172A',
+                    color: darkHostCard ? '#0F172A' : '#FFFFFF',
+                  }}
+                >
                   {invite.roomCode}
                 </span>
               </div>
 
               <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
                 <div className="flex flex-col items-center gap-1 min-w-0">
-                  <PlayerAvatar
-                    userId={invite.hostUserId}
-                    displayName={invite.hostDisplayName}
-                    avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
-                    isOnline={true}
-                    size="md"
-                  />
-                  <span className="text-[11px] font-black text-[#0F172A] truncate max-w-full">
+                  <div
+                    className={hostAssets?.avatarDeco ? 'p-1' : 'rounded-full p-0.5'}
+                    style={
+                      hostAssets?.avatarDeco
+                        ? undefined
+                        : {
+                            border: `2.5px solid ${hostFrame.ringColor}`,
+                            boxShadow: `0 0 12px ${hostFrame.glowColor}`,
+                          }
+                    }
+                  >
+                    <PlayerAvatar
+                      userId={invite.hostUserId}
+                      displayName={invite.hostDisplayName}
+                      avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
+                      decorationUrl={hostAssets?.avatarDeco}
+                      isOnline={true}
+                      size="md"
+                    />
+                  </div>
+                  <span
+                    className="text-[11px] font-black truncate max-w-full"
+                    style={{ color: hostTheme.palette.textPrimary }}
+                  >
                     {invite.hostDisplayName}
                   </span>
                 </div>
 
-                <div className="w-7 h-7 rounded-full bg-white border border-[#CBD5E1] flex items-center justify-center text-[10px] font-black text-[#334155] shrink-0">
+                <div
+                  className="w-7 h-7 rounded-full border flex items-center justify-center text-[10px] font-black shrink-0"
+                  style={{
+                    backgroundColor: darkHostCard ? '#1E293B' : '#FFFFFF',
+                    borderColor: hostTheme.palette.borderGlow,
+                    color: hostTheme.palette.textPrimary,
+                  }}
+                >
                   VS
                 </div>
 
                 <div className="flex flex-col items-center gap-1 min-w-0">
-                  <div className="w-11 h-11 rounded-full bg-[#E0F2FE] border-2 border-dashed border-[#38BDF8] flex items-center justify-center text-[#0284C7]">
+                  <div
+                    className="w-11 h-11 rounded-full border-2 border-dashed flex items-center justify-center"
+                    style={{
+                      backgroundColor: darkHostCard ? '#1E293B80' : '#E0F2FE',
+                      borderColor: hostTheme.palette.accentPrimary,
+                      color: hostTheme.palette.accentPrimary,
+                    }}
+                  >
                     <Plus className="w-5 h-5" strokeWidth={2.5} />
                   </div>
-                  <span className="text-[11px] font-extrabold text-[#0284C7] truncate max-w-full">
+                  <span
+                    className="text-[11px] font-extrabold truncate max-w-full"
+                    style={{ color: hostTheme.palette.accentPrimary }}
+                  >
                     Open Seat
                   </span>
                 </div>
+              </div>
               </div>
             </div>
 
@@ -127,7 +215,7 @@ export function InviteGlassModal({
                 </p>
                 <p className="text-[11.5px] font-bold text-[#475569] leading-tight mt-0.5">
                   {invite.hostRankTier || 'Bronze'}
-                  {typeof invite.hostTokens === 'number' ? ` · ${invite.hostTokens} Tokens` : ''}
+                  {typeof invite.hostTokens === 'number' ? ` · ${invite.hostTokens} Coins` : ''}
                 </p>
               </div>
             </div>

@@ -9,6 +9,7 @@ export interface PlayerAvatarProps {
   userId: string;
   displayName: string;
   avatarUrl?: string;
+  decorationUrl?: string;
   isOnline?: boolean;
   presenceStatus?: PresenceStatus;
   isSpeaking?: boolean;
@@ -64,6 +65,7 @@ export function PlayerAvatar({
   userId,
   displayName,
   avatarUrl,
+  decorationUrl,
   isOnline = false,
   presenceStatus,
   isSpeaking = false,
@@ -119,7 +121,9 @@ export function PlayerAvatar({
       ) : null}
 
       <div
-        className="relative w-full h-full rounded-full overflow-hidden flex items-center justify-center font-black text-white shadow-[0_2px_8px_rgba(15,23,42,0.12)] ring-2 ring-white"
+        className={`relative w-full h-full rounded-full overflow-hidden flex items-center justify-center font-black text-white shadow-[0_2px_8px_rgba(15,23,42,0.12)] ${
+          decorationUrl ? '' : 'ring-2 ring-white'
+        }`}
         style={
           showPhoto
             ? { backgroundColor: '#E2E8F0' }
@@ -138,6 +142,17 @@ export function PlayerAvatar({
           <span className="tracking-tight select-none">{getInitials(displayName)}</span>
         )}
       </div>
+
+      {/* Optional 3pc Avatar Decoration PNG — Blueprint responsive scale (1.36x small / 1.44x large) */}
+      {decorationUrl && (
+        <img
+          src={decorationUrl}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none z-[5]"
+          style={{ transform: size === 'lg' || size === 'xl' ? 'scale(1.44)' : 'scale(1.36)' }}
+        />
+      )}
 
       {showPresenceDot && (() => {
         const resolved: PresenceStatus =

@@ -148,3 +148,50 @@ export function evaluateMatchOutcome(participants = [], viewerUserId = '') {
     viewerOutcome,
   };
 }
+
+/**
+ * Physical & Logical Sanity Bounds Guard (On-Device Anti-Tamper Check):
+ * Clamps implausible WPM (>260) and rejects scores outside 0..100, checks duration
+ * vs word count, and flags verbatim duplicate questions across consecutive rounds.
+ */
+export function validateSettlementSanityBounds(payload, now = Date.now()) {
+  const rawRounds = Array.isArray(payload?.rounds) ? payload.rounds : [];
+  const durationSec = Math.max(0, Number(payload?.durationSec || 0));
+  const warnings = [];
+  let totalWords = 0;
+  let prevQ = '';
+
+  for (let i = 0; i < rawRounds.length; i += 1) {
+    const r = rawRounds[i] || {};
+    const qText = String(r.questionText || '').trim().toLowerCase();
+    const aText = String(r.answerText || '').trim().toLowerCase();
+    const qWords = qText ? qText.split(/\s+/).length : 0;
+    const aWords = aText ? aText.split(/\s+/).length : 0;
+    totalWords += qWords + aWords;
+
+    if (Number(r.askerScore) > 100 || Number(r.answererScore) > 100) {
+      return { ok: false, errorCode: 'SANITY_SCORE_OUT_OF_RANGE', error: 'Turn score exceeds maximum (100).' };
+    }
+    if (Number(r.askerScore) < 0 || Number(r.answererScore) < 0) {
+      return { ok: false, errorCode: 'SANITY_SCORE_OUT_OF_RANGE', error: 'Turn score cannot be negative.' };
+    }
+    if (Number(r.askerWpm || 0) > 260 || Number(r.answererWpm || 0) > 260) {
+      warnings.push(`r${i + 1}:wpm_clamped`);
+    }
+    if (prevQ && qText && qText === prevQ) {
+      warnings.push(`r${i + 1}:duplicate_question`);
+    }
+    prevQ = qText;
+  }
+
+  // Physically impossible: > 12 words written & spoken per second across the entire match
+  if (rawRounds.length > 0 && totalWords >= 12 && durationSec > 0 && totalWords / durationSec > 12) {
+    return {
+      ok: false,
+      errorCode: 'SANITY_IMPOSSIBLE_DURATION',
+      error: 'Match duration is too short for the submitted rounds.',
+    };
+  }
+
+  return { ok: true, warnings, checkedAt: now };
+}

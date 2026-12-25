@@ -5,6 +5,7 @@ import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { userPresence } from '../schema.js';
+import { maybePurgeEmptyRoom } from './gameRoomPurge.js';
 import {
   normalizeRawPresenceState,
   PRESENCE_HB_DEFAULT_MS,
@@ -118,9 +119,19 @@ export async function handlePresenceHeartbeat(ctx, payload = {}) {
   };
 }
 
-export async function handlePresenceLeave(ctx) {
+export async function handlePresenceLeave(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
+  const prevRow = await db
+    .select()
+    .from(userPresence)
+    .where(eq(userPresence.userId, auth.telegramId))
+    .get()
+    .catch(() => null);
+  const prevRoomCode = payload?.inRoomCode || prevRow?.inRoomCode || null;
   await touchUserPresence(auth.telegramId, null, now, 'offline');
+  if (prevRoomCode) {
+    await maybePurgeEmptyRoom(prevRoomCode, now, { checkRejoinGrace: true }).catch(() => {});
+  }
   return { ok: true, state: 'offline', presenceStatus: 'offline', serverNowMs: now };
 }

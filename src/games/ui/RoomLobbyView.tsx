@@ -1,17 +1,41 @@
-// Room Waiting Lobby View (Revision 22)
+// Room Waiting Lobby View (Revision 26 Step 1)
 // - Level-aligned 2-seat VS Face-Off Card (fixes vertical avatar offset)
+// - Tight 390x844 VoxDuel layout above the ~60px floating Liquid Glass dock (zero forced scroll)
 // - Strict Host / Guest Lobby Authority:
-//   * Host starts the match (enabled once Guest is Ready; or Practice Solo when alone)
-//   * Guest toggles Ready / Not Ready only (never starts the room)
-// - Balanced role badges (HOST / READY / WAITING) + server-synced Friend Request button
+//   * Host edits Match Setup (Rounds / Roles / Pace) & starts the match
+//   * Guest sees live read-only badges w/ 1.2s sky-glow flash on updates & Confirm Ready (Updated Rules)
 import React, { useEffect, useRef } from 'react';
-import { Check, Clock, Mic, Play, Plus, Trophy, UserPlus } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Check,
+  Clock,
+  Flame,
+  Mic,
+  Play,
+  Plus,
+  Shuffle,
+  SlidersHorizontal,
+  Trophy,
+  UserPlus,
+} from 'lucide-react';
 import { formatDurationLabel, formatModeLabel } from '../core/registry';
 import { participantToIdentity } from '../core/roomClient';
 import { useVoiceSession } from '../voice/VoiceSessionProvider';
+import {
+  ALLOWED_VOX_ROUNDS,
+  formatScheduleSummary,
+  normalizeVoxMatchConfig,
+} from '../cartridges/vox-duel/matchConfig';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar, type PlayerAvatarProps } from './PlayerAvatar';
-import type { GameManifest, GamePlayerIdentity, GameRoomRecord } from '../core/types';
+import type {
+  GameManifest,
+  GamePlayerIdentity,
+  GameRoomRecord,
+  VoxPaceMode,
+  VoxRoleMode,
+  VoxTotalRounds,
+} from '../core/types';
 
 function LiveVoiceAvatar(props: Omit<PlayerAvatarProps, 'ringRef' | 'haloRef'>) {
   const ringRef = useRef<HTMLSpanElement | null>(null);
@@ -43,10 +67,18 @@ interface RoomLobbyViewProps {
   hasPlayableCartridge: boolean;
   shareHint: string | null;
   busyLobbyAction?: boolean;
+  configNotice?: string | null;
+  changedConfigFields?: Array<'totalRounds' | 'roleMode' | 'paceMode'>;
+  guestNeedsReconfirm?: boolean;
   opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
   onInspectPlayer?: (userId: string) => void;
   onAddFriend?: (userId: string) => void;
   onAcceptIncomingFriend?: (userId: string) => void;
+  onUpdateConfig?: (patch: {
+    totalRounds?: VoxTotalRounds;
+    roleMode?: VoxRoleMode;
+    paceMode?: VoxPaceMode;
+  }) => void;
   onInvite: () => void;
   onToggleReady: (nextReady: boolean) => void;
   onStart: (soloMode?: boolean) => void;
@@ -60,10 +92,14 @@ export function RoomLobbyView({
   hasPlayableCartridge,
   shareHint,
   busyLobbyAction = false,
+  configNotice = null,
+  changedConfigFields = [],
+  guestNeedsReconfirm = false,
   opponentFriendState = 'friends',
   onInspectPlayer,
   onAddFriend,
   onAcceptIncomingFriend,
+  onUpdateConfig,
   onInvite,
   onToggleReady,
   onStart,
@@ -75,16 +111,31 @@ export function RoomLobbyView({
     room.participants.find((p) => p.userId === room.hostUserId) ||
     room.participants[0] ||
     null;
-  const oppP =
-    room.participants.find((p) => hostP && p.userId !== hostP.userId) || null;
+  const oppP = room.participants.find((p) => hostP && p.userId !== hostP.userId) || null;
 
   const hostCard = hostP ? participantToIdentity(hostP) : null;
   const oppCard = oppP ? participantToIdentity(oppP) : null;
 
   const isHost = currentUser.telegramId === room.hostUserId;
   const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
-  const isGuestReady = oppP?.status === 'ready' || oppP?.status === 'submitted';
+  const isVoxDuel = room.gameId === 'vox-duel';
+  const matchConfig = normalizeVoxMatchConfig(room.config);
+  const currentConfigVersion = Math.max(1, Number(matchConfig.configVersion || 1));
+  const isGuestReady =
+    oppP?.status === 'submitted' ||
+    (oppP?.status === 'ready' &&
+      (!isVoxDuel ||
+        !oppP.readyConfigVersion ||
+        Number(oppP.readyConfigVersion) === currentConfigVersion));
   const amIReady = myParticipant?.status === 'ready';
+
+  const mRoundsPreview =
+    matchConfig.totalRounds <= 1
+      ? 0.8
+      : Math.min(1.6, 1 + 0.15 * (matchConfig.totalRounds - 2));
+  const mPacePreview = matchConfig.paceMode === 'blitz' ? 1.15 : 1.0;
+  const estWinTokens = Math.round(45 * mRoundsPreview * mPacePreview);
+  const scheduleSummary = formatScheduleSummary(matchConfig);
 
   const isMicOff = snapshot.mode === 'muted';
   const hasLinkedAudio = snapshot.peerConnectedCount > 0;
@@ -99,8 +150,7 @@ export function RoomLobbyView({
       ? 'Listening'
       : 'Voice Off';
 
-  const oppPresenceStatus =
-    oppP?.presenceStatus || (oppCard?.isOnline ? 'online' : 'offline');
+  const oppPresenceStatus = oppP?.presenceStatus || (oppCard?.isOnline ? 'online' : 'offline');
   const oppPresenceNotice =
     snapshot.connectionState === 'reconnecting' && oppCard
       ? 'Reconnecting...'
@@ -120,33 +170,52 @@ export function RoomLobbyView({
     ? `Waiting for ${oppCard.displayName}`
     : 'Tap Ready When Set';
 
+  const isRowChanged = (field: 'totalRounds' | 'roleMode' | 'paceMode') =>
+    changedConfigFields.includes(field);
+
+  const roundsWord = matchConfig.totalRounds === 1 ? 'Round' : 'Rounds';
+  const rowHighlightClass = (field: 'totalRounds' | 'roleMode' | 'paceMode') =>
+    isRowChanged(field)
+      ? 'bg-[#F0F9FF] ring-2 ring-[#38BDF8]/70 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+      : '';
+
   return (
     <div className="flex-1 flex flex-col justify-between gap-2 pb-20">
       <div className="space-y-2.5">
-        {/* Match Banner (compact for mobile viewport clearance) */}
-        <section
-          className="tactile-25d rounded-3xl px-4 py-2.5 text-center space-y-0.5"
-          style={{
-            backgroundColor: manifest?.accentBg || '#F0F9FF',
-            borderColor: manifest?.accentColor || '#0EA5E9',
-            ['--lip-color' as string]: manifest?.accentLip || '#0284C7',
-          }}
-        >
-          <p
-            className="text-[10px] font-extrabold uppercase tracking-wider"
-            style={{ color: manifest?.accentLip || '#0284C7' }}
+        {/* Non-VoxDuel Match Banner (hidden inside VoxDuel for tight 390x844 viewport budget) */}
+        {!isVoxDuel && (
+          <section
+            className="tactile-25d rounded-3xl px-4 py-2.5 text-center space-y-0.5"
+            style={{
+              backgroundColor: manifest?.accentBg || '#F0F9FF',
+              borderColor: manifest?.accentColor || '#0EA5E9',
+              ['--lip-color' as string]: manifest?.accentLip || '#0284C7',
+            }}
           >
-            {manifest ? formatModeLabel(manifest.networkMode) : 'Turn-Based'} · Room {room.roomCode}
-          </p>
-          <h2 className="text-[17px] font-black text-[#0F172A] leading-tight">{bannerTitle}</h2>
-          <p className="text-[11px] font-bold text-[#475569] leading-snug max-w-sm mx-auto line-clamp-2">
-            {manifest?.purpose ||
-              'Invite a friend from Telegram to play together in real time.'}
-          </p>
-        </section>
+            <p
+              className="text-[10px] font-extrabold uppercase tracking-wider"
+              style={{ color: manifest?.accentLip || '#0284C7' }}
+            >
+              {manifest ? formatModeLabel(manifest.networkMode) : 'Turn-Based'} · Room {room.roomCode}
+            </p>
+            <h2 className="text-[17px] font-black text-[#0F172A] leading-tight">{bannerTitle}</h2>
+            <p className="text-[11px] font-bold text-[#475569] leading-snug max-w-sm mx-auto line-clamp-2">
+              {manifest?.purpose || 'Invite a friend from Telegram to play together in real time.'}
+            </p>
+          </section>
+        )}
 
-        {/* 2-Seat Face-Off Card (items-start guarantees identical avatar baseline on both sides) */}
-        <section className="tactile-25d rounded-3xl bg-white p-3.5">
+        {/* Compact 2-Seat VS Face-Off Card (~132px for VoxDuel, items-start aligns avatars level) */}
+        <section className={`tactile-25d rounded-3xl bg-white ${isVoxDuel ? 'px-3.5 py-2.5' : 'p-3.5'}`}>
+          {isVoxDuel && (
+            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#F1F5F9]">
+              <p className="text-[12px] font-black text-[#0F172A] truncate">{bannerTitle}</p>
+              <span className="text-[10px] font-extrabold text-[#B45309] inline-flex items-center gap-0.5 num-tabular shrink-0">
+                <Trophy className="w-3 h-3 text-[#D97706]" strokeWidth={2.3} />+{estWinTokens} Tokens
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
             {/* Host Seat */}
             <div className="flex flex-col items-center text-center gap-1 min-w-0">
@@ -158,29 +227,35 @@ export function RoomLobbyView({
                     avatarUrl={hostCard.avatarUrl}
                     isOnline={true}
                     presenceStatus={hostP?.presenceStatus || 'in_room'}
-                    size="lg"
+                    size={isVoxDuel ? 'md' : 'lg'}
                   />
-                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-1">
+                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-0.5">
                     {hostCard.displayName}
                     {hostCard.userId === currentUser.telegramId ? ' (You)' : ''}
                   </p>
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
-                    <span>{hostCard.rankTier}</span>
-                    <span className="text-[#CBD5E1]">·</span>
-                    <span className="inline-flex items-center gap-0.5 num-tabular">
-                      <TokenCoinEmblem className="w-3.5 h-3.5" />
-                      {hostCard.tokens}
-                    </span>
-                  </div>
-                  <span className="mt-0.5 inline-flex items-center h-6 px-2.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[10px] font-extrabold text-[#0369A1]">
+                  {!isVoxDuel && (
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
+                      <span>{hostCard.rankTier}</span>
+                      <span className="text-[#CBD5E1]">·</span>
+                      <span className="inline-flex items-center gap-0.5 num-tabular">
+                        <TokenCoinEmblem className="w-3.5 h-3.5" />
+                        {hostCard.tokens}
+                      </span>
+                    </div>
+                  )}
+                  <span className="inline-flex items-center h-5 px-2 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[9.5px] font-extrabold text-[#0369A1]">
                     Room Host
                   </span>
                 </>
               ) : null}
             </div>
 
-            {/* Center VS Badge aligned to avatar center */}
-            <div className="mt-3.5 w-9 h-9 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[10.5px] font-black text-[#475569] shrink-0">
+            {/* Center VS Badge aligned with avatar center */}
+            <div
+              className={`${
+                isVoxDuel ? 'mt-2 w-8 h-8 text-[10px]' : 'mt-3.5 w-9 h-9 text-[10.5px]'
+              } rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center font-black text-[#475569] shrink-0`}
+            >
               VS
             </div>
 
@@ -200,26 +275,28 @@ export function RoomLobbyView({
                       avatarUrl={oppCard.avatarUrl}
                       isOnline={oppCard.isOnline}
                       presenceStatus={oppPresenceStatus}
-                      size="lg"
+                      size={isVoxDuel ? 'md' : 'lg'}
                     />
-                    <p className="text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full mt-1 transition-colors">
+                    <p className="text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full mt-0.5 transition-colors">
                       {oppCard.displayName}
                       {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
                     </p>
                   </button>
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
-                    <span>{oppCard.rankTier}</span>
-                    <span className="text-[#CBD5E1]">·</span>
-                    <span className="inline-flex items-center gap-0.5 num-tabular">
-                      <TokenCoinEmblem className="w-3.5 h-3.5" />
-                      {oppCard.tokens}
-                    </span>
-                  </div>
 
-                  {/* Live presence notice (Away / Disconnected / Reconnecting) */}
+                  {!isVoxDuel && (
+                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
+                      <span>{oppCard.rankTier}</span>
+                      <span className="text-[#CBD5E1]">·</span>
+                      <span className="inline-flex items-center gap-0.5 num-tabular">
+                        <TokenCoinEmblem className="w-3.5 h-3.5" />
+                        {oppCard.tokens}
+                      </span>
+                    </div>
+                  )}
+
                   {oppPresenceNotice && (
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold ${
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9px] font-extrabold ${
                         oppPresenceStatus === 'away'
                           ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
                           : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
@@ -229,19 +306,17 @@ export function RoomLobbyView({
                     </span>
                   )}
 
-                  {/* Guest Ready Pill */}
                   <span
-                    className={`mt-0.5 inline-flex items-center gap-1 h-6 px-2.5 rounded-full border text-[10px] font-extrabold ${
+                    className={`inline-flex items-center gap-1 h-5 px-2 rounded-full border text-[9.5px] font-extrabold ${
                       isGuestReady
                         ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
                         : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
                     }`}
                   >
-                    {isGuestReady && <Check className="w-3 h-3" strokeWidth={2.8} />}
+                    {isGuestReady && <Check className="w-2.5 h-2.5" strokeWidth={2.8} />}
                     <span>{isGuestReady ? 'Ready' : 'Not Ready'}</span>
                   </span>
 
-                  {/* Optional explicit Friend Request button (strictly separated from room) */}
                   {oppCard.userId !== currentUser.telegramId &&
                     opponentFriendState !== 'friends' && (
                       <button
@@ -254,7 +329,7 @@ export function RoomLobbyView({
                             onAddFriend(oppCard.userId);
                           }
                         }}
-                        className={`mt-0.5 h-6 px-2.5 rounded-full text-[10px] font-extrabold border inline-flex items-center gap-1 transition-colors ${
+                        className={`h-5 px-2 rounded-full text-[9.5px] font-extrabold border inline-flex items-center gap-1 transition-colors ${
                           opponentFriendState === 'sent'
                             ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
                             : opponentFriendState === 'incoming'
@@ -283,72 +358,250 @@ export function RoomLobbyView({
                   onClick={onInvite}
                   className="group flex flex-col items-center gap-1 w-full"
                 >
-                  <div className="w-14 h-14 rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors">
-                    <Plus className="w-6 h-6" strokeWidth={2.4} />
+                  <div
+                    className={`${
+                      isVoxDuel ? 'w-11 h-11' : 'w-14 h-14'
+                    } rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors`}
+                  >
+                    <Plus className={isVoxDuel ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={2.4} />
                   </div>
-                  <span className="text-xs font-black text-[#0284C7] mt-1">
-                    Invite Friend
-                  </span>
-                  <span className="text-[10px] font-bold text-[#64748B]">
-                    Send VS card
-                  </span>
+                  <span className="text-xs font-black text-[#0284C7] mt-0.5">Invite Friend</span>
+                  <span className="text-[9.5px] font-bold text-[#64748B]">Send VS card</span>
                 </button>
               )}
             </div>
           </div>
 
           {shareHint && (
-            <p className="text-[11px] font-extrabold text-[#0369A1] text-center mt-2.5 pt-2 border-t border-[#E2E8F0]">
+            <p className="text-[10.5px] font-extrabold text-[#0369A1] text-center mt-2 pt-1.5 border-t border-[#E2E8F0]">
               {shareHint}
             </p>
           )}
         </section>
 
-        {/* Compact Match Info Strip */}
-        <section className="grid grid-cols-3 gap-2">
-          <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
-              <Clock className="w-3 h-3 shrink-0" />
-              Round
-            </p>
-            <p className="text-[11.5px] font-black text-[#0F172A] num-tabular whitespace-nowrap">
-              4 Qs · {manifest ? formatDurationLabel(manifest.estimatedSec) : '30s'}
-            </p>
+        {/* Guest Soft Toast above Setup Card when host updates rules */}
+        {isVoxDuel && configNotice && !isHost && (
+          <div className="rounded-2xl bg-[#F0F9FF] border border-[#7DD3FC] px-3 py-1.5 text-[10.5px] font-extrabold text-[#0369A1] text-center shadow-[0_4px_14px_rgba(14,165,233,0.14)]">
+            {configNotice}
           </div>
-          <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
-              <Trophy className="w-3 h-3 text-[#D97706] shrink-0" />
-              Reward
-            </p>
-            <p className="text-[11.5px] font-black text-[#B45309] num-tabular whitespace-nowrap">
-              +30 Tokens
-            </p>
-          </div>
-          <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
-              <Mic className="w-3 h-3 text-[#0284C7] shrink-0" />
-              Voice
-            </p>
-            <p className="text-[11.5px] font-black text-[#0F172A] truncate whitespace-nowrap">
-              {voiceModeLabel}
-            </p>
-          </div>
-        </section>
+        )}
+
+        {/* Match Setup Controls (VoxDuel: ~176px compact card with 1-line dynamic schedule summary) */}
+        {isVoxDuel && (
+          <section className="rounded-3xl bg-white/90 backdrop-blur-md border border-slate-900/10 shadow-[0_6px_24px_rgba(15,23,42,0.05)] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#0F172A]">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2.2} />
+                <span>Match Setup</span>
+              </div>
+              <span className="text-[10px] font-bold text-[#64748B] truncate">
+                {isHost ? 'Host controls' : `Set by ${hostCard?.displayName || 'Host'}`}
+              </span>
+            </div>
+
+            <div className="space-y-1.5">
+              {/* Rounds Row */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                  'totalRounds'
+                )}`}
+              >
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Rounds</span>
+                {isHost ? (
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                    {ALLOWED_VOX_ROUNDS.map((r) => {
+                      const active = matchConfig.totalRounds === r;
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => onUpdateConfig?.({ totalRounds: r })}
+                          className={`min-w-[34px] h-7 px-2 rounded-full text-[11px] font-black num-tabular border transition-all ${
+                            active
+                              ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="h-7 px-3 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[11px] font-black text-[#0369A1] inline-flex items-center num-tabular">
+                    {matchConfig.totalRounds} {roundsWord}
+                  </span>
+                )}
+              </div>
+
+              {/* Roles Row */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                  'roleMode'
+                )}`}
+              >
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Roles</span>
+                {isHost ? (
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                    {(
+                      [
+                        { id: 'one_by_one', label: '1-by-1 Swap' },
+                        { id: 'random', label: 'Random' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = matchConfig.roleMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateConfig?.({ roleMode: opt.id })}
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black inline-flex items-center gap-1 border transition-all ${
+                            active
+                              ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {opt.id === 'one_by_one' ? (
+                            <ArrowLeftRight className="w-3 h-3" strokeWidth={2.2} />
+                          ) : (
+                            <Shuffle className="w-3 h-3" strokeWidth={2.2} />
+                          )}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center gap-1">
+                    {matchConfig.roleMode === 'one_by_one' ? (
+                      <ArrowLeftRight className="w-3 h-3 text-[#0284C7]" strokeWidth={2.2} />
+                    ) : (
+                      <Shuffle className="w-3 h-3 text-[#0284C7]" strokeWidth={2.2} />
+                    )}
+                    <span>
+                      {matchConfig.roleMode === 'one_by_one' ? '1-by-1 Swap' : 'Random'}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {/* Pace Row */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                  'paceMode'
+                )}`}
+              >
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Pace</span>
+                {isHost ? (
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                    {(
+                      [
+                        { id: 'classic', label: 'Classic 45s' },
+                        { id: 'blitz', label: 'Blitz +15%' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = matchConfig.paceMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateConfig?.({ paceMode: opt.id })}
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black inline-flex items-center gap-1 border transition-all ${
+                            active
+                              ? opt.id === 'blitz'
+                                ? 'bg-[#DCFCE7] text-[#15803D] border-[#86EFAC] shadow-[0_2px_8px_rgba(16,185,129,0.16)]'
+                                : 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {opt.id === 'blitz' ? (
+                            <Flame className="w-3 h-3" strokeWidth={2.2} />
+                          ) : (
+                            <Clock className="w-3 h-3" strokeWidth={2.2} />
+                          )}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span
+                    className={`h-7 px-3 rounded-full border text-[11px] font-black inline-flex items-center gap-1 ${
+                      matchConfig.paceMode === 'blitz'
+                        ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                        : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]'
+                    }`}
+                  >
+                    {matchConfig.paceMode === 'blitz' ? (
+                      <Flame className="w-3 h-3" strokeWidth={2.2} />
+                    ) : (
+                      <Clock className="w-3 h-3" strokeWidth={2.2} />
+                    )}
+                    <span>
+                      {matchConfig.paceMode === 'blitz' ? 'Blitz +15%' : 'Classic 45s'}
+                    </span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* 1-Line Live Schedule Summary */}
+            <div className="pt-1.5 border-t border-[#F1F5F9] flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="font-extrabold text-[#334155] num-tabular truncate">
+                {scheduleSummary}
+              </span>
+              <span className="font-bold text-[#64748B] shrink-0">{voiceModeLabel}</span>
+            </div>
+          </section>
+        )}
+
+        {/* Non-VoxDuel Compact Match Info Strip (hidden inside VoxDuel lobby) */}
+        {!isVoxDuel && (
+          <section className="grid grid-cols-3 gap-2">
+            <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
+              <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+                <Clock className="w-3 h-3 shrink-0" />
+                Round
+              </p>
+              <p className="text-[11.5px] font-black text-[#0F172A] num-tabular whitespace-nowrap">
+                4 Qs · {manifest ? formatDurationLabel(manifest.estimatedSec) : '30s'}
+              </p>
+            </div>
+            <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
+              <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+                <Trophy className="w-3 h-3 text-[#D97706] shrink-0" />
+                Win Est.
+              </p>
+              <p className="text-[11.5px] font-black text-[#B45309] num-tabular whitespace-nowrap">
+                +30 Tokens
+              </p>
+            </div>
+            <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
+              <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+                <Mic className="w-3 h-3 text-[#0284C7] shrink-0" />
+                Voice
+              </p>
+              <p className="text-[11.5px] font-black text-[#0F172A] truncate whitespace-nowrap">
+                {voiceModeLabel}
+              </p>
+            </div>
+          </section>
+        )}
 
         {/* Host disconnected warning for Guest */}
         {!isHost && room.hostDisconnected && (
-          <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-center text-[11px] font-extrabold text-[#B91C1C]">
+          <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-1.5 text-center text-[10.5px] font-extrabold text-[#B91C1C]">
             Host appears disconnected — you can close this room anytime using the X button above.
           </div>
         )}
 
-        {/* Voice Check Tip when mic is off (compact single-line) */}
+        {/* Compact Voice Check Tip when mic is off */}
         {isMicOff && (
           <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-1.5 flex items-center gap-2">
             <div className="w-5 h-5 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
               <Mic className="w-3 h-3" strokeWidth={2.3} />
             </div>
-            <p className="text-[11px] font-bold text-[#0369A1] leading-snug truncate">
+            <p className="text-[10.5px] font-bold text-[#0369A1] leading-snug truncate">
               {hasLinkedAudio
                 ? 'Audio linked — listening live. Tap Mic below to talk.'
                 : 'Tap Mic below to talk live while waiting.'}
@@ -358,7 +611,7 @@ export function RoomLobbyView({
       </div>
 
       {/* Host-only Start vs Guest Ready / Not Ready CTA */}
-      <div className="pt-1 pb-1 space-y-2">
+      <div className="pt-1 pb-1 space-y-1.5">
         {!hasPlayableCartridge ? (
           <div className="tactile-25d rounded-2xl bg-white p-4 text-center text-xs font-bold text-[#64748B]">
             This game is coming soon.
@@ -379,7 +632,7 @@ export function RoomLobbyView({
                 type="button"
                 disabled={busyLobbyAction}
                 onClick={() => onStart(true)}
-                className="w-full h-9 rounded-xl text-xs font-extrabold text-[#475569] hover:text-[#0F172A] transition-colors"
+                className="w-full h-8 rounded-xl text-xs font-extrabold text-[#475569] hover:text-[#0F172A] transition-colors"
               >
                 Practice Solo While Waiting
               </button>
@@ -388,14 +641,14 @@ export function RoomLobbyView({
                   type="button"
                   disabled={busyLobbyAction}
                   onClick={onHostCloseRoom}
-                  className="w-full h-8 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  className="w-full h-7 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
                 >
                   Close Room
                 </button>
               )}
             </>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <button
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
@@ -412,8 +665,10 @@ export function RoomLobbyView({
                   {busyLobbyAction
                     ? 'Starting...'
                     : isGuestReady
-                    ? 'Start Match'
-                    : `Waiting for ${oppCard.displayName} to Ready`}
+                    ? isVoxDuel
+                      ? `Start Match · ${matchConfig.totalRounds} ${roundsWord}`
+                      : 'Start Match'
+                    : `Waiting for ${oppCard.displayName} to Ready...`}
                 </span>
               </button>
               {onHostCloseRoom && (
@@ -421,7 +676,7 @@ export function RoomLobbyView({
                   type="button"
                   disabled={busyLobbyAction}
                   onClick={onHostCloseRoom}
-                  className="w-full h-8 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  className="w-full h-7 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
                 >
                   Close Room
                 </button>
@@ -429,7 +684,7 @@ export function RoomLobbyView({
             </div>
           )
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <button
               type="button"
               disabled={busyLobbyAction}
@@ -443,12 +698,20 @@ export function RoomLobbyView({
             >
               <Check className="w-4 h-4" strokeWidth={2.8} />
               <span>
-                {busyLobbyAction ? 'Updating...' : amIReady ? 'Ready (Tap to Cancel)' : 'I Am Ready'}
+                {busyLobbyAction
+                  ? 'Updating...'
+                  : amIReady
+                  ? 'Ready (Tap to Cancel)'
+                  : guestNeedsReconfirm
+                  ? 'Confirm Ready (Updated Rules)'
+                  : 'I Am Ready'}
               </span>
             </button>
-            <p className="text-[11px] font-bold text-[#64748B] text-center">
+            <p className="text-[10.5px] font-bold text-[#64748B] text-center">
               {amIReady
                 ? `Waiting for ${hostCard?.displayName || 'Host'} to start the match...`
+                : guestNeedsReconfirm
+                ? 'Review the updated rules above and tap Ready to confirm.'
                 : 'Toggle Ready so the host can start the match.'}
             </p>
           </div>

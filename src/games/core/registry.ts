@@ -1,9 +1,11 @@
 // Lightweight Game Registry (Revision 20A — player-facing copy, zero dev jargon)
 // Strictly metadata + dynamic import() loaders ONLY — 0 B of game logic on boot!
 import { ARCH_PING_MANIFEST } from '../cartridges/arch-ping/manifest';
+import { VOX_DUEL_MANIFEST } from '../cartridges/vox-duel/manifest';
 import type { GameManifest, GameSkillTag } from './types';
 
 export const GAME_REGISTRY: GameManifest[] = [
+  VOX_DUEL_MANIFEST,
   ARCH_PING_MANIFEST,
   {
     id: 'speaking-duel',

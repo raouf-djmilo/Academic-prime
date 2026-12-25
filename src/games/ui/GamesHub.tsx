@@ -21,6 +21,7 @@ import { FriendsTab } from './FriendsTab';
 import { TokenCoinEmblem, XpBoltEmblem } from './GameIcons';
 import { GameStageShell } from './GameStageShell';
 import { PlayerProfileModal } from './PlayerProfileModal';
+import { SoloStageShell } from './SoloStageShell';
 import type {
   FriendPresence,
   FriendRequestItem,
@@ -88,6 +89,7 @@ export function GamesHub({
   const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestItem[]>([]);
   const [rooms, setRooms] = useState<GameRoomRecord[]>([]);
   const [activeRoom, setActiveRoom] = useState<GameRoomRecord | null>(null);
+  const [soloSession, setSoloSession] = useState<{ game: GameManifest; seed: number } | null>(null);
   const [profileModalTarget, setProfileModalTarget] = useState<{
     userId: string;
     fromInviteCard: boolean;
@@ -229,19 +231,25 @@ export function GamesHub({
     };
   }, [pendingRoomCode, currentUser, onPendingRoomHandled, loadHub, showNotice]);
 
-  const launchGame = async (game: GameManifest, openPicker = false) => {
+  const launchGame = async (
+    game: GameManifest,
+    openPicker = false,
+    initialConfig?: Record<string, unknown>
+  ) => {
     if (busy || !game.loader) return;
     setBusy(true);
     haptics.tap('medium');
     try {
       // Reuse existing empty waiting room for the same game so stale rooms never pile up
-      const reusable = rooms.find(
-        (r) =>
-          r.gameId === game.id &&
-          r.status === 'waiting' &&
-          r.hostUserId === currentUser.telegramId &&
-          r.participants.length <= 1
-      );
+      const reusable = !initialConfig
+        ? rooms.find(
+            (r) =>
+              r.gameId === game.id &&
+              r.status === 'waiting' &&
+              r.hostUserId === currentUser.telegramId &&
+              r.participants.length <= 1
+          )
+        : undefined;
       if (reusable) {
         setActiveRoom(reusable);
         if (openPicker) {
@@ -254,6 +262,7 @@ export function GamesHub({
         gameId: game.id,
         networkMode: game.networkMode,
         currentUser,
+        config: initialConfig,
       });
       setRooms((prev) => [res.room, ...prev.filter((r) => r.roomCode !== res.room.roomCode)]);
       setActiveRoom(res.room);
@@ -263,6 +272,15 @@ export function GamesHub({
     } finally {
       setBusy(false);
     }
+  };
+
+  const launchSoloGame = (game: GameManifest) => {
+    if (!game.loader) return;
+    haptics.tap('medium');
+    setSoloSession({
+      game,
+      seed: Math.floor(Math.random() * 2147483640) + 1,
+    });
   };
 
   const handleJoinCode = async (code: string) => {
@@ -337,9 +355,9 @@ export function GamesHub({
   const activeIdx = section === 'arena' ? 0 : 1;
 
   return (
-    <div className="max-w-3xl mx-auto px-4 pt-4 pb-nav-safe space-y-4">
+    <div className="max-w-3xl mx-auto px-4 pt-6 pb-nav-safe space-y-4">
       {/* Header + Liquid Glass Stats Pill */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 pt-1">
         <div className="min-w-0">
           <h1 className="text-[22px] font-black text-[#0F172A] tracking-tight leading-tight">
             Game Arena
@@ -406,9 +424,11 @@ export function GamesHub({
       {section === 'arena' ? (
         <ArenaTab
           rooms={rooms}
+          currentUserId={currentUser.telegramId}
           busyAction={busy}
           onQuickInvite={() => launchGame(getGameManifest('arch-ping') || GAME_REGISTRY[0], true)}
           onLaunchGame={(g) => launchGame(g, false)}
+          onLaunchSolo={launchSoloGame}
           onJoinCode={handleJoinCode}
           onOpenRoom={setActiveRoom}
           onCloseRoom={handleCloseRoom}
@@ -460,6 +480,29 @@ export function GamesHub({
         onNotice={showNotice}
       />
 
+      {/* 100% Local Solo Training (ZERO room creation, ZERO VoiceGlassDock) */}
+      {soloSession && (
+        <SoloStageShell
+          game={soloSession.game}
+          seed={soloSession.seed}
+          currentUser={currentUser}
+          units={units}
+          onSaveToSrs={onSaveToSrs}
+          onPracticeAgain={() =>
+            setSoloSession({
+              game: soloSession.game,
+              seed: Math.floor(Math.random() * 2147483640) + 1,
+            })
+          }
+          onChallengeFriend={() => {
+            const gameToChallenge = soloSession.game;
+            setSoloSession(null);
+            launchGame(gameToChallenge, true);
+          }}
+          onClose={() => setSoloSession(null)}
+        />
+      )}
+
       {/* VoiceSessionProvider mounted ABOVE GameStageShell so audio stays live continuously */}
       {activeRoom && (
         <VoiceSessionProvider
@@ -478,9 +521,9 @@ export function GamesHub({
             onRoomUpdated={handleRoomUpdated}
             onFriendsChanged={loadHub}
             onProfileUpdated={setProfile}
-            onRematch={(gameId) => {
+            onRematch={(gameId, preserveConfig) => {
               setActiveRoom(null);
-              launchGame(getGameManifest(gameId) || GAME_REGISTRY[0], false);
+              launchGame(getGameManifest(gameId) || GAME_REGISTRY[0], false, preserveConfig);
             }}
             onHostCloseRoom={async (r) => {
               setActiveRoom(null);

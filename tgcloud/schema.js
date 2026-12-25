@@ -183,6 +183,7 @@ export const gameParticipants = table(
     timeMs: integer('time_ms').notNull().default(0),
     accuracyPct: integer('accuracy_pct').notNull().default(0),
     payloadJson: text('payload_json').notNull().default('{}'),
+    readyConfigVersion: integer('ready_config_version').notNull().default(0),
     submittedAt: integer('submitted_at'),
   },
   (t) => ({
@@ -203,9 +204,64 @@ export const gameProfiles = table('game_profiles', {
   draws: integer('draws').notNull().default(0),
   winStreak: integer('win_streak').notNull().default(0),
   bestWinStreak: integer('best_win_streak').notNull().default(0),
+  matchesPlayed: integer('matches_played').notNull().default(0),
+  soloSessions: integer('solo_sessions').notNull().default(0),
+  roundsPlayed: integer('rounds_played').notNull().default(0),
+  avgAccuracy: integer('avg_accuracy').notNull().default(0),
+  avgWpm: integer('avg_wpm').notNull().default(0),
   perGameRatingJson: text('per_game_rating_json').notNull().default('{}'),
   updatedAt: integer('updated_at').notNull(),
 });
+
+// Revision 26 — Atomic Idempotent Match History & Per-Round Audit Persistence (Additive only!)
+export const gameMatchHistory = table(
+  'game_match_history',
+  {
+    matchId: text('match_id').primaryKey(),
+    roomCode: text('room_code').notNull(),
+    gameId: text('game_id').notNull(),
+    configJson: text('config_json').notNull().default('{}'),
+    player1Id: integer('player1_id').notNull(),
+    player2Id: integer('player2_id').notNull(),
+    player1Total: integer('player1_total').notNull().default(0),
+    player2Total: integer('player2_total').notNull().default(0),
+    winnerId: integer('winner_id'),
+    p1TokensAwarded: integer('p1_tokens_awarded').notNull().default(0),
+    p2TokensAwarded: integer('p2_tokens_awarded').notNull().default(0),
+    p1XpAwarded: integer('p1_xp_awarded').notNull().default(0),
+    p2XpAwarded: integer('p2_xp_awarded').notNull().default(0),
+    roundsCount: integer('rounds_count').notNull().default(0),
+    durationSec: integer('duration_sec').notNull().default(0),
+    settledAt: integer('settled_at').notNull(),
+  },
+  (t) => ({
+    roomUniqueIdx: uniqueIndex('uidx_game_match_history_room').on(t.roomCode),
+    p1Idx: index('idx_game_match_history_p1').on(t.player1Id, t.settledAt),
+    p2Idx: index('idx_game_match_history_p2').on(t.player2Id, t.settledAt),
+  })
+);
+
+export const gameMatchRounds = table(
+  'game_match_rounds',
+  {
+    id: text('id').primaryKey(),
+    matchId: text('match_id').notNull(),
+    roundIndex: integer('round_index').notNull(),
+    topicId: text('topic_id').notNull().default(''),
+    askerId: integer('asker_id').notNull(),
+    answererId: integer('answerer_id').notNull(),
+    askerScore: integer('asker_score').notNull().default(0),
+    answererScore: integer('answerer_score').notNull().default(0),
+    askerAccuracy: integer('asker_accuracy').notNull().default(0),
+    answererAccuracy: integer('answerer_accuracy').notNull().default(0),
+    askerWpm: integer('asker_wpm').notNull().default(0),
+    answererWpm: integer('answerer_wpm').notNull().default(0),
+    payloadJson: text('payload_json').notNull().default('{}'),
+  },
+  (t) => ({
+    matchIdx: index('idx_game_match_rounds_match').on(t.matchId, t.roundIndex),
+  })
+);
 
 // Revision 19B/24 — Dual-Channel 4-State Presence & Invite Queue (Additive only!)
 export const userPresence = table('user_presence', {

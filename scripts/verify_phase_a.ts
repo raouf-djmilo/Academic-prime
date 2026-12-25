@@ -160,10 +160,24 @@ import {
 } from '../tgcloud/lib/friendSearch.js';
 // @ts-ignore JS shared server module
 import {
+  computeIncrementalMean,
+  computeMatchRewards,
+  computePaceMultiplier,
+  computeRoundsMultiplier,
   evaluateMatchOutcome,
   IDLE_ROOM_TTL_MS,
   isRoomIdleExpired,
+  normalizeVoxMatchConfig,
 } from '../tgcloud/lib/gameUtils.js';
+import { computeRankProgress } from '../src/games/core/roomClient';
+import {
+  buildMatchSchedule,
+  estimateMatchDurationMinutes,
+  formatScheduleSummary,
+  getPaceDurations,
+  pickTopicReelCandidates,
+  resolveRoundAskerUserId,
+} from '../src/games/cartridges/vox-duel/matchConfig';
 // @ts-ignore JS shared server module
 import {
   AUTO_UNREADY_GRACE_MS,
@@ -175,6 +189,41 @@ import {
   resolvePresenceStatus,
   shouldAutoUnreadyGuest,
 } from '../tgcloud/lib/presenceFsm.js';
+import {
+  VOX_TOPIC_DECK,
+  drawSeededTopicDeck,
+  getTopicById,
+  pickFirstAskerUserId,
+  pickRoundTopic,
+} from '../src/games/cartridges/vox-duel/topicDeck';
+import {
+  evaluateQuestionGate,
+  evaluateWritingAudit,
+  shannonEntropy,
+} from '../src/games/cartridges/vox-duel/grammarAudit';
+import {
+  alignSpokenWords,
+  classifyPaceBand,
+  computeAcousticScore,
+  computeAskerAudit,
+  computeComplexClauseBonus,
+  computeGaussianPaceScore,
+  computeKaraokeHitIndices,
+  computeSmoothTopicFactor,
+  dedupeSpeechTranscript,
+  phoneticKey,
+  scoreTopicRelevance,
+} from '../src/games/cartridges/vox-duel/speechScoring';
+import { spellCheckText } from '../src/games/cartridges/vox-duel/spellCheck';
+import { auditTurn } from '../src/games/cartridges/vox-duel/auditContract';
+import {
+  computeAnswerAudit,
+  computeAnswerNoveltyRatio,
+  evaluateQuestionAnswerMatch,
+} from '../src/games/cartridges/vox-duel/answerAudit';
+import { extractAnswerTurnContext } from '../src/games/cartridges/vox-duel/answerIntent';
+import { auditCollocations } from '../src/games/cartridges/vox-duel/collocationAudit';
+import { getGameManifest } from '../src/games/core/registry';
 
 const ROOT = process.cwd();
 
@@ -829,6 +878,28 @@ function testZeroEmojis(): void {
     'src/games/voice/VoiceSessionProvider.tsx',
     'src/games/cartridges/arch-ping/manifest.ts',
     'src/games/cartridges/arch-ping/index.tsx',
+    'src/games/cartridges/vox-duel/types.ts',
+    'src/games/cartridges/vox-duel/manifest.ts',
+    'src/games/cartridges/vox-duel/topicDeck.ts',
+    'src/games/cartridges/vox-duel/grammarAudit.ts',
+    'src/games/cartridges/vox-duel/collocationAudit.ts',
+    'src/games/cartridges/vox-duel/spellCheck.ts',
+    'src/games/cartridges/vox-duel/speechScoring.ts',
+    'src/games/cartridges/vox-duel/voiceCapture.ts',
+    'src/games/cartridges/vox-duel/liveSyncBridge.ts',
+    'src/games/cartridges/vox-duel/LiveWaveform120.tsx',
+    'src/games/cartridges/vox-duel/AskerStageView.tsx',
+    'src/games/cartridges/vox-duel/AnswererStageView.tsx',
+    'src/games/cartridges/vox-duel/matchConfig.ts',
+    'src/games/cartridges/vox-duel/RoundIntroView.tsx',
+    'src/games/cartridges/vox-duel/RoundVerdictView.tsx',
+    'src/games/cartridges/vox-duel/MatchFinishView.tsx',
+    'src/games/cartridges/vox-duel/answerAudit.ts',
+    'src/games/cartridges/vox-duel/answerIntent.ts',
+    'src/games/cartridges/vox-duel/auditContract.ts',
+    'src/games/cartridges/vox-duel/WatcherStageView.tsx',
+    'src/games/cartridges/vox-duel/index.tsx',
+    'src/games/ui/SoloStageShell.tsx',
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
     'src/components/BottomNav.tsx',
@@ -1050,20 +1121,24 @@ function testRevision19BGamePlatform(): void {
 }
 
 function testRevision20AIdentityAndVoice(): void {
-  // Rank tier thresholds
+  // Rank tier thresholds (Revision 26: Bronze < 300, Silver < 900, Gold < 2000, Platinum < 4000, Diamond >= 4000)
   assert.equal(computeRankTier(0), 'Bronze');
-  assert.equal(computeRankTier(150), 'Silver');
-  assert.equal(computeRankTier(450), 'Gold');
-  assert.equal(computeRankTier(900), 'Platinum');
-  assert.equal(computeRankTier(1500), 'Diamond');
-  assert.equal(computeRankTier(2500), 'Master');
+  assert.equal(computeRankTier(299), 'Bronze');
+  assert.equal(computeRankTier(300), 'Silver');
+  assert.equal(computeRankTier(899), 'Silver');
+  assert.equal(computeRankTier(900), 'Gold');
+  assert.equal(computeRankTier(1999), 'Gold');
+  assert.equal(computeRankTier(2000), 'Platinum');
+  assert.equal(computeRankTier(3999), 'Platinum');
+  assert.equal(computeRankTier(4000), 'Diamond');
+  assert.equal(computeRankTier(9000), 'Diamond');
 
   // Unified PlayerIdentityCard normalization fallback
   const card = normalizePlayerIdentity({
     telegramId: '777',
     displayName: '   ',
     photoUrl: 'https://t.me/i/userpic/320/test.jpg',
-    arcadeXp: 500,
+    arcadeXp: 950,
     tokens: 90,
   });
   assert.equal(card.userId, '777');
@@ -1752,6 +1827,928 @@ function testRevision24PresenceFsmAndLobbyPolish(): void {
   console.log('PASS Revision 24 4-State Presence FSM, Auto-Unready (8s), Host Guard (45s), Invite Suppression & Lobby Polish');
 }
 
+function testRevision25AVoxDuel(): void {
+  // 1) Registry & lazy manifest + ZERO Cloudflare speech-audit worker
+  const manifest = getGameManifest('vox-duel');
+  assert.ok(manifest && manifest.status === 'live' && typeof manifest.loader === 'function', 'VoxDuel must be live in GAME_REGISTRY with lazy loader');
+  assert.equal(manifest.title, 'VoxDuel');
+  assert.equal(fs.existsSync(path.join(ROOT, 'workers/speech-audit')), false, 'workers/speech-audit must be deleted (100% local engine)');
+
+  // 2) Topic deck & deterministic seeded draw
+  assert.ok(VOX_TOPIC_DECK.length >= 40, `Expected >=40 topics, got ${VOX_TOPIC_DECK.length}`);
+  const d1 = drawSeededTopicDeck(4242);
+  const d2 = drawSeededTopicDeck(4242);
+  assert.deepEqual(d1.slice(0, 5).map((t) => t.id), d2.slice(0, 5).map((t) => t.id), 'Seeded topic draw must be deterministic');
+  assert.notEqual(pickRoundTopic(4242, 0).id, pickRoundTopic(4242, 1).id, 'Sequential rounds must not repeat topic');
+  assert.equal(pickFirstAskerUserId(777, ['99', '12']), pickFirstAskerUserId(777, ['12', '99']), 'Coin flip must ignore participant order');
+
+  // 3) Stage 1 Question Gate
+  const validGate = evaluateQuestionGate('How often do you visit your local barber shop?');
+  assert.equal(validGate.passed, true);
+  assert.equal(evaluateQuestionGate('barber haircut now?').passed, false, 'Too few words must fail');
+  assert.equal(evaluateQuestionGate('I like visiting the barber shop every Friday afternoon.').passed, false, 'Statement must fail Question Gate');
+  assert.equal(evaluateQuestionGate('what what what what what what?').passed, false, 'Repeated spam must fail');
+  assert.ok(shannonEntropy('aaaaaaaaaa') < 0.1 && shannonEntropy('How often do you visit?') > 3);
+
+  // 4) Strict Grammar Parser — EXACT regression test from live iPhone screenshots!
+  const badQ = 'What time is it you sleep last night?';
+  const badGate = evaluateQuestionGate(badQ);
+  const badWrite = evaluateWritingAudit(badQ, badGate);
+  assert.ok(badWrite.score <= 65, `Expected bad question WRITE <=65%, got ${badWrite.score}%`);
+  assert.ok(badWrite.grammarIssues.some((i) => i.code === 'aux_overlap'), 'Must catch aux_overlap "is it you sleep"');
+  assert.ok(badWrite.grammarIssues.some((i) => i.code === 'tense_mismatch'), 'Must catch tense_mismatch with "last night"');
+  assert.ok(badWrite.suggestedFix && /did you go to sleep last night/i.test(badWrite.suggestedFix), 'Must suggest corrected past-tense question');
+
+  const sleepTopic = getTopicById('night-sleep')!;
+  const goodQ = 'What time did you go to sleep last night?';
+  const goodGate = evaluateQuestionGate(goodQ);
+  const goodWrite = evaluateWritingAudit(goodQ, goodGate);
+  const goodTopic = scoreTopicRelevance(goodQ, sleepTopic);
+  assert.ok(goodWrite.score >= 90, `Expected good question WRITE >=90%, got ${goodWrite.score}%`);
+  assert.ok(goodTopic.score >= 90, `Expected good question TOPIC >=90%, got ${goodTopic.score}%`);
+
+  // 5) Shallow 1-word topic vs off-topic
+  const shallowTopic = scoreTopicRelevance('Do you sleep?', sleepTopic);
+  assert.ok(shallowTopic.score < goodTopic.score && shallowTopic.score <= 78, `Shallow question (${shallowTopic.score}) must score below rich question (${goodTopic.score})`);
+  const barber = getTopicById('barber-shop')!;
+  assert.equal(scoreTopicRelevance('When did you buy that spaceship rocket yesterday?', barber).onTopic, false);
+
+  // 6) 3-Tier Alignment + WordDiffs + Live Karaoke Highlight
+  assert.equal(phoneticKey('phone'), phoneticKey('fone'));
+  const liveDiff = alignSpokenWords(badQ, 'What time do you sleep last night');
+  assert.ok(liveDiff.wordDiffs.some((d) => /is it/i.test(d.wrote) && /do/i.test(d.said || '')), 'Must surface Wrote "is it" -> Said "do" diff');
+  const karaokeHits = computeKaraokeHitIndices(goodQ, 'What time did');
+  assert.ok(karaokeHits.has(0) && karaokeHits.has(1) && karaokeHits.has(2) && !karaokeHits.has(5));
+
+  // 7) Guaranteed numeric PACE (WPM) even with low iOS mic RMS when STT captured words!
+  assert.equal(computeGaussianPaceScore(128, 128, 42), 100);
+  const quietPhoneAudit = computeAskerAudit({
+    questionText: badQ,
+    topic: sleepTopic,
+    spokenTranscript: 'What time do you sleep last night',
+    acousticMetrics: {
+      durationSec: 7.8,
+      activeSpeechSec: 0,
+      voicedSec: 0.2,
+      longPauseCount: 0,
+      pauseRatio: 0.1,
+      avgRmsDbfs: -54,
+      peakRms: 0.006,
+      estimatedSyllables: 6,
+      pitchF0Samples: [140, 148, 155, 168],
+    },
+    writeRemainingSec: 12,
+  });
+  assert.ok(quietPhoneAudit.acoustic.wpm > 0, `PACE WPM must NEVER be 0/-- when words were spoken (got ${quietPhoneAudit.acoustic.wpm})`);
+  assert.ok(!/hold closer to your mic/i.test(quietPhoneAudit.tip), 'Must NEVER show misleading mic tip when STT captured speech');
+  assert.ok(quietPhoneAudit.feedbackItems.some((f) => f.kind === 'grammar'), 'Feedback must prioritize grammar error');
+
+  // 8) Revision 25A.2 Fuzzy Spellcheck + Missing "of" + Topic Recovery + STT Dedup
+  const coffeeTopic = getTopicById('coffee-shop')!;
+  const coffeePriorityWords = [
+    ...coffeeTopic.conceptGraph.core,
+    ...coffeeTopic.conceptGraph.actions,
+    ...coffeeTopic.conceptGraph.objects,
+  ];
+  const coffeeTypoQ = 'What taype cofe do you like in the morninge?';
+  const coffeeSpell = spellCheckText(coffeeTypoQ, coffeePriorityWords);
+  assert.ok(
+    coffeeSpell.spellingFixes.length >= 3 &&
+      coffeeSpell.spellingFixes.some((f) => f.wrote === 'taype' && f.fix === 'type') &&
+      coffeeSpell.spellingFixes.some((f) => f.wrote === 'cofe' && f.fix === 'coffee') &&
+      coffeeSpell.spellingFixes.some((f) => f.wrote === 'morninge' && f.fix === 'morning'),
+    `Expected 3 spelling fixes (taype->type, cofe->coffee, morninge->morning), got ${JSON.stringify(coffeeSpell.spellingFixes)}`
+  );
+
+  const coffeeTypoGate = evaluateQuestionGate(coffeeTypoQ);
+  const coffeeTypoWrite = evaluateWritingAudit(coffeeTypoQ, coffeeTypoGate, coffeePriorityWords);
+  const coffeeTypoTopic = scoreTopicRelevance(
+    coffeeTypoQ,
+    coffeeTopic,
+    coffeeTypoWrite.correctedTokens,
+    coffeeTypoWrite.spellingFixes
+  );
+  assert.ok(
+    coffeeTypoWrite.grammarIssues.some((i) => i.code === 'missing_preposition'),
+    'Must flag missing_preposition ("Add \\"of\\"") on "What taype cofe..."'
+  );
+  assert.ok(coffeeTypoWrite.score <= 65, `Expected coffee typo WRITE <=65%, got ${coffeeTypoWrite.score}%`);
+  assert.ok(coffeeTypoTopic.score >= 70, `Expected coffee typo TOPIC >=70%, got ${coffeeTypoTopic.score}%`);
+
+  const coffeeCleanQ = 'What type of coffee do you like in the morning?';
+  const coffeeCleanWrite = evaluateWritingAudit(coffeeCleanQ, evaluateQuestionGate(coffeeCleanQ), coffeePriorityWords);
+  const coffeeCleanTopic = scoreTopicRelevance(
+    coffeeCleanQ,
+    coffeeTopic,
+    coffeeCleanWrite.correctedTokens,
+    coffeeCleanWrite.spellingFixes
+  );
+  assert.ok(coffeeCleanWrite.score >= 92, `Expected clean coffee WRITE >=92%, got ${coffeeCleanWrite.score}%`);
+  assert.ok(coffeeCleanTopic.score >= 85, `Expected clean coffee TOPIC >=85%, got ${coffeeCleanTopic.score}%`);
+
+  assert.equal(
+    dedupeSpeechTranscript('What what the type of coffee coffee do you like in the morning'),
+    'What the type of coffee do you like in the morning'
+  );
+
+  // 9) Revision 25A.2 Hard-Delete Room Purge + Strict Solo Separation
+  const purgeSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameRoomPurge.js'), 'utf8');
+  assert.ok(
+    purgeSrc.includes('export async function purgeRoomAtomic') &&
+      purgeSrc.includes('voiceSignals') &&
+      purgeSrc.includes('gameInvites') &&
+      purgeSrc.includes('gameParticipants') &&
+      purgeSrc.includes('gameRooms') &&
+      purgeSrc.includes('inRoomCode: null'),
+    'gameRoomPurge.js must hard-delete all room tables and clear userPresence.inRoomCode'
+  );
+  assert.ok(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/leaveGameRoom.js')));
+
+  const soloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/SoloStageShell.tsx'), 'utf8');
+  const soloCode = soloSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  assert.ok(!soloCode.includes('createGameRoom'), 'SoloStageShell must NEVER create a backend room');
+  assert.ok(!soloCode.includes('VoiceGlassDock'), 'SoloStageShell must NEVER mount VoiceGlassDock');
+  assert.ok(soloCode.includes('Practice Complete'), 'SoloStageShell must end on Practice Complete');
+
+  // 10) Revision 25A.3 Deep Linguistic Audit v3 (POS Verb-Slot + Collocations + Cross-Modal Repair + Honest Pace + Pure Light Liquid Glass)
+  const tmTopic = getTopicById('time-management')!;
+  const tmBadQ = 'How do you manager your time after morning?';
+  const tmBadAudit = computeAskerAudit({
+    questionText: tmBadQ,
+    topic: tmTopic,
+    spokenTranscript: 'How do you manage your time after morning',
+    acousticMetrics: {
+      durationSec: 5.7,
+      activeSpeechSec: 5.7,
+      voicedSec: 4.1,
+      longPauseCount: 0,
+      pauseRatio: 0.12,
+      avgRmsDbfs: -28,
+      peakRms: 0.18,
+      estimatedSyllables: 11,
+      pitchF0Samples: [132, 145, 152, 160],
+    },
+    writeRemainingSec: 16,
+  });
+  assert.ok(
+    tmBadAudit.writing.grammarIssues.some((i) => i.code === 'pos_verb_slot'),
+    'Must detect pos_verb_slot ("manager -> manage") after "do you"'
+  );
+  assert.ok(
+    tmBadAudit.writing.collocationFixes.some((c) => /after morning/i.test(c.wrong)),
+    'Must detect collocation error "after morning"'
+  );
+  assert.ok(tmBadAudit.writing.score <= 70, `Expected bad time-mgmt WRITE <=70%, got ${tmBadAudit.writing.score}%`);
+  assert.ok(tmBadAudit.overallScore < 90, `Expected honest overall score (<90), got ${tmBadAudit.overallScore}`);
+  assert.ok(
+    tmBadAudit.writing.suggestedUpgrade &&
+      /manage your time in the morning/i.test(tmBadAudit.writing.suggestedUpgrade),
+    `Expected suggestedUpgrade to fix both errors, got ${tmBadAudit.writing.suggestedUpgrade}`
+  );
+  assert.ok(
+    tmBadAudit.crossModalRepairs.some((r) => r.wrote === 'manager' && r.spoke === 'manage'),
+    'Must detect cross-modal repair (wrote "manager" / spoke "manage")'
+  );
+  assert.ok(
+    !tmBadAudit.feedbackItems.some((f) => /clean grammar/i.test(f.detail)),
+    'Must NEVER claim "Clean grammar" when errors exist'
+  );
+
+  const tmCleanQ = 'How do you manage your time in the morning?';
+  const tmCleanAudit = computeAskerAudit({
+    questionText: tmCleanQ,
+    topic: tmTopic,
+    spokenTranscript: 'How do you manage your time in the morning',
+    acousticMetrics: {
+      durationSec: 4.0,
+      activeSpeechSec: 4.0,
+      voicedSec: 3.3,
+      longPauseCount: 0,
+      pauseRatio: 0.08,
+      avgRmsDbfs: -24,
+      peakRms: 0.22,
+      estimatedSyllables: 11,
+      pitchF0Samples: [130, 148, 155, 165],
+    },
+    writeRemainingSec: 20,
+  });
+  assert.ok(tmCleanAudit.writing.score >= 95, `Expected clean time-mgmt WRITE >=95%, got ${tmCleanAudit.writing.score}%`);
+  assert.ok(tmCleanAudit.topic.score >= 85, `Expected clean time-mgmt TOPIC >=85%, got ${tmCleanAudit.topic.score}%`);
+
+  assert.equal(classifyPaceBand(84).paceLabel, 'Slow');
+  assert.equal(classifyPaceBand(98).paceLabel, 'Steady');
+  assert.equal(classifyPaceBand(125).paceLabel, 'Natural & Confident');
+  assert.equal(classifyPaceBand(175).paceLabel, 'Fast');
+
+  const dockSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/VoiceGlassDock.tsx'), 'utf8');
+  assert.ok(!dockSrc.includes('bg-[#0F172A]'), 'VoiceGlassDock must have zero dark-mode solid black circle buttons');
+  assert.ok(dockSrc.includes('rgba(255, 255, 255, 0.78)'), 'VoiceGlassDock must use light frosted Liquid Glass shell');
+
+  const shellSoloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8');
+  assert.ok(shellSoloSrc.includes('!isSoloPractice &&') && shellSoloSrc.includes('isSoloPractice ?'), 'GameStageShell must hide VoiceGlassDock and room code in Solo Training');
+
+  // 11) WebRTC DataChannel & mic clone intact
+  const rtcSrc = fs.readFileSync(path.join(ROOT, 'src/games/voice/webrtcEngine.ts'), 'utf8');
+  assert.ok(rtcSrc.includes('vox-sync') && rtcSrc.includes('cloneLocalMicTrack'), 'WebRtcVoiceEngine must stay intact');
+
+  console.log(`PASS Revision 25A.3 VoxDuel Engine v3 (tmBadWrite=${tmBadAudit.writing.score}%, tmBadScore=${tmBadAudit.overallScore}, tmCleanWrite=${tmCleanAudit.writing.score}%, tmCleanTopic=${tmCleanAudit.topic.score}%, upgrade="${tmBadAudit.writing.suggestedUpgrade}")`);
+}
+
+function testRevision25BAnswererAndContract(): void {
+  const coffeeTopic = getTopicById('coffee-shop')!;
+  const sleepTopic = getTopicById('night-sleep')!;
+  const tmTopic = getTopicById('time-management')!;
+
+  // 1) Question <-> Answer semantic match & anti-echo guard
+  const goodMatch = evaluateQuestionAnswerMatch(
+    'Why do you drink coffee in the morning?',
+    'Because it helps me wake up and focus at work.'
+  );
+  assert.ok(goodMatch.score >= 80, `Expected good Q-A match >=80, got ${goodMatch.score}`);
+
+  const badMatch = evaluateQuestionAnswerMatch(
+    'When do you go to sleep?',
+    'Coffee is very delicious every day.'
+  );
+  assert.ok(badMatch.score < 55, `Expected mismatched Q-A <55, got ${badMatch.score}`);
+
+  const echoMatch = evaluateQuestionAnswerMatch(
+    'How do you manage your time?',
+    'How do you manage your time?'
+  );
+  assert.ok(echoMatch.score <= 30, `Expected anti-echo Q-A <=30, got ${echoMatch.score}`);
+
+  const sampleAcoustics = {
+    durationSec: 4.5,
+    activeSpeechSec: 4.2,
+    voicedSec: 3.4,
+    longPauseCount: 0,
+    pauseRatio: 0.08,
+    avgRmsDbfs: -25,
+    peakRms: 0.2,
+    estimatedSyllables: 12,
+    pitchF0Samples: [130, 145, 158, 165],
+  };
+
+  // 2) Unified TurnAuditContract — Asker task constraint check
+  const pastPass = auditTurn({
+    contractVersion: '1.0',
+    lang: 'en',
+    role: 'asker',
+    topic: sleepTopic,
+    taskSpec: { kind: 'tense_past', label: 'Past Simple' },
+    writtenText: 'What time did you go to sleep last night?',
+    spokenText: 'What time did you go to sleep last night',
+    acoustics: sampleAcoustics,
+    writeRemainingSec: 18,
+    writeTotalSec: 45,
+  });
+  assert.equal(pastPass.contractVersion, '1.0');
+  assert.equal(pastPass.engine, 'local-v3');
+  assert.equal(pastPass.role, 'asker');
+  assert.equal(pastPass.taskPassed, true, 'Past Simple question must pass tense_past constraint');
+
+  const pastFail = auditTurn({
+    contractVersion: '1.0',
+    lang: 'en',
+    role: 'asker',
+    topic: sleepTopic,
+    taskSpec: { kind: 'tense_past', label: 'Past Simple' },
+    writtenText: 'What time do you sleep every day?',
+    spokenText: 'What time do you sleep every day',
+    acoustics: sampleAcoustics,
+    writeRemainingSec: 18,
+    writeTotalSec: 45,
+  });
+  assert.equal(pastFail.taskPassed, false, 'Present habit question must fail tense_past constraint');
+
+  // 3) Unified TurnAuditContract — Answerer clean & flawed audits
+  const ansClean = auditTurn({
+    contractVersion: '1.0',
+    lang: 'en',
+    role: 'answerer',
+    topic: coffeeTopic,
+    questionContext: 'Why do you drink coffee in the morning?',
+    writtenText: 'Because it helps me wake up and focus at work.',
+    spokenText: 'Because it helps me wake up and focus at work',
+    acoustics: sampleAcoustics,
+    writeRemainingSec: 20,
+    writeTotalSec: 45,
+  });
+  assert.equal(ansClean.contractVersion, '1.0');
+  assert.equal(ansClean.engine, 'local-v3');
+  assert.equal(ansClean.role, 'answerer');
+  assert.ok((ansClean.qaMatchScore ?? 0) >= 80, `Expected clean answer Q-Match >=80, got ${ansClean.qaMatchScore}`);
+  assert.ok(ansClean.writeScore >= 90, `Expected clean answer Write >=90, got ${ansClean.writeScore}`);
+
+  const ansFlawed = auditTurn({
+    contractVersion: '1.0',
+    lang: 'en',
+    role: 'answerer',
+    topic: tmTopic,
+    questionContext: 'How do you manage your time?',
+    writtenText: 'I usually manager my time after morning.',
+    spokenText: 'I usually manage my time after morning',
+    acoustics: sampleAcoustics,
+    writeRemainingSec: 12,
+    writeTotalSec: 45,
+  });
+  assert.ok(
+    ansFlawed.fixes.some((f) => f.category === 'grammar' || f.category === 'collocation'),
+    `Expected flawed answer to surface grammar/collocation fix, got ${JSON.stringify(ansFlawed.fixes)}`
+  );
+  assert.ok(ansFlawed.writeScore <= 80, `Expected flawed answer Honesty Cap WRITE <=80, got ${ansFlawed.writeScore}`);
+
+  // 4) Live Sync + 2-Round Role Swap wiring checks
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/liveSyncBridge.ts'), 'utf8');
+  assert.ok(bridgeSrc.includes('vox_answer_verdict'), 'liveSyncBridge must relay vox_answer_verdict');
+
+  const idxSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
+  assert.ok(
+    idxSrc.includes('auditTurn(') && idxSrc.includes('ROLE_SWAP') && idxSrc.includes('MATCH_SUMMARY'),
+    'VoxDuel index.tsx must route through auditTurn() and implement ROLE_SWAP + MATCH_SUMMARY'
+  );
+  assert.ok(
+    !idxSrc.includes('firstAskerId === sdk.currentUser.telegramId\n    ? otherId\n    : firstAskerId'),
+    'Round 2 secondAskerId must swap properly when opponent asks first'
+  );
+
+  // 5) Revision 25B.1 Regression Tests from live iPhone screenshots
+  // 5a) WER Insertions + extra "the" ("What the time do you sleep?" vs spoken "What's the time do you sleep morning yesterday")
+  const werExtraAudit = computeAskerAudit({
+    questionText: 'What the time do you sleep?',
+    topic: sleepTopic,
+    spokenTranscript: "What's the time do you sleep morning yesterday",
+    acousticMetrics: {
+      durationSec: 5.5,
+      activeSpeechSec: 5.5,
+      voicedSec: 4.1,
+      longPauseCount: 0,
+      pauseRatio: 0.1,
+      avgRmsDbfs: -25,
+      peakRms: 0.2,
+      estimatedSyllables: 12,
+      pitchF0Samples: [130, 145, 155, 165],
+    },
+    writeRemainingSec: 20,
+  });
+  assert.ok(werExtraAudit.voiceMatchPct <= 60, `Expected WER match <=60% with extra words, got ${werExtraAudit.voiceMatchPct}%`);
+  assert.ok(
+    (werExtraAudit.extraSpokenWords || []).includes('morning') &&
+      (werExtraAudit.extraSpokenWords || []).includes('yesterday'),
+    `Expected extraSpokenWords to flag morning & yesterday, got ${JSON.stringify(werExtraAudit.extraSpokenWords)}`
+  );
+  assert.ok(
+    werExtraAudit.writing.grammarIssues.some((i) => i.code === 'extra_article'),
+    'Must flag extra_article on "What the time do you sleep?"'
+  );
+  assert.ok(werExtraAudit.writing.score <= 88, `Expected WRITE <=88% on "What the time", got ${werExtraAudit.writing.score}%`);
+  assert.equal(werExtraAudit.writing.suggestedUpgrade, 'What time do you sleep?');
+  assert.ok(
+    werExtraAudit.feedbackItems.some((f) => /extra words/i.test(f.title)),
+    `Expected Extra Words Spoken feedback card, got ${JSON.stringify(werExtraAudit.feedbackItems)}`
+  );
+
+  // Clean control: "What is the time right now?" must NOT trigger extra_article
+  const cleanWhatIs = evaluateWritingAudit('What is the time right now?', evaluateQuestionGate('What is the time right now?'));
+  assert.ok(!cleanWhatIs.grammarIssues.some((i) => i.code === 'extra_article'), '"What is the time right now?" must NOT trigger extra_article');
+
+  // 5b) "Do you want some cokis?" on Grocery Market -> cookies (not cakes), higher topic, zero duplicate spelling card
+  const groceryTopic = getTopicById('grocery-market')!;
+  const cookiesAudit = computeAskerAudit({
+    questionText: 'Do you want some cokis?',
+    topic: groceryTopic,
+    spokenTranscript: 'Do you want some cookies',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 25,
+  });
+  assert.ok(
+    cookiesAudit.writing.spellingFixes.some((f) => f.wrote === 'cokis' && f.fix === 'cookies'),
+    `Expected cokis -> cookies, got ${JSON.stringify(cookiesAudit.writing.spellingFixes)}`
+  );
+  assert.ok(
+    cookiesAudit.topic.score >= 30 &&
+      (cookiesAudit.topic.contextHits.includes('cookie') || cookiesAudit.topic.contextHits.includes('cooky')),
+    `Expected Grocery Market to recognize cookies (>=30% vs old 11%), got ${cookiesAudit.topic.score}% / ${JSON.stringify(cookiesAudit.topic.contextHits)}`
+  );
+  const fullGroceryTopic = scoreTopicRelevance('Do you buy fresh cookies at the grocery market?', groceryTopic);
+  assert.ok(fullGroceryTopic.score >= 85, `Expected full grocery question >=85%, got ${fullGroceryTopic.score}%`);
+  assert.ok(
+    !cookiesAudit.feedbackItems.some((f) => f.title === 'Grammar Fix' && /^Spelling:/i.test(f.detail)),
+    `Must NOT duplicate spelling fix inside Grammar Fix card: ${JSON.stringify(cookiesAudit.feedbackItems)}`
+  );
+
+  // 5c) Revision 25B.2: Spell-first pipeline order ("Howe do you work in the examan?")
+  const examsTopic = getTopicById('exam-stress')!;
+  const howeAudit = computeAskerAudit({
+    questionText: 'Howe do you work in the examan?',
+    topic: examsTopic,
+    spokenTranscript: 'How do you work in the examine',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 20,
+  });
+  assert.equal(howeAudit.gate.passed, true, 'Spell-repaired "Howe" -> "How" MUST pass Question Gate');
+  assert.ok(
+    !howeAudit.feedbackItems.some((f) => /fix question format/i.test(f.title)),
+    `Must NOT emit false Fix Question Format after spelling repair: ${JSON.stringify(howeAudit.feedbackItems)}`
+  );
+  assert.ok(howeAudit.overallScore >= 24 && howeAudit.overallScore > 15, `Expected score without 0.25x gate penalty (old=15), got ${howeAudit.overallScore}`);
+  const howeWithContext = computeAskerAudit({
+    questionText: 'Howe do you study for the examan?',
+    topic: examsTopic,
+    spokenTranscript: 'How do you study for the exams',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 20,
+  });
+  assert.equal(howeWithContext.gate.passed, true);
+  assert.ok(howeWithContext.overallScore >= 65, `Expected spell-repaired on-topic Howe question >=65, got ${howeWithContext.overallScore}`);
+
+  // 5d) Revision 25B.2: "hood" stays valid (never corrupted to "hold") + "Do like to park..." catches missing_subject
+  const hoodAudit = evaluateWritingAudit('Do like to park in city hood?', evaluateQuestionGate('Do like to park in city hood?'));
+  assert.ok(
+    !hoodAudit.spellingFixes.some((f) => f.wrote === 'hood'),
+    `Valid English word "hood" must NOT be corrupted to "hold": ${JSON.stringify(hoodAudit.spellingFixes)}`
+  );
+  assert.ok(
+    hoodAudit.grammarIssues.some((i) => i.code === 'missing_subject'),
+    `Must catch missing_subject on "Do like to park...": ${JSON.stringify(hoodAudit.grammarIssues)}`
+  );
+  assert.ok(hoodAudit.score <= 84, `Expected WRITE <=84% with missing_subject, got ${hoodAudit.score}%`);
+  assert.ok(
+    hoodAudit.suggestedUpgrade && /^Do you like to park in city hood\?/i.test(hoodAudit.suggestedUpgrade),
+    `Expected suggestedUpgrade to insert "you", got ${hoodAudit.suggestedUpgrade}`
+  );
+
+  // 5e) Duplicate TOPIC_REVEAL title impossible — routed exclusively to RoundIntroView
+  assert.ok(
+    idxSrc.includes("phase === 'TOPIC_REVEAL'") && idxSrc.includes('<RoundIntroView'),
+    'VoxDuel index.tsx must route TOPIC_REVEAL exclusively to RoundIntroView'
+  );
+
+  console.log(`PASS Revision 25B/25B.1/25B.2 (goodMatch=${goodMatch.score}, werExtraMatch=${werExtraAudit.voiceMatchPct}%, whatTheWrite=${werExtraAudit.writing.score}%, howeScore=${howeAudit.overallScore}, hoodWrite=${hoodAudit.score}%)`);
+}
+
+function testRevision25C(): void {
+  // 1) Split-Wave 14-bar VoiceGlassDock (left P1, center dot, right P2, resting dots, full-duplex)
+  const dockSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/VoiceGlassDock.tsx'), 'utf8');
+  assert.ok(
+    dockSrc.includes('LEFT_INDICES = [0, 1, 2, 3, 4, 5, 6]') &&
+      dockSrc.includes('RIGHT_INDICES = [7, 8, 9, 10, 11, 12, 13]') &&
+      dockSrc.includes('data-wave-side="left"') &&
+      dockSrc.includes('data-wave-side="right"') &&
+      dockSrc.includes('REST_SCALE_Y = 0.16') &&
+      dockSrc.includes('REST_OPACITY = 0.22'),
+    'VoiceGlassDock must implement 14-bar directional Split-Wave with resting dots'
+  );
+
+  // 2) Smooth Sigmoid Topic Gate (no sharp 50% cliff!)
+  const f11 = computeSmoothTopicFactor(11);
+  const f49 = computeSmoothTopicFactor(49);
+  const f90 = computeSmoothTopicFactor(90);
+  assert.ok(f11 <= 0.35, `Off-topic 11% must stay low (<=0.35), got ${f11}`);
+  assert.ok(f49 >= 0.70 && f49 <= 0.80, `Borderline 49% must be smooth (~0.74), got ${f49}`);
+  assert.ok(f90 >= 0.95, `On-topic 90% must be high (>=0.95), got ${f90}`);
+
+  // 3) Article & determiner audit rules
+  const artFuture = auditCollocations('I want to travel in future.');
+  assert.ok(artFuture.issues.some((i) => i.wrong === 'in future' && i.fix === 'in the future'));
+  const artPark = auditCollocations('We usually go to park on weekends.');
+  assert.ok(artPark.issues.some((i) => i.wrong === 'go to park' && i.fix === 'go to the park'));
+  const artExam = auditCollocations('It was a exam about history.');
+  assert.ok(artExam.issues.some((i) => i.wrong === 'a exam' && i.fix === 'an exam'));
+  const artUniOk = auditCollocations('She attends a university near here.');
+  assert.ok(!artUniOk.issues.some((i) => i.wrong === 'a university'), 'Must NOT flag "a university"');
+  const artOneOk = auditCollocations('He has a one way ticket.');
+  assert.ok(!artOneOk.issues.some((i) => i.wrong === 'a one'), 'Must NOT flag "a one"');
+
+  // 4) Complex-clause depth bonus
+  assert.ok(computeComplexClauseBonus('How do you stay calm before an important exam?') >= 4);
+  assert.equal(computeComplexClauseBonus('How are you today?'), 0);
+
+  // 5) answerIntent.ts extractor
+  const ctxTime = extractAnswerTurnContext('What time did you go to sleep last night?');
+  assert.equal(ctxTime.expectedIntent, 'TIME');
+  assert.equal(ctxTime.expectedTense, 'past');
+  assert.ok(/Time/i.test(ctxTime.hintPillLabel) && /Past/i.test(ctxTime.hintPillLabel));
+
+  const ctxChoice = extractAnswerTurnContext('Do you prefer tea or coffee in the morning?');
+  assert.equal(ctxChoice.expectedIntent, 'CHOICE');
+  assert.deepEqual(ctxChoice.choiceOptions, ['tea', 'coffee']);
+
+  const ctxFuture = extractAnswerTurnContext('Where will you travel next summer?');
+  assert.equal(ctxFuture.expectedIntent, 'PLACE');
+  assert.equal(ctxFuture.expectedTense, 'future');
+
+  // 6) Answerer 5-Gate Pipeline: terse YES_NO, Echo Penalty, declarative check, Tense Echo Rule
+  const sleepTopic = getTopicById('night-sleep')!;
+  const coffeeTopic = getTopicById('coffee-shop')!;
+  const sampleAcoustics = {
+    durationSec: 4.5,
+    activeSpeechSec: 4.2,
+    voicedSec: 3.4,
+    longPauseCount: 0,
+    pauseRatio: 0.08,
+    avgRmsDbfs: -25,
+    peakRms: 0.2,
+    estimatedSyllables: 12,
+    pitchF0Samples: [130, 145, 158, 165],
+  };
+
+  const terseYesNo = evaluateQuestionAnswerMatch('Do you drink coffee every morning?', 'Yes I do.');
+  assert.ok(terseYesNo.score <= 48, `Terse YES_NO must be rejected/low (<=48), got ${terseYesNo.score}`);
+
+  const choiceHit = evaluateQuestionAnswerMatch('Do you prefer tea or coffee in the morning?', 'I usually prefer tea because it feels lighter.');
+  assert.ok(choiceHit.score >= 80, `Choice answer naming option must score >=80, got ${choiceHit.score}`);
+
+  const echoRatio = computeAnswerNoveltyRatio('How do you manage your morning time?', 'How do you manage your morning time?');
+  assert.ok(echoRatio < 0.35, `Verbatim echo novelty ratio must be <0.35, got ${echoRatio}`);
+
+  const qFormErr = computeAnswerAudit({
+    questionText: 'What time did you sleep last night?',
+    answerText: 'Do I sleep at ten o clock?',
+    topic: sleepTopic,
+    spokenTranscript: 'Do I sleep at ten o clock',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 15,
+  });
+  assert.equal(qFormErr.isQuestionError, true, 'Answer ending in "?" or inverted must flag isQuestionError');
+  assert.ok(qFormErr.overallScore <= 55, `Question-form answer must be capped, got ${qFormErr.overallScore}`);
+
+  const tenseErr = computeAnswerAudit({
+    questionText: 'What time did you go to sleep last night?',
+    answerText: 'I usually go to sleep at midnight every day.',
+    topic: sleepTopic,
+    spokenTranscript: 'I usually go to sleep at midnight every day',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 15,
+  });
+  assert.equal(tenseErr.tenseMismatch, true, 'Present answer to past question must flag tenseMismatch');
+  assert.ok(tenseErr.writing.grammarIssues.some((i) => i.code === 'tense_mismatch'));
+
+  const tenseOk = computeAnswerAudit({
+    questionText: 'What time did you go to sleep last night?',
+    answerText: 'I went to sleep around eleven last night because I was tired.',
+    topic: sleepTopic,
+    spokenTranscript: 'I went to sleep around eleven last night because I was tired',
+    acousticMetrics: sampleAcoustics,
+    writeRemainingSec: 20,
+  });
+  assert.equal(tenseOk.tenseMismatch, false);
+  assert.ok(tenseOk.overallScore >= 85, `Clean past answer should score >=85, got ${tenseOk.overallScore}`);
+
+  // 7) AnswererStageView upgrades (avatar, hint pill, TTS button, 6-35 counter, +word extra chips via RoundVerdictView)
+  const ansViewSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AnswererStageView.tsx'), 'utf8');
+  const verdictViewSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundVerdictView.tsx'), 'utf8');
+  assert.ok(
+    ansViewSrc.includes('PlayerAvatar') &&
+      ansViewSrc.includes('hintPillLabel') &&
+      ansViewSrc.includes('speechSynthesis') &&
+      ansViewSrc.includes('6–35') &&
+      verdictViewSrc.includes('extraSpokenWords'),
+    'AnswererStageView + RoundVerdictView must include PlayerAvatar, hintPillLabel, TTS button, 6-35 counter, and +word extra chips'
+  );
+
+  // 8) Anti-paste tightened & duplicate question blocked in index.tsx
+  const idxSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
+  assert.ok(idxSrc.includes('deltaLen > 12') && idxSrc.includes('previousQuestionsRef'));
+
+  // Quick sanity check on coffeeTopic unused lint guard
+  assert.ok(coffeeTopic.id === 'coffee-shop');
+
+  console.log(`PASS Revision 25C (sigmoid 11%=${f11}, 49%=${f49}, 90%=${f90}, tenseOk=${tenseOk.overallScore}, echoRatio=${echoRatio})`);
+}
+
+function testRevision26(): void {
+  // 1) Owner Match Config normalization
+  assert.deepEqual(normalizeVoxMatchConfig({}), {
+    totalRounds: 2,
+    roleMode: 'one_by_one',
+    paceMode: 'classic',
+  });
+  assert.deepEqual(
+    normalizeVoxMatchConfig({ totalRounds: 6, roleMode: 'random', paceMode: 'blitz' }),
+    { totalRounds: 6, roleMode: 'random', paceMode: 'blitz' }
+  );
+  assert.equal(normalizeVoxMatchConfig({ totalRounds: 99 }).totalRounds, 2);
+
+  // 2) Pace durations
+  assert.equal(getPaceDurations('classic').writeSec, 45);
+  assert.equal(getPaceDurations('classic').speakSec, 20);
+  assert.equal(getPaceDurations('blitz').writeSec, 30);
+  assert.equal(getPaceDurations('blitz').speakSec, 15);
+  assert.equal(getPaceDurations('blitz').xpMultiplier, 1.15);
+
+  // 3) Deterministic Role Modes: one_by_one alternates strictly; random matches regardless of array order
+  const seed = 133742;
+  const r1 = resolveRoundAskerUserId(seed, 1, ['200', '100'], 'one_by_one');
+  const r2 = resolveRoundAskerUserId(seed, 2, ['100', '200'], 'one_by_one');
+  const r3 = resolveRoundAskerUserId(seed, 3, ['200', '100'], 'one_by_one');
+  const r4 = resolveRoundAskerUserId(seed, 4, ['100', '200'], 'one_by_one');
+  assert.notEqual(r1, r2, 'one_by_one must alternate between Round 1 and Round 2');
+  assert.equal(r1, r3, 'one_by_one must repeat Round 1 asker on Round 3');
+  assert.equal(r2, r4, 'one_by_one must repeat Round 2 asker on Round 4');
+
+  const randA = [1, 2, 3, 4, 5, 6].map((r) =>
+    resolveRoundAskerUserId(seed, r, ['100', '200'], 'random')
+  );
+  const randB = [1, 2, 3, 4, 5, 6].map((r) =>
+    resolveRoundAskerUserId(seed, r, ['200', '100'], 'random')
+  );
+  assert.deepEqual(randA, randB, 'random role draws must be identical across both peers');
+
+  // 4) Topic Reel returns 3 unique cards ending on real round topic
+  const reel = pickTopicReelCandidates(seed, 0);
+  assert.equal(reel.length, 3);
+  assert.equal(new Set(reel.map((t) => t.id)).size, 3, 'Topic reel must contain 3 distinct topics');
+
+  // 5) Settlement Reward Scaling Math (M_rounds, M_pace, Win/Draw/Loss, Solo)
+  assert.equal(computeRoundsMultiplier(1), 0.8);
+  assert.equal(computeRoundsMultiplier(2), 1.0);
+  assert.equal(computeRoundsMultiplier(4), 1.3);
+  assert.equal(computeRoundsMultiplier(6), 1.6);
+  assert.equal(computePaceMultiplier('classic'), 1.0);
+  assert.equal(computePaceMultiplier('blitz'), 1.15);
+
+  const winClassic2 = computeMatchRewards({
+    outcome: 'win',
+    avgRoundScore: 80,
+    totalRounds: 2,
+    paceMode: 'classic',
+  });
+  assert.equal(winClassic2.tokens, 45); // 25 + 20 = 45
+  assert.equal(winClassic2.xp, 100); // 60 + 40 = 100
+
+  const winBlitz6 = computeMatchRewards({
+    outcome: 'win',
+    avgRoundScore: 80,
+    totalRounds: 6,
+    paceMode: 'blitz',
+  });
+  assert.equal(winBlitz6.tokens, Math.round(45 * 1.6 * 1.15));
+  assert.equal(winBlitz6.xp, Math.round(100 * 1.6 * 1.15));
+
+  const soloPractice = computeMatchRewards({
+    outcome: 'win',
+    avgRoundScore: 80,
+    totalRounds: 2,
+    paceMode: 'classic',
+    isSolo: true,
+  });
+  assert.ok(soloPractice.tokens >= 0 && soloPractice.tokens <= 5, 'Solo tokens must stay capped 0..5');
+  assert.ok(soloPractice.xp >= 5 && soloPractice.xp < winClassic2.xp * 0.35, 'Solo XP must be light practice reward');
+
+  // 6) Incremental Mean & Rank Progress
+  assert.equal(computeIncrementalMean(0, 0, 80), 80);
+  assert.equal(computeIncrementalMean(80, 1, 100), 90);
+  assert.equal(computeIncrementalMean(90, 2, 60), 80);
+  assert.equal(computeRankProgress(150).tier, 'Bronze');
+  assert.equal(computeRankProgress(150).pct, 50);
+  assert.equal(computeRankProgress(4000).tier, 'Diamond');
+  assert.equal(computeRankProgress(4000).pct, 100);
+
+  // 7) Backend & Frontend structural checks (zero dynamic import in tgcloud, atomic UNIQUE lock, host auth, LazyMotion)
+  const settleSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/matchSettlement.js'), 'utf8');
+  assert.ok(
+    settleSrc.includes('onConflictDoNothing({ target: gameMatchHistory.roomCode })') &&
+      settleSrc.includes('alreadySettled: true') &&
+      settleSrc.includes('soloSessions') &&
+      settleSrc.includes('gameMatchRounds'),
+    'matchSettlement.js must enforce UNIQUE(room_code) idempotency lock and persist rounds + solo separation'
+  );
+
+  const handlersSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(
+    handlersSrc.includes('handleUpdateRoomConfig') &&
+      handlersSrc.includes('FORBIDDEN_NOT_HOST') &&
+      handlersSrc.includes('guestUnreadied'),
+    'gameHandlers.js must enforce host-only updateRoomConfig and auto-unready guest on rule change'
+  );
+
+  const tgDirs = ['tgcloud', 'tgcloud/lib', 'tgcloud/endpoints'];
+  for (const rel of tgDirs) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    for (const file of fs.readdirSync(abs)) {
+      if (!file.endsWith('.js')) continue;
+      const code = fs.readFileSync(path.join(abs, file), 'utf8');
+      assert.ok(!/\bimport\s*\(/.test(code), `Dynamic import() forbidden in ${rel}/${file}`);
+    }
+  }
+
+  const voxIdx = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
+  assert.ok(
+    voxIdx.includes('LazyMotion') &&
+      voxIdx.includes('domAnimation') &&
+      voxIdx.includes('reducedMotion="user"') &&
+      voxIdx.includes('settleGameMatch') &&
+      voxIdx.includes('MatchFinishView') &&
+      voxIdx.includes('RoundIntroView'),
+    'VoxDuel index.tsx must wrap with LazyMotion + reducedMotion and wire RoundIntroView, MatchFinishView, and settleGameMatch'
+  );
+
+  const finishSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/MatchFinishView.tsx'), 'utf8');
+  assert.ok(
+    finishSrc.includes('Rematch (Same Rules)') &&
+      finishSrc.includes('Back to Arena') &&
+      finishSrc.includes('Round-by-Round Breakdown') &&
+      finishSrc.includes('Solo Practice'),
+    'MatchFinishView must show breakdown table, Solo Practice badge, and strictly 2 CTAs (Rematch (Same Rules), Back to Arena)'
+  );
+
+  console.log(
+    `PASS Revision 26 (rounds=${winBlitz6.xp}xp/${winBlitz6.tokens}t blitz-6R, solo=${soloPractice.xp}xp/${soloPractice.tokens}t, randDeterministic=true, zeroDynamicImport=true)`
+  );
+}
+
+function testRevision26Step1(): void {
+  // 1) Role-specific speaking durations (Classic: 20s Asker / 25s Answerer; Blitz: 15s / 15s)
+  const classicDur = getPaceDurations('classic');
+  const blitzDur = getPaceDurations('blitz');
+  assert.equal(classicDur.writeSec, 45);
+  assert.equal(classicDur.askerSpeakSec, 20);
+  assert.equal(classicDur.answererSpeakSec, 25);
+  assert.equal(blitzDur.writeSec, 30);
+  assert.equal(blitzDur.askerSpeakSec, 15);
+  assert.equal(blitzDur.answererSpeakSec, 15);
+
+  // 2) Match duration estimates & live summary string
+  assert.equal(estimateMatchDurationMinutes(1, 'classic'), 1.5);
+  assert.equal(estimateMatchDurationMinutes(2, 'classic'), 3);
+  assert.equal(estimateMatchDurationMinutes(4, 'classic'), 6);
+  assert.equal(estimateMatchDurationMinutes(6, 'classic'), 9);
+  assert.equal(
+    formatScheduleSummary({ totalRounds: 4, paceMode: 'classic' }),
+    '4 Rounds · 4 Questions + 4 Answers · ~6 min'
+  );
+  assert.equal(
+    formatScheduleSummary({ totalRounds: 1, paceMode: 'classic' }),
+    '1 Round · 1 Question + 1 Answer · ~1.5 min'
+  );
+
+  // 3) Deterministic Match Schedule (zero repeats across 6 rounds, identical across peers, fresh seed differs)
+  const s1 = buildMatchSchedule({
+    roomSeed: 909101,
+    hostUserId: '100',
+    guestUserId: '200',
+    config: { totalRounds: 6, roleMode: 'one_by_one', paceMode: 'classic' },
+  });
+  const s2 = buildMatchSchedule({
+    roomSeed: 909101,
+    hostUserId: '100',
+    guestUserId: '200',
+    config: { totalRounds: 6, roleMode: 'one_by_one', paceMode: 'classic' },
+  });
+  const sNewSeed = buildMatchSchedule({
+    roomSeed: 909102,
+    hostUserId: '100',
+    guestUserId: '200',
+    config: { totalRounds: 6, roleMode: 'one_by_one', paceMode: 'classic' },
+  });
+  assert.equal(s1.length, 6);
+  assert.equal(new Set(s1.map((r) => r.topic.id)).size, 6, 'Topics must NEVER repeat across 6 rounds');
+  assert.deepEqual(
+    s1.map((r) => `${r.round}:${r.topic.id}:${r.askerUserId}:${r.answererUserId}`),
+    s2.map((r) => `${r.round}:${r.topic.id}:${r.askerUserId}:${r.answererUserId}`),
+    'Match schedule must be 100% identical across both peers'
+  );
+  assert.notDeepEqual(
+    s1.map((r) => r.topic.id),
+    sNewSeed.map((r) => r.topic.id),
+    'Rematch seed must produce a fresh topic order'
+  );
+  for (let i = 1; i < s1.length; i += 1) {
+    assert.notEqual(s1[i].askerUserId, s1[i - 1].askerUserId, 'one_by_one must alternate every round');
+  }
+  const sRandA = buildMatchSchedule({
+    roomSeed: 444555,
+    hostUserId: '100',
+    guestUserId: '200',
+    config: { totalRounds: 6, roleMode: 'random', paceMode: 'blitz' },
+  });
+  const sRandB = buildMatchSchedule({
+    roomSeed: 444555,
+    hostUserId: '100',
+    guestUserId: '200',
+    config: { totalRounds: 6, roleMode: 'random', paceMode: 'blitz' },
+  });
+  assert.deepEqual(
+    sRandA.map((r) => `${r.round}:${r.topic.id}:${r.askerUserId}`),
+    sRandB.map((r) => `${r.round}:${r.topic.id}:${r.askerUserId}`),
+    'random role schedule must match deterministically'
+  );
+
+  // 4) Backend configVersion lock & readyConfigVersion schema column
+  const schemaSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/schema.js'), 'utf8');
+  assert.ok(schemaSrc.includes('readyConfigVersion'), 'schema.js must add readyConfigVersion column');
+  assert.ok(schemaSrc.includes('ready_config_version'), 'schema.js must map ready_config_version');
+
+  const handlersSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(
+    handlersSrc.includes('CONFIG_CHANGED_WAIT_READY') &&
+      handlersSrc.includes('readyConfigVersion: 0') &&
+      handlersSrc.includes('readyConfigVersion: nextReadyConfigVersion') &&
+      handlersSrc.includes('matchAlreadyStarted'),
+    'gameHandlers.js must enforce configVersion lock and allow lobby edits before match phase starts'
+  );
+
+  // 5) Frontend 220ms debounce + rollback + lobby sky-glow + Solo quick picker
+  const shellSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8');
+  assert.ok(
+    shellSrc.includes('220') &&
+      shellSrc.includes('lastConfirmedRoomConfigRef') &&
+      shellSrc.includes('changedConfigFields') &&
+      shellSrc.includes('1200'),
+    'GameStageShell must debounce host config updates by 220ms, roll back on error, and flash changed rows 1.2s'
+  );
+
+  const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
+  assert.ok(
+    lobbySrc.includes('Confirm Ready (Updated Rules)') &&
+      lobbySrc.includes('formatScheduleSummary') &&
+      lobbySrc.includes('Start Match'),
+    'RoomLobbyView must render dynamic summary, Start Match · N Rounds, and Confirm Ready (Updated Rules)'
+  );
+
+  const soloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/SoloStageShell.tsx'), 'utf8');
+  assert.ok(
+    soloSrc.includes('ALLOWED_SOLO_ROUNDS') &&
+      soloSrc.includes('Quick Practice Setup') &&
+      soloSrc.includes('Start Practice') &&
+      soloSrc.includes('soloConfigured: true'),
+    'SoloStageShell must provide quick pre-start picker for VoxDuel with zero room code'
+  );
+
+  console.log(
+    `PASS Revision 26 Step 1 (6R unique=true, classicSpeak=20/25s, configVersionLock=true, debounce=220ms, soloPicker=true)`
+  );
+}
+
+function testRevision26Step2(): void {
+  // 1) 4-topic deterministic reel for Step 2 (backward-compatible default stays 3)
+  const seed = 909101;
+  const reel4 = pickTopicReelCandidates(seed, 0, 4);
+  assert.equal(reel4.length, 4, 'Step 2 topic reel must return 4 topics');
+  assert.equal(new Set(reel4.map((t) => t.id)).size, 4, 'All 4 reel topics must be distinct');
+
+  // 2) RoundIntroView 2.6s choreography, 3D Flip, Swap Arc, 56px masked reel, haptic, Solo-only Skip, reduced motion
+  const introSrc = fs.readFileSync(
+    path.join(ROOT, 'src/games/cartridges/vox-duel/RoundIntroView.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    introSrc.includes('ROUND_INTRO_MS = 2600') &&
+      introSrc.includes('REEL_ITEM_HEIGHT = 56') &&
+      introSrc.includes('maskImage') &&
+      introSrc.includes('useReducedMotion') &&
+      introSrc.includes('perspective: 1000') &&
+      introSrc.includes('rotateY: 720') &&
+      introSrc.includes('isSwapArc') &&
+      introSrc.includes('isSolo && onSkip') &&
+      introSrc.includes("haptics.tap('medium')") &&
+      introSrc.includes('pickTopicReelCandidates(roomSeed, Math.max(0, round - 1), 4)'),
+    'RoundIntroView must implement Step 2 2.6s choreography, 4-topic 56px masked reel, 3D flip, swap arc, haptic, Solo-only skip, and reduced motion'
+  );
+
+  // 3) Sync & AnimatePresence handoff in VoxDuel index.tsx
+  const voxIdx = fs.readFileSync(
+    path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    voxIdx.includes('AnimatePresence') &&
+      voxIdx.includes('roundStartedAt') &&
+      voxIdx.includes('skipRoundIntro') &&
+      voxIdx.includes('onSkip={isSolo ? skipRoundIntro : undefined}') &&
+      voxIdx.includes('ROUND_INTRO_MS'),
+    'VoxDuel index.tsx must sync roundStartedAt, wrap renderContent in AnimatePresence, and restrict Skip to Solo'
+  );
+
+  // 4) Step 1 Light Liquid Glass active pill unification (no dark #0F172A active pills)
+  const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
+  const soloSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/SoloStageShell.tsx'), 'utf8');
+  assert.ok(
+    !lobbySrc.includes('bg-[#0F172A] text-white') &&
+      lobbySrc.includes('bg-[#E0F2FE]') &&
+      lobbySrc.includes('bg-[#DCFCE7]'),
+    'RoomLobbyView must use Light Liquid Glass sky/emerald active pills instead of dark #0F172A'
+  );
+  assert.ok(
+    !soloSrc.includes('bg-[#0F172A] text-white') &&
+      soloSrc.includes('bg-[#E0F2FE]') &&
+      soloSrc.includes('bg-[#DCFCE7]'),
+    'SoloStageShell must use Light Liquid Glass sky/emerald active pills instead of dark #0F172A'
+  );
+
+  // 5) Zero-emoji check on RoundIntroView & SoloStageShell
+  const emojiRe = /\p{Extended_Pictographic}/u;
+  assert.equal(emojiRe.test(introSrc), false, 'RoundIntroView must contain zero emojis');
+  assert.equal(emojiRe.test(soloSrc), false, 'SoloStageShell must contain zero emojis');
+
+  console.log(
+    'PASS Revision 26 Step 2 (2600ms=true, reel4=unique, flip+swapArc=true, roundStartedAt=true, soloSkipOnly=true, glassPills=true)'
+  );
+}
+
 testSpriteManifest();
 testPrngAndDistribution();
 testSnrMath();
@@ -1772,5 +2769,11 @@ testRevision226ShareIsolationAndV8SafeCards();
 testRevision23APublicProfileAndDeepLinkQueue();
 testRevision23BRoomLifecycleAndHybridSearch();
 testRevision24PresenceFsmAndLobbyPolish();
+testRevision25AVoxDuel();
+testRevision25BAnswererAndContract();
+testRevision25C();
+testRevision26();
+testRevision26Step1();
+testRevision26Step2();
 testZeroEmojis();
-console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B + REV 24 VERIFICATION CHECKS PASSED');
+console.log('ALL PHASE A + REV 19B + REV 20A + REV 21 + REV 22 + REV 22.5 + REV 22.6 + REV 23A + REV 23B + REV 24 + REV 25A.3 + REV 25B + REV 25C + REV 26 + STEP 1 + STEP 2 VERIFICATION CHECKS PASSED');

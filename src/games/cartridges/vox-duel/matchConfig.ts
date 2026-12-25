@@ -1,0 +1,195 @@
+// Pure Deterministic Match Config, Role Draw, Schedule & Topic Reel Helpers (Revision 26 Step 1)
+// Zero React JSX, zero emojis.
+import { createSeededRng, seededShuffle } from '../../core/seededRng';
+import type {
+  VoxDuelMatchConfig,
+  VoxPaceMode,
+  VoxRoleMode,
+  VoxTotalRounds,
+} from '../../core/types';
+import { VOX_TOPIC_DECK, pickFirstAskerUserId, pickRoundTopic } from './topicDeck';
+import type { TopicCard } from './types';
+
+export const ALLOWED_VOX_ROUNDS: VoxTotalRounds[] = [1, 2, 4, 6];
+export const ALLOWED_SOLO_ROUNDS: VoxTotalRounds[] = [1, 2, 4];
+
+export interface MatchScheduleRound {
+  round: number; // 1-indexed (1 Round = 1 Ask + 1 Answer)
+  topic: TopicCard;
+  askerUserId: string;
+  answererUserId: string;
+}
+
+export function normalizeVoxMatchConfig(
+  raw?: Partial<Record<string, unknown>> | null
+): VoxDuelMatchConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rNum = Number(src.totalRounds);
+  const totalRounds: VoxTotalRounds =
+    rNum === 1 || rNum === 2 || rNum === 4 || rNum === 6 ? rNum : 2;
+  const roleMode: VoxRoleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
+  const paceMode: VoxPaceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
+  const updatedAt = Number(src.updatedAt || src.configUpdatedAt || 0);
+  return {
+    totalRounds,
+    roleMode,
+    paceMode,
+    configVersion: Math.max(1, Number(src.configVersion || 1)),
+    updatedAt,
+    configUpdatedAt: updatedAt,
+    configUpdatedBy: typeof src.configUpdatedBy === 'string' ? src.configUpdatedBy : '',
+  };
+}
+
+export function getPaceDurations(paceMode: VoxPaceMode): {
+  writeSec: number;
+  speakSec: number;
+  askerSpeakSec: number;
+  answererSpeakSec: number;
+  xpMultiplier: number;
+  label: string;
+} {
+  if (paceMode === 'blitz') {
+    return {
+      writeSec: 30,
+      speakSec: 15,
+      askerSpeakSec: 15,
+      answererSpeakSec: 15,
+      xpMultiplier: 1.15,
+      label: 'Blitz 30/15s',
+    };
+  }
+  return {
+    writeSec: 45,
+    speakSec: 20,
+    askerSpeakSec: 20,
+    answererSpeakSec: 25,
+    xpMultiplier: 1.0,
+    label: 'Classic 45/20s',
+  };
+}
+
+export function estimateMatchDurationMinutes(
+  totalRounds: VoxTotalRounds | number,
+  paceMode: VoxPaceMode
+): number {
+  const rounds = Math.max(1, Math.floor(Number(totalRounds || 2)));
+  const perRoundMin = paceMode === 'blitz' ? 1.0 : 1.5;
+  return Number((rounds * perRoundMin).toFixed(1));
+}
+
+export function formatScheduleSummary(
+  config: Pick<VoxDuelMatchConfig, 'totalRounds' | 'paceMode'>
+): string {
+  const n = config.totalRounds;
+  const rLabel = n === 1 ? '1 Round' : `${n} Rounds`;
+  const qLabel = n === 1 ? '1 Question' : `${n} Questions`;
+  const aLabel = n === 1 ? '1 Answer' : `${n} Answers`;
+  const mins = estimateMatchDurationMinutes(n, config.paceMode);
+  const minsText = Number.isInteger(mins) ? `${mins}` : mins.toFixed(1);
+  return `${rLabel} · ${qLabel} + ${aLabel} · ~${minsText} min`;
+}
+
+function sortParticipantIds(ids: string[]): string[] {
+  return Array.from(new Set(ids.filter(Boolean))).sort((a, b) => {
+    const na = Number(a);
+    const nb = Number(b);
+    if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+/**
+ * Resolves the active Asker for a given 1-indexed round:
+ * - 'one_by_one': deterministic seeded draw for Round 1, then strictly alternates each round.
+ * - 'random': independent deterministic seeded draw per round using PRNG(roomSeed ^ (r * 0x9E3779B9)).
+ */
+export function resolveRoundAskerUserId(
+  roomSeed: number,
+  round: number,
+  participantIds: string[],
+  roleMode: VoxRoleMode
+): string {
+  const sorted = sortParticipantIds(participantIds);
+  if (sorted.length === 0) return '';
+  if (sorted.length === 1) return sorted[0];
+
+  const r = Math.max(1, Math.floor(round));
+  if (roleMode === 'random') {
+    const mix = ((roomSeed >>> 0) ^ Math.imul(r, 0x9e3779b9)) >>> 0;
+    const rng = createSeededRng(mix);
+    return sorted[rng() < 0.5 ? 0 : 1];
+  }
+
+  const first = pickFirstAskerUserId(roomSeed, sorted);
+  const firstIdx = Math.max(0, sorted.indexOf(first));
+  const targetIdx = (firstIdx + (r - 1)) % 2;
+  return sorted[targetIdx];
+}
+
+/**
+ * Builds the canonical, deterministic match schedule identical across both peers.
+ * - P1 = hostUserId, P2 = guestUserId (solo falls back to hostUserId for both seats).
+ * - Uses Fisher-Yates shuffle seeded with (roomSeed ^ 0x517CC1B7) so topics never repeat across 1-6 rounds.
+ */
+export function buildMatchSchedule(params: {
+  roomSeed: number;
+  hostUserId: string;
+  guestUserId?: string;
+  config: Pick<VoxDuelMatchConfig, 'totalRounds' | 'roleMode' | 'paceMode'>;
+}): MatchScheduleRound[] {
+  const { roomSeed, hostUserId, guestUserId, config } = params;
+  const p1 = String(hostUserId || '');
+  const p2 = guestUserId && String(guestUserId) !== p1 ? String(guestUserId) : '';
+  const isSolo = !p2;
+  const participants = isSolo ? [p1] : [p1, p2];
+
+  const deckRng = createSeededRng(((roomSeed >>> 0) ^ 0x517cc1b7) >>> 0);
+  const shuffledDeck = seededShuffle(VOX_TOPIC_DECK, deckRng);
+
+  const count = Math.max(1, Math.min(shuffledDeck.length, Math.floor(config.totalRounds || 2)));
+  const schedule: MatchScheduleRound[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const roundNum = i + 1;
+    const topic = shuffledDeck[i];
+    const askerUserId = isSolo
+      ? p1
+      : resolveRoundAskerUserId(roomSeed, roundNum, participants, config.roleMode);
+    const answererUserId = isSolo ? p1 : askerUserId === p1 ? p2 : p1;
+    schedule.push({
+      round: roundNum,
+      topic,
+      askerUserId,
+      answererUserId,
+    });
+  }
+
+  return schedule;
+}
+
+/**
+ * Picks distinct TopicCards for the Topic Reel animation, always ending on the real round topic.
+ * Defaults to 3 items; Step 2 RoundIntroView passes 4 for the 56px masked deceleration reel.
+ */
+export function pickTopicReelCandidates(
+  roomSeed: number,
+  roundIndex: number,
+  count = 3
+): TopicCard[] {
+  const target = pickRoundTopic(roomSeed, roundIndex);
+  const rng = createSeededRng(((roomSeed >>> 0) ^ Math.imul(roundIndex + 1, 0x85ebca6b)) >>> 0);
+  const pool = VOX_TOPIC_DECK.filter((t) => t.id !== target.id);
+  const decoyTarget = Math.max(0, Math.min(pool.length, Math.floor(count) - 1));
+  const decoys: TopicCard[] = [];
+  const used = new Set<string>([target.id]);
+
+  while (decoys.length < decoyTarget && pool.length > 0) {
+    const pick = pool[Math.floor(rng() * pool.length)];
+    if (!used.has(pick.id)) {
+      used.add(pick.id);
+      decoys.push(pick);
+    }
+  }
+  return [...decoys, target];
+}

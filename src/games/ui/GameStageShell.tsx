@@ -19,6 +19,7 @@ import {
   sendFriendRequest,
   setRoomReady,
   startGameRoom,
+  updateRoomConfig,
 } from '../core/roomClient';
 import { ArenaTrophyEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -32,6 +33,9 @@ import type {
   GamePlayerIdentity,
   GameProfile,
   GameRoomRecord,
+  VoxPaceMode,
+  VoxRoleMode,
+  VoxTotalRounds,
 } from '../core/types';
 
 interface GameStageShellProps {
@@ -45,7 +49,7 @@ interface GameStageShellProps {
   onRoomUpdated: (room: GameRoomRecord) => void;
   onFriendsChanged?: () => void;
   onProfileUpdated: (profile: GameProfile) => void;
-  onRematch: (gameId: string) => void;
+  onRematch: (gameId: string, preserveConfig?: Record<string, unknown>) => void;
   onHostCloseRoom?: (room: GameRoomRecord) => void;
   onRoomTerminated?: (reason: string) => void;
   onClose: () => void;
@@ -91,10 +95,31 @@ export function GameStageShell({
   const [sharingRoomCard, setSharingRoomCard] = useState(false);
   const [inspectPlayerId, setInspectPlayerId] = useState<string | null>(null);
   const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
+  const [configNotice, setConfigNotice] = useState<string | null>(null);
+  const [changedConfigFields, setChangedConfigFields] = useState<
+    Array<'totalRounds' | 'roleMode' | 'paceMode'>
+  >([]);
+  const [guestNeedsReconfirm, setGuestNeedsReconfirm] = useState(false);
+  const [soloPracticeActive, setSoloPracticeActive] = useState(false);
+  const lastConfigVersionRef = useRef<number>(Math.max(1, Number(initialRoom.config?.configVersion || 1)));
+  const lastSeenConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
+  const lastConfirmedRoomConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
+  const configDebounceRef = useRef<number | null>(null);
+  const pendingConfigPatchRef = useRef<{
+    totalRounds?: VoxTotalRounds;
+    roleMode?: VoxRoleMode;
+    paceMode?: VoxPaceMode;
+  }>({});
+  const highlightClearTimerRef = useRef<number | null>(null);
+  const noticeClearTimerRef = useRef<number | null>(null);
+  const isSoloPractice =
+    soloPracticeActive || (phase === 'playing' && room.participants.length <= 1);
   const lastShareTsRef = useRef(0);
   const cleanupFnsRef = useRef<Array<() => void>>([]);
   const onRoomUpdatedRef = useRef(onRoomUpdated);
   onRoomUpdatedRef.current = onRoomUpdated;
+  const onRematchRef = useRef(onRematch);
+  onRematchRef.current = onRematch;
   const onProfileUpdatedRef = useRef(onProfileUpdated);
   onProfileUpdatedRef.current = onProfileUpdated;
   const onCloseRef = useRef(onClose);
@@ -113,7 +138,18 @@ export function GameStageShell({
 
   useEffect(() => {
     setRoom(initialRoom);
+    lastConfigVersionRef.current = Math.max(1, Number(initialRoom.config?.configVersion || 1));
+    lastSeenConfigRef.current = { ...(initialRoom.config || {}) };
+    lastConfirmedRoomConfigRef.current = { ...(initialRoom.config || {}) };
   }, [initialRoom.roomCode, initialRoom.participants.length, initialRoom.status]);
+
+  useEffect(() => {
+    return () => {
+      if (configDebounceRef.current !== null) window.clearTimeout(configDebounceRef.current);
+      if (highlightClearTimerRef.current !== null) window.clearTimeout(highlightClearTimerRef.current);
+      if (noticeClearTimerRef.current !== null) window.clearTimeout(noticeClearTimerRef.current);
+    };
+  }, []);
 
   // Visibility-aware silent 2.0s auto-poll while waiting in lobby or waiting for friend's turn.
   // Also enforces deterministic Host Close / Room Expiry exit (tears down voice cleanly via unmount).
@@ -127,7 +163,11 @@ export function GameStageShell({
       try {
         const res = await getGameRoom(room.roomCode);
         if (!active) return;
-        if (res.errorCode === 'ROOM_CLOSED' || res.room?.status === 'closed') {
+        if (
+          res.errorCode === 'ROOM_CLOSED' ||
+          res.errorCode === 'ROOM_NOT_FOUND' ||
+          res.room?.status === 'closed'
+        ) {
           onRoomTerminatedRef.current?.('Host closed the room.');
           return;
         }
@@ -136,6 +176,58 @@ export function GameStageShell({
           return;
         }
         if (res.room) {
+          const nextCfg = res.room.config || {};
+          const nextVer = Math.max(1, Number(nextCfg.configVersion || 1));
+          const isHostUser = res.room.hostUserId === currentUser.telegramId;
+          const prevCfg = lastSeenConfigRef.current;
+          if (!isHostUser && nextVer > lastConfigVersionRef.current) {
+            const changed: Array<'totalRounds' | 'roleMode' | 'paceMode'> = [];
+            if (Number(prevCfg.totalRounds || 2) !== Number(nextCfg.totalRounds || 2)) {
+              changed.push('totalRounds');
+            }
+            if (String(prevCfg.roleMode || 'one_by_one') !== String(nextCfg.roleMode || 'one_by_one')) {
+              changed.push('roleMode');
+            }
+            if (String(prevCfg.paceMode || 'classic') !== String(nextCfg.paceMode || 'classic')) {
+              changed.push('paceMode');
+            }
+            lastConfigVersionRef.current = nextVer;
+            lastSeenConfigRef.current = { ...nextCfg };
+            const hostRow = res.room.participants.find((p) => p.userId === res.room!.hostUserId);
+            const hostName = hostRow?.displayName || 'Host';
+            const roundsNum = Number(nextCfg.totalRounds || 2);
+            const roleLabel =
+              String(nextCfg.roleMode || 'one_by_one') === 'random' ? 'Random' : '1-by-1 Swap';
+            const paceLabel =
+              String(nextCfg.paceMode || 'classic') === 'blitz' ? 'Blitz' : 'Classic';
+            const summaryParts = [`${roundsNum} ${roundsNum === 1 ? 'Round' : 'Rounds'}`, roleLabel];
+            if (changed.includes('paceMode')) summaryParts.push(paceLabel);
+            setConfigNotice(`${hostName} changed setup to ${summaryParts.join(' · ')}`);
+            setChangedConfigFields(changed.length > 0 ? changed : ['totalRounds']);
+            const myRowBefore = room.participants.find((p) => p.userId === currentUser.telegramId);
+            const myRowNow = res.room.participants.find((p) => p.userId === currentUser.telegramId);
+            if (myRowBefore?.status === 'ready' || myRowNow?.status !== 'ready') {
+              setGuestNeedsReconfirm(true);
+            }
+            if (highlightClearTimerRef.current !== null) {
+              window.clearTimeout(highlightClearTimerRef.current);
+            }
+            highlightClearTimerRef.current = window.setTimeout(() => {
+              setChangedConfigFields([]);
+            }, 1200);
+            if (noticeClearTimerRef.current !== null) {
+              window.clearTimeout(noticeClearTimerRef.current);
+            }
+            noticeClearTimerRef.current = window.setTimeout(() => setConfigNotice(null), 5000);
+          } else if (isHostUser && configDebounceRef.current === null) {
+            lastConfirmedRoomConfigRef.current = { ...nextCfg };
+            lastConfigVersionRef.current = nextVer;
+            lastSeenConfigRef.current = { ...nextCfg };
+          }
+          // Avoid overwriting host optimistic state while a 220ms debounced write is pending
+          if (isHostUser && configDebounceRef.current !== null) {
+            return;
+          }
           setRoom(res.room);
           onRoomUpdatedRef.current(res.room);
           // Simultaneous match start: once Host sets phase='playing', Guest auto-enters too
@@ -190,9 +282,29 @@ export function GameStageShell({
           if (gameProfile) onProfileUpdatedRef.current(gameProfile);
           setPhase('summary');
         },
+        onProfileUpdated: (nextProfile) => onProfileUpdatedRef.current(nextProfile),
+        onRematchSameRules: () => {
+          const preserved = {
+            totalRounds: room.config?.totalRounds,
+            roleMode: room.config?.roleMode,
+            paceMode: room.config?.paceMode,
+          };
+          onRematchRef.current(room.gameId, preserved);
+        },
         onExit: () => onCloseRef.current(),
       }),
-    [currentUser.telegramId, room.roomCode, room.seed, manifest?.networkMode, units, onSaveToSrs]
+    [
+      currentUser.telegramId,
+      room.roomCode,
+      room.seed,
+      room.config?.configVersion,
+      room.config?.totalRounds,
+      room.config?.roleMode,
+      room.config?.paceMode,
+      manifest?.networkMode,
+      units,
+      onSaveToSrs,
+    ]
   );
 
   useEffect(() => {
@@ -373,20 +485,26 @@ export function GameStageShell({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tap('light');
-            navigator.clipboard?.writeText(room.roomCode).catch(() => {});
-            setCopiedCode(true);
-            window.setTimeout(() => setCopiedCode(false), 1800);
-          }}
-          className="h-8 px-2.5 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#0F172A] inline-flex items-center gap-1 num-tabular shrink-0"
-          aria-label="Copy room code"
-        >
-          {copiedCode ? <Check className="w-3 h-3 text-[#16A34A]" /> : <Copy className="w-3 h-3" />}
-          <span>{room.roomCode}</span>
-        </button>
+        {isSoloPractice ? (
+          <span className="h-7 px-2.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[10px] font-black text-[#0369A1] inline-flex items-center shrink-0">
+            Solo
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap('light');
+              navigator.clipboard?.writeText(room.roomCode).catch(() => {});
+              setCopiedCode(true);
+              window.setTimeout(() => setCopiedCode(false), 1800);
+            }}
+            className="h-8 px-2.5 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#0F172A] inline-flex items-center gap-1 num-tabular shrink-0"
+            aria-label="Copy room code"
+          >
+            {copiedCode ? <Check className="w-3 h-3 text-[#16A34A]" /> : <Copy className="w-3 h-3" />}
+            <span>{room.roomCode}</span>
+          </button>
+        )}
       </header>
 
       <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col">
@@ -421,10 +539,70 @@ export function GameStageShell({
                 hasPlayableCartridge={Boolean(LazyCartridge)}
                 shareHint={shareHint}
                 busyLobbyAction={busyLobbyAction}
+                configNotice={configNotice}
+                changedConfigFields={changedConfigFields}
+                guestNeedsReconfirm={guestNeedsReconfirm}
                 opponentFriendState={opponentFriendState}
                 onInspectPlayer={(uid) => {
                   haptics.tap('light');
                   setInspectPlayerId(uid);
+                }}
+                onUpdateConfig={(patch) => {
+                  haptics.tap('light');
+                  // Optimistic immediate UI update for rapid Host taps (2 -> 4 -> 6)
+                  pendingConfigPatchRef.current = {
+                    ...pendingConfigPatchRef.current,
+                    ...patch,
+                  };
+                  setRoom((prev) => ({
+                    ...prev,
+                    config: {
+                      ...(prev.config || {}),
+                      ...patch,
+                    },
+                  }));
+                  if (configDebounceRef.current !== null) {
+                    window.clearTimeout(configDebounceRef.current);
+                  }
+                  configDebounceRef.current = window.setTimeout(async () => {
+                    const mergedPatch = { ...pendingConfigPatchRef.current };
+                    pendingConfigPatchRef.current = {};
+                    configDebounceRef.current = null;
+                    setBusyLobbyAction(true);
+                    try {
+                      const res = await updateRoomConfig({
+                        roomCode: room.roomCode,
+                        currentUserId: currentUser.telegramId,
+                        ...mergedPatch,
+                      });
+                      if (res.ok && res.room) {
+                        const confirmedCfg = { ...(res.room.config || {}) };
+                        lastConfigVersionRef.current = Math.max(
+                          1,
+                          Number(confirmedCfg.configVersion || 1)
+                        );
+                        lastSeenConfigRef.current = confirmedCfg;
+                        lastConfirmedRoomConfigRef.current = confirmedCfg;
+                        setRoom(res.room);
+                        onRoomUpdatedRef.current(res.room);
+                        if (res.guestUnreadied) {
+                          flashHint('Settings updated — waiting for opponent to confirm Ready.');
+                        }
+                      } else {
+                        // Roll back cleanly to last confirmed server config
+                        const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
+                        setRoom((prev) => ({ ...prev, config: rollbackCfg }));
+                        if (res.error) flashHint(res.error);
+                        else flashHint('Could not save match settings — reverted.');
+                      }
+                    } catch {
+                      const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
+                      setRoom((prev) => ({ ...prev, config: rollbackCfg }));
+                      flashHint('Network error — match settings reverted.');
+                    } finally {
+                      setBusyLobbyAction(false);
+                    }
+                  }, 220);
                 }}
                 onAddFriend={async (targetUserId) => {
                   haptics.tap('light');
@@ -464,6 +642,10 @@ export function GameStageShell({
                       currentUserId: currentUser.telegramId,
                     });
                     if (res.ok && res.room) {
+                      if (nextReady) {
+                        setConfigNotice(null);
+                        setGuestNeedsReconfirm(false);
+                      }
                       setRoom(res.room);
                       onRoomUpdatedRef.current(res.room);
                     } else if (res.error) {
@@ -491,6 +673,7 @@ export function GameStageShell({
                       soloMode,
                     });
                     if (res.ok && res.room) {
+                      setSoloPracticeActive(Boolean(soloMode));
                       setRoom(res.room);
                       onRoomUpdatedRef.current(res.room);
                       setPhase('playing');
@@ -612,8 +795,20 @@ export function GameStageShell({
         </div>
       </div>
 
-      {/* Persistent Continuous Voice Dock across Lobby -> Match -> Summary */}
-      <VoiceGlassDock peerNames={peerNames} />
+      {/* Persistent Continuous Minimal Liquid Glass Voice Pill (hidden completely in Solo Training) */}
+      {!isSoloPractice && (
+        <VoiceGlassDock
+          peerNames={peerNames}
+          currentUserId={currentUser.telegramId}
+          participants={room.participants.map((p) => ({
+            userId: p.userId,
+            displayName: p.displayName,
+            avatarUrl: p.avatarUrl || p.photoUrl,
+            isOnline: Boolean(p.isOnline),
+            presenceStatus: p.presenceStatus,
+          }))}
+        />
+      )}
 
       {/* Public Player Profile Modal (opens over Lobby without disconnecting WebRTC voice) */}
       <PlayerProfileModal

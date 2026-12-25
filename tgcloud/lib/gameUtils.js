@@ -12,12 +12,76 @@ export function normalizeRoomCode(raw) {
 
 export function computeRankTier(arcadeXp) {
   const xp = Math.max(0, Number(arcadeXp || 0));
-  if (xp >= 2500) return 'Master';
-  if (xp >= 1500) return 'Diamond';
-  if (xp >= 900) return 'Platinum';
-  if (xp >= 450) return 'Gold';
-  if (xp >= 150) return 'Silver';
+  if (xp >= 4000) return 'Diamond';
+  if (xp >= 2000) return 'Platinum';
+  if (xp >= 900) return 'Gold';
+  if (xp >= 300) return 'Silver';
   return 'Bronze';
+}
+
+export const ALLOWED_TOTAL_ROUNDS = [1, 2, 4, 6];
+
+export function normalizeVoxMatchConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rNum = Number(src.totalRounds);
+  const totalRounds = ALLOWED_TOTAL_ROUNDS.includes(rNum) ? rNum : 2;
+  const roleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
+  const paceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
+  return { totalRounds, roleMode, paceMode };
+}
+
+export function computeRoundsMultiplier(totalRounds) {
+  const n = Math.max(1, Number(totalRounds || 2));
+  if (n <= 1) return 0.8;
+  return Math.min(1.6, Number((1 + 0.15 * (n - 2)).toFixed(4)));
+}
+
+export function computePaceMultiplier(paceMode) {
+  return paceMode === 'blitz' ? 1.15 : 1.0;
+}
+
+export function computeMatchRewards({ outcome, avgRoundScore, totalRounds, paceMode, isSolo = false }) {
+  const s = Math.max(0, Math.min(100, Number(avgRoundScore || 0)));
+  const mRounds = computeRoundsMultiplier(totalRounds);
+  const mPace = computePaceMultiplier(paceMode);
+  const scale = mRounds * mPace;
+
+  if (isSolo) {
+    const xp = Math.max(5, Math.round((40 + 0.35 * s) * scale * 0.25));
+    const tokens = Math.min(5, Math.max(0, Math.round(s / 20)));
+    return { tokens, xp, mRounds, mPace };
+  }
+
+  if (outcome === 'win') {
+    return {
+      tokens: Math.round((25 + 0.25 * s) * scale),
+      xp: Math.round((60 + 0.5 * s) * scale),
+      mRounds,
+      mPace,
+    };
+  }
+  if (outcome === 'draw') {
+    return {
+      tokens: Math.round((15 + 0.15 * s) * scale),
+      xp: Math.round((40 + 0.35 * s) * scale),
+      mRounds,
+      mPace,
+    };
+  }
+  return {
+    tokens: Math.round((8 + 0.1 * s) * scale),
+    xp: Math.round((25 + 0.25 * s) * scale),
+    mRounds,
+    mPace,
+  };
+}
+
+export function computeIncrementalMean(prevMean, prevCount, nextValue) {
+  const pMean = Number.isFinite(Number(prevMean)) ? Number(prevMean) : 0;
+  const pCount = Math.max(0, Number(prevCount || 0));
+  const val = Math.max(0, Number(nextValue || 0));
+  if (pCount === 0) return Math.round(val);
+  return Math.round((pMean * pCount + val) / (pCount + 1));
 }
 
 /**

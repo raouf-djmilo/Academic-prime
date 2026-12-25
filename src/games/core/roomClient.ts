@@ -13,9 +13,15 @@ import type {
   GamePlayerIdentity,
   GameProfile,
   GameRoomRecord,
+  MatchRoundPayload,
+  MatchSettlementResult,
   PlayerIdentityCard,
   PublicPlayerProfile,
   RankTier,
+  VoxDuelMatchConfig,
+  VoxPaceMode,
+  VoxRoleMode,
+  VoxTotalRounds,
 } from './types';
 
 const LOCAL_STORE_KEY = 'bandquest_games_platform_v2';
@@ -25,12 +31,56 @@ export const BOT_DEEP_LINK_BASE = 'https://t.me/premium_academic_bot';
 
 export function computeRankTier(arcadeXp: number): RankTier {
   const xp = Math.max(0, Number(arcadeXp || 0));
-  if (xp >= 2500) return 'Master';
-  if (xp >= 1500) return 'Diamond';
-  if (xp >= 900) return 'Platinum';
-  if (xp >= 450) return 'Gold';
-  if (xp >= 150) return 'Silver';
+  if (xp >= 4000) return 'Diamond';
+  if (xp >= 2000) return 'Platinum';
+  if (xp >= 900) return 'Gold';
+  if (xp >= 300) return 'Silver';
   return 'Bronze';
+}
+
+export function computeRankProgress(arcadeXp: number): {
+  tier: RankTier;
+  nextTier: RankTier | null;
+  floorXp: number;
+  ceilXp: number;
+  pct: number;
+} {
+  const xp = Math.max(0, Math.round(Number(arcadeXp || 0)));
+  if (xp >= 4000) return { tier: 'Diamond', nextTier: null, floorXp: 4000, ceilXp: 4000, pct: 100 };
+  if (xp >= 2000) {
+    return {
+      tier: 'Platinum',
+      nextTier: 'Diamond',
+      floorXp: 2000,
+      ceilXp: 4000,
+      pct: Math.round(((xp - 2000) / 2000) * 100),
+    };
+  }
+  if (xp >= 900) {
+    return {
+      tier: 'Gold',
+      nextTier: 'Platinum',
+      floorXp: 900,
+      ceilXp: 2000,
+      pct: Math.round(((xp - 900) / 1100) * 100),
+    };
+  }
+  if (xp >= 300) {
+    return {
+      tier: 'Silver',
+      nextTier: 'Gold',
+      floorXp: 300,
+      ceilXp: 900,
+      pct: Math.round(((xp - 300) / 600) * 100),
+    };
+  }
+  return {
+    tier: 'Bronze',
+    nextTier: 'Silver',
+    floorXp: 0,
+    ceilXp: 300,
+    pct: Math.round((xp / 300) * 100),
+  };
 }
 
 export function normalizePlayerIdentity(
@@ -86,6 +136,11 @@ const DEFAULT_PROFILE: GameProfile = {
   draws: 0,
   winStreak: 0,
   bestWinStreak: 0,
+  matchesPlayed: 0,
+  soloSessions: 0,
+  roundsPlayed: 0,
+  avgAccuracy: 0,
+  avgWpm: 0,
   perGameRatings: {},
   updatedAt: 0,
 };
@@ -414,7 +469,11 @@ export async function createGameRoom(params: {
     networkMode: mappedMode,
     status: 'waiting',
     seed: Math.floor(Math.random() * 2147483640) + 1,
-    config: params.config || {},
+    config: {
+      ...(params.config || {}),
+      configVersion: Number(params.config?.configVersion || 1),
+      updatedAt: now,
+    },
     realtimeEndpoint: null,
     expiresAt: now + ROOM_TTL_MS,
     createdAt: now,
@@ -672,21 +731,55 @@ export async function closeGameRoom(
   }
   const store = readLocalStore();
   if (store.rooms[code]) {
-    store.rooms[code] = { ...store.rooms[code], status: 'closed' };
+    delete store.rooms[code];
     writeLocalStore(store);
   }
   return { ok: true, source: 'local-preview', status: 'closed', role: 'host' };
+}
+
+export async function leaveGameRoom(
+  roomCodeRaw: string
+): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  purged?: boolean;
+}> {
+  const code = normalizeRoomCode(roomCodeRaw);
+  const res = await callServerlessEndpoint<{ ok: boolean; purged?: boolean }>(
+    'leaveGameRoom',
+    { roomCode: code }
+  );
+  if (res.source === 'tgcloud') {
+    return {
+      ok: Boolean(res.ok && res.data?.ok),
+      source: 'tgcloud',
+      purged: Boolean(res.data?.purged),
+    };
+  }
+  const store = readLocalStore();
+  if (store.rooms[code]) {
+    delete store.rooms[code];
+    writeLocalStore(store);
+  }
+  return { ok: true, source: 'local-preview', purged: true };
 }
 
 export async function setRoomReady(params: {
   roomCode: string;
   ready: boolean;
   currentUserId: string;
-}): Promise<{ ok: boolean; ready?: boolean; room?: GameRoomRecord | null; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  ready?: boolean;
+  readyConfigVersion?: number;
+  room?: GameRoomRecord | null;
+  error?: string;
+}> {
   const code = normalizeRoomCode(params.roomCode);
   const res = await callServerlessEndpoint<{
     ok: boolean;
     ready?: boolean;
+    readyConfigVersion?: number;
     room?: GameRoomRecord;
     error?: string;
   }>('setRoomReady', { roomCode: code, ready: params.ready });
@@ -700,21 +793,24 @@ export async function setRoomReady(params: {
   if (!target || target.role === 'host') {
     return { ok: false, error: 'Only the guest toggles Ready.', room };
   }
+  const currentConfigVersion = Math.max(1, Number(room.config?.configVersion || 1));
   target.status = params.ready ? 'ready' : 'joined';
+  target.readyConfigVersion = params.ready ? currentConfigVersion : 0;
   store.rooms[code] = room;
   writeLocalStore(store);
-  return { ok: true, ready: params.ready, room };
+  return { ok: true, ready: params.ready, readyConfigVersion: target.readyConfigVersion, room };
 }
 
 export async function startGameRoom(params: {
   roomCode: string;
   soloMode?: boolean;
-}): Promise<{ ok: boolean; room?: GameRoomRecord | null; error?: string }> {
+}): Promise<{ ok: boolean; room?: GameRoomRecord | null; error?: string; errorCode?: string }> {
   const code = normalizeRoomCode(params.roomCode);
   const res = await callServerlessEndpoint<{
     ok: boolean;
     room?: GameRoomRecord;
     error?: string;
+    errorCode?: string;
   }>('startGameRoom', { roomCode: code, soloMode: Boolean(params.soloMode) });
   if (res.source === 'tgcloud' && res.data) {
     return res.data;
@@ -722,6 +818,28 @@ export async function startGameRoom(params: {
   const store = readLocalStore();
   const room = store.rooms[code];
   if (!room) return { ok: false, error: 'Room not found.' };
+  const expectedVer = Math.max(1, Number(room.config?.configVersion || 1));
+  const guest = room.participants.find((p) => p.userId !== room.hostUserId);
+  if (guest && guest.status !== 'submitted' && !params.soloMode) {
+    if (guest.status !== 'ready' || Number(guest.readyConfigVersion || 0) !== expectedVer) {
+      const configChanged =
+        guest.status === 'ready' && Number(guest.readyConfigVersion || 0) !== expectedVer;
+      if (configChanged) {
+        guest.status = 'joined';
+        guest.readyConfigVersion = 0;
+        store.rooms[code] = room;
+        writeLocalStore(store);
+      }
+      return {
+        ok: false,
+        errorCode: 'CONFIG_CHANGED_WAIT_READY',
+        error: configChanged
+          ? 'Match rules changed — waiting for your opponent to confirm Ready.'
+          : 'Wait for your opponent to tap Ready first.',
+        room,
+      };
+    }
+  }
   room.status = 'active';
   room.config = {
     ...(room.config || {}),
@@ -732,6 +850,281 @@ export async function startGameRoom(params: {
   store.rooms[code] = room;
   writeLocalStore(store);
   return { ok: true, room };
+}
+
+export async function updateRoomConfig(params: {
+  roomCode: string;
+  currentUserId: string;
+  totalRounds?: VoxTotalRounds;
+  roleMode?: VoxRoleMode;
+  paceMode?: VoxPaceMode;
+}): Promise<{
+  ok: boolean;
+  changed?: boolean;
+  guestUnreadied?: boolean;
+  configVersion?: number;
+  config?: VoxDuelMatchConfig;
+  room?: GameRoomRecord | null;
+  error?: string;
+  errorCode?: string;
+}> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    changed?: boolean;
+    guestUnreadied?: boolean;
+    configVersion?: number;
+    config?: VoxDuelMatchConfig;
+    room?: GameRoomRecord;
+    error?: string;
+    errorCode?: string;
+  }>('updateRoomConfig', {
+    roomCode: code,
+    totalRounds: params.totalRounds,
+    roleMode: params.roleMode,
+    paceMode: params.paceMode,
+  });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+
+  const store = readLocalStore();
+  const room = store.rooms[code];
+  if (!room) return { ok: false, error: 'Room not found.' };
+  if (room.hostUserId !== params.currentUserId) {
+    return {
+      ok: false,
+      error: 'Only the room host can change match settings.',
+      errorCode: 'FORBIDDEN_NOT_HOST',
+      room,
+    };
+  }
+  const existing = room.config || {};
+  const rNum = Number(params.totalRounds ?? existing.totalRounds);
+  const totalRounds: VoxTotalRounds =
+    rNum === 1 || rNum === 2 || rNum === 4 || rNum === 6 ? rNum : 2;
+  const roleMode: VoxRoleMode =
+    (params.roleMode ?? existing.roleMode) === 'random' ? 'random' : 'one_by_one';
+  const paceMode: VoxPaceMode =
+    (params.paceMode ?? existing.paceMode) === 'blitz' ? 'blitz' : 'classic';
+  const changed =
+    Number(existing.totalRounds || 2) !== totalRounds ||
+    String(existing.roleMode || 'one_by_one') !== roleMode ||
+    String(existing.paceMode || 'classic') !== paceMode;
+  const now = Date.now();
+  const baseVersion = Math.max(1, Number(existing.configVersion || 1));
+  const nextVersion = changed ? baseVersion + 1 : baseVersion;
+  room.config = {
+    ...existing,
+    totalRounds,
+    roleMode,
+    paceMode,
+    configVersion: nextVersion,
+    updatedAt: changed ? now : Number(existing.updatedAt || existing.configUpdatedAt || now),
+    configUpdatedAt: changed ? now : Number(existing.configUpdatedAt || existing.updatedAt || now),
+    configUpdatedBy: changed ? params.currentUserId : existing.configUpdatedBy || '',
+  };
+  let guestUnreadied = false;
+  if (changed) {
+    for (const p of room.participants) {
+      if (p.userId !== params.currentUserId) {
+        if (p.status === 'ready') {
+          p.status = 'joined';
+          guestUnreadied = true;
+        }
+        p.readyConfigVersion = 0;
+      }
+    }
+  }
+  store.rooms[code] = room;
+  writeLocalStore(store);
+  return {
+    ok: true,
+    changed,
+    guestUnreadied,
+    configVersion: nextVersion,
+    config: { totalRounds, roleMode, paceMode, configVersion: nextVersion, updatedAt: room.config.updatedAt as number },
+    room,
+  };
+}
+
+export async function settleGameMatch(params: {
+  roomCode: string;
+  gameId?: string;
+  currentUserId: string;
+  player1Id: string;
+  player2Id: string;
+  player1Total: number;
+  player2Total: number;
+  config: VoxDuelMatchConfig;
+  rounds: MatchRoundPayload[];
+  durationSec: number;
+  soloMode?: boolean;
+}): Promise<MatchSettlementResult> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<MatchSettlementResult>('settleMatch', {
+    roomCode: code,
+    gameId: params.gameId || 'vox-duel',
+    player1Id: params.player1Id,
+    player2Id: params.player2Id,
+    player1Total: params.player1Total,
+    player2Total: params.player2Total,
+    config: params.config,
+    rounds: params.rounds,
+    durationSec: params.durationSec,
+    soloMode: Boolean(params.soloMode),
+  });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+
+  // Deterministic local-preview mirror (idempotent per roomCode via localStorage key)
+  const store = readLocalStore();
+  const mRounds =
+    params.config.totalRounds <= 1
+      ? 0.8
+      : Math.min(1.6, 1 + 0.15 * (params.config.totalRounds - 2));
+  const mPace = params.config.paceMode === 'blitz' ? 1.15 : 1.0;
+  const scale = mRounds * mPace;
+
+  let mySum = 0;
+  let myTurns = 0;
+  let accSum = 0;
+  let accCount = 0;
+  let wpmSum = 0;
+  let wpmCount = 0;
+  for (const r of params.rounds) {
+    if (r.askerUserId === params.currentUserId) {
+      mySum += r.askerScore;
+      myTurns += 1;
+      if (r.askerAccuracy && r.askerAccuracy > 0) {
+        accSum += r.askerAccuracy;
+        accCount += 1;
+      }
+      if (r.askerWpm && r.askerWpm > 0) {
+        wpmSum += r.askerWpm;
+        wpmCount += 1;
+      }
+    }
+    if (r.answererUserId === params.currentUserId) {
+      mySum += r.answererScore;
+      myTurns += 1;
+      if (r.answererAccuracy && r.answererAccuracy > 0) {
+        accSum += r.answererAccuracy;
+        accCount += 1;
+      }
+      if (r.answererWpm && r.answererWpm > 0) {
+        wpmSum += r.answererWpm;
+        wpmCount += 1;
+      }
+    }
+  }
+  const avgS = myTurns > 0 ? mySum / myTurns : 0;
+  const isSolo = Boolean(params.soloMode);
+  const winnerUserId = isSolo
+    ? null
+    : params.player1Total > params.player2Total
+    ? params.player1Id
+    : params.player2Total > params.player1Total
+    ? params.player2Id
+    : null;
+  const outcome =
+    winnerUserId === null ? 'draw' : winnerUserId === params.currentUserId ? 'win' : 'loss';
+  const tokensAwarded = isSolo
+    ? Math.min(5, Math.max(0, Math.round(avgS / 20)))
+    : Math.round(
+        (outcome === 'win'
+          ? 25 + 0.25 * avgS
+          : outcome === 'draw'
+          ? 15 + 0.15 * avgS
+          : 8 + 0.1 * avgS) * scale
+      );
+  const xpAwarded = isSolo
+    ? Math.max(5, Math.round((40 + 0.35 * avgS) * scale * 0.25))
+    : Math.round(
+        (outcome === 'win'
+          ? 60 + 0.5 * avgS
+          : outcome === 'draw'
+          ? 40 + 0.35 * avgS
+          : 25 + 0.25 * avgS) * scale
+      );
+
+  const settleLockKey = `vox_settled_${code}`;
+  const alreadyLocal =
+    typeof localStorage !== 'undefined' && Boolean(localStorage.getItem(settleLockKey));
+  if (!alreadyLocal) {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(settleLockKey, '1');
+      } catch {
+        // ignore quota errors
+      }
+    }
+    const prevRounds = Number(store.profile.roundsPlayed || 0);
+    const nextAcc =
+      accCount > 0
+        ? prevRounds === 0
+          ? Math.round(accSum / accCount)
+          : Math.round(
+              ((store.profile.avgAccuracy || 0) * prevRounds + accSum / accCount) /
+                (prevRounds + 1)
+            )
+        : store.profile.avgAccuracy || 0;
+    const nextWpm =
+      wpmCount > 0
+        ? prevRounds === 0
+          ? Math.round(wpmSum / wpmCount)
+          : Math.round(
+              ((store.profile.avgWpm || 0) * prevRounds + wpmSum / wpmCount) / (prevRounds + 1)
+            )
+        : store.profile.avgWpm || 0;
+
+    store.profile.arcadeXp += xpAwarded;
+    store.profile.tokens += tokensAwarded;
+    store.profile.rankTier = computeRankTier(store.profile.arcadeXp);
+    store.profile.roundsPlayed = prevRounds + Math.max(1, params.rounds.length);
+    store.profile.avgAccuracy = nextAcc;
+    store.profile.avgWpm = nextWpm;
+    store.profile.updatedAt = Date.now();
+    if (isSolo) {
+      store.profile.soloSessions = Number(store.profile.soloSessions || 0) + 1;
+    } else {
+      store.profile.matchesPlayed = Number(store.profile.matchesPlayed || 0) + 1;
+      if (outcome === 'win') {
+        store.profile.wins += 1;
+        store.profile.winStreak += 1;
+        store.profile.bestWinStreak = Math.max(store.profile.bestWinStreak, store.profile.winStreak);
+      } else if (outcome === 'loss') {
+        store.profile.losses += 1;
+        store.profile.winStreak = 0;
+      } else {
+        store.profile.draws += 1;
+        store.profile.winStreak = 0;
+      }
+    }
+    if (store.rooms[code]) {
+      store.rooms[code].status = 'finished';
+    }
+    writeLocalStore(store);
+  }
+
+  return {
+    ok: true,
+    alreadySettled: alreadyLocal,
+    soloMode: isSolo,
+    matchId: `local_${code}`,
+    roomCode: code,
+    winnerUserId,
+    player1Id: params.player1Id,
+    player2Id: params.player2Id,
+    player1Total: params.player1Total,
+    player2Total: params.player2Total,
+    tokensAwarded,
+    xpAwarded,
+    roundsCount: params.rounds.length,
+    settledAt: Date.now(),
+    gameProfile: { ...store.profile },
+  };
 }
 
 export async function getGameFriendsAndRooms(): Promise<{
@@ -1078,6 +1471,8 @@ export function buildGameHostSdk(params: {
     winnerUserId?: string | null;
     gameProfile?: GameProfile;
   }) => void;
+  onProfileUpdated?: (profile: GameProfile) => void;
+  onRematchSameRules?: () => void;
   onExit: () => void;
 }): GameHostSDK {
   const findUnitVocab = (lemma: string): UnitModule['guidebookVocab'][number] | null => {
@@ -1155,6 +1550,8 @@ export function buildGameHostSdk(params: {
         gameProfile: res.gameProfile,
       });
     },
+    onProfileUpdated: params.onProfileUpdated,
+    onRematchSameRules: params.onRematchSameRules,
     onExit: params.onExit,
     registerCleanup: params.registerCleanup,
   };

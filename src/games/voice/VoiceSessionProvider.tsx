@@ -10,7 +10,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { WebRtcVoiceEngine, type VoiceFrameListener } from './webrtcEngine';
+import {
+  WebRtcVoiceEngine,
+  type VoiceDataListener,
+  type VoiceFrameListener,
+} from './webrtcEngine';
 import type { VoiceMode, VoiceSessionSnapshot } from './voiceTypes';
 
 const INITIAL_SNAPSHOT: VoiceSessionSnapshot = {
@@ -57,6 +61,10 @@ interface VoiceSessionContextValue {
   getRemoteSpeakerLevel: () => number;
   getPeerLevel: (userId: string) => number;
   subscribeVoiceFrames: (listener: VoiceFrameListener) => () => void;
+  sendDataMessage: (payload: Record<string, unknown>) => boolean;
+  subscribeDataMessages: (listener: VoiceDataListener) => () => void;
+  isDataChannelOpen: () => boolean;
+  cloneLocalMicTrack: () => MediaStreamTrack | null;
 }
 
 const VoiceSessionContext = createContext<VoiceSessionContextValue>({
@@ -74,6 +82,10 @@ const VoiceSessionContext = createContext<VoiceSessionContextValue>({
   getRemoteSpeakerLevel: () => 0,
   getPeerLevel: () => 0,
   subscribeVoiceFrames: () => () => {},
+  sendDataMessage: () => false,
+  subscribeDataMessages: () => () => {},
+  isDataChannelOpen: () => false,
+  cloneLocalMicTrack: () => null,
 });
 
 interface VoiceSessionProviderProps {
@@ -171,6 +183,23 @@ export function VoiceSessionProvider({
       engineRef.current ? engineRef.current.subscribeVoiceFrames(listener) : () => {},
     [roomCode, currentUserId]
   );
+  const sendDataMessage = useCallback(
+    (payload: Record<string, unknown>) => engineRef.current?.sendDataMessage(payload) || false,
+    []
+  );
+  const subscribeDataMessages = useCallback(
+    (listener: VoiceDataListener) =>
+      engineRef.current ? engineRef.current.subscribeDataMessages(listener) : () => {},
+    [roomCode, currentUserId]
+  );
+  const isDataChannelOpen = useCallback(
+    () => engineRef.current?.isDataChannelOpen() || false,
+    []
+  );
+  const cloneLocalMicTrack = useCallback(
+    () => engineRef.current?.cloneLocalMicTrack() || null,
+    []
+  );
 
   const value = useMemo<VoiceSessionContextValue>(
     () => ({
@@ -194,6 +223,10 @@ export function VoiceSessionProvider({
       getRemoteSpeakerLevel,
       getPeerLevel,
       subscribeVoiceFrames,
+      sendDataMessage,
+      subscribeDataMessages,
+      isDataChannelOpen,
+      cloneLocalMicTrack,
     }),
     [
       snapshot,
@@ -209,6 +242,10 @@ export function VoiceSessionProvider({
       getRemoteSpeakerLevel,
       getPeerLevel,
       subscribeVoiceFrames,
+      sendDataMessage,
+      subscribeDataMessages,
+      isDataChannelOpen,
+      cloneLocalMicTrack,
     ]
   );
 

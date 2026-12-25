@@ -19,9 +19,11 @@ import type { GameManifest, GameRoomRecord } from '../core/types';
 
 interface ArenaTabProps {
   rooms: GameRoomRecord[];
+  currentUserId: string;
   busyAction: boolean;
   onQuickInvite: () => void;
   onLaunchGame: (game: GameManifest) => void;
+  onLaunchSolo: (game: GameManifest) => void;
   onJoinCode: (code: string) => void;
   onOpenRoom: (room: GameRoomRecord) => void;
   onCloseRoom: (room: GameRoomRecord) => void;
@@ -30,9 +32,11 @@ interface ArenaTabProps {
 
 export function ArenaTab({
   rooms,
+  currentUserId,
   busyAction,
   onQuickInvite,
   onLaunchGame,
+  onLaunchSolo,
   onJoinCode,
   onOpenRoom,
   onCloseRoom,
@@ -141,6 +145,13 @@ export function ArenaTab({
             {visibleRooms.map((r) => {
               const meta = getGameManifest(r.gameId);
               const leadPlayer = r.participants[0];
+              const myRow = r.participants.find((p) => p.userId === currentUserId);
+              const statusLabel =
+                myRow?.status === 'submitted'
+                  ? 'Submitted · Waiting'
+                  : r.status === 'waiting'
+                  ? 'Waiting for opponent'
+                  : 'Ready to play';
               return (
                 <div
                   key={r.roomCode}
@@ -169,8 +180,7 @@ export function ArenaTab({
                         <span className="num-tabular text-[#0284C7]">{r.roomCode}</span>
                       </p>
                       <p className="text-[11px] font-bold text-[#64748B] truncate">
-                        {leadPlayer ? leadPlayer.displayName : 'Open seat'} ·{' '}
-                        {r.status === 'waiting' ? 'Waiting for opponent' : 'Ready to play'}
+                        {leadPlayer ? leadPlayer.displayName : 'Open seat'} · {statusLabel}
                       </p>
                     </div>
                   </button>
@@ -262,16 +272,26 @@ export function ArenaTab({
                   </div>
 
                   {isPlayable ? (
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => onLaunchGame(game)}
-                      className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center gap-1 shrink-0"
-                      style={{ ['--lip-color' as string]: '#0284C7' }}
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Play</span>
-                    </button>
+                    <div className="flex flex-col gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => onLaunchGame(game)}
+                        className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl bg-[#0EA5E9] border-[#0284C7] text-white text-xs font-black inline-flex items-center justify-center gap-1"
+                        style={{ ['--lip-color' as string]: '#0284C7' }}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>1v1 Room</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => onLaunchSolo(game)}
+                        className="h-7 px-3 rounded-xl bg-white border border-[#CBD5E1] text-[#334155] text-[10.5px] font-extrabold inline-flex items-center justify-center hover:border-[#0EA5E9] hover:text-[#0284C7] transition-colors"
+                      >
+                        Solo
+                      </button>
+                    </div>
                   ) : (
                     <span className="px-2.5 py-1 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[10px] font-extrabold text-[#64748B] whitespace-nowrap shrink-0">
                       Soon

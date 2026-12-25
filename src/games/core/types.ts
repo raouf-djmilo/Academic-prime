@@ -56,6 +56,7 @@ export interface GameParticipant {
   timeMs: number;
   accuracyPct: number;
   payload: Record<string, unknown>;
+  readyConfigVersion?: number;
   submittedAt: number | null;
 }
 
@@ -167,6 +168,59 @@ export interface GameInvite {
   createdAt: number;
 }
 
+export type VoxTotalRounds = 1 | 2 | 4 | 6;
+export type VoxRoleMode = 'one_by_one' | 'random';
+export type VoxPaceMode = 'classic' | 'blitz';
+
+export interface VoxDuelMatchConfig {
+  totalRounds: VoxTotalRounds;
+  roleMode: VoxRoleMode;
+  paceMode: VoxPaceMode;
+  configVersion?: number;
+  updatedAt?: number;
+  configUpdatedAt?: number;
+  configUpdatedBy?: string;
+}
+
+export interface MatchRoundPayload {
+  round: number;
+  topicId?: string;
+  topicTitle: string;
+  askerUserId: string;
+  answererUserId: string;
+  askerScore: number;
+  answererScore: number;
+  askerAccuracy?: number;
+  answererAccuracy?: number;
+  askerWpm?: number;
+  answererWpm?: number;
+  questionText: string;
+  answerText: string;
+}
+
+export interface MatchSettlementResult {
+  ok: boolean;
+  alreadySettled?: boolean;
+  soloMode?: boolean;
+  matchId?: string;
+  roomCode: string;
+  winnerUserId?: string | null;
+  player1Id?: string;
+  player2Id?: string;
+  player1Total?: number;
+  player2Total?: number;
+  tokensAwarded: number;
+  xpAwarded: number;
+  p1TokensAwarded?: number;
+  p2TokensAwarded?: number;
+  p1XpAwarded?: number;
+  p2XpAwarded?: number;
+  roundsCount?: number;
+  settledAt?: number;
+  gameProfile?: GameProfile;
+  error?: string;
+}
+
 export interface GameProfile {
   arcadeXp: number;
   tokens: number;
@@ -176,6 +230,11 @@ export interface GameProfile {
   draws: number;
   winStreak: number;
   bestWinStreak: number;
+  matchesPlayed?: number;
+  soloSessions?: number;
+  roundsPlayed?: number;
+  avgAccuracy?: number;
+  avgWpm?: number;
   perGameRatings: Record<string, number>;
   updatedAt: number;
 }
@@ -226,6 +285,8 @@ export interface GameHostSDK {
   lexicon: GameLexiconBridge;
   transport: GameTransportBridge;
   onComplete: (summary: GameMatchSummary) => Promise<void>;
+  onProfileUpdated?: (profile: GameProfile) => void;
+  onRematchSameRules?: () => void;
   onExit: () => void;
   registerCleanup: (fn: () => void) => void;
 }

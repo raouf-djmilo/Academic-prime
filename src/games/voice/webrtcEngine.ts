@@ -36,6 +36,7 @@ export interface VoiceFrameData {
 }
 
 export type VoiceFrameListener = (frame: VoiceFrameData) => void;
+export type VoiceDataListener = (fromUserId: string, payload: Record<string, unknown>) => void;
 
 function hasTurnEntry(servers: VoiceIceServerConfig[]): boolean {
   return servers.some((s) =>
@@ -95,6 +96,8 @@ export class WebRtcVoiceEngine {
 
   private peers = new Map<string, RTCPeerConnection>();
   private audioSenders = new Map<string, RTCRtpSender>();
+  private dataChannels = new Map<string, RTCDataChannel>();
+  private dataListeners = new Set<VoiceDataListener>();
   private pendingIce = new Map<string, RTCIceCandidateInit[]>();
   private makingOffer = new Map<string, boolean>();
   private ignoreOffer = new Map<string, boolean>();
@@ -175,6 +178,87 @@ export class WebRtcVoiceEngine {
     return () => {
       this.frameListeners.delete(listener);
       this.ensureRafState();
+    };
+  }
+
+  public isDataChannelOpen(): boolean {
+    for (const ch of this.dataChannels.values()) {
+      if (ch.readyState === 'open') return true;
+    }
+    return false;
+  }
+
+  public sendDataMessage(payload: Record<string, unknown>): boolean {
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(payload);
+    } catch {
+      return false;
+    }
+    let sent = false;
+    for (const ch of this.dataChannels.values()) {
+      if (ch.readyState === 'open') {
+        try {
+          ch.send(serialized);
+          sent = true;
+        } catch {
+          // ignore transient channel error
+        }
+      }
+    }
+    return sent;
+  }
+
+  public subscribeDataMessages(listener: VoiceDataListener): () => void {
+    this.dataListeners.add(listener);
+    return () => {
+      this.dataListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Returns a cloned MediaStreamTrack from the live WebRTC mic stream (iOS WebKit safe)
+   * so game cartridges can record speech snippets without cutting the lobby/in-game call.
+   */
+  public cloneLocalMicTrack(): MediaStreamTrack | null {
+    const track = this.localStream?.getAudioTracks?.()[0];
+    if (!track || track.readyState !== 'live') return null;
+    try {
+      return track.clone();
+    } catch {
+      return null;
+    }
+  }
+
+  private registerDataChannel(peerUserId: string, channel: RTCDataChannel): void {
+    const existing = this.dataChannels.get(peerUserId);
+    if (existing && existing !== channel) {
+      try {
+        existing.close();
+      } catch {
+        // ignore
+      }
+    }
+    this.dataChannels.set(peerUserId, channel);
+    channel.onmessage = (ev) => {
+      if (typeof ev.data !== 'string' || this.dataListeners.size === 0) return;
+      try {
+        const parsed = JSON.parse(ev.data) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object') return;
+        for (const listener of this.dataListeners) {
+          listener(peerUserId, parsed);
+        }
+      } catch {
+        // ignore malformed data packet
+      }
+    };
+    channel.onclose = () => {
+      if (this.dataChannels.get(peerUserId) === channel) {
+        this.dataChannels.delete(peerUserId);
+      }
+    };
+    channel.onerror = () => {
+      // ignore transient datachannel error
     };
   }
 
@@ -708,6 +792,27 @@ export class WebRtcVoiceEngine {
       this.audioSenders.set(peerUserId, transceiver.sender);
     }
 
+    // Additive P2P DataChannel ('vox-sync') for low-latency typing/phase sync
+    try {
+      const myNum = Number(this.currentUserId);
+      const theirNum = Number(peerUserId);
+      const isOfferer =
+        Number.isFinite(myNum) && Number.isFinite(theirNum)
+          ? myNum < theirNum
+          : this.currentUserId < peerUserId;
+      if (isOfferer && typeof pc.createDataChannel === 'function') {
+        const ch = pc.createDataChannel('vox-sync', { ordered: true });
+        this.registerDataChannel(peerUserId, ch);
+      }
+      pc.ondatachannel = (ev) => {
+        if (ev.channel?.label === 'vox-sync') {
+          this.registerDataChannel(peerUserId, ev.channel);
+        }
+      };
+    } catch {
+      // keep voice link working even if DataChannel creation fails
+    }
+
     pc.onicecandidate = (ev) => {
       if (ev.candidate) {
         if (ev.candidate.type === 'relay') {
@@ -1016,6 +1121,15 @@ export class WebRtcVoiceEngine {
       this.peers.delete(peerUserId);
     }
     this.audioSenders.delete(peerUserId);
+    const ch = this.dataChannels.get(peerUserId);
+    if (ch) {
+      try {
+        ch.close();
+      } catch {
+        // ignore
+      }
+      this.dataChannels.delete(peerUserId);
+    }
     this.pendingIce.delete(peerUserId);
     this.makingOffer.delete(peerUserId);
     this.ignoreOffer.delete(peerUserId);
@@ -1051,6 +1165,7 @@ export class WebRtcVoiceEngine {
       this.rafId = null;
     }
     this.frameListeners.clear();
+    this.dataListeners.clear();
 
     if (this.transport) {
       for (const peerId of this.peers.keys()) {

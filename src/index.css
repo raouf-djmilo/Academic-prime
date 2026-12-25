@@ -247,9 +247,12 @@ body {
 .top-hud-fade {
   background: linear-gradient(
     180deg,
-    rgba(242, 244, 248, 0.98) 78%,
+    rgba(242, 244, 248, 1) 82%,
+    rgba(242, 244, 248, 0.85) 92%,
     rgba(242, 244, 248, 0) 100%
   );
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 /* Dynamic Streak Glass Bubble states */

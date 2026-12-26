@@ -32,6 +32,7 @@ interface ProfileHubProps {
   units: UnitModule[];
   selectedUnitId: string;
   coins?: number;
+  arcadeXp?: number;
   autoExpandRadar?: boolean;
   onRadarAutoExpanded?: () => void;
   onCoinsChange?: (nextCoins: number) => void;
@@ -71,6 +72,7 @@ export function ProfileHub({
   units,
   selectedUnitId,
   coins,
+  arcadeXp,
   autoExpandRadar = false,
   onRadarAutoExpanded,
   onCoinsChange,
@@ -478,6 +480,7 @@ export function ProfileHub({
         <ProfileSettingsStudio
           user={user}
           coins={coins}
+          arcadeXp={arcadeXp}
           appVersionLabel={APP_VERSION_LABEL}
           onCoinsChange={onCoinsChange}
           onSyncNow={onSyncNow}

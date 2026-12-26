@@ -1416,6 +1416,7 @@ export interface OpenRoomListingItem {
   hostAvatarUrl?: string;
   hostCardTheme?: string;
   hostAvatarFrame?: string;
+  hostCardSlots?: Partial<CardSlotsConfig>;
   totalRounds: number;
   roleMode: 'one_by_one' | 'random';
   paceMode: 'classic' | 'blitz';
@@ -1973,7 +1974,7 @@ export function buildGameHostSdk(params: {
 // ============================================================================
 // Revision 29: User Customization & Smart Notification Preferences Client
 // ============================================================================
-import type { UserCustomizationState } from './cardThemes';
+import type { CardSlotsConfig, UserCustomizationState } from './cardThemes';
 import { CARD_THEMES } from './cardThemes';
 
 const CUSTOMIZATION_CACHE_KEY = 'bandquest_user_customization_v1';
@@ -1989,6 +1990,12 @@ const DEFAULT_CUSTOMIZATION: UserCustomizationState = {
   profileCardTheme: 'frost_glass',
   roomCardTheme: 'frost_glass',
   avatarFrame: 'clean_ring',
+  cardSlots: {
+    avatarDeco: 'none',
+    nameplate: 'none',
+    cardCrown: 'none',
+    backdrop: 'none',
+  },
   ownedThemes: ['frost_glass', 'sky_aurora', 'emerald_pulse'],
   coins: 0,
 };
@@ -2008,6 +2015,10 @@ export function readUserCustomizationCache(): UserCustomizationState {
       dmPrefs: {
         ...DEFAULT_CUSTOMIZATION.dmPrefs,
         ...(parsed.dmPrefs || {}),
+      },
+      cardSlots: {
+        ...DEFAULT_CUSTOMIZATION.cardSlots,
+        ...(parsed.cardSlots || {}),
       },
       ownedThemes: Array.isArray(parsed.ownedThemes)
         ? parsed.ownedThemes
@@ -2146,13 +2157,30 @@ export async function equipCardCustomization(patch: {
   profileCardTheme?: string;
   roomCardTheme?: string;
   avatarFrame?: string;
+  cardSlots?: Partial<CardSlotsConfig>;
 }): Promise<{ ok: boolean; customization: UserCustomizationState; error?: string }> {
   const prev = readUserCustomizationCache();
+  const nextSlots: CardSlotsConfig = patch.cardSlots
+    ? { ...prev.cardSlots, ...patch.cardSlots }
+    : patch.profileCardTheme || patch.roomCardTheme
+    ? (() => {
+        const applied = patch.profileCardTheme || patch.roomCardTheme || 'frost_glass';
+        const isArt = CARD_THEMES.some((t) => t.id === applied && t.hasArtBundle);
+        const slotVal = isArt ? applied : 'none';
+        return {
+          avatarDeco: slotVal,
+          nameplate: slotVal,
+          cardCrown: slotVal,
+          backdrop: slotVal,
+        };
+      })()
+    : prev.cardSlots;
   const optimistic: UserCustomizationState = {
     ...prev,
     profileCardTheme: patch.profileCardTheme || prev.profileCardTheme,
     roomCardTheme: patch.roomCardTheme || prev.roomCardTheme,
     avatarFrame: patch.avatarFrame || prev.avatarFrame,
+    cardSlots: nextSlots,
   };
   writeUserCustomizationCache(optimistic);
 

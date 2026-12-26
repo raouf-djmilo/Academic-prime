@@ -9,8 +9,14 @@
   "rules": [
     {
       "type": "Data",
-      "globs": ["**/*.ttf", "**/*.png", "**/*.jpg"],
+      "globs": ["**/*.ttf"],
       "fallthrough": true
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "THEMES_BUCKET",
+      "bucket_name": "premium-academic-themes"
     }
   ],
   "vars": {

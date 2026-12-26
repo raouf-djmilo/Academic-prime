@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import jpeg from 'jpeg-js';
-import { buildFriendCardSvg, buildRoomCardSvg } from '../src/cardSvg';
+import { buildFriendCardSvg, buildRoomCardSvg, crownPlacementForTheme, crownYForTheme, wcagContrastRatio } from '../src/cardSvg';
 import {
   buildCanonicalSignPayload,
   computeHmacSha256Base64Url,
@@ -155,22 +155,43 @@ async function testRustResvgRendering(): Promise<void> {
   assert.deepEqual(Array.from(friendRendered.asPng().slice(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
   assert.ok(!roomSvg.includes('IELTS Arena') && !friendSvg.includes('IELTS Arena'));
 
-  // Test 3pc Layered Collectible Bundle (Royal Gold Crest) with real PNG/JPG data URIs
-  const assetDir = path.join(ROOT, 'assets/royal_gold_crest');
-  const rgcLayers = {
-    avatarDeco: `data:image/png;base64,${fs.readFileSync(path.join(assetDir, 'avatar_deco.png')).toString('base64')}`,
-    nameplate: `data:image/png;base64,${fs.readFileSync(path.join(assetDir, 'nameplate.png')).toString('base64')}`,
-    cardBackdrop: `data:image/jpeg;base64,${fs.readFileSync(path.join(assetDir, 'card_backdrop.jpg')).toString('base64')}`,
-    cardCrown: `data:image/png;base64,${fs.readFileSync(path.join(assetDir, 'card_crown.png')).toString('base64')}`,
+  // Revision 30.4 — Verify ZERO Online Dot (#10B981) on static Room VS Card & WCAG CR >= 7.0
+  assert.ok(!roomSvg.includes('fill="#10B981"'), 'Static Room VS Card must NOT include fake Online Dot');
+  assert.ok(wcagContrastRatio('#130B24', '#FDF4FF') >= 7.0, 'Neon Dragon Blaze CR must be >= 7.0');
+  assert.ok(wcagContrastRatio('#181A22', '#FFFBEB') >= 7.0, 'Royal Gold Crest CR must be >= 7.0');
+
+  // Test Decoupled R2-Staged Themes (Royal Gold Crest + Neon Dragon Blaze + Mix & Match!)
+  const r2Stage = process.env.R2_STAGE_DIR || path.join(ROOT, '..', '..', 'themes-src');
+  const loadLayers = (dir: string) => ({
+    avatarDeco: `data:image/png;base64,${fs.readFileSync(path.join(dir, 'avatar_deco.png')).toString('base64')}`,
+    nameplate: `data:image/png;base64,${fs.readFileSync(path.join(dir, 'nameplate.png')).toString('base64')}`,
+    cardBackdrop: `data:image/jpeg;base64,${fs.readFileSync(path.join(dir, 'card_backdrop.jpg')).toString('base64')}`,
+    cardCrown: `data:image/png;base64,${fs.readFileSync(path.join(dir, 'card_crown.png')).toString('base64')}`,
+  });
+  const rgcLayers = loadLayers(path.join(r2Stage, 'royal_gold_crest'));
+  const ndbLayers = loadLayers(path.join(r2Stage, 'neon_dragon_blaze'));
+
+  const renderPng = (svg: string) => {
+    const r = new Resvg(svg, {
+      fitTo: { mode: 'width', value: 800 },
+      font: { loadSystemFonts: false, fontBuffers: [boldFont], defaultFontFamily: 'Inter' },
+    });
+    const out = r.render();
+    const bytes = new Uint8Array(out.asPng());
+    out.free?.();
+    r.free?.();
+    return bytes;
   };
+
   const tRgc = Date.now();
   const rgcRoomSvg = buildRoomCardSvg({
     roomCode: 'VX30RG',
     gameTitle: 'VoxDuel',
-    skillLabel: 'Live Voice · 500 Topics',
+    skillLabel: '2R · 1-by-1 · Blitz',
     hostName: 'A7',
     hostRank: 'Gold',
     hostTokens: 120,
+    hostBand: 5.5,
     hostSeed: '829963074',
     opponentName: '',
     rewardTokens: 30,
@@ -178,37 +199,87 @@ async function testRustResvgRendering(): Promise<void> {
     frame: 'gold_crest',
     bundleLayers: rgcLayers,
   });
-  const rgcRoomBytes = new Resvg(rgcRoomSvg, {
-    fitTo: { mode: 'width', value: 800 },
-    font: { loadSystemFonts: false, fontBuffers: [boldFont], defaultFontFamily: 'Inter' },
-  }).render().asPng();
-  const rgcFriendSvg = buildFriendCardSvg({
+  const rgcRoomBytes = renderPng(rgcRoomSvg);
+  assert.ok(!rgcRoomSvg.includes('fill="#10B981"'), 'RGC Room card must NOT include Online Dot');
+  assert.ok(rgcRoomSvg.includes('2R · 1-by-1 · Blitz'), 'RGC Room card must display real rules pill');
+
+  const ndbRoomSvg = buildRoomCardSvg({
+    roomCode: 'ND2026',
+    gameTitle: 'VoxDuel',
+    skillLabel: '2R · 1-by-1 · Blitz',
+    hostName: 'A7 Djmilo',
+    hostRank: 'Bronze',
+    hostTokens: 66,
+    hostBand: 5.5,
+    hostSeed: '829963074',
+    opponentName: '',
+    rewardTokens: 30,
+    theme: 'neon_dragon_blaze',
+    frame: 'gold_crest',
+    bundleLayers: ndbLayers,
+    crownY: crownYForTheme('neon_dragon_blaze'),
+    crownPlacement: crownPlacementForTheme('neon_dragon_blaze'),
+  });
+  const ndbRoomBytes = renderPng(ndbRoomSvg);
+
+  // Mix & Match: Royal Gold Crown + Neon Dragon Avatar Frame + Neon Flame Nameplate!
+  const mixFriendSvg = buildFriendCardSvg({
     fromName: 'A7',
     username: 'Raoufa7',
     rankTier: 'Bronze',
-    tokens: 66,
+    tokens: 16,
+    arcadeXp: 114,
+    estimatedBand: 5.5,
     userSeed: '829963074',
-    theme: 'royal_gold_crest',
+    theme: 'neon_dragon_blaze',
     frame: 'gold_crest',
-    bundleLayers: rgcLayers,
+    bundleLayers: {
+      avatarDeco: ndbLayers.avatarDeco,
+      nameplate: ndbLayers.nameplate,
+      cardBackdrop: ndbLayers.cardBackdrop,
+      cardCrown: rgcLayers.cardCrown,
+    },
+    crownY: crownYForTheme('royal_gold_crest'),
+    crownPlacement: crownPlacementForTheme('royal_gold_crest'),
   });
-  const rgcFriendBytes = new Resvg(rgcFriendSvg, {
-    fitTo: { mode: 'width', value: 800 },
-    font: { loadSystemFonts: false, fontBuffers: [boldFont], defaultFontFamily: 'Inter' },
-  }).render().asPng();
+  const mixFriendBytes = renderPng(mixFriendSvg);
+
+  const ndbFriendSvg = buildFriendCardSvg({
+    fromName: 'A7 Djmilo',
+    username: 'a7djmilo',
+    rankTier: 'Bronze',
+    tokens: 66,
+    arcadeXp: 114,
+    estimatedBand: 5.5,
+    userSeed: '829963074',
+    theme: 'neon_dragon_blaze',
+    frame: 'gold_crest',
+    bundleLayers: ndbLayers,
+    crownY: crownYForTheme('neon_dragon_blaze'),
+    crownPlacement: crownPlacementForTheme('neon_dragon_blaze'),
+  });
+  const ndbFriendBytes = renderPng(ndbFriendSvg);
   const rgcMs = Date.now() - tRgc;
-  assert.ok(rgcRoomBytes.byteLength > 20_000 && rgcFriendBytes.byteLength > 20_000);
-  assert.ok(!/\bTokens\b/.test(rgcRoomSvg) && !/\bTokens\b/.test(rgcFriendSvg));
+  assert.ok(rgcRoomBytes.byteLength > 20_000 && ndbRoomBytes.byteLength > 20_000 && mixFriendBytes.byteLength > 20_000);
+  assert.ok(!/\bTokens\b/.test(rgcRoomSvg) && !/\bTokens\b/.test(ndbRoomSvg) && !/\bTokens\b/.test(mixFriendSvg));
+
+  // Revision 30.6 — Verify 3-layer zero-CPU physical fusion + ZERO runtime blur filters
+  for (const svgSample of [rgcRoomSvg, ndbRoomSvg, ndbFriendSvg, mixFriendSvg]) {
+    assert.ok(svgSample.includes('BackAura') && svgSample.includes('LitRim') && svgSample.includes('TopSpill'), 'Must include 3-layer fusion gradients');
+    assert.ok(!/feGaussianBlur|feDropShadow|<filter\b/i.test(svgSample), 'Must NOT use runtime SVG blur/drop-shadow filters');
+  }
 
   // Optional visual preview dump when PREVIEW_DIR env var is set
   if (process.env.PREVIEW_DIR) {
     fs.mkdirSync(process.env.PREVIEW_DIR, { recursive: true });
-    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'rgc_room_preview.png'), rgcRoomBytes);
-    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'rgc_friend_preview.png'), rgcFriendBytes);
+    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'rgc_room_v306.png'), rgcRoomBytes);
+    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'ndb_room_v306.png'), ndbRoomBytes);
+    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'ndb_profile_v306.png'), ndbFriendBytes);
+    fs.writeFileSync(path.join(process.env.PREVIEW_DIR, 'mix_friend_v306.png'), mixFriendBytes);
   }
 
   console.log(
-    `PASS Rust @resvg/resvg-wasm render: 800x420 PNG=${(pngBytes.byteLength / 1024).toFixed(1)}KB, JPEG=${(jpgEncoded.data.byteLength / 1024).toFixed(1)}KB in ${elapsedMs}ms | 3pc RoyalGoldCrest room=${(rgcRoomBytes.byteLength / 1024).toFixed(1)}KB friend=${(rgcFriendBytes.byteLength / 1024).toFixed(1)}KB in ${rgcMs}ms`
+    `PASS Rust @resvg/resvg-wasm render: 800x420 PNG=${(pngBytes.byteLength / 1024).toFixed(1)}KB, JPEG=${(jpgEncoded.data.byteLength / 1024).toFixed(1)}KB in ${elapsedMs}ms | RGC+NDB+MixMatch (4 cards) in ${rgcMs}ms`
   );
 }
 

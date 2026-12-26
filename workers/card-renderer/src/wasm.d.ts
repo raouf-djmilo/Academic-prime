@@ -3,21 +3,6 @@ declare module '@resvg/resvg-wasm/index_bg.wasm' {
   export default wasmModule;
 }
 
-declare module '*.ttf' {
-  const fontBuffer: ArrayBuffer;
-  export default fontBuffer;
-}
-
-declare module '*.png' {
-  const pngBuffer: ArrayBuffer;
-  export default pngBuffer;
-}
-
-declare module '*.jpg' {
-  const jpgBuffer: ArrayBuffer;
-  export default jpgBuffer;
-}
-
 declare module 'jpeg-js' {
   export interface RawImageData<T> {
     data: T;
@@ -30,4 +15,8 @@ declare module 'jpeg-js' {
     height: number;
   }
   export function encode(imgData: RawImageData<Uint8Array>, quality?: number): EncodedImage;
+}
+
+interface Env {
+  CARD_RENDER_SECRET?: string;
 }

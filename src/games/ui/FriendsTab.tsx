@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AtSign, Check, Clock, Ghost, Search, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { requestTelegramWriteAccess } from '../core/inviteClient';
-import { getBundleAssets } from '../core/cardThemes';
+import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import {
   cancelFriendRequest,
   getUserCustomization,
@@ -685,7 +685,7 @@ export function FriendsTab({
                   : pStatus === 'away'
                   ? 'text-[#D97706]'
                   : 'text-[#64748B]';
-              const fAssets = getBundleAssets(friend.profileCardTheme);
+              const fAssets = resolveEffectiveBundleAssets(friend.profileCardTheme, friend.cardSlots);
               const hasNameplate = Boolean(fAssets?.nameplate);
 
               return (

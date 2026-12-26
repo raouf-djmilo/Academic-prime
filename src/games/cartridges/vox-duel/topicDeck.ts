@@ -558,30 +558,33 @@ export const VOX_TOPIC_DECK: TopicCard[] = [
 let _packTopics: TopicCard[] | null = null;
 const _baseById = new Map<string, TopicCard>(VOX_TOPIC_DECK.map((t) => [t.id, t]));
 const _packById = new Map<string, TopicCard>();
+let _topicsLoadPromise: Promise<TopicCard[]> | null = null;
 
-export function registerPackTopics(
-  rows: Array<{
-    id: string;
-    title: string;
-    category: string;
-    beta: number;
-    cefr: 'A2' | 'B1' | 'B2' | 'C1';
-    hlrFocus: string[];
-    hint: string;
-  }>
-): void {
+export interface SlimTopic500Row {
+  id: string;
+  title: string;
+  category: string;
+  promptHint?: string;
+  hint?: string;
+  beta: number;
+  cefr: 'A2' | 'B1' | 'B2' | 'C1';
+  hlrFocus: string[];
+}
+
+export function registerPackTopics(rows: SlimTopic500Row[]): void {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const hydrated: TopicCard[] = [];
   _packById.clear();
   for (const r of rows) {
     const existing = _baseById.get(r.id);
+    const resolvedHint = r.promptHint || r.hint || 'Ask a clear, specific question about this topic.';
     const card: TopicCard = existing
       ? { ...existing, cefr: r.cefr, beta: r.beta, hlrFocus: r.hlrFocus }
       : {
           id: r.id,
           title: r.title,
           category: (r.category as TopicCard['category']) || 'Daily Life',
-          hint: r.hint || 'Ask a clear, specific question about this topic.',
+          hint: resolvedHint,
           exampleStarter: 'How do you usually think about...',
           cefr: r.cefr,
           beta: r.beta,
@@ -596,6 +599,35 @@ export function registerPackTopics(
     _packById.set(r.id, card);
   }
   _packTopics = hydrated;
+}
+
+/**
+ * Lazy-loads public/packs/topics-500.json once into memory (0 KB added to boot bundle).
+ * Falls back silently to the built-in 44 VOX_TOPIC_DECK entries when offline/unavailable.
+ */
+export async function loadTopics500Lazy(): Promise<TopicCard[]> {
+  if (_packTopics && _packTopics.length >= 44) return _packTopics;
+  if (_topicsLoadPromise) return _topicsLoadPromise;
+  if (typeof fetch === 'undefined') return VOX_TOPIC_DECK;
+
+  _topicsLoadPromise = (async () => {
+    try {
+      const resp = await fetch('./packs/topics-500.json');
+      if (!resp.ok) return VOX_TOPIC_DECK;
+      const rows = (await resp.json()) as SlimTopic500Row[];
+      if (Array.isArray(rows) && rows.length >= 44) {
+        registerPackTopics(rows);
+        return _packTopics || VOX_TOPIC_DECK;
+      }
+      return VOX_TOPIC_DECK;
+    } catch {
+      return VOX_TOPIC_DECK;
+    } finally {
+      _topicsLoadPromise = null;
+    }
+  })();
+
+  return _topicsLoadPromise;
 }
 
 export function getActiveTopicPool(category?: string): TopicCard[] {

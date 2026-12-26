@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "premium-academic-vox-audit",
+  "main": "src/index.ts",
+  "workers_dev": true,
+  "preview_urls": false,
+  "compatibility_date": "2026-04-01",
+  "vars": {
+    "GEMINI_MODEL": "gemini-3.5-flash-lite",
+    "MAX_AUDIO_BYTES": "262144",
+    "MAX_AUDIO_SEC": "12",
+    "ALLOWED_ORIGINS": "https://tgcloud.ai,https://*.tgcloud.ai,https://web.telegram.org,http://localhost:3000,http://127.0.0.1:3000"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}

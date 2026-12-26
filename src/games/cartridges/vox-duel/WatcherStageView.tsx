@@ -6,7 +6,6 @@ import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
 import { Clock, Eye, Headphones, Lock, Sparkles } from 'lucide-react';
 import { LiveWaveform120 } from './LiveWaveform120';
 import { RoundVerdictView } from './RoundVerdictView';
-import { computeKaraokeHitIndices } from './speechScoring';
 import type { AnswerAuditResult, AskerAuditResult, TopicCard, VoxPhase } from './types';
 
 interface WatcherStageViewProps {
@@ -23,7 +22,6 @@ interface WatcherStageViewProps {
   isLocked: boolean;
   actorRecording: boolean;
   getActorLiveLevel: () => number;
-  actorTranscriptPreview: string;
   askerVerdict: AskerAuditResult | null;
   answerVerdict: AnswerAuditResult | null;
   continueLabel?: string;
@@ -45,7 +43,6 @@ export function WatcherStageView({
   isLocked,
   actorRecording,
   getActorLiveLevel,
-  actorTranscriptPreview,
   askerVerdict,
   answerVerdict,
   continueLabel = 'Continue',
@@ -65,12 +62,12 @@ export function WatcherStageView({
         ? [
             { key: 'write', label: '1 Write' },
             { key: 'speak', label: '2 Speak' },
-            { key: 'audit', label: '3 Audit' },
+            { key: 'results', label: '3 Results' },
           ]
         : [
             { key: 'write', label: '1 Answer' },
             { key: 'speak', label: '2 Speak' },
-            { key: 'audit', label: '3 Audit' },
+            { key: 'results', label: '3 Results' },
           ],
     [actorRole]
   );
@@ -98,11 +95,6 @@ export function WatcherStageView({
     return out;
   }, [liveText]);
 
-  const karaokeHits = useMemo(
-    () => computeKaraokeHitIndices(liveText, actorTranscriptPreview),
-    [liveText, actorTranscriptPreview]
-  );
-
   const activeVerdict =
     phase === 'ANSWERER_VERDICT' ? answerVerdict : askerVerdict;
 
@@ -122,7 +114,7 @@ export function WatcherStageView({
       {/* Unified Compact Top Bar */}
       <div className="flex items-center justify-between gap-2">
         <div
-          className="inline-flex items-center gap-0.5 p-1 rounded-full bg-white/88 backdrop-blur-md border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.04)] shrink-0"
+          className="inline-flex items-center gap-0.5 p-1 rounded-full bg-white/94 border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.04)] shrink-0"
           role="tablist"
           aria-label="Opponent turn progress"
         >
@@ -151,7 +143,7 @@ export function WatcherStageView({
         </div>
 
         {scoreboard ? (
-          <div className="h-7 px-2.5 rounded-full bg-white/90 backdrop-blur-md border border-slate-900/10 text-[10px] font-black inline-flex items-center gap-1 num-tabular shrink-0 shadow-[0_2px_8px_rgba(15,23,42,0.04)] min-w-0 max-w-[54%]">
+          <div className="h-7 px-2.5 rounded-full bg-white/95 border border-slate-900/10 text-[10px] font-black inline-flex items-center gap-1 num-tabular shrink-0 shadow-[0_2px_8px_rgba(15,23,42,0.04)] min-w-0 max-w-[54%]">
             <span className="text-[#0F172A] shrink-0">R{round}/{totalRounds}</span>
             <span className="text-[#CBD5E1]">·</span>
             <span className="text-[#0284C7] shrink-0">You {scoreboard.myTotal}</span>
@@ -161,7 +153,7 @@ export function WatcherStageView({
             </span>
           </div>
         ) : (
-          <span className="h-7 px-2.5 rounded-full bg-white/88 backdrop-blur-md border border-slate-900/10 text-[10px] font-black text-[#475569] inline-flex items-center gap-1.5 shrink-0 num-tabular">
+          <span className="h-7 px-2.5 rounded-full bg-white/94 border border-slate-900/10 text-[10px] font-black text-[#475569] inline-flex items-center gap-1.5 shrink-0 num-tabular">
             <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: roleAccent }} />
             <span>R{round}/{totalRounds}</span>
           </span>
@@ -169,7 +161,7 @@ export function WatcherStageView({
       </div>
 
       {/* Topic Header Card */}
-      <div className="rounded-3xl bg-white/90 backdrop-blur-md border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+      <div className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_20px_rgba(15,23,42,0.05)] px-3.5 py-2.5 flex items-center justify-between gap-2.5">
         <div className="min-w-0 space-y-0.5">
           <div
             className={`flex items-center gap-1.5 text-[9.5px] font-black uppercase tracking-wider ${
@@ -202,7 +194,7 @@ export function WatcherStageView({
       </div>
 
       {actorRole === 'answerer' && questionContext && (
-        <div className="rounded-2xl bg-[#F0F9FF]/95 backdrop-blur-md border border-[#BAE6FD] px-3.5 py-2">
+        <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3.5 py-2">
           <p className="text-[9.5px] font-black uppercase tracking-wider text-[#0284C7]">
             Your Question
           </p>
@@ -221,7 +213,7 @@ export function WatcherStageView({
             animate={stageMotion.animate}
             exit={stageMotion.exit}
             transition={stageTransition}
-            className="rounded-3xl bg-[#F0FDF4]/95 backdrop-blur-md border border-[#86EFAC] shadow-[0_10px_28px_rgba(16,185,129,0.08)] p-5 text-center space-y-2"
+            className="rounded-3xl bg-[#F0FDF4] border border-[#86EFAC] shadow-[0_8px_22px_rgba(16,185,129,0.07)] p-5 text-center space-y-2"
           >
             <p className="text-[10px] font-black uppercase tracking-widest text-[#15803D]">
               Round {round} Topic
@@ -240,7 +232,7 @@ export function WatcherStageView({
             animate={stageMotion.animate}
             exit={stageMotion.exit}
             transition={stageTransition}
-            className="rounded-3xl bg-white/92 backdrop-blur-md border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-3.5 space-y-2.5"
+            className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-3.5 space-y-2.5"
           >
             <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-[#64748B]">
               <span className="inline-flex items-center gap-1.5">
@@ -258,27 +250,16 @@ export function WatcherStageView({
                   className="num-tabular"
                   style={{ color: actorRole === 'asker' ? '#0284C7' : '#059669' }}
                 >
-                  {karaokeHits.size}/{tokens.length}
+                  {tokens.length} words
                 </span>
               )}
             </div>
 
             <div className="min-h-[76px] rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex items-center">
               {tokens.length > 0 && isSpeaking ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {tokens.map((tok, idx) => (
-                    <span
-                      key={`${tok}-${idx}`}
-                      className={`rounded-xl px-2.5 py-1 text-[14.5px] font-black border transition-colors duration-150 ${
-                        karaokeHits.has(idx)
-                          ? 'bg-[#DCFCE7] border-[#4ADE80] text-[#14532D]'
-                          : 'bg-white border-[#E2E8F0] text-[#0F172A]'
-                      }`}
-                    >
-                      {tok}
-                    </span>
-                  ))}
-                </div>
+                <p className="text-[15px] font-black text-[#0F172A] leading-snug">
+                  {tokens.join(' ')}
+                </p>
               ) : liveText.trim() ? (
                 <p className="text-[15px] font-black text-[#0F172A] leading-snug">
                   {liveText}
@@ -303,11 +284,6 @@ export function WatcherStageView({
                   getLevel={getActorLiveLevel}
                   accentColor={roleAccent}
                 />
-                {actorTranscriptPreview && (
-                  <p className="text-[11.5px] font-bold text-[#0369A1] text-center leading-snug">
-                    &ldquo;{actorTranscriptPreview}&rdquo;
-                  </p>
-                )}
               </div>
             )}
 
@@ -315,7 +291,7 @@ export function WatcherStageView({
               <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-black text-[#0284C7]">
                 <Sparkles className="w-4 h-4 animate-pulse" />
                 <span>
-                  Evaluating {actorName}&apos;s {actorRole === 'asker' ? 'question' : 'answer'}...
+                  Preparing {actorName}&apos;s {actorRole === 'asker' ? 'question' : 'answer'} results...
                 </span>
               </div>
             )}
@@ -328,31 +304,12 @@ export function WatcherStageView({
             role={actorRole}
             auditResult={activeVerdict}
             writtenText={liveText}
-            comparison={scoreboard}
-            transitionStatus={
-              actorRole === 'asker'
-                ? `${actorName}'s question is ready — your turn to answer.`
-                : round >= totalRounds
-                ? `Round ${round} complete — ready for match result.`
-                : `Round ${round} complete — Next Round ready.`
-            }
+            onContinue={phase === 'ANSWERER_VERDICT' ? onAcknowledgeContinue : undefined}
+            continueLabel={continueLabel}
             transitionCountdownSec={transitionCountdownSec}
           />
         )}
       </AnimatePresence>
-
-      {isVerdict && phase === 'ANSWERER_VERDICT' && (
-        <button
-          type="button"
-          onClick={onAcknowledgeContinue}
-          className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black"
-          style={{ ['--lip-color' as string]: '#0284C7' }}
-        >
-          {transitionCountdownSec && transitionCountdownSec > 0
-            ? `${continueLabel} (${transitionCountdownSec}s)`
-            : continueLabel}
-        </button>
-      )}
     </div>
   );
 }

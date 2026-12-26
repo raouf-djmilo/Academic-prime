@@ -57,6 +57,7 @@ interface GamesHubProps {
   onPendingRequestsCountChange?: (count: number) => void;
   onGameProfileChange?: (profile: GameProfile) => void;
   onActiveRoomChange?: (roomCode: string | null) => void;
+  onMatchActiveChange?: (active: boolean) => void;
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
 }
 
@@ -91,6 +92,7 @@ export function GamesHub({
   onPendingRequestsCountChange,
   onGameProfileChange,
   onActiveRoomChange,
+  onMatchActiveChange,
   onSaveToSrs,
 }: GamesHubProps) {
   const [section, setSection] = useState<'arena' | 'rooms' | 'friends'>(
@@ -191,6 +193,13 @@ export function GamesHub({
   useEffect(() => {
     onActiveRoomChange?.(activeRoom?.roomCode || null);
   }, [activeRoom?.roomCode, onActiveRoomChange]);
+
+  useEffect(() => {
+    onMatchActiveChange?.(Boolean(activeRoom || activeGhost));
+    return () => {
+      onMatchActiveChange?.(false);
+    };
+  }, [activeRoom, activeGhost, onMatchActiveChange]);
 
   const loadHub = useCallback(async () => {
     const res = await getGameFriendsAndRooms();

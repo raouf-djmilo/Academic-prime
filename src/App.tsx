@@ -131,6 +131,7 @@ export default function App() {
     };
   });
   const [gamesMounted, setGamesMounted] = useState<boolean>(() => activeTab === 'games');
+  const [inActiveMatch, setInActiveMatch] = useState(false);
   const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
@@ -254,7 +255,7 @@ export default function App() {
     };
 
     poll();
-    const timer = window.setInterval(poll, 3000);
+    const timer = window.setInterval(poll, 6000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -672,6 +673,7 @@ export default function App() {
                       );
                     }
                   }}
+                  onMatchActiveChange={setInActiveMatch}
                   onSaveToSrs={handleSaveToSrs}
                 />
               </Suspense>
@@ -701,6 +703,7 @@ export default function App() {
                 units={UNIT_MODULES}
                 selectedUnitId={selectedUnitId}
                 coins={gameHudStats.coins}
+                arcadeXp={gameHudStats.arcadeXp}
                 onCoinsChange={(nextCoins) =>
                   setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
                 }
@@ -750,12 +753,14 @@ export default function App() {
         )}
       </main>
 
-      <BottomNav
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        dueVocabCount={dueVocabCount}
-        pendingGamesCount={pendingGamesCount}
-      />
+      {!inActiveMatch && (
+        <BottomNav
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          dueVocabCount={dueVocabCount}
+          pendingGamesCount={pendingGamesCount}
+        />
+      )}
 
       <InviteGlassModal
         invite={incomingInvite}

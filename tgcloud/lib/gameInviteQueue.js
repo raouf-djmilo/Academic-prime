@@ -8,7 +8,10 @@ import { and, desc, eq, gt, lt } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
+import { normalizeCardSlots, pickPaletteTheme } from './cardThemes.js';
+import { resolveDisplayBand } from './displayBand.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
+import { formatRoomRulesPill } from './shareCards.js';
 import { sendGuardedBotDm } from './notificationRouter.js';
 import { getPresenceMap, isUserOnline } from './gamePresence.js';
 import { computeRankTier, normalizeRoomCode } from './gameUtils.js';
@@ -77,18 +80,36 @@ async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
     ],
   };
 
+  const hostTheme = typeof hostMeta === 'object' ? hostMeta.roomCardTheme || 'frost_glass' : 'frost_glass';
+  const hostSlots =
+    typeof hostMeta === 'object' && hostMeta.cardSlots
+      ? normalizeCardSlots(hostMeta.cardSlots, hostTheme)
+      : normalizeCardSlots({}, hostTheme);
+  const rulesPill =
+    typeof hostMeta === 'object' && hostMeta.configJson
+      ? formatRoomRulesPill(hostMeta.configJson)
+      : '2R · 1-by-1 · Classic';
+
   const cardUrl = buildExternalCardImageUrl(
     'room',
     {
       roomCode: inviteRow.roomCode,
       gameTitle,
+      skillLabel: rulesPill,
+      rules: rulesPill,
+      hostBand: typeof hostMeta === 'object' ? hostMeta.hostBand : undefined,
       hostName,
       hostRank: typeof hostMeta === 'object' ? hostMeta.rankTier || 'Bronze' : 'Bronze',
       hostTokens: typeof hostMeta === 'object' ? Number(hostMeta.tokens || 0) : 0,
       hostAvatarUrl: typeof hostMeta === 'object' ? hostMeta.avatarUrl || '' : '',
       hostSeed: String(inviteRow.hostUserId),
-      theme: typeof hostMeta === 'object' ? hostMeta.roomCardTheme || 'frost_glass' : 'frost_glass',
+      theme: pickPaletteTheme(hostSlots, hostTheme),
       frame: typeof hostMeta === 'object' ? hostMeta.avatarFrame || 'clean_ring' : 'clean_ring',
+      deco: hostSlots.avatarDeco,
+      np: hostSlots.nameplate,
+      crown: hostSlots.cardCrown,
+      bg: hostSlots.backdrop,
+      v: '306',
     },
     env
   );
@@ -125,10 +146,12 @@ async function hydrateInvite(row) {
     hostPhotoUrl: photoUrl,
     hostAvatarUrl: photoUrl,
     hostArcadeXp: hostXp,
+    hostBand: resolveDisplayBand(host, hostProfile),
     hostTokens: Number(hostProfile?.tokens || 0),
     hostRankTier: hostProfile?.rankTier || computeRankTier(hostXp),
     hostCardTheme: hostProfile?.roomCardTheme || 'frost_glass',
     hostAvatarFrame: hostProfile?.avatarFrame || 'clean_ring',
+    hostCardSlots: normalizeCardSlots(hostProfile?.cardSlotsJson, hostProfile?.roomCardTheme || 'frost_glass'),
     targetUserId: String(row.targetUserId),
     channel: row.channel,
     status: row.status,
@@ -213,6 +236,7 @@ export async function handleSendGameInvite(ctx, payload = {}) {
   let dmSent = false;
   let deliveryStatus = 'in_app_queued';
   if (!targetOnline) {
+    const roomRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, roomCode)).get().catch(() => null);
     dmSent = await sendBotDmInvite(
       row,
       {
@@ -220,8 +244,11 @@ export async function handleSendGameInvite(ctx, payload = {}) {
         rankTier: hydrated.hostRankTier,
         tokens: hydrated.hostTokens,
         avatarUrl: hydrated.hostAvatarUrl,
+        hostBand: hydrated.hostBand,
         roomCardTheme: hydrated.hostCardTheme,
         avatarFrame: hydrated.hostAvatarFrame,
+        cardSlots: hydrated.hostCardSlots,
+        configJson: roomRow?.configJson || '{}',
       },
       await getRuntimeEnv(ctx)
     );
@@ -261,6 +288,7 @@ export async function escalateUnackedInvites(nowMs = Date.now(), env = {}) {
       .run();
     const host = await db.select().from(users).where(eq(users.telegramId, Number(inv.hostUserId))).get();
     const hostProfile = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(inv.hostUserId))).get();
+    const roomRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, inv.roomCode)).get().catch(() => null);
     const hostXp = Number(hostProfile?.arcadeXp || 0);
     await sendBotDmInvite(
       inv,
@@ -269,8 +297,11 @@ export async function escalateUnackedInvites(nowMs = Date.now(), env = {}) {
         rankTier: hostProfile?.rankTier || computeRankTier(hostXp),
         tokens: Number(hostProfile?.tokens || 0),
         avatarUrl: host?.photoUrl || '',
+        hostBand: resolveDisplayBand(host, hostProfile),
         roomCardTheme: hostProfile?.roomCardTheme || 'frost_glass',
         avatarFrame: hostProfile?.avatarFrame || 'clean_ring',
+        cardSlots: normalizeCardSlots(hostProfile?.cardSlotsJson, hostProfile?.roomCardTheme || 'frost_glass'),
+        configJson: roomRow?.configJson || '{}',
       },
       env
     );

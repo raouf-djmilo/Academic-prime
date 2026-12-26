@@ -2,6 +2,198 @@
 // Supports real circular-clipped Telegram avatars with automatic gradient initials fallback,
 // plus 5 Discord-style themes & 4 avatar frames mirrored from src/games/core/cardThemes.ts (Revision 29).
 
+// Revision 30.6 — per-crown placement geometry.
+// Flame crowns (neon_dragon_blaze) use an exact-fit 800x280 mantle at (0,0) covering top + corners + side wrap.
+// Garland crowns (royal_gold_crest) perch over the top edge at (44,-18,712,187).
+export interface CrownPlacement {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function crownYForTheme(themeId?: string): number {
+  return themeId === 'neon_dragon_blaze' ? 0 : -18;
+}
+
+export function crownPlacementForTheme(themeId?: string): CrownPlacement {
+  if (themeId === 'neon_dragon_blaze') {
+    return { x: 0, y: 0, w: 800, h: 280 };
+  }
+  return { x: 44, y: -18, w: 712, h: 187 };
+}
+
+// Raised-Cosine 7-stop ramp for seam-free ambient nameplate blending (0 ms CPU, zero SVG blur filters).
+const RAISED_COSINE_STEPS = [
+  { t: 0.0, w: 1.0 },
+  { t: 0.16, w: 0.94 },
+  { t: 0.33, w: 0.75 },
+  { t: 0.5, w: 0.5 },
+  { t: 0.67, w: 0.25 },
+  { t: 0.84, w: 0.06 },
+  { t: 1.0, w: 0.0 },
+] as const;
+
+function buildRaisedCosineStops(
+  colorHex: string,
+  startPct: number,
+  endPct: number,
+  reverse = false,
+  peakOpacity = 1
+): string {
+  const c = escapeXml(colorHex);
+  return RAISED_COSINE_STEPS.map(({ t, w }) => {
+    const offset = startPct + (endPct - startPct) * t;
+    const op = (reverse ? 1 - w : w) * peakOpacity;
+    return `<stop offset="${offset.toFixed(1)}%" stop-color="${c}" stop-opacity="${op.toFixed(2)}"/>`;
+  }).join('');
+}
+
+interface CardFusionParams {
+  prefix: string;
+  theme: ThemeSpec;
+  hasCrown: boolean;
+  panelX: number;
+  panelTop: number;
+  panelW: number;
+  panelH: number;
+  footerX: number;
+  footerY: number;
+  footerW: number;
+}
+
+// Revision 30.6 — 3-Layer Physical Card-Skin Fusion (<linearGradient> / <radialGradient> only, 0 ms CPU):
+// 1) Back Aura behind the top edge  2) Lit Rim Gradient Stroke (0.72 -> 0.10)  3) Top Ambient Spill (0.18 -> 0 at 32%)
+// Plus seamless 4-sided Raised-Cosine ambient Nameplate mask (zero sharp pill/rect border).
+function buildCardFusionDefs(p: CardFusionParams): string {
+  const { prefix, theme, hasCrown, panelX, panelTop, panelW, panelH, footerY } = p;
+  const isLit = theme.isDark || hasCrown;
+  const auraPeak = theme.isDark ? (hasCrown ? 0.42 : 0.28) : 0.16;
+  const auraMid = theme.isDark ? (hasCrown ? 0.22 : 0.12) : 0.07;
+  const rimTop = isLit ? (hasCrown ? 0.72 : 0.56) : 0.42;
+  const rimMid = isLit ? (hasCrown ? 0.34 : 0.26) : 0.22;
+  const rimBot = isLit ? 0.1 : 0.18;
+  const rimBotColor = isLit ? theme.accentPrimary : theme.borderColor;
+  const spillTop = isLit ? 0.18 : 0.08;
+  const spillMid = isLit ? 0.07 : 0.03;
+  const sideSpillPeak = isLit ? (hasCrown ? 0.14 : 0.06) : 0.04;
+  const surface = escapeXml(theme.cardSurface);
+  const accent1 = escapeXml(theme.accentPrimary);
+  const accent2 = escapeXml(theme.accentSecondary);
+  const npX = panelX + 4;
+  const npW = panelW - 8;
+  const npY = footerY - 12;
+  const npH = 58;
+  const verticalFadeId = prefix === 'rm' ? 'footerFadeV' : 'frFadeV';
+
+  return `<radialGradient id="${prefix}BackAura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="${accent1}" stop-opacity="${auraPeak.toFixed(2)}"/>
+      <stop offset="40%" stop-color="${accent2}" stop-opacity="${auraMid.toFixed(2)}"/>
+      <stop offset="74%" stop-color="${accent1}" stop-opacity="${(auraMid * 0.32).toFixed(2)}"/>
+      <stop offset="100%" stop-color="${accent2}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="${prefix}LitRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${accent1}" stop-opacity="${rimTop.toFixed(2)}"/>
+      <stop offset="22%" stop-color="${accent1}" stop-opacity="${(rimTop * 0.78).toFixed(2)}"/>
+      <stop offset="45%" stop-color="${accent2}" stop-opacity="${rimMid.toFixed(2)}"/>
+      <stop offset="76%" stop-color="${escapeXml(rimBotColor)}" stop-opacity="${(rimBot * 1.4).toFixed(2)}"/>
+      <stop offset="100%" stop-color="${escapeXml(rimBotColor)}" stop-opacity="${rimBot.toFixed(2)}"/>
+    </linearGradient>
+    <linearGradient id="${prefix}TopSpill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="${accent1}" stop-opacity="${spillTop.toFixed(2)}"/>
+      <stop offset="32%" stop-color="${accent1}" stop-opacity="${spillMid.toFixed(2)}"/>
+      <stop offset="68%" stop-color="${accent2}" stop-opacity="${(spillMid * 0.36).toFixed(2)}"/>
+      <stop offset="94%" stop-color="${accent2}" stop-opacity="0"/>
+      <stop offset="100%" stop-color="${accent2}" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="${prefix}SideSpill" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="${accent1}" stop-opacity="${sideSpillPeak.toFixed(2)}"/>
+      <stop offset="55%" stop-color="${accent2}" stop-opacity="${(sideSpillPeak * 0.38).toFixed(2)}"/>
+      <stop offset="100%" stop-color="${accent2}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="${prefix}FadeL" x1="0" y1="0" x2="1" y2="0">
+      ${buildRaisedCosineStops(surface, 0, 38)}
+    </linearGradient>
+    <linearGradient id="${prefix}FadeR" x1="0" y1="0" x2="1" y2="0">
+      ${buildRaisedCosineStops(surface, 74, 100, true)}
+    </linearGradient>
+    <linearGradient id="${verticalFadeId}" x1="0" y1="0" x2="0" y2="1">
+      ${buildRaisedCosineStops(surface, 0, 36)}
+      ${buildRaisedCosineStops(surface, 72, 100, true)}
+    </linearGradient>
+    <clipPath id="${prefix}PanelClip"><rect x="${panelX}" y="${panelTop}" width="${panelW}" height="${panelH}" rx="30"/></clipPath>
+    <clipPath id="${prefix}NpClip"><rect x="${npX}" y="${npY}" width="${npW}" height="${npH}"/></clipPath>`;
+}
+
+function buildCardSurfaceFusionLayers(p: CardFusionParams, hasArtBackdrop: boolean): string {
+  const { prefix, theme, hasCrown, panelX, panelTop, panelW, panelH } = p;
+  const spillH = Math.round(panelH * 0.34);
+  const auraCy = panelTop + (hasCrown ? 14 : 26);
+  return `<!-- Layer 1.5: Soft Back Aura tying skin into backdrop (0 ms CPU) -->
+  <ellipse cx="400" cy="${auraCy}" rx="${hasCrown ? 404 : 380}" ry="${hasCrown ? 116 : 96}" fill="url(#${prefix}BackAura)"/>
+
+  <!-- Layer 2: Card Surface + Top Ambient Spill + Side Shoulder Bounce -->
+  <rect x="${panelX}" y="${panelTop + 7}" width="${panelW}" height="${panelH}" rx="30" fill="#000000" fill-opacity="0.34"/>
+  <rect x="${panelX}" y="${panelTop}" width="${panelW}" height="${panelH}" rx="30" fill="${escapeXml(theme.cardSurface)}" fill-opacity="${hasArtBackdrop ? '0.95' : '1'}"/>
+  <g clip-path="url(#${prefix}PanelClip)">
+    <rect x="${panelX}" y="${panelTop}" width="${panelW}" height="${spillH}" fill="url(#${prefix}TopSpill)"/>
+    <ellipse cx="${panelX + 10}" cy="${panelTop + 56}" rx="128" ry="96" fill="url(#${prefix}SideSpill)"/>
+    <ellipse cx="${panelX + panelW - 10}" cy="${panelTop + 56}" rx="128" ry="96" fill="url(#${prefix}SideSpill)"/>
+  </g>
+  <rect x="${panelX}" y="${panelTop}" width="${panelW}" height="${panelH}" rx="30" fill="none" stroke="url(#${prefix}LitRim)" stroke-width="1.5"/>`;
+}
+
+function buildAmbientNameplateMarkup(
+  prefix: string,
+  nameplateUri: string,
+  panelX: number,
+  panelW: number,
+  footerY: number,
+  isDark: boolean
+): string {
+  const npX = panelX + 4;
+  const npW = panelW - 8;
+  const npY = footerY - 12;
+  const npH = 58;
+  const verticalFadeId = prefix === 'rm' ? 'footerFadeV' : 'frFadeV';
+  return `<g clip-path="url(#${prefix}PanelClip)">
+    <g clip-path="url(#${prefix}NpClip)">
+      <image href="${nameplateUri}" x="${npX}" y="${npY}" width="${npW}" height="${npH}" opacity="${isDark ? '0.86' : '0.90'}" preserveAspectRatio="xMidYMid slice"/>
+      <rect x="${npX}" y="${npY}" width="${npW}" height="${npH}" fill="url(#${prefix}FadeL)"/>
+      <rect x="${npX}" y="${npY}" width="${npW}" height="${npH}" fill="url(#${prefix}FadeR)"/>
+      <rect x="${npX}" y="${npY}" width="${npW}" height="${npH}" fill="url(#${verticalFadeId})"/>
+    </g>
+  </g>`;
+}
+
+// WCAG 2.1 Auto-Contrast helper (ensures CR >= 7.0 readability on any light/dark card theme)
+function hexToLinearChannel(c: number): number {
+  const s = c / 255;
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+export function relativeLuminance(hex: string): number {
+  const clean = String(hex || '#111827').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((ch) => ch + ch).join('') : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 0;
+  const g = parseInt(full.slice(2, 4), 16) || 0;
+  const b = parseInt(full.slice(4, 6), 16) || 0;
+  return 0.2126 * hexToLinearChannel(r) + 0.7152 * hexToLinearChannel(g) + 0.0722 * hexToLinearChannel(b);
+}
+
+export function wcagContrastRatio(hexA: string, hexB: string): number {
+  const la = relativeLuminance(hexA);
+  const lb = relativeLuminance(hexB);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+export function ensureHighContrastText(bgHex: string, preferredHex: string, minRatio = 7.0): string {
+  if (wcagContrastRatio(bgHex, preferredHex) >= minRatio) return preferredHex;
+  const darkCr = wcagContrastRatio(bgHex, '#0F172A');
+  const lightCr = wcagContrastRatio(bgHex, '#FFFFFF');
+  return lightCr >= darkCr ? '#FFFFFF' : '#0F172A';
+}
+
 const AVATAR_GRADIENTS: ReadonlyArray<readonly [string, string]> = [
   ['#0EA5E9', '#0284C7'],
   ['#10B981', '#059669'],
@@ -60,6 +252,31 @@ const THEMES: Record<string, ThemeSpec> = {
     divider: '#2B2F3E',
     codeBg: '#F59E0B',
     codeText: '#11131A',
+    pattern: 'aurora',
+    isDark: true,
+  },
+  neon_dragon_blaze: {
+    id: 'neon_dragon_blaze',
+    bgGradient: ['#0D071A', '#180B2E', '#2A0F3B'],
+    cardSurface: '#130B24',
+    cardLip: '#080412',
+    borderColor: '#3B1E66',
+    accentPrimary: '#F472B6',
+    accentSecondary: '#C084FC',
+    textPrimary: '#FDF4FF',
+    textMuted: '#E9D5FF',
+    pillBg: '#271447',
+    pillBorder: '#6B21A8',
+    pillText: '#FBCFE8',
+    footerBg: '#130B24',
+    footerText: '#FDF4FF',
+    rewardText: '#F472B6',
+    vsBg: '#271447',
+    vsBorder: '#9333EA',
+    vsText: '#F5D0FE',
+    divider: '#2E1854',
+    codeBg: '#EC4899',
+    codeText: '#FFFFFF',
     pattern: 'aurora',
     isDark: true,
   },
@@ -293,6 +510,7 @@ export interface RoomCardInput {
   hostName: string;
   hostRank: string;
   hostTokens: number;
+  hostBand?: number;
   hostSeed: string;
   hostAvatarDataUri?: string | null;
   opponentName?: string;
@@ -303,6 +521,8 @@ export interface RoomCardInput {
   theme?: string;
   frame?: string;
   bundleLayers?: BundleLayerUris;
+  crownY?: number;
+  crownPlacement?: CrownPlacement;
 }
 
 export function buildRoomCardSvg(input: RoomCardInput): string {
@@ -315,15 +535,17 @@ export function buildRoomCardSvg(input: RoomCardInput): string {
   const hasNameplate = Boolean(layers?.nameplate);
 
   const code = escapeXml(String(input.roomCode || 'ROOM').toUpperCase().slice(0, 10));
-  const title = escapeXml(truncateText(input.gameTitle || 'VoxDuel', 26));
-  const skill = escapeXml(truncateText(input.skillLabel || 'Live Voice · 500 Topics', 26));
+  const title = escapeXml(truncateText(input.gameTitle || 'VoxDuel', 22));
+  const skill = escapeXml(truncateText(input.skillLabel || 'Live Voice · 500 Topics', 28));
   const hName = escapeXml(truncateText(input.hostName || 'Host Player', 16));
-  const hRank = escapeXml(
-    `${input.hostRank || 'Bronze'} · ${Math.max(0, Number(input.hostTokens || 0))} Coins`
-  );
+  const bandTxt =
+    Number.isFinite(input.hostBand) && Number(input.hostBand) > 0
+      ? ` · Band ~${Number(input.hostBand).toFixed(1)}`
+      : '';
+  const hRank = escapeXml(`${input.hostRank || 'Bronze'}${bandTxt}`);
   const hasOpp = Boolean(String(input.opponentName || '').trim());
   const oName = hasOpp ? escapeXml(truncateText(input.opponentName || '', 16)) : 'Open Seat';
-  const oSub = hasOpp ? escapeXml(input.opponentRank || 'Ready') : 'Tap Join Room';
+  const oSub = hasOpp ? escapeXml(input.opponentRank || 'Ready') : 'Tap to Join';
   const reward = escapeXml(`+${Math.max(0, Number(input.rewardTokens || 30))} Coins`);
 
   const [hC1, hC2] = pickPalette(input.hostSeed || input.hostName || 'host');
@@ -331,48 +553,57 @@ export function buildRoomCardSvg(input: RoomCardInput): string {
   const hInit = escapeXml(getInitials(input.hostName || 'H'));
   const oInit = hasOpp ? escapeXml(getInitials(input.opponentName || 'P')) : '+';
 
-  // Discord-Grade Borderless Top-Perch Layout (NO_SQUASH + Contact Shadow + Zero 1px Gold Wireframe Box)
+  // Revision 30.3 Zero Corner-Collision & Zero <feDropShadow> (pre-baked contact shadow in PNG!)
   const panelX = hasCrown ? 64 : 44;
   const panelW = hasCrown ? 672 : 712;
-  const panelTop = hasCrown ? 48 : 32;
-  const panelH = hasCrown ? 348 : 352;
-  const headerY = hasCrown ? 120 : 60;
-  const dividerY = hasCrown ? 162 : 116;
-  const seatY = hasCrown ? 240 : 206;
+  const panelTop = hasCrown ? 52 : 32;
+  const panelH = hasCrown ? 344 : 352;
+  const titleY = hasCrown ? 124 : 80;
+  const pillY = hasCrown ? 134 : 92;
+  const seatY = hasCrown ? 230 : 206;
   const hostDecoMarkup = hasDeco
-    ? `<image href="${layers!.avatarDeco}" x="142" y="${seatY - 74}" width="148" height="148" filter="url(#contactShadow)" preserveAspectRatio="xMidYMid meet"/>`
+    ? `<image href="${layers!.avatarDeco}" x="152" y="${seatY - 68}" width="136" height="136" preserveAspectRatio="xMidYMid meet"/>`
     : '';
 
+  // Revision 30.4 — Zero Online Dot on static JPEG + Raised-Cosine bilateral fade + WCAG CR >= 7.0
   const hostAvatarMarkup = input.hostAvatarDataUri
-    ? `<circle cx="216" cy="${seatY}" r="${hasDeco ? 46 : 61}" fill="${escapeXml(frame.outer)}" fill-opacity="0.22"/>
-  <circle cx="216" cy="${seatY}" r="45" fill="${escapeXml(theme.cardSurface)}"/>
-  <image href="${input.hostAvatarDataUri}" x="171" y="${seatY - 45}" width="90" height="90" clip-path="url(#hostClip)" preserveAspectRatio="xMidYMid slice"/>
-  ${hostDecoMarkup}
-  <circle cx="253" cy="${seatY + 34}" r="10.5" fill="#10B981" stroke="${escapeXml(theme.cardSurface)}" stroke-width="3"/>`
-    : `<circle cx="216" cy="${seatY}" r="45" fill="url(#hGrad)"/>
-  <text x="216" y="${seatY + 12}" text-anchor="middle" font-family="Inter, sans-serif" font-size="31" font-weight="800" fill="#FFFFFF">${hInit}</text>
-  ${hostDecoMarkup}
-  <circle cx="253" cy="${seatY + 34}" r="10.5" fill="#10B981" stroke="${escapeXml(theme.cardSurface)}" stroke-width="3"/>`;
+    ? `<circle cx="220" cy="${seatY}" r="${hasDeco ? 44 : 58}" fill="${escapeXml(frame.outer)}" fill-opacity="0.2"/>
+  <circle cx="220" cy="${seatY}" r="43" fill="${escapeXml(theme.cardSurface)}"/>
+  <image href="${input.hostAvatarDataUri}" x="177" y="${seatY - 43}" width="86" height="86" clip-path="url(#hostClip)" preserveAspectRatio="xMidYMid slice"/>
+  ${hostDecoMarkup}`
+    : `<circle cx="220" cy="${seatY}" r="43" fill="url(#hGrad)"/>
+  <text x="220" y="${seatY + 11}" text-anchor="middle" font-family="Inter, sans-serif" font-size="30" font-weight="800" fill="#FFFFFF">${hInit}</text>
+  ${hostDecoMarkup}`;
 
   const oppAvatarMarkup = hasOpp
     ? input.opponentAvatarDataUri
-      ? `<circle cx="584" cy="${seatY}" r="46" fill="${escapeXml(theme.cardSurface)}" stroke="${escapeXml(theme.vsBorder)}" stroke-width="2"/>
-  <image href="${input.opponentAvatarDataUri}" x="539" y="${seatY - 45}" width="90" height="90" clip-path="url(#oppClip)" preserveAspectRatio="xMidYMid slice"/>
-  <circle cx="621" cy="${seatY + 34}" r="10.5" fill="#10B981" stroke="${escapeXml(theme.cardSurface)}" stroke-width="3"/>`
-      : `<circle cx="584" cy="${seatY}" r="45" fill="url(#oGrad)"/>
-  <text x="584" y="${seatY + 12}" text-anchor="middle" font-family="Inter, sans-serif" font-size="31" font-weight="800" fill="#FFFFFF">${oInit}</text>
-  <circle cx="621" cy="${seatY + 34}" r="10.5" fill="#10B981" stroke="${escapeXml(theme.cardSurface)}" stroke-width="3"/>`
-    : `<circle cx="584" cy="${seatY}" r="44" fill="${escapeXml(theme.pillBg)}" stroke="${escapeXml(theme.accentPrimary)}" stroke-width="2.5" stroke-dasharray="9 7"/>
-  <text x="584" y="${seatY + 12}" text-anchor="middle" font-family="Inter, sans-serif" font-size="38" font-weight="700" fill="${escapeXml(theme.accentPrimary)}">+</text>`;
+      ? `<circle cx="580" cy="${seatY}" r="44" fill="${escapeXml(theme.cardSurface)}" stroke="${escapeXml(theme.vsBorder)}" stroke-width="2"/>
+  <image href="${input.opponentAvatarDataUri}" x="537" y="${seatY - 43}" width="86" height="86" clip-path="url(#oppClip)" preserveAspectRatio="xMidYMid slice"/>`
+      : `<circle cx="580" cy="${seatY}" r="43" fill="url(#oGrad)"/>
+  <text x="580" y="${seatY + 11}" text-anchor="middle" font-family="Inter, sans-serif" font-size="30" font-weight="800" fill="#FFFFFF">${oInit}</text>`
+    : `<circle cx="580" cy="${seatY}" r="42" fill="${escapeXml(theme.pillBg)}" stroke="${escapeXml(theme.accentPrimary)}" stroke-width="2.5" stroke-dasharray="9 7"/>
+  <text x="580" y="${seatY + 12}" text-anchor="middle" font-family="Inter, sans-serif" font-size="36" font-weight="700" fill="${escapeXml(theme.accentPrimary)}">+</text>`;
 
-  const footerY = hasCrown ? 348 : 336;
+  const footerY = hasCrown ? 344 : 334;
   const footerX = hasCrown ? 92 : 76;
   const footerW = hasCrown ? 616 : 648;
-  // BORDERLESS Nameplate footer bar (zero 1px gold wireframe box!)
+  const fusion: CardFusionParams = {
+    prefix: 'rm',
+    theme,
+    hasCrown,
+    panelX,
+    panelTop,
+    panelW,
+    panelH,
+    footerX,
+    footerY,
+    footerW,
+  };
   const footerBgMarkup = hasNameplate
-    ? `<image href="${layers!.nameplate}" x="${footerX}" y="${footerY}" width="${footerW}" height="34" clip-path="url(#footerClip)" preserveAspectRatio="xMidYMid slice"/>`
-    : `<rect x="${footerX}" y="${footerY}" width="${footerW}" height="34" rx="17" fill="${escapeXml(theme.footerBg)}" stroke="${escapeXml(theme.borderColor)}" stroke-width="1"/>`;
+    ? buildAmbientNameplateMarkup('rm', layers!.nameplate!, panelX, panelW, footerY, theme.isDark)
+    : `<rect x="${footerX}" y="${footerY}" width="${footerW}" height="36" rx="18" fill="${escapeXml(theme.footerBg)}" stroke="${escapeXml(theme.borderColor)}" stroke-width="1"/>`;
 
+  const roomCrownPlace = input.crownPlacement || { x: 44, y: input.crownY ?? -18, w: 712, h: 187 };
   return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="800" y2="420" gradientUnits="userSpaceOnUse">
@@ -388,15 +619,11 @@ export function buildRoomCardSvg(input: RoomCardInput): string {
       <stop offset="0%" stop-color="${oC1}"/>
       <stop offset="100%" stop-color="${oC2}"/>
     </linearGradient>
-    <filter id="contactShadow" x="-12%" y="-12%" width="124%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.72"/>
-    </filter>
-    <clipPath id="hostClip"><circle cx="216" cy="${seatY}" r="45"/></clipPath>
-    <clipPath id="oppClip"><circle cx="584" cy="${seatY}" r="45"/></clipPath>
-    <clipPath id="footerClip"><rect x="${footerX}" y="${footerY}" width="${footerW}" height="34" rx="17"/></clipPath>
+    ${buildCardFusionDefs(fusion)}
+    <clipPath id="hostClip"><circle cx="220" cy="${seatY}" r="43"/></clipPath>
+    <clipPath id="oppClip"><circle cx="580" cy="${seatY}" r="43"/></clipPath>
   </defs>
 
-  <!-- Layer 0: Velvety Backdrop -->
   ${
     hasArtBackdrop
       ? `<image href="${layers!.cardBackdrop}" x="0" y="0" width="800" height="420" preserveAspectRatio="xMidYMid slice"/>`
@@ -404,42 +631,29 @@ export function buildRoomCardSvg(input: RoomCardInput): string {
   ${renderPatternMarkup(theme)}`
   }
 
-  <!-- Layer 1: Borderless Matte Dark Card Surface (no 1px yellow wireframe box!) -->
-  <rect x="${panelX}" y="${panelTop + 8}" width="${panelW}" height="${panelH}" rx="30" fill="#000000" fill-opacity="0.48"/>
-  <rect x="${panelX}" y="${panelTop}" width="${panelW}" height="${panelH}" rx="30" fill="${escapeXml(theme.cardSurface)}" fill-opacity="${hasArtBackdrop ? '0.94' : '1'}"${hasCrown ? '' : ` stroke="${escapeXml(theme.borderColor)}" stroke-width="1.8"`}/>
+  ${buildCardSurfaceFusionLayers(fusion, hasArtBackdrop)}
 
-  <!-- Header row (Safe Zone Y: 120..152, clear below top garland bow & bell!) -->
-  <rect x="${hasCrown ? 128 : 76}" y="${headerY}" width="172" height="32" rx="16" fill="${escapeXml(theme.pillBg)}"/>
-  <text x="${hasCrown ? 214 : 162}" y="${headerY + 21}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" fill="${escapeXml(theme.pillText)}">${skill}</text>
+  <!-- Centered Safe-Zone Header (zero pills in top-left/top-right droop corners!) -->
+  <text x="400" y="${titleY}" text-anchor="middle" font-family="Inter, sans-serif" font-size="23" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${title}</text>
+  <rect x="278" y="${pillY}" width="244" height="26" rx="13" fill="${escapeXml(theme.pillBg)}"/>
+  <text x="400" y="${pillY + 17}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" fill="${escapeXml(theme.pillText)}">${skill}</text>
 
-  <text x="404" y="${headerY + 23}" text-anchor="middle" font-family="Inter, sans-serif" font-size="22" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${title}</text>
-
-  <rect x="${hasCrown ? 548 : 572}" y="${headerY - 2}" width="140" height="36" rx="18" fill="${escapeXml(theme.codeBg)}"/>
-  <text x="${hasCrown ? 618 : 642}" y="${headerY + 22}" text-anchor="middle" font-family="Inter, sans-serif" font-size="16.5" font-weight="800" letter-spacing="2" fill="${escapeXml(theme.codeText)}">${code}</text>
-
-  <line x1="${footerX}" y1="${dividerY}" x2="${footerX + footerW}" y2="${dividerY}" stroke="${escapeXml(theme.divider)}" stroke-opacity="0.55" stroke-width="1"/>
-
-  <!-- Host Seat + Asymmetric 2.5D Avatar Decoration -->
   ${hostAvatarMarkup}
-  <text x="216" y="${seatY + 80}" text-anchor="middle" font-family="Inter, sans-serif" font-size="21" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${hName}</text>
-  <text x="216" y="${seatY + 99}" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="${escapeXml(theme.textMuted)}">${hRank}</text>
+  <text x="220" y="${seatY + 84}" text-anchor="middle" font-family="Inter, sans-serif" font-size="20" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${hName}</text>
+  <text x="220" y="${seatY + 102}" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="${escapeXml(theme.textMuted)}">${hRank}</text>
 
-  <!-- VS Badge -->
-  <circle cx="400" cy="${seatY}" r="30" fill="${escapeXml(theme.vsBg)}" stroke="${escapeXml(theme.vsBorder)}" stroke-width="1.5"/>
-  <text x="400" y="${seatY + 7}" text-anchor="middle" font-family="Inter, sans-serif" font-size="18" font-weight="800" fill="${escapeXml(theme.vsText)}">VS</text>
+  <circle cx="400" cy="${seatY}" r="28" fill="${escapeXml(theme.vsBg)}" stroke="${escapeXml(theme.vsBorder)}" stroke-width="1.5"/>
+  <text x="400" y="${seatY + 6}" text-anchor="middle" font-family="Inter, sans-serif" font-size="17" font-weight="800" fill="${escapeXml(theme.vsText)}">VS</text>
 
-  <!-- Opponent Seat -->
   ${oppAvatarMarkup}
-  <text x="584" y="${seatY + 80}" text-anchor="middle" font-family="Inter, sans-serif" font-size="21" font-weight="800" fill="${hasOpp ? escapeXml(theme.textPrimary) : escapeXml(theme.accentPrimary)}">${oName}</text>
-  <text x="584" y="${seatY + 99}" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="${escapeXml(theme.textMuted)}">${oSub}</text>
+  <text x="580" y="${seatY + 84}" text-anchor="middle" font-family="Inter, sans-serif" font-size="20" font-weight="800" fill="${hasOpp ? escapeXml(theme.textPrimary) : escapeXml(theme.accentPrimary)}">${oName}</text>
+  <text x="580" y="${seatY + 102}" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="${escapeXml(theme.textMuted)}">${oSub}</text>
 
-  <!-- Layer 3: Borderless Nameplate Footer Bar -->
   ${footerBgMarkup}
-  <text x="${footerX + 20}" y="${footerY + 22}" font-family="Inter, sans-serif" font-size="12" font-weight="800" fill="${escapeXml(theme.footerText)}">Premium Academic · Live Voice</text>
-  <text x="${footerX + footerW - 20}" y="${footerY + 22}" text-anchor="end" font-family="Inter, sans-serif" font-size="12" font-weight="800" fill="${escapeXml(theme.rewardText)}">Reward: ${reward}</text>
+  <text x="${footerX + 20}" y="${footerY + 23}" font-family="Inter, sans-serif" font-size="12.5" font-weight="800" letter-spacing="1.2" fill="${escapeXml(theme.footerText)}">ROOM ${code}</text>
+  <text x="${footerX + footerW - 20}" y="${footerY + 23}" text-anchor="end" font-family="Inter, sans-serif" font-size="12.5" font-weight="800" fill="${escapeXml(theme.rewardText)}">${reward}</text>
 
-  <!-- Layer 4: Chunky 2.5D Top Crown Garland (NO_SQUASH + Contact Drop Shadow!) -->
-  ${hasCrown ? `<image href="${layers!.cardCrown}" x="44" y="-18" width="712" height="187" filter="url(#contactShadow)" preserveAspectRatio="xMidYMin meet"/>` : ''}
+  ${hasCrown ? `<image href="${layers!.cardCrown}" x="${roomCrownPlace.x}" y="${roomCrownPlace.y}" width="${roomCrownPlace.w}" height="${roomCrownPlace.h}" preserveAspectRatio="xMidYMin meet"/>` : ''}
 </svg>`;
 }
 
@@ -448,11 +662,15 @@ export interface FriendCardInput {
   username?: string;
   rankTier?: string;
   tokens?: number;
+  arcadeXp?: number;
+  estimatedBand?: number;
   userSeed?: string;
   avatarDataUri?: string | null;
   theme?: string;
   frame?: string;
   bundleLayers?: BundleLayerUris;
+  crownY?: number;
+  crownPlacement?: CrownPlacement;
 }
 
 export function buildFriendCardSvg(input: FriendCardInput): string {
@@ -464,40 +682,65 @@ export function buildFriendCardSvg(input: FriendCardInput): string {
   const hasDeco = Boolean(layers?.avatarDeco);
   const hasNameplate = Boolean(layers?.nameplate);
 
-  const name = escapeXml(truncateText(input.fromName || 'Player', 22));
+  const name = escapeXml(truncateText(input.fromName || 'Player', 18));
   const handle = input.username
     ? escapeXml(`@${String(input.username).replace(/^@+/, '').slice(0, 22)}`)
     : 'Premium Academic Player';
-  const stats = escapeXml(
-    `${input.rankTier || 'Bronze'} Tier · ${Math.max(0, Number(input.tokens || 0))} Coins`
-  );
+  const rankLabel = escapeXml(String(input.rankTier || 'Bronze').toUpperCase());
+  const bandChip =
+    Number.isFinite(input.estimatedBand) && Number(input.estimatedBand) > 0
+      ? `Band ~${Number(input.estimatedBand).toFixed(1)}`
+      : `${input.rankTier || 'Bronze'} Tier`;
+  const coinsChip = `${Math.max(0, Number(input.tokens || 0))} Coins`;
+  const xpChip = `${Math.max(0, Number(input.arcadeXp || 0))} XP`;
   const [c1, c2] = pickPalette(input.userSeed || input.fromName || 'user');
   const init = escapeXml(getInitials(input.fromName || 'P'));
 
-  // Discord-Grade Borderless Top-Perch Layout for Profile Card
-  const panelTop = hasCrown ? 48 : 40;
-  const panelH = hasCrown ? 348 : 336;
-  const badgeY = hasCrown ? 118 : 68;
-  const avY = hasCrown ? 216 : 178;
+  // Revision 30.3 Horizontal Player ID Layout (balanced, zero dead margins, zero theme name waste!)
+  const panelX = hasCrown ? 64 : 44;
+  const panelW = hasCrown ? 672 : 712;
+  const panelTop = hasCrown ? 52 : 34;
+  const panelH = hasCrown ? 344 : 352;
+  const badgeY = hasCrown ? 114 : 64;
+  const avX = 224;
+  const avY = hasCrown ? 236 : 206;
   const decoMarkup = hasDeco
-    ? `<image href="${layers!.avatarDeco}" x="326" y="${avY - 74}" width="148" height="148" filter="url(#frShadow)" preserveAspectRatio="xMidYMid meet"/>`
+    ? `<image href="${layers!.avatarDeco}" x="${avX - 74}" y="${avY - 74}" width="148" height="148" preserveAspectRatio="xMidYMid meet"/>`
     : '';
 
   const avatarMarkup = input.avatarDataUri
-    ? `<circle cx="400" cy="${avY}" r="${hasDeco ? 46 : 61}" fill="${escapeXml(frame.outer)}" fill-opacity="0.22"/>
-  <circle cx="400" cy="${avY}" r="45" fill="${escapeXml(theme.cardSurface)}"/>
-  <image href="${input.avatarDataUri}" x="355" y="${avY - 45}" width="90" height="90" clip-path="url(#frClip)" preserveAspectRatio="xMidYMid slice"/>
+    ? `<circle cx="${avX}" cy="${avY}" r="${hasDeco ? 46 : 58}" fill="${escapeXml(frame.outer)}" fill-opacity="0.22"/>
+  <circle cx="${avX}" cy="${avY}" r="45" fill="${escapeXml(theme.cardSurface)}"/>
+  <image href="${input.avatarDataUri}" x="${avX - 45}" y="${avY - 45}" width="90" height="90" clip-path="url(#frClip)" preserveAspectRatio="xMidYMid slice"/>
   ${decoMarkup}`
-    : `<circle cx="400" cy="${avY}" r="45" fill="url(#av)"/>
-  <text x="400" y="${avY + 12}" text-anchor="middle" font-family="Inter, sans-serif" font-size="31" font-weight="800" fill="#FFFFFF">${init}</text>
+    : `<circle cx="${avX}" cy="${avY}" r="45" fill="url(#av)"/>
+  <text x="${avX}" y="${avY + 12}" text-anchor="middle" font-family="Inter, sans-serif" font-size="31" font-weight="800" fill="#FFFFFF">${init}</text>
   ${decoMarkup}`;
 
+  const footerX = hasCrown ? 92 : 76;
+  const footerW = hasCrown ? 616 : 648;
+  const footerY = hasCrown ? 344 : 334;
+  const fusion: CardFusionParams = {
+    prefix: 'fr',
+    theme,
+    hasCrown,
+    panelX,
+    panelTop,
+    panelW,
+    panelH,
+    footerX,
+    footerY,
+    footerW,
+  };
+  const frCrownPlace = input.crownPlacement || { x: 44, y: input.crownY ?? -18, w: 712, h: 187 };
   const footerBar = hasNameplate
-    ? `<image href="${layers!.nameplate}" x="96" y="348" width="608" height="34" clip-path="url(#frFooterClip)" preserveAspectRatio="xMidYMid slice"/>
-  <text x="120" y="370" text-anchor="start" font-family="Inter, sans-serif" font-size="12" font-weight="800" fill="${escapeXml(theme.footerText)}">Premium Academic</text>
-  <text x="680" y="370" text-anchor="end" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" fill="${escapeXml(theme.rewardText)}">View Profile</text>`
-    : `<text x="400" y="358" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="${escapeXml(theme.textMuted)}">Premium Academic · Tap View Profile &amp; Add Friend</text>`;
+    ? `${buildAmbientNameplateMarkup('fr', layers!.nameplate!, panelX, panelW, footerY, theme.isDark)}
+  <text x="${footerX + 20}" y="${footerY + 23}" font-family="Inter, sans-serif" font-size="12" font-weight="800" fill="${escapeXml(theme.footerText)}">Tap to view profile &amp; challenge on VoxDuel</text>
+  <text x="${footerX + footerW - 20}" y="${footerY + 23}" text-anchor="end" font-family="Inter, sans-serif" font-size="12" font-weight="800" fill="${escapeXml(theme.rewardText)}">Add Friend</text>`
+    : `<rect x="${footerX}" y="${footerY}" width="${footerW}" height="36" rx="18" fill="${escapeXml(theme.footerBg)}" stroke="${escapeXml(theme.borderColor)}" stroke-width="1"/>
+  <text x="400" y="${footerY + 23}" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" font-weight="800" fill="${escapeXml(theme.footerText)}">Tap to view profile &amp; challenge on VoxDuel</text>`;
 
+  const roomCrownPlace = input.crownPlacement || { x: 44, y: input.crownY ?? -18, w: 712, h: 187 };
   return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="800" y2="420" gradientUnits="userSpaceOnUse">
@@ -509,11 +752,8 @@ export function buildFriendCardSvg(input: FriendCardInput): string {
       <stop offset="0%" stop-color="${c1}"/>
       <stop offset="100%" stop-color="${c2}"/>
     </linearGradient>
-    <filter id="frShadow" x="-12%" y="-12%" width="124%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.72"/>
-    </filter>
-    <clipPath id="frClip"><circle cx="400" cy="${avY}" r="45"/></clipPath>
-    <clipPath id="frFooterClip"><rect x="96" y="348" width="608" height="34" rx="17"/></clipPath>
+    ${buildCardFusionDefs(fusion)}
+    <clipPath id="frClip"><circle cx="${avX}" cy="${avY}" r="45"/></clipPath>
   </defs>
 
   ${
@@ -522,19 +762,27 @@ export function buildFriendCardSvg(input: FriendCardInput): string {
       : `<rect width="800" height="420" fill="url(#bg)"/>
   ${renderPatternMarkup(theme)}`
   }
-  <rect x="64" y="${panelTop + 8}" width="672" height="${panelH}" rx="30" fill="#000000" fill-opacity="0.48"/>
-  <rect x="64" y="${panelTop}" width="672" height="${panelH}" rx="30" fill="${escapeXml(theme.cardSurface)}" fill-opacity="${hasArtBackdrop ? '0.94' : '1'}"${hasCrown ? '' : ` stroke="${escapeXml(theme.borderColor)}" stroke-width="1.8"`}/>
+  ${buildCardSurfaceFusionLayers(fusion, hasArtBackdrop)}
 
-  <rect x="278" y="${badgeY}" width="244" height="28" rx="14" fill="${escapeXml(theme.pillBg)}"/>
-  <text x="400" y="${badgeY + 18}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="800" fill="${escapeXml(theme.pillText)}">PROFILE &amp; FRIEND INVITE</text>
+  <rect x="266" y="${badgeY}" width="268" height="26" rx="13" fill="${escapeXml(theme.pillBg)}"/>
+  <text x="400" y="${badgeY + 17}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="800" fill="${escapeXml(theme.pillText)}">PROFILE INVITE · ${rankLabel}</text>
 
   ${avatarMarkup}
 
-  <text x="400" y="${avY + 86}" text-anchor="middle" font-family="Inter, sans-serif" font-size="24" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${name}</text>
-  <text x="400" y="${avY + 105}" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="${escapeXml(theme.accentPrimary)}">${handle}</text>
-  <text x="400" y="${avY + 123}" text-anchor="middle" font-family="Inter, sans-serif" font-size="12" font-weight="800" fill="${escapeXml(theme.textMuted)}">${stats}</text>
+  <text x="328" y="${avY - 14}" text-anchor="start" font-family="Inter, sans-serif" font-size="30" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${name}</text>
+  <text x="328" y="${avY + 11}" text-anchor="start" font-family="Inter, sans-serif" font-size="15.5" font-weight="700" fill="${escapeXml(theme.accentPrimary)}">${handle}</text>
+
+  <rect x="328" y="${avY + 26}" width="104" height="28" rx="10" fill="${escapeXml(theme.pillBg)}"/>
+  <text x="380" y="${avY + 44}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" fill="${escapeXml(theme.textPrimary)}">${escapeXml(bandChip)}</text>
+
+  <rect x="440" y="${avY + 26}" width="102" height="28" rx="10" fill="${escapeXml(theme.pillBg)}"/>
+  <text x="491" y="${avY + 44}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" fill="${escapeXml(theme.rewardText)}">${escapeXml(coinsChip)}</text>
+
+  <rect x="550" y="${avY + 26}" width="92" height="28" rx="10" fill="${escapeXml(theme.pillBg)}"/>
+  <text x="596" y="${avY + 44}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" fill="${escapeXml(theme.textMuted)}">${escapeXml(xpChip)}</text>
+
   ${footerBar}
 
-  ${hasCrown ? `<image href="${layers!.cardCrown}" x="44" y="-18" width="712" height="187" filter="url(#frShadow)" preserveAspectRatio="xMidYMin meet"/>` : ''}
+  ${hasCrown ? `<image href="${layers!.cardCrown}" x="${frCrownPlace.x}" y="${frCrownPlace.y}" width="${frCrownPlace.w}" height="${frCrownPlace.h}" preserveAspectRatio="xMidYMin meet"/>` : ''}
 </svg>`;
 }

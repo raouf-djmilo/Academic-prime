@@ -218,6 +218,7 @@ export const gameProfiles = table('game_profiles', {
   profileCardTheme: text('profile_card_theme').notNull().default('frost_glass'),
   roomCardTheme: text('room_card_theme').notNull().default('frost_glass'),
   avatarFrame: text('avatar_frame').notNull().default('clean_ring'),
+  cardSlotsJson: text('card_slots_json').notNull().default('{}'),
   ownedThemesJson: text('owned_themes_json').notNull().default('["frost_glass","sky_aurora","emerald_pulse"]'),
   perGameRatingJson: text('per_game_rating_json').notNull().default('{}'),
   updatedAt: integer('updated_at').notNull(),

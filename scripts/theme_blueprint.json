@@ -1,15 +1,58 @@
 {
-  "version": "2.0",
-  "rules": ["2.5D_PAINTERLY", "NO_SQUASH", "NO_GREEN_CHROMA", "PERCH_AND_SHADOW", "BORDERLESS_NAMEPLATE", "MICRO_FX"],
+  "version": "3.0",
+  "rules": [
+    "2.5D_PAINTERLY",
+    "NO_SQUASH",
+    "NO_GREEN_CHROMA",
+    "PERCH_AND_SHADOW",
+    "BORDERLESS_NAMEPLATE",
+    "MICRO_FX",
+    "CORNER_DROOP_CLEARANCE",
+    "PRE_BAKED_SHADOW",
+    "ZERO_RUNTIME_FE_DROP_SHADOW",
+    "RGBA_8BIT_QUANTIZED"
+  ],
+  "workerHardening": {
+    "maxBundleAssetsKb": 100,
+    "jpegQuality": 80,
+    "avatarTimeoutMs": 900,
+    "runtimeFiltersAllowed": false,
+    "singleflightEnabled": true,
+    "normalizedCacheKey": true,
+    "acceptRanges": "none"
+  },
   "shareCard": {
     "width": 800,
     "height": 420,
+    "reactAspectClass": "aspect-[40/21]",
     "innerCardBox": { "x": 64, "y": 48, "w": 672, "h": 348, "rx": 30 },
     "crownPlacement": { "x": 44, "y": -18, "w": 712, "h": 187 },
+    "themeOverrides": {
+      "neon_dragon_blaze": {
+        "crownPlacement": { "x": 0, "y": 0, "w": 800, "h": 280 }
+      }
+    },
+    "cornerDroopZones": {
+      "left": { "x": 44, "y": 48, "w": 66, "h": 100 },
+      "right": { "x": 690, "y": 48, "w": 66, "h": 100 }
+    },
     "headerSafeZone": { "x": 124, "y": 126, "w": 552, "h": 34 },
     "centerSafeZone": { "x": 100, "y": 162, "w": 600, "h": 180 },
     "footerSafeZone": { "x": 96, "y": 346, "w": 608, "h": 38 },
-    "forbiddenCrownAlphaBox": { "x": 136, "y": 132, "w": 528, "h": 252 }
+    "forbiddenCrownAlphaBox": { "x": 136, "y": 132, "w": 528, "h": 252 },
+    "layouts": {
+      "roomVs": {
+        "header": "centered_voxduel_and_rule_pill",
+        "center": "host_vs_open_seat",
+        "footer": "room_code_left_coins_reward_right_bilateral_fade"
+      },
+      "profileShare": {
+        "style": "horizontal_player_id",
+        "header": "centered_profile_invite_rank",
+        "center": "avatar_left_name_handle_3chips_right",
+        "footer": "cta_left_add_friend_right_bilateral_fade"
+      }
+    }
   },
   "avatarDeco": {
     "width": 256,
@@ -26,6 +69,7 @@
     "height": 120,
     "textSafeRange": [0.0, 0.46],
     "showcaseRange": [0.46, 0.76],
-    "buttonRange": [0.78, 1.0]
+    "buttonRange": [0.78, 1.0],
+    "shareCardBilateralFade": true
   }
 }

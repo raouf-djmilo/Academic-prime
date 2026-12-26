@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { DoorOpen, Play, RefreshCw, Users, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
-import { getBundleAssets } from '../core/cardThemes';
+import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import { normalizeRoomCode, type OpenRoomListingItem } from '../core/roomClient';
 import { RoomKeyEmblem } from './GameIcons';
 import { PlayerAvatar } from './PlayerAvatar';
@@ -148,7 +148,7 @@ export function RoomsTab({
             Friends&apos; Open Rooms ({friendOpenRooms.length})
           </p>
           {friendOpenRooms.map((item) => {
-            const rAssets = getBundleAssets(item.hostCardTheme);
+            const rAssets = resolveEffectiveBundleAssets(item.hostCardTheme, item.hostCardSlots);
             const hasNp = Boolean(rAssets?.nameplate);
             return (
               <div

@@ -81,7 +81,7 @@ export function MatchFinishView({
         initial={{ opacity: 0, y: 12, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-        className="rounded-3xl bg-white/92 backdrop-blur-xl border border-slate-900/10 shadow-[0_14px_38px_rgba(15,23,42,0.07)] p-4 space-y-3.5 text-center"
+        className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_12px_30px_rgba(15,23,42,0.06)] p-4 space-y-3.5 text-center"
       >
         <div className="space-y-1">
           <div
@@ -198,7 +198,7 @@ export function MatchFinishView({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1, type: 'spring', stiffness: 360, damping: 28 }}
-        className="rounded-3xl bg-white/92 backdrop-blur-xl border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-4 space-y-3"
+        className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-4 space-y-3"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#0F172A]">
@@ -286,7 +286,7 @@ export function MatchFinishView({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.18, type: 'spring', stiffness: 360, damping: 28 }}
-        className="rounded-3xl bg-white/92 backdrop-blur-xl border border-slate-900/10 shadow-[0_10px_28px_rgba(15,23,42,0.05)] p-3.5 space-y-2"
+        className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-3.5 space-y-2"
       >
         <p className="text-[10px] font-black uppercase tracking-wider text-[#64748B] px-1">
           Round-by-Round Breakdown

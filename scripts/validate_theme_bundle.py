@@ -128,7 +128,9 @@ def main() -> int:
     do_fix = "--fix" in sys.argv[2:]
     bp = load_blueprint()
 
-    pub_dir = ROOT / "public" / "card-themes" / bundle_id
+    pub_dir = ROOT / "themes-src" / bundle_id
+    if not pub_dir.exists():
+        pub_dir = ROOT / "public" / "card-themes" / bundle_id
     wrk_dir = ROOT / "workers" / "card-renderer" / "assets" / bundle_id
     if not pub_dir.exists():
         print(f"ERROR: Bundle folder not found: {pub_dir}")
@@ -152,15 +154,31 @@ def main() -> int:
             if np_path.exists():
                 shutil.copy2(np_path, wrk_dir / "nameplate.png")
 
+    placement = (
+        bp["shareCard"].get("themeOverrides", {}).get(bundle_id, {}).get("crownPlacement")
+        or bp["shareCard"].get("crownPlacement")
+    )
     c_bad, c_tot, c_pct = measure_crown_collision(
         crown,
         bp["shareCard"]["forbiddenCrownAlphaBox"],
-        bp["shareCard"].get("crownPlacement"),
+        placement,
     )
+    # Top-edge clipping gate: no flame/garland tip may be cut by the canvas top edge unless the theme
+    # intentionally bleeds off-canvas (garland style at y<0). Flame crowns must keep >= 6px clearance.
+    clip_note = ""
+    if placement and placement["y"] >= 0:
+        scale = placement["h"] / crown.height
+        a_arr = crown.convert("RGBA").split()[3]
+        bbox = a_arr.point(lambda v: 255 if v > 20 else 0).getbbox()
+        top_px = placement["y"] + (bbox[1] * scale if bbox else 0)
+        clip_note = f" top_clearance={top_px:.1f}px"
+        if top_px < 6:
+            print(f"TOP_CLIPPING: crown tip only {top_px:.1f}px from canvas top (FAILED, need >= 6px)")
+            return 1
     d_bad, d_tot, d_pct, green_pct = measure_avatar_deco(deco, bp["avatarDeco"], check_green_halo=True)
 
     print(f"BUNDLE={bundle_id}")
-    print(f"  card_crown.png size={crown.size} safe_zone_bad_px={c_bad}/{c_tot} collision={c_pct:.3f}%")
+    print(f"  card_crown.png size={crown.size} safe_zone_bad_px={c_bad}/{c_tot} collision={c_pct:.3f}%{clip_note}")
     print(f"  avatar_deco.png size={deco.size} inner_safe_bad_px={d_bad}/{d_tot} collision={d_pct:.3f}% green_halo={green_pct:.3f}%")
     if np_path.exists():
         np_img = Image.open(np_path)

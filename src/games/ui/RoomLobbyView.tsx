@@ -26,7 +26,7 @@ import {
   formatScheduleSummary,
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
-import { warmVoxAuditWorker } from '../cartridges/vox-duel/auditContract';
+import { loadTopics500Lazy } from '../cartridges/vox-duel/topicDeck';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar, type PlayerAvatarProps } from './PlayerAvatar';
 import type {
@@ -123,7 +123,7 @@ export function RoomLobbyView({
 
   useEffect(() => {
     if (isVoxDuel) {
-      warmVoxAuditWorker();
+      loadTopics500Lazy().catch(() => {});
     }
   }, [isVoxDuel]);
   const matchConfig = normalizeVoxMatchConfig(room.config);
@@ -395,7 +395,7 @@ export function RoomLobbyView({
 
         {/* Match Setup Controls (VoxDuel: ~176px compact card with 1-line dynamic schedule summary) */}
         {isVoxDuel && (
-          <section className="rounded-3xl bg-white/90 backdrop-blur-md border border-slate-900/10 shadow-[0_6px_24px_rgba(15,23,42,0.05)] p-3 space-y-2">
+          <section className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_6px_20px_rgba(15,23,42,0.05)] p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#0F172A]">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2.2} />

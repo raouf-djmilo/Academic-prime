@@ -14,6 +14,7 @@ import {
   DEFAULT_PROFILE_THEME,
   DEFAULT_ROOM_THEME,
   evaluateThemePurchase,
+  normalizeCardSlots,
   normalizeOwnedThemes,
 } from '../lib/cardThemes.js';
 import { normalizeDmPrefs } from '../lib/notificationRouter.js';
@@ -48,6 +49,7 @@ async function ensureProfile(uid, now) {
       profileCardTheme: DEFAULT_PROFILE_THEME,
       roomCardTheme: DEFAULT_ROOM_THEME,
       avatarFrame: DEFAULT_AVATAR_FRAME,
+      cardSlotsJson: '{}',
       ownedThemesJson: JSON.stringify(DEFAULT_OWNED_THEMES),
       perGameRatingJson: '{}',
       updatedAt: now,
@@ -59,19 +61,22 @@ async function ensureProfile(uid, now) {
 }
 
 function formatState(row) {
+  const profileCardTheme = CARD_THEME_MAP.has(row?.profileCardTheme)
+    ? row.profileCardTheme
+    : DEFAULT_PROFILE_THEME;
+  const roomCardTheme = CARD_THEME_MAP.has(row?.roomCardTheme)
+    ? row.roomCardTheme
+    : DEFAULT_ROOM_THEME;
   return {
     botDmEnabled: Number(row?.botDmEnabled ?? 1) !== 0,
     tgWriteAllowed: Number(row?.tgWriteAllowed || 0) === 1,
     dmPrefs: normalizeDmPrefs(row?.dmPrefsJson),
-    profileCardTheme: CARD_THEME_MAP.has(row?.profileCardTheme)
-      ? row.profileCardTheme
-      : DEFAULT_PROFILE_THEME,
-    roomCardTheme: CARD_THEME_MAP.has(row?.roomCardTheme)
-      ? row.roomCardTheme
-      : DEFAULT_ROOM_THEME,
+    profileCardTheme,
+    roomCardTheme,
     avatarFrame: AVATAR_FRAME_MAP.has(row?.avatarFrame)
       ? row.avatarFrame
       : DEFAULT_AVATAR_FRAME,
+    cardSlots: normalizeCardSlots(row?.cardSlotsJson, profileCardTheme),
     ownedThemes: normalizeOwnedThemes(row?.ownedThemesJson),
     coins: Math.max(0, Number(row?.tokens || 0)),
   };
@@ -168,6 +173,15 @@ export default async function (input = {}, ctx) {
     }
     if (typeof input.avatarFrame === 'string' && AVATAR_FRAME_MAP.has(input.avatarFrame)) {
       patch.avatarFrame = input.avatarFrame;
+    }
+    if (input.cardSlots && typeof input.cardSlots === 'object') {
+      const currentSlots = normalizeCardSlots(row?.cardSlotsJson, row?.profileCardTheme || DEFAULT_PROFILE_THEME);
+      const merged = normalizeCardSlots({ ...currentSlots, ...input.cardSlots }, patch.profileCardTheme || row?.profileCardTheme || DEFAULT_PROFILE_THEME);
+      patch.cardSlotsJson = JSON.stringify(merged);
+    } else if (typeof input.profileCardTheme === 'string' || typeof input.roomCardTheme === 'string') {
+      // Applying a full theme resets all 4 slots to match that theme cleanly
+      const applied = patch.profileCardTheme || patch.roomCardTheme;
+      patch.cardSlotsJson = JSON.stringify(normalizeCardSlots({}, applied));
     }
     await db.update(gameProfiles).set(patch).where(eq(gameProfiles.userId, uid)).run();
     const updated = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, uid)).get();

@@ -7,6 +7,8 @@ import { and, desc, eq, or } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { BOT_USERNAME, buildWebAppUrl, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
+import { normalizeCardSlots, pickPaletteTheme } from './cardThemes.js';
+import { resolveDisplayBand } from './displayBand.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { sendGuardedBotDm } from './notificationRouter.js';
 import { friendRequests, gameProfiles, userFriends, users } from '../schema.js';
@@ -48,10 +50,12 @@ async function hydrateFriendUser(uid) {
     username: u?.username || '',
     avatarUrl: u?.photoUrl || '',
     arcadeXp,
+    band: resolveDisplayBand(u, gp),
     tokens: Number(gp?.tokens || 0),
     rankTier: gp?.rankTier || computeRankTier(arcadeXp),
     profileCardTheme: gp?.profileCardTheme || 'frost_glass',
     avatarFrame: gp?.avatarFrame || 'clean_ring',
+    cardSlots: normalizeCardSlots(gp?.cardSlotsJson, gp?.profileCardTheme || 'frost_glass'),
   };
 }
 
@@ -84,6 +88,10 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
     ],
   };
 
+  const frTheme = peerMeta.profileCardTheme || 'frost_glass';
+  const frSlots = peerMeta.cardSlots
+    ? normalizeCardSlots(peerMeta.cardSlots, frTheme)
+    : normalizeCardSlots({}, frTheme);
   const cardUrl = buildExternalCardImageUrl(
     'friend',
     {
@@ -91,10 +99,17 @@ async function notifyFriendRequestDm(targetUserId, fromName, requestId = '', pee
       username: peerMeta.username || '',
       rankTier: rank,
       tokens: peerMeta.tokens || 0,
+      xp: Number(peerMeta.arcadeXp || 0),
+      band: peerMeta.band,
       avatarUrl: peerMeta.avatarUrl || '',
       userSeed: peerMeta.userId || fromName,
-      theme: peerMeta.profileCardTheme || 'frost_glass',
+      theme: pickPaletteTheme(frSlots, frTheme),
       frame: peerMeta.avatarFrame || 'clean_ring',
+      deco: frSlots.avatarDeco,
+      np: frSlots.nameplate,
+      crown: frSlots.cardCrown,
+      bg: frSlots.backdrop,
+      v: '306',
     },
     env
   );

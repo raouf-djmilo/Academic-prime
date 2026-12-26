@@ -1,8 +1,7 @@
 // Pure Question Intent & Tense Context Extractor for VoxDuel Answerer Role (Revision 25C)
 // Reusable by both answerAudit.ts (5-Gate Pipeline) and AnswererStageView.tsx (non-spoiler hint pill).
 // Zero React JSX, zero AI APIs, zero emojis.
-import { tokenizeWords } from './grammarAudit';
-import { lemmatizeLite } from './speechScoring';
+import { lemmatizeLite, tokenizeWords } from './textUtils';
 
 export type ExpectedAnswerIntent =
   | 'TIME'

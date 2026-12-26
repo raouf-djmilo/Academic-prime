@@ -8,9 +8,10 @@ import { Check, Plus, UserPlus, X } from 'lucide-react';
 import type { FriendRequestItem, GameInvite } from '../core/types';
 import {
   getAvatarFrameById,
-  getBundleAssets,
   getCardThemeById,
   isDarkTheme,
+  resolveEffectiveBundleAssets,
+  resolvePaletteThemeId,
 } from '../core/cardThemes';
 import { getGameManifest } from '../core/registry';
 import { haptics } from '../../services/tgServerless';
@@ -59,8 +60,10 @@ export function InviteGlassModal({
   // Priority 1: Time-sensitive Match Room Invite
   if (invite) {
     const manifest = getGameManifest(invite.gameId);
-    const hostTheme = getCardThemeById(invite.hostCardTheme);
-    const hostAssets = getBundleAssets(invite.hostCardTheme);
+    const hostTheme = getCardThemeById(
+      resolvePaletteThemeId(invite.hostCardTheme, invite.hostCardSlots)
+    );
+    const hostAssets = resolveEffectiveBundleAssets(invite.hostCardTheme, invite.hostCardSlots);
     const hostFrame = getAvatarFrameById(invite.hostAvatarFrame);
     const darkHostCard = isDarkTheme(hostTheme);
     const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
@@ -120,21 +123,21 @@ export function InviteGlassModal({
                     : undefined
                 }
               >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-col items-center gap-0.5 pt-0.5">
                 <span
-                  className="text-[12px] font-black truncate"
+                  className="text-[12.5px] font-black leading-none truncate max-w-full"
                   style={{ color: hostTheme.palette.textPrimary }}
                 >
                   {manifest?.title || 'VoxDuel'}
                 </span>
                 <span
-                  className="px-2.5 py-0.5 rounded-full text-[10.5px] font-black tracking-widest num-tabular shrink-0"
+                  className="px-2 py-0.5 rounded-full text-[9px] font-black tracking-widest num-tabular"
                   style={{
-                    backgroundColor: darkHostCard ? hostTheme.palette.accentPrimary : '#0F172A',
-                    color: darkHostCard ? '#0F172A' : '#FFFFFF',
+                    backgroundColor: darkHostCard ? 'rgba(255,255,255,0.1)' : '#E0F2FE',
+                    color: darkHostCard ? hostTheme.palette.accentPrimary : '#0369A1',
                   }}
                 >
-                  {invite.roomCode}
+                  ROOM {invite.roomCode}
                 </span>
               </div>
 

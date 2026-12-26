@@ -3,7 +3,7 @@
 // Zero React/DOM dependencies — safely tested in Node via scripts/verify_phase_a.ts.
 import type { VoxPhase, VoxRoundScore } from './types';
 
-export const VERDICT_HOLD_MS = 6000;
+export const VERDICT_HOLD_MS = 12000;
 export const ROUND_CLASH_MS = 5000;
 export const WATCHER_TIMEOUT_GRACE_MS = 4000;
 

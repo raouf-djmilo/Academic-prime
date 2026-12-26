@@ -135,6 +135,7 @@ export class WebRtcVoiceEngine {
   private diagnostics: VoiceDiagnostics;
 
   private rafId: number | null = null;
+  private lastFrameAt = 0;
   private statsTimer: number | null = null;
   private retryTimer: number | null = null;
   private disposed = false;
@@ -419,6 +420,16 @@ export class WebRtcVoiceEngine {
   private readonly tickFrame = (): void => {
     this.rafId = null;
     if (this.disposed) return;
+
+    // Throttle visual level metering to ~26 FPS (>=38ms) to keep mobile WebViews cool
+    const perfNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (perfNow - this.lastFrameAt < 38) {
+      if (this.shouldRunRaf()) {
+        this.rafId = window.requestAnimationFrame(this.tickFrame);
+      }
+      return;
+    }
+    this.lastFrameAt = perfNow;
 
     let discreteDirty = false;
     const now = Date.now();
@@ -1100,7 +1111,7 @@ export class WebRtcVoiceEngine {
       } catch {
         // ignore stats error
       }
-    }, 2000);
+    }, 5000);
   }
 
   private stopStatsLoop(): void {

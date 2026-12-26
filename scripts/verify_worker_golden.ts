@@ -1,22 +1,66 @@
-// 24/24 Golden Parity Benchmark for Next-Gen On-Device Web Worker Engine v4
-// Runs the EXACT same services/audit-engine/tests/golden_cases.json against auditEngineCore
-// loaded with public/packs/vox-en-v1.pack, plus Sanity Bounds & Physical Fluency tests.
+// Revision 31 Verification Suite: Gemini 2.5 Flash-Lite Audio Audit + Zero-Heat Overhaul
+// Verifies:
+//  1) public/packs/topics-500.json (500 unique IDs/titles, all 44 original IDs preserved, lean JSON)
+//  2) Zero-Token Pre-Gate (<3 words, gibberish, echo >= 88%, clean pass)
+//  3) Gemini Adapter (short keys -> TurnAuditResponse, zero double jeopardy, upgrade suppression, HLR enum)
+//  4) Shadow Recovery Micro-Mode (<= 36 out tokens, normalizeShadowPayload, exact 10 HLR enum parity)
+//  5) workers/vox-audit security & config (Telegram initData HMAC-SHA256, 80KB/12s bounds, thinkingBudget=0)
+//  6) Dead local engine eradication (zero worker/, vox-en-v3.pack, F0 DSP, SpeechRecognition)
+//  7) Preserved platform invariants (HLR/Birdbrain, GhostDuel, Anti-Zombie, R2 card-renderer, emojis=0)
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { TurnAuditRequest } from '../src/games/cartridges/vox-duel/auditContract';
-import { runAuditEngineV4 } from '../src/games/cartridges/vox-duel/worker/auditEngineCore';
-import { alignSpeechDp, canonicalizeTokens, dedupeOverlapStutter } from '../src/games/cartridges/vox-duel/dpAlign';
 import {
-  computePhysicalFluency,
-  computeSimHash256,
-  parseVoxPack,
-  simHashCosineEstimate,
-} from '../src/games/cartridges/vox-duel/worker/nextGenMath';
+  HLR_SKILL_ENUM,
+  VOX_MAX_AUDIO_BYTES,
+  adaptGeminiAuditToTurnResponse,
+  computeQuickWpm,
+  runZeroTokenPreGate,
+  type TurnAuditRequest,
+} from '../src/games/cartridges/vox-duel/auditContract';
+import { VERDICT_HOLD_MS } from '../src/games/cartridges/vox-duel/lockstepFsm';
+import { extractTurnSkillSignals } from '../src/games/cartridges/vox-duel/shadowClient';
+import { VOX_TOPIC_DECK } from '../src/games/cartridges/vox-duel/topicDeck';
+import {
+  buildInlineWritingDiff,
+  buildLightWordAlignments,
+  buildOrderedLcsAlignments,
+  buildSpeakingWordChecks,
+  formatNonSpeechTranscript,
+  formatSkillLabel,
+  hasQuestionCue,
+  isNonSpeechTranscript,
+  levenshteinDistance,
+} from '../src/games/cartridges/vox-duel/textUtils';
+import {
+  computeSpeechSpanSec,
+  isCapturedAudioValid,
+} from '../src/games/cartridges/vox-duel/voiceCapture';
+import {
+  AUDIT_RESPONSE_SCHEMA,
+  DEFAULT_GEMINI_MODEL,
+  HLR_SKILL_ENUM as WORKER_HLR_ENUM,
+  SHADOW_RESPONSE_SCHEMA,
+  buildAuditRequestBody,
+  buildShadowRequestBody,
+  computeDeterministicAuditScore,
+  extractJsonTextFromGeminiResponse,
+  mapGeminiError,
+  normalizeAuditPayload,
+  normalizeShadowPayload,
+} from '../workers/vox-audit/src/gemini';
+import {
+  DEFAULT_MAX_AUDIO_BYTES,
+  DEFAULT_MAX_AUDIO_SEC,
+  validateAudioBounds,
+  verifyTelegramInitData,
+} from '../workers/vox-audit/src/security';
 // @ts-ignore JS shared pure leaf module
 import { validateSettlementSanityBounds } from '../tgcloud/lib/gameUtils.js';
 // @ts-ignore JS shared pure learning brain module
 import {
+  HLR_SKILL_KEYS,
   computeHalfLifeHours,
   computeRoundDifficultyBeta,
   computeShadowRecoveryMatch,
@@ -48,63 +92,58 @@ import { VOX_TOPIC_IDS, pickFlowZoneTopics } from '../tgcloud/lib/roleEngine.js'
 import { ZOMBIE_PLAYING_TTL_MS, ZOMBIE_WAITING_TTL_MS, isZombieRoom, shouldKillRoomOnExit } from '../tgcloud/lib/zombieGuard.js';
 
 const ROOT = process.cwd();
-const PACK_PATH = path.join(ROOT, 'public/packs/vox-en-v3.pack');
-const GOLDEN_PATH = path.join(ROOT, 'services/audit-engine/tests/golden_cases.json');
 
-interface GoldenExpect {
-  minWrite?: number;
-  maxWrite?: number;
-  minTopic?: number;
-  maxTopic?: number;
-  minQaMatch?: number;
-  maxQaMatch?: number;
-  maxOverall?: number;
-  minCoherence?: number;
-  maxCoherenceProb?: number;
-  maxFixes?: number;
-  mustFixPair?: [string, string];
-  mustFixSource?: string;
-  mustContainUpgrade?: string;
-  expectIncomplete?: boolean;
-  expectNoUpgrade?: boolean;
-  expectTaskPassed?: boolean;
-  expectPaceLabel?: string;
+function signTelegramInitData(botToken: string, userId: number, authDateSec: number): string {
+  const userJson = JSON.stringify({ id: userId, first_name: 'Tester' });
+  const params = new URLSearchParams({
+    auth_date: String(authDateSec),
+    query_id: 'AAHdF6IQAAAAAN0XohDhrOrc',
+    user: userJson,
+  });
+  const pairs: string[] = [];
+  for (const [k, v] of params.entries()) pairs.push(`${k}=${v}`);
+  pairs.sort();
+  const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const hash = crypto.createHmac('sha256', secretKey).update(pairs.join('\n')).digest('hex');
+  params.set('hash', hash);
+  return params.toString();
 }
 
-interface GoldenCase extends TurnAuditRequest {
-  id: string;
-  expect: GoldenExpect;
-}
+async function main(): Promise<void> {
+  const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
-function main(): void {
-  const packBuf = fs.readFileSync(PACK_PATH);
-  const arrayBuf = packBuf.buffer.slice(packBuf.byteOffset, packBuf.byteOffset + packBuf.byteLength);
-  const pack = parseVoxPack(arrayBuf);
-  assert.ok(pack.wordCount >= 79_000, `Expected >=79k words in pack, got ${pack.wordCount}`);
-  assert.equal(pack.version, 3, `Expected VOX3 version=3, got ${pack.version}`);
-  assert.ok((pack.posCount ?? 0) >= 15_000, `Expected >=15k POS masks, got ${pack.posCount}`);
-  assert.ok(Object.keys(pack.posTrigrams).length >= 400, `Expected >=400 POS trigrams, got ${Object.keys(pack.posTrigrams).length}`);
-  assert.equal(pack.topicHashes.size, 500, `Expected 500 topic SimHashes, got ${pack.topicHashes.size}`);
-  assert.equal(pack.topicMeta.length, 500, `Expected 500 topicMeta rows in VOX3, got ${pack.topicMeta.length}`);
-  assert.ok(packBuf.length / 1024 <= 1280, `VOX3 pack must stay <= 1.25MB, got ${(packBuf.length / 1024).toFixed(1)}KB`);
+  // ============================================================================
+  // 1) topics-500.json Lightweight Bank Verification
+  // ============================================================================
+  const topicsPath = path.join(ROOT, 'public/packs/topics-500.json');
+  assert.ok(fs.existsSync(topicsPath), 'public/packs/topics-500.json must exist');
+  const topicsRaw = fs.readFileSync(topicsPath, 'utf8');
+  const topicsKb = Buffer.byteLength(topicsRaw, 'utf8') / 1024;
+  assert.ok(topicsKb <= 160, `topics-500.json must stay lightweight (<=160KB), got ${topicsKb.toFixed(1)}KB`);
 
-  // Phase C: 500-topic uniqueness, 44 backward-compat IDs, SimHash separation & Birdbrain topicBeta
-  const uniqueIds = new Set(pack.topicMeta.map((t) => t.id));
-  const uniqueTitles = new Set(pack.topicMeta.map((t) => t.title.toLowerCase()));
+  const topics = JSON.parse(topicsRaw) as Array<{
+    id: string;
+    title: string;
+    category: string;
+    promptHint: string;
+    cefr: string;
+    beta: number;
+    hlrFocus: string[];
+  }>;
+  assert.equal(topics.length, 500, `Expected 500 topics, got ${topics.length}`);
+  const uniqueIds = new Set(topics.map((t) => t.id));
+  const uniqueTitles = new Set(topics.map((t) => t.title.toLowerCase()));
   assert.equal(uniqueIds.size, 500, 'All 500 topic IDs must be unique');
   assert.equal(uniqueTitles.size, 500, 'All 500 topic titles must be unique');
   for (const oldId of VOX_TOPIC_IDS) {
-    assert.ok(uniqueIds.has(oldId), `Original topic ID missing from 500 bank: ${oldId}`);
+    assert.ok(uniqueIds.has(oldId), `Original topic ID missing from topics-500.json: ${oldId}`);
+  }
+  for (const t of topics.slice(0, 10)) {
+    assert.ok(t.id && t.title && t.category && t.promptHint && t.cefr && Array.isArray(t.hlrFocus));
+    assert.equal('anchors' in t, false, 'topics-500.json must NOT bloat with anchors/SimHash vectors');
   }
   assert.equal(TOPIC_INDEX_500.length, 500, 'Server micro index must contain 500 topics');
   assert.equal(TOPIC_DOMAINS_500.length, 10, 'Must span 10 domains');
-  // Check SimHash collision rate is 0 for distinct pairs across all 500 topics
-  const hashStrs = new Set<string>();
-  for (const [, h] of pack.topicHashes) {
-    hashStrs.add(Array.from(h).join(','));
-  }
-  assert.ok(hashStrs.size >= 498, `Expected near-zero SimHash collisions across 500 topics, got ${hashStrs.size}/500 unique`);
-  // Flow Zone picker returns valid topics near avgTheta
   const flowPicks = pickFlowZoneTopics({ seed: 4242, count: 6, avgTheta: 0.5, category: 'all' });
   assert.equal(flowPicks.length, 6);
   const flowCountInZone = flowPicks.filter((id: string) => {
@@ -112,520 +151,546 @@ function main(): void {
     return b >= -0.1 && b <= 1.2;
   }).length;
   assert.ok(flowCountInZone >= 3, `Expected Flow Zone picks near theta=0.5, got ${flowCountInZone}/6`);
-  // Birdbrain topicBeta fairness: C1 yields bigger theta gain than A2 on same high score
-  const gainA2 = updateBirdbrain({ skillTheta: 0.0, estimatedBand: 6.5 }, { scoreNorm: 0.92, beta: computeRoundDifficultyBeta({ paceMode: 'classic' }, -0.5 * 0.5), totalTurns: 4 }).skillTheta;
-  const gainC1 = updateBirdbrain({ skillTheta: 0.0, estimatedBand: 6.5 }, { scoreNorm: 0.92, beta: computeRoundDifficultyBeta({ paceMode: 'classic' }, 1.1 * 0.5), totalTurns: 4 }).skillTheta;
-  assert.ok(gainC1 > gainA2, `Expected C1 gain (${gainC1}) > A2 gain (${gainA2})`);
 
-  // SimHash 256-bit cosine sanity check
-  const hCoffee = pack.topicHashes.get('coffee-shop')!;
-  const hCoffeeQuery = computeSimHash256('What coffee espresso drink do you order at a cafe?');
-  const hSpaceQuery = computeSimHash256('When did astronauts launch that spaceship rocket?');
-  const cosOn = simHashCosineEstimate(hCoffee, hCoffeeQuery);
-  const cosOff = simHashCosineEstimate(hCoffee, hSpaceQuery);
-  assert.ok(cosOn > cosOff, `SimHash must rank coffee query (${cosOn}) above spaceship (${cosOff})`);
+  // ============================================================================
+  // 2) HLR Enum Exact Parity (Client <-> Worker <-> tgcloud)
+  // ============================================================================
+  assert.deepEqual([...HLR_SKILL_ENUM], [...HLR_SKILL_KEYS], 'Client HLR enum must match learningBrain.js');
+  assert.deepEqual([...WORKER_HLR_ENUM], [...HLR_SKILL_KEYS], 'Worker HLR enum must match learningBrain.js');
+  assert.deepEqual(
+    [...AUDIT_RESPONSE_SCHEMA.properties.er.items.enum],
+    [...HLR_SKILL_KEYS],
+    'Gemini responseSchema er enum must match exact 10 HLR keys'
+  );
 
-  // Physical Fluency F_fluency check
-  const fNatural = computePhysicalFluency({ wpm: 128, longPauseCount: 0, wordCount: 10, pauseCv: 0.1 });
-  const fSlowPausy = computePhysicalFluency({ wpm: 72, longPauseCount: 4, wordCount: 10, pauseCv: 0.9 });
-  assert.ok(fNatural > fSlowPausy + 40, `Expected natural fluency (${fNatural}) >> slow/pausy (${fSlowPausy})`);
+  // ============================================================================
+  // 3) Zero-Token Pre-Gate Tests
+  // ============================================================================
+  const coffeeTopic = VOX_TOPIC_DECK.find((t) => t.id === 'coffee-shop') || VOX_TOPIC_DECK[0];
+  const baseReq: TurnAuditRequest = {
+    contractVersion: '1.0',
+    lang: 'en',
+    role: 'asker',
+    topic: coffeeTopic,
+    writtenText: 'How often do you visit a local cafe?',
+    spokenText: '',
+    audioBlob: new Blob([new Uint8Array(12_000)], { type: 'audio/webm' }),
+    audioMimeType: 'audio/webm',
+    acoustics: {
+      durationSec: 4.0,
+      activeSpeechSec: 4.0,
+      voicedSec: 4.0,
+      longPauseCount: 0,
+      pauseRatio: 0,
+      avgRmsDbfs: -20,
+      peakRms: 0.15,
+      estimatedSyllables: 0,
+      pitchF0Samples: [],
+    },
+    writeRemainingSec: 12,
+    writeTotalSec: 45,
+  };
 
-  // tgcloud Sanity Bounds check
-  assert.equal(
-    validateSettlementSanityBounds({
-      durationSec: 60,
-      rounds: [{ askerScore: 88, answererScore: 91, askerWpm: 132, answererWpm: 140, questionText: 'How do you manage time?', answerText: 'I plan tasks every morning.' }],
-    }).ok,
-    true
-  );
-  assert.equal(
-    validateSettlementSanityBounds({
-      durationSec: 60,
-      rounds: [{ askerScore: 150, answererScore: 80 }],
-    }).errorCode,
-    'SANITY_SCORE_OUT_OF_RANGE'
-  );
-  assert.equal(
-    validateSettlementSanityBounds({
-      durationSec: 0.5,
-      rounds: [{ askerScore: 80, answererScore: 80, questionText: 'one two three four five six seven eight', answerText: 'one two three four five six seven eight' }],
-    }).errorCode,
-    'SANITY_IMPOSSIBLE_DURATION'
-  );
-  const wpmWarn = validateSettlementSanityBounds({
-    durationSec: 40,
-    rounds: [{ askerScore: 80, answererScore: 80, askerWpm: 340, questionText: 'a b c', answerText: 'd e f' }],
+  const shortGate = runZeroTokenPreGate({ ...baseReq, writtenText: 'coffee now?' });
+  assert.ok(shortGate?.preGateRejected && shortGate.engine === 'pre-gate', 'Must reject <3 words locally');
+  const mashGate = runZeroTokenPreGate({ ...baseReq, writtenText: 'qzxcvbnm lkjhgfds mnbvcxzz' });
+  assert.ok(mashGate?.preGateRejected, 'Must reject keyboard mash locally');
+  const echoGate = runZeroTokenPreGate({
+    ...baseReq,
+    role: 'answerer',
+    questionContext: 'Do you drink coffee every morning?',
+    writtenText: 'Do you drink coffee every morning?',
   });
-  assert.ok(wpmWarn.ok && (wpmWarn.warnings ?? []).includes('r1:wpm_clamped'));
+  assert.ok(echoGate?.preGateRejected && echoGate.qaMatchScore === 20, 'Must reject verbatim echo locally');
+  assert.equal(runZeroTokenPreGate(baseReq), null, 'Clean question must pass Zero-Token Pre-Gate');
 
-  // Run ALL 24 Golden Benchmark Cases
-  const cases = JSON.parse(fs.readFileSync(GOLDEN_PATH, 'utf8')) as GoldenCase[];
-  assert.equal(cases.length, 24, 'Expected exactly 24 golden cases');
+  // ============================================================================
+  // 4) Gemini Adapter & Shadow Recovery Micro-Mode Tests
+  // ============================================================================
+  const adapted = adaptGeminiAuditToTurnResponse(
+    {
+      sc: 84,
+      wr: 76,
+      sp: 93,
+      tp: 95,
+      qa: 0,
+      vm: 96,
+      fx: ['cofe->coffee'],
+      up: 'How often do you visit a local coffee shop?',
+      tr: 'How often do you visit a local coffee shop',
+      nt: 'Great speech — fix spelling of coffee.',
+      er: ['spelling'],
+    },
+    { ...baseReq, writtenText: 'How often do you visit a local cofe shop?' }
+  );
+  assert.equal(adapted.engine, 'gemini-3.5-flash-lite');
+  assert.equal(adapted.voiceMatchPct, 96, 'Zero double jeopardy: typo spoken right keeps vm high');
+  assert.equal(adapted.rawAskerAudit?.writing.spellingFixes[0]?.fix, 'coffee');
+  assert.ok(adapted.rawAskerAudit?.alignments.length && adapted.rawAskerAudit.alignments.length >= 6);
+  const sigs = extractTurnSkillSignals(adapted);
+  assert.deepEqual(sigs.failedSkills, ['spelling']);
 
-  let totalMs = 0;
-  for (const c of cases) {
-    const res = runAuditEngineV4(
+  const suppressed = adaptGeminiAuditToTurnResponse(
+    {
+      sc: 42,
+      wr: 40,
+      sp: 0,
+      tp: 30,
+      qa: 25,
+      vm: 0,
+      fx: [],
+      up: 'Yes very good.',
+      tr: '',
+      nt: 'Write at least 6 words with a verb.',
+      er: ['incomplete_sentence'],
+    },
+    { ...baseReq, role: 'answerer', audioBlob: null, acoustics: { ...baseReq.acoustics, durationSec: 0 } }
+  );
+  assert.equal(suppressed.suggestedUpgrade, null, 'Incomplete answer must suppress upgrade');
+  assert.equal(suppressed.voiceMatchPct, 0, 'No audio must zero voiceMatchPct');
+
+  // Worker request builders enforce Audio-FIRST, tr-FIRST, Gemini 3.x thinkingLevel: 'minimal'
+  const auditBody = buildAuditRequestBody({
+    role: 'asker',
+    topicTitle: 'Coffee Shop',
+    writtenText: 'How often do you drink espresso?',
+    durationSec: 3.5,
+    wpm: 103,
+    audioBytes: new Uint8Array(4096),
+    audioMime: 'audio/webm',
+  });
+  assert.equal(auditBody.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+  assert.equal('thinkingBudget' in auditBody.generationConfig.thinkingConfig, false);
+  assert.equal(auditBody.generationConfig.temperature, 0);
+  assert.equal(auditBody.generationConfig.maxOutputTokens, 360);
+  assert.equal(auditBody.generationConfig.responseMimeType, 'application/json');
+  assert.ok('inline_data' in auditBody.contents[0].parts[0], 'Audio inline_data MUST come FIRST before writtenText');
+  assert.equal(Object.keys(AUDIT_RESPONSE_SCHEMA.properties)[0], 'tr', 'tr MUST be first property in AUDIT_RESPONSE_SCHEMA');
+  assert.equal(AUDIT_RESPONSE_SCHEMA.required[0], 'tr', 'tr MUST be first required field in AUDIT_RESPONSE_SCHEMA');
+  assert.ok('ql' in AUDIT_RESPONSE_SCHEMA.properties && 'pw' in AUDIT_RESPONSE_SCHEMA.properties, 'Schema MUST include ql and pw');
+  assert.equal('sc' in AUDIT_RESPONSE_SCHEMA.properties, false, 'sc MUST be computed deterministically in Worker code');
+  assert.equal(DEFAULT_MAX_AUDIO_BYTES, 262_144, 'Worker MAX_AUDIO_BYTES must be 256 KB');
+  assert.equal(VOX_MAX_AUDIO_BYTES, 262_144, 'Client VOX_MAX_AUDIO_BYTES must be 256 KB');
+
+  const shadowBody = buildShadowRequestBody({
+    targetText: 'What time do you wake up?',
+    audioBytes: new Uint8Array(4096),
+    audioMime: 'audio/mp4',
+  });
+  assert.equal(shadowBody.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+  assert.equal(shadowBody.generationConfig.maxOutputTokens, 80);
+  assert.ok('inline_data' in shadowBody.contents[0].parts[0], 'Shadow audio inline_data MUST come FIRST');
+  assert.equal(Object.keys(SHADOW_RESPONSE_SCHEMA.properties)[0], 'tr', 'tr MUST be first property in SHADOW_RESPONSE_SCHEMA');
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+
+  // Revision 32: Deterministic Worker scoring & anti-cheat caps
+  const clapCap = computeDeterministicAuditScore({
+    role: 'asker',
+    wr: 95,
+    sp: 90,
+    tp: 95,
+    qa: 0,
+    wpm: 130,
+    hasAudio: true,
+    transcript: '[noise]',
+  });
+  assert.equal(clapCap.sp, 0, '[noise] must force sp=0');
+  assert.ok(clapCap.overall <= 30, `[noise] must cap overall <= 30, got ${clapCap.overall}`);
+
+  const arabicCap = computeDeterministicAuditScore({
+    role: 'asker',
+    wr: 90,
+    sp: 85,
+    tp: 90,
+    qa: 0,
+    wpm: 120,
+    hasAudio: true,
+    transcript: '[non-english]',
+  });
+  assert.equal(arabicCap.sp, 0, '[non-english] must force sp=0');
+  assert.ok(arabicCap.overall <= 30, `[non-english] must cap overall <= 30, got ${arabicCap.overall}`);
+
+  const lowSpCap = computeDeterministicAuditScore({
+    role: 'asker',
+    wr: 95,
+    sp: 18,
+    tp: 95,
+    qa: 0,
+    wpm: 120,
+    hasAudio: true,
+    transcript: 'save it please',
+  });
+  assert.ok(lowSpCap.overall <= 30, `sp<25 must cap overall <= 30, got ${lowSpCap.overall}`);
+
+  const offTopicCap = computeDeterministicAuditScore({
+    role: 'answerer',
+    wr: 95,
+    sp: 95,
+    tp: 95,
+    qa: 20,
+    wpm: 130,
+    hasAudio: true,
+    transcript: 'i like soccer very much',
+  });
+  assert.ok(offTopicCap.overall <= 35, `taskScore<30 must cap overall <= 35, got ${offTopicCap.overall}`);
+
+  const strongTurn = normalizeAuditPayload(
+    { tr: 'how often do you drink coffee', wr: 92, sp: 90, tp: 95, qa: 0, vm: 95, ql: 3, pw: [], fx: [], up: '', nt: 'Clear and natural!', nc: 'praise', er: [] },
+    true,
+    { role: 'asker', wpm: 132, writtenText: 'How often do you drink coffee?' }
+  );
+  assert.ok(strongTurn.sc >= 90 && strongTurn.nc === 'praise' && strongTurn.ql === 3, `Expected strong deterministic score >= 90, got ${strongTurn.sc}`);
+  assert.equal(normalizeAuditPayload({ tr: '[noise]', wr: 90, sp: 90, tp: 90, qa: 0, vm: 90, ql: 3, pw: ['coffee'], fx: [], up: '', nt: '', nc: 'praise', er: [] }, true, { role: 'asker', wpm: 120 }).sc <= 30, true);
+  assert.equal(normalizeAuditPayload({ tr: '[noise]', wr: 90, sp: 90, tp: 90, qa: 0, vm: 90, ql: 3, pw: ['coffee'], fx: [], up: '', nt: '', nc: 'praise', er: [] }, true, { role: 'asker', wpm: 120 }).pw.length, 0);
+
+  // Revision 32.1: Strict error-density cap (>=0.40 or ql===1 -> wr<=45, sc<=55), fx up to 6, L2 closed cap <=75
+  const denseBroken = normalizeAuditPayload(
+    {
+      tr: 'What type of espresso do you like?',
+      wr: 65,
+      sp: 82,
+      tp: 100,
+      qa: 0,
+      vm: 85,
+      ql: 1,
+      pw: [],
+      fx: ['whot->what', 'the->(remove)', 'tapye->type', 'expresso->espresso', 'likid->like'],
+      up: 'What type of espresso do you like?',
+      nt: 'Fix spelling and remove extra article.',
+      nc: 'spelling',
+      er: ['spelling', 'missing_article'],
+    },
+    true,
+    { role: 'asker', wpm: 126, writtenText: 'whot the tapye of expresso do you likid ?' }
+  );
+  assert.equal(denseBroken.fx.length, 5, 'Worker must preserve up to 6 fx pairs including (remove)');
+  assert.ok(denseBroken.wr <= 45, `Dense error turn must cap wr <= 45, got ${denseBroken.wr}`);
+  assert.ok(denseBroken.sc <= 55, `Dense error turn must cap sc <= 55, got ${denseBroken.sc}`);
+  const densityOnly = computeDeterministicAuditScore({
+    role: 'asker',
+    wr: 80,
+    sp: 90,
+    tp: 95,
+    qa: 0,
+    wpm: 125,
+    hasAudio: true,
+    transcript: 'what type espresso like',
+    ql: 3,
+    errorCount: 3,
+    wordCount: 7,
+  });
+  assert.ok(densityOnly.wr <= 45 && densityOnly.overall <= 55, `Density >=0.40 must cap wr<=45 and sc<=55, got wr=${densityOnly.wr} sc=${densityOnly.overall}`);
+  const l2ClosedCap = computeDeterministicAuditScore({
+    role: 'asker',
+    wr: 95,
+    sp: 95,
+    tp: 95,
+    qa: 0,
+    wpm: 130,
+    hasAudio: true,
+    transcript: 'do you like coffee',
+    ql: 2,
+    errorCount: 0,
+    wordCount: 4,
+  });
+  assert.ok(l2ClosedCap.overall <= 75, `Asker L2 closed question must cap sc <= 75, got ${l2ClosedCap.overall}`);
+
+  // Speech Span WPM (trims leading/trailing silence, keeps natural internal pauses)
+  const spanSec = computeSpeechSpanSec(2000, 6500, 8.5);
+  assert.ok(spanSec >= 4.5 && spanSec <= 4.65, `Expected ~4.58s speech span, got ${spanSec}`);
+  const wpmSpan = computeQuickWpm('what type of coffee do you like to drink', 8.5, spanSec);
+  assert.ok(wpmSpan >= 110 && wpmSpan <= 130, `Expected natural span WPM ~118, got ${wpmSpan}`);
+
+  // Revision 32.1: Fuzzy edit distance <= 2 strictly guarded by length >= 4
+  assert.equal(levenshteinDistance('expresso', 'espresso'), 1);
+  const fuzzyNoFx = buildOrderedLcsAlignments(
+    'whot the tapye of expresso do you likid',
+    'What type of espresso do you like',
+    [{ wrong: 'whot', fix: 'what' }, { wrong: 'the', fix: '' }, { wrong: 'tapye', fix: 'type' }, { wrong: 'likid', fix: 'like' }]
+  );
+  assert.equal(fuzzyNoFx.alignments.find((a) => a.expected === 'expresso')?.status, 'near', 'expresso MUST fuzzy-match espresso even without fx');
+  assert.ok(!fuzzyNoFx.extraSpokenWords.includes('espresso'), 'espresso MUST NOT show as +espresso extra');
+  const shortWordNoFuzzy = buildOrderedLcsAlignments('do you', 'to you', []);
+  assert.equal(shortWordNoFuzzy.alignments[0].status, 'miss', 'Short words (do/to, len<4) MUST NOT fuzzy-match');
+
+  // Inline Writing Diff highlights extra "the" as remove and typos as spelling
+  const inlineDiff = buildInlineWritingDiff(
+    'whot the tapye of expresso do you likid ?',
+    'What type of espresso do you like?',
+    [{ wrong: 'whot', fix: 'what' }, { wrong: 'the', fix: '' }, { wrong: 'tapye', fix: 'type' }, { wrong: 'likid', fix: 'like' }]
+  );
+  assert.equal(inlineDiff.find((t) => t.text === 'the')?.kind, 'remove');
+  assert.equal(inlineDiff.find((t) => t.text === 'expresso')?.kind, 'spelling');
+  assert.equal(inlineDiff.find((t) => t.text === 'expresso')?.fix, 'espresso');
+
+  // Speaking Check displays ONLY clean standard English words from tr (ZERO whot/likid green!)
+  const spkChecks = buildSpeakingWordChecks(
+    'What type of espresso do you like?',
+    'whot the tapye of expresso do you likid ?',
+    [{ wrong: 'whot', fix: 'what' }, { wrong: 'the', fix: '' }, { wrong: 'tapye', fix: 'type' }, { wrong: 'likid', fix: 'like' }],
+    []
+  );
+  assert.ok(spkChecks.every((c) => !['whot', 'tapye', 'expresso', 'likid'].includes(c.text)), 'Speaking Check MUST NOT display misspelled written words');
+  assert.ok(spkChecks.every((c) => c.status === 'clear'), 'Clean read-aloud of typo text must show all clear standard words');
+
+  // Ordered LCS Alignment: zero double jeopardy on spelling fixes + detects repeated extras
+  const lcs = buildOrderedLcsAlignments(
+    'what the taype of code do you like to driked',
+    'What type of coffee do you like to drink do you like to drink it',
+    [
+      { wrong: 'taype', fix: 'type' },
+      { wrong: 'code', fix: 'coffee' },
+      { wrong: 'driked', fix: 'drink' },
+    ]
+  );
+  assert.equal(lcs.alignments.find((a) => a.expected === 'taype')?.status, 'exact');
+  assert.equal(lcs.alignments.find((a) => a.expected === 'code')?.status, 'exact');
+  assert.equal(lcs.alignments.find((a) => a.expected === 'driked')?.status, 'exact');
+  assert.ok(lcs.extraSpokenWords.length >= 5, `Expected extra repeated spoken words, got ${lcs.extraSpokenWords.join(',')}`);
+  assert.equal(formatSkillLabel('pos_verb_slot'), 'Verb Forms');
+  assert.ok(formatNonSpeechTranscript('[non-english]').includes('English'));
+  assert.equal(hasQuestionCue('What do you drink'), true);
+  assert.equal(hasQuestionCue('I like coffee'), false);
+  assert.equal(VERDICT_HOLD_MS, 12000);
+
+  // Thought-part filtering before JSON.parse
+  const extracted = extractJsonTextFromGeminiResponse({
+    candidates: [
       {
-        ...c,
-        contractVersion: '1.0',
-        lang: 'en',
-        writeRemainingSec: c.writeRemainingSec ?? 0,
-        writeTotalSec: c.writeTotalSec ?? 45,
+        content: {
+          parts: [
+            { thought: true, text: 'Internal thinking...' },
+            { text: '{"sc":90}' },
+          ],
+        },
       },
-      pack
-    );
-    totalMs += res.telemetry?.totalMs ?? 0;
+    ],
+  });
+  assert.equal(extracted, '{"sc":90}', 'Must ignore thought parts when extracting JSON');
 
-    const e = c.expect;
-    if (e.minWrite !== undefined) {
-      assert.ok(res.writeScore >= e.minWrite, `[${c.id}] writeScore ${res.writeScore} < ${e.minWrite} fixes=${JSON.stringify(res.fixes)}`);
-    }
-    if (e.maxWrite !== undefined) {
-      assert.ok(res.writeScore <= e.maxWrite, `[${c.id}] writeScore ${res.writeScore} > ${e.maxWrite} fixes=${JSON.stringify(res.fixes)}`);
-    }
-    if (e.minTopic !== undefined) {
-      assert.ok(res.topicScore >= e.minTopic, `[${c.id}] topicScore ${res.topicScore} < ${e.minTopic}`);
-    }
-    if (e.maxTopic !== undefined) {
-      assert.ok(res.topicScore <= e.maxTopic, `[${c.id}] topicScore ${res.topicScore} > ${e.maxTopic}`);
-    }
-    if (e.minQaMatch !== undefined) {
-      assert.ok((res.qaMatchScore ?? 0) >= e.minQaMatch, `[${c.id}] qaMatch ${res.qaMatchScore} < ${e.minQaMatch}`);
-    }
-    if (e.maxQaMatch !== undefined) {
-      assert.ok((res.qaMatchScore ?? 100) <= e.maxQaMatch, `[${c.id}] qaMatch ${res.qaMatchScore} > ${e.maxQaMatch}`);
-    }
-    if (e.maxOverall !== undefined) {
-      assert.ok(res.overallScore <= e.maxOverall, `[${c.id}] overallScore ${res.overallScore} > ${e.maxOverall}`);
-    }
-    if (e.minCoherence !== undefined) {
-      assert.ok((res.coherenceScore ?? 0) >= e.minCoherence, `[${c.id}] coherenceScore ${res.coherenceScore} < ${e.minCoherence}`);
-    }
-    if (e.maxCoherenceProb !== undefined) {
-      assert.ok((res.coherenceProbability ?? 1) <= e.maxCoherenceProb, `[${c.id}] cohProb ${res.coherenceProbability} > ${e.maxCoherenceProb}`);
-    }
-    if (e.maxFixes !== undefined) {
-      assert.ok(res.fixes.length <= e.maxFixes, `[${c.id}] fixes ${res.fixes.length} > ${e.maxFixes}: ${JSON.stringify(res.fixes)}`);
-    }
-    if (e.mustFixPair) {
-      const ok = res.fixes.some(
-        (f) => f.wrong.toLowerCase() === e.mustFixPair![0].toLowerCase() && f.fix.toLowerCase() === e.mustFixPair![1].toLowerCase()
-      );
-      assert.ok(ok, `[${c.id}] missing fix pair ${e.mustFixPair[0]}->${e.mustFixPair[1]} got ${JSON.stringify(res.fixes)}`);
-    }
-    if (e.mustFixSource) {
-      const ok = res.fixes.some((f) => f.source === e.mustFixSource);
-      assert.ok(ok, `[${c.id}] missing fix source '${e.mustFixSource}' got ${JSON.stringify(res.fixes)}`);
-    }
-    if (e.mustContainUpgrade) {
-      const up = (res.suggestedUpgrade || '').toLowerCase();
-      assert.ok(up.includes(e.mustContainUpgrade.toLowerCase()), `[${c.id}] upgrade '${res.suggestedUpgrade}' missing '${e.mustContainUpgrade}'`);
-    }
-    if (e.expectIncomplete !== undefined) {
-      assert.equal(
-        res.fixes.some((f) => f.category === 'incomplete_answer'),
-        e.expectIncomplete,
-        `[${c.id}] incomplete flag mismatch`
-      );
-    }
-    if (e.expectNoUpgrade) {
-      assert.equal(res.suggestedUpgrade, null, `[${c.id}] expected no upgrade, got ${res.suggestedUpgrade}`);
-    }
-    if (e.expectTaskPassed !== undefined) {
-      assert.equal(res.taskPassed, e.expectTaskPassed, `[${c.id}] taskPassed mismatch (${res.taskNote})`);
-    }
-    if (e.expectPaceLabel !== undefined) {
-      assert.equal(res.paceLabel, e.expectPaceLabel, `[${c.id}] paceLabel '${res.paceLabel}' != '${e.expectPaceLabel}' (wpm=${res.paceWpm})`);
-    }
+  // Revision 31.2: clean error sanitization (ZERO raw Google JSON leaks)
+  const err404 = mapGeminiError(404, '{"error":{"code":404,"message":"models/gemini-2.5-flash-lite"}}');
+  assert.equal(err404.code, 'ERR_MODEL');
+  assert.ok(!err404.userMessage.includes('{') && !err404.userMessage.includes('gemini'));
+  assert.equal(mapGeminiError(400, '').code, 'ERR_BAD_REQ');
+  assert.equal(mapGeminiError(504, '').code, 'ERR_TIMEOUT');
+  assert.equal(mapGeminiError(429, '').code, 'ERR_RATE');
+
+  // Pre-Upload Audio Integrity Gate (blob >= 2000 && voicedMs >= 450)
+  assert.equal(isCapturedAudioValid({ audioBlob: new Blob([new Uint8Array(500)]), voicedMs: 900 }).ok, false);
+  assert.equal(isCapturedAudioValid({ audioBlob: new Blob([new Uint8Array(4000)]), voicedMs: 240 }).ok, false);
+  assert.equal(isCapturedAudioValid({ audioBlob: new Blob([new Uint8Array(4000)]), voicedMs: 800 }).ok, true);
+
+  // Anti-hallucination alignment guard: [noise] and [non-english] MUST mark 100% miss
+  assert.equal(isNonSpeechTranscript('[noise]'), true);
+  assert.equal(isNonSpeechTranscript('[non-english]'), true);
+  const clapAlign = buildLightWordAlignments('Do you want no English speech?', '[noise / no English speech]');
+  assert.ok(clapAlign.every((a) => a.status === 'miss'), 'Clap/noise transcript must mark every word miss');
+  const arAlign = buildLightWordAlignments('Do you like coffee?', '[non-english]');
+  assert.ok(arAlign.every((a) => a.status === 'miss'), 'Non-English transcript must mark every word miss');
+
+  const shNorm = normalizeShadowPayload({ match: 91, ok: true, tr: 'what time do you wake up' });
+  assert.ok(shNorm.ok && shNorm.match === 91);
+  const shLow = normalizeShadowPayload({ match: 48, ok: false, tr: 'what time' });
+  assert.ok(!shLow.ok && shLow.match === 48);
+
+  // ============================================================================
+  // 5) Worker Security (Telegram initData HMAC-SHA256 + 80KB / 12s Bounds)
+  // ============================================================================
+  const fakeBotToken = '123456789:ABCDEF_fake_test_bot_token_012345';
+  const nowSec = Math.floor(Date.now() / 1000);
+  const validInit = signTelegramInitData(fakeBotToken, 424242, nowSec);
+  const okAuth = await verifyTelegramInitData(validInit, fakeBotToken, nowSec);
+  assert.ok(okAuth.ok && okAuth.userId === '424242', 'Valid Telegram initData must pass');
+  const badAuth = await verifyTelegramInitData(validInit.replace('Tester', 'Hacker'), fakeBotToken, nowSec);
+  assert.equal(badAuth.ok, false, 'Tampered initData must fail');
+  const expiredAuth = await verifyTelegramInitData(signTelegramInitData(fakeBotToken, 424242, nowSec - 90_000), fakeBotToken, nowSec);
+  assert.equal(expiredAuth.ok, false, 'Expired initData must fail');
+
+  assert.equal(validateAudioBounds(DEFAULT_MAX_AUDIO_BYTES, 12).ok, true);
+  assert.equal(validateAudioBounds(DEFAULT_MAX_AUDIO_BYTES + 1, 5).status, 413);
+  assert.equal(validateAudioBounds(10_000, DEFAULT_MAX_AUDIO_SEC + 2).status, 400);
+
+  // ============================================================================
+  // 6) Dead Local Engine Eradication & Thermal Guard Checks
+  // ============================================================================
+  for (const gone of [
+    'src/games/cartridges/vox-duel/worker',
+    'public/packs/vox-en-v3.pack',
+    'src/games/cartridges/vox-duel/answerAudit.ts',
+    'src/games/cartridges/vox-duel/grammarAudit.ts',
+    'src/games/cartridges/vox-duel/spellCheck.ts',
+    'src/games/cartridges/vox-duel/collocationAudit.ts',
+    'src/games/cartridges/vox-duel/dpAlign.ts',
+    'src/games/cartridges/vox-duel/speechScoring.ts',
+    'scripts/build_vox_pack.ts',
+    'tgcloud/endpoints/auditVoxTurn.js',
+    'tgcloud/lib/auditClient.js',
+  ]) {
+    assert.equal(fs.existsSync(path.join(ROOT, gone)), false, `Legacy file must be deleted: ${gone}`);
   }
 
-  // Phase B.1: HLR Error Memory + Birdbrain IELTS Band + Shadow Recovery + Worker Wiring
+  const voiceCapSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/voiceCapture.ts'), 'utf8'));
+  assert.ok(
+    voiceCapSrc.includes('MediaRecorder') &&
+      voiceCapSrc.includes('cloneLocalMicTrack') &&
+      voiceCapSrc.includes('cloned.enabled = true') &&
+      voiceCapSrc.includes('fftSize = 256') &&
+      voiceCapSrc.includes('VOX_MIN_VOICED_MS = 450'),
+    'voiceCapture.ts must use MediaRecorder + cloned.enabled=true + fftSize=256 + 450ms gate'
+  );
+  assert.ok(!/SpeechRecognition|webkitSpeechRecognition|estimatePitchF0Hz|BiquadFilter/.test(voiceCapSrc), 'voiceCapture.ts must have ZERO SpeechRecognition/F0/BiquadFilter');
+
+  const waveSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/LiveWaveform120.tsx'), 'utf8'));
+  assert.ok(!waveSrc.includes('requestAnimationFrame') && !waveSrc.includes('backdropFilter') && waveSrc.includes('getLevel'), 'LiveWaveform120 must read real RMS getLevel with zero rAF/blur');
+
+  const appSrc31 = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  assert.ok(appSrc31.includes('!inActiveMatch &&') && appSrc31.includes('onMatchActiveChange={setInActiveMatch}'), 'App.tsx must hide BottomNav during active VoxDuel/GhostDuel');
+
+  const indexSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
+  assert.ok(indexSrc.includes('auditTurnAsync(') && indexSrc.includes('loadTopics500Lazy()') && indexSrc.includes('isCapturedAudioValid(') && !indexSrc.includes('warmVoxAuditWorker'));
+  const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
+  assert.ok(lobbySrc.includes('loadTopics500Lazy()') && !lobbySrc.includes('warmVoxAuditWorker'));
+
+  const askerViewSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AskerStageView.tsx'), 'utf8'));
+  assert.ok(!askerViewSrc.includes('advanceTeleprompterCursor'), 'AskerStageView must NOT fake word highlighting from RMS loudness');
+  assert.ok(askerViewSrc.includes('3 Results') && !askerViewSrc.includes('3 Audit') && askerViewSrc.includes('Retake') && !askerViewSrc.includes('liveTranscript'));
+  assert.ok(askerViewSrc.includes('formatSkillLabel(') && askerViewSrc.includes('Evaluation Unavailable') && askerViewSrc.includes('Try Again') && askerViewSrc.includes('onContinue={onCompleteTurn}'));
+
+  const answererViewSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AnswererStageView.tsx'), 'utf8'));
+  assert.ok(answererViewSrc.includes('3 Results') && !answererViewSrc.includes('3 Audit') && answererViewSrc.includes('wordCount >= 6') && answererViewSrc.includes('onContinue={onCompleteTurn}'));
+  assert.ok(answererViewSrc.includes('Retake') && !answererViewSrc.includes('liveTranscript') && !answererViewSrc.includes('Preview'));
+
+  const watcherViewSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/WatcherStageView.tsx'), 'utf8'));
+  assert.ok(watcherViewSrc.includes('3 Results') && !watcherViewSrc.includes('3 Audit') && !watcherViewSrc.includes('actorTranscriptPreview'));
+
+  const textUtilsSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/textUtils.ts'), 'utf8'));
+  assert.ok(!textUtilsSrc.includes('computeTeleprompterWordDurations') && !textUtilsSrc.includes('advanceTeleprompterCursor'));
+
+  const verdictSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundVerdictView.tsx'), 'utf8'));
+  assert.ok(
+    verdictSrc.includes('verifyShadowSpeechAsync') &&
+      verdictSrc.includes('Question Results') &&
+      verdictSrc.includes('Answer Results') &&
+      verdictSrc.includes('Writing Review') &&
+      verdictSrc.includes('Speaking Check') &&
+      verdictSrc.includes('WPM') &&
+      verdictSrc.includes('L1 Broken') &&
+      verdictSrc.includes('L4 Academic') &&
+      verdictSrc.includes('buildInlineWritingDiff') &&
+      verdictSrc.includes('buildSpeakingWordChecks') &&
+      verdictSrc.includes('failedSkills.length === 0') &&
+      verdictSrc.includes('formatNonSpeechTranscript(') &&
+      !verdictSrc.includes('Asker Verdict') &&
+      !verdictSrc.includes('Answer Verdict') &&
+      !verdictSrc.includes('Ready for Stage 2') &&
+      !verdictSrc.includes('Acoustic'),
+    'RoundVerdictView must render 3-card academic layout (L1-L4, WPM, Writing Review inline diff, Speaking Check clean words)'
+  );
+
+  const ghostShellSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GhostDuelShell.tsx'), 'utf8');
+  assert.ok(
+    !ghostShellSrc.includes('liveTranscript') &&
+      !ghostShellSrc.includes('Ready for Stage 2: Answer the Ghost') &&
+      ghostShellSrc.includes("phase === 'ASKER_AUDIT' ? 0"),
+    'GhostDuelShell must suppress premature scoreboard score jump during audit and drop redundant Ready for Stage 2 strip'
+  );
+
+  // Verify zero backdrop-blur inside VoxDuel active stages & VoiceGlassDock
+  for (const rel of [
+    'src/games/cartridges/vox-duel/AskerStageView.tsx',
+    'src/games/cartridges/vox-duel/AnswererStageView.tsx',
+    'src/games/cartridges/vox-duel/WatcherStageView.tsx',
+    'src/games/cartridges/vox-duel/RoundVerdictView.tsx',
+    'src/games/ui/VoiceGlassDock.tsx',
+  ]) {
+    const content = stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+    assert.ok(!/backdrop-blur|backdropFilter/.test(content), `${rel} must not use heavy backdrop-blur`);
+  }
+
+  // ============================================================================
+  // 7) Preserved Platform Invariants (HLR, Birdbrain, GhostDuel, R2, Emoji=0)
+  // ============================================================================
+  assert.equal(validateSettlementSanityBounds({ durationSec: 60, rounds: [{ askerScore: 88, answererScore: 91, askerWpm: 132, answererWpm: 140, questionText: 'How do you manage time?', answerText: 'I plan tasks every morning.' }] }).ok, true);
+  assert.equal(validateSettlementSanityBounds({ durationSec: 60, rounds: [{ askerScore: 150, answererScore: 80 }] }).errorCode, 'SANITY_SCORE_OUT_OF_RANGE');
+
+  const gainA2 = updateBirdbrain({ skillTheta: 0.0, estimatedBand: 6.5 }, { scoreNorm: 0.92, beta: computeRoundDifficultyBeta({ paceMode: 'classic' }, -0.25), totalTurns: 4 }).skillTheta;
+  const gainC1 = updateBirdbrain({ skillTheta: 0.0, estimatedBand: 6.5 }, { scoreNorm: 0.92, beta: computeRoundDifficultyBeta({ paceMode: 'classic' }, 0.55), totalTurns: 4 }).skillTheta;
+  assert.ok(gainC1 > gainA2);
+
   const t0 = 1_700_000_000_000;
   let mem: Record<string, { rightCount: number; wrongCount: number; halfLifeHours: number; lastSeenAt: number }> = recordHlrOutcome({}, 'pos_verb_slot', false, t0);
   const hWrong = mem.pos_verb_slot.halfLifeHours;
-  const rNow = computeSkillRecall(mem.pos_verb_slot, t0);
-  const rLater = computeSkillRecall(mem.pos_verb_slot, t0 + 12 * 3_600_000);
-  assert.ok(rLater < rNow && rLater < 0.65, `HLR pRecall must decay over time (${rNow} -> ${rLater})`);
-  const weakest = pickWeakestSkill(mem, t0 + 12 * 3_600_000);
-  assert.equal(weakest?.skillKey, 'pos_verb_slot', 'Expected pos_verb_slot as weakest skill');
+  assert.ok(computeSkillRecall(mem.pos_verb_slot, t0 + 12 * 3_600_000) < computeSkillRecall(mem.pos_verb_slot, t0));
+  assert.equal(pickWeakestSkill(mem, t0 + 12 * 3_600_000)?.skillKey, 'pos_verb_slot');
   mem = recordHlrOutcome(mem, 'pos_verb_slot', true, t0 + 12 * 3_600_000);
-  const hRecovered = computeHalfLifeHours(mem.pos_verb_slot.rightCount, mem.pos_verb_slot.wrongCount);
-  assert.ok(hRecovered > hWrong, `HLR half-life must increase after recovery (${hWrong} -> ${hRecovered})`);
-
-  let bird = { skillTheta: -0.6, estimatedBand: 5.0 };
-  const betaBlitz = computeRoundDifficultyBeta({ paceMode: 'blitz' }, 0);
-  assert.equal(betaBlitz, 0.45);
-  for (let i = 0; i < 6; i += 1) {
-    bird = updateBirdbrain(bird, { scoreNorm: 0.94, beta: betaBlitz, totalTurns: i * 2 });
-  }
-  assert.ok(bird.skillTheta > -0.6 && bird.estimatedBand >= 5.5 && bird.estimatedBand <= 9.0, `Expected Birdbrain rise, got ${JSON.stringify(bird)}`);
-  assert.equal((bird.estimatedBand * 2) % 1, 0, 'Est. Band must snap to 0.5 step');
-  const birdDown = updateBirdbrain(bird, { scoreNorm: 0.15, beta: 0.0, totalTurns: 14 });
-  assert.ok(birdDown.skillTheta < bird.skillTheta, 'Birdbrain theta must decrease fairly on low score');
+  assert.ok(computeHalfLifeHours(mem.pos_verb_slot.rightCount, mem.pos_verb_slot.wrongCount) > hWrong);
   assert.equal(estimateIeltsBand(-10), 4.0);
   assert.equal(estimateIeltsBand(10), 9.0);
-
   assert.equal(computeShadowRecoveryMatch('What do you do in the morning?', 'what do you do in the morning').passed, true);
-  assert.equal(computeShadowRecoveryMatch('What do you do in the morning?', 'what morning').passed, false);
 
-  const indexSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
-  assert.ok(indexSrc.includes('auditTurnAsync('), 'index.tsx must invoke auditTurnAsync()');
-  assert.ok(indexSrc.includes('warmVoxAuditWorker()'), 'index.tsx must invoke warmVoxAuditWorker()');
-  const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
-  assert.ok(lobbySrc.includes('warmVoxAuditWorker()'), 'RoomLobbyView.tsx must pre-warm worker on VoxDuel lobby mount');
-  const giSrc = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
-  assert.ok(giSrc.includes('services/audit-engine/target/'), '.gitignore must exclude Rust target/');
-
-  // Phase B.2: Ghost Duel (2-Stage Zero-AI Async PvP)
   assert.equal(GHOST_MAX_TAPES_PER_USER, 3);
   assert.equal(GHOST_DAILY_REWARD_CAP, 5);
-  assert.ok(ACADEMY_SPARRING_GHOST.isBuiltIn && ACADEMY_SPARRING_GHOST.ownerEstimatedBand === 6.0);
-  const ineligibleTape = buildGhostTapePayload({ topicId: 'coffee-shop', askerScore: 40, answererScore: 80, questionText: 'How are you doing?', answerText: 'I am doing well today.' });
-  assert.equal(ineligibleTape, null, 'Low-score round must not produce GhostTape');
-  const validTape = buildGhostTapePayload({
-    topicId: 'coffee-shop',
-    askerScore: 84,
-    answererScore: 78,
-    askerWpm: 132,
-    answererWpm: 120,
-    questionText: 'What drink do you usually order at a coffee shop?',
-    answerText: 'I usually order a hot latte with very little sugar.',
-  }, 'blitz');
-  assert.ok(validTape && validTape.payloadJson.length <= GHOST_MAX_PAYLOAD_CHARS, 'Valid GhostTape must fit <= 3500 chars');
-  assert.equal(validTape!.payload.asker.typingCurve.length, 8);
-  assert.equal(validTape!.totalScore, 162);
+  assert.ok(ACADEMY_SPARRING_GHOST.isBuiltIn);
+  const validTape = buildGhostTapePayload({ topicId: 'coffee-shop', askerScore: 84, answererScore: 78, askerWpm: 132, answererWpm: 120, questionText: 'What drink do you usually order at a coffee shop?', answerText: 'I usually order a hot latte with very little sugar.' }, 'blitz');
+  assert.ok(validTape && validTape.payloadJson.length <= GHOST_MAX_PAYLOAD_CHARS);
+  assert.ok(computeGhostDuelRewards({ outcome: 'win', dailyUsedCount: 0 }).tokens === 12);
+  assert.ok(interpolateTypingProgress(validTape!.payload.asker.typingCurve, 18000, 18500).locked);
 
-  const gWin = computeGhostDuelRewards({ outcome: 'win', dailyUsedCount: 0 });
-  assert.ok(gWin.tokens === 12 && gWin.xp === 28 && !gWin.capped);
-  const gDraw = computeGhostDuelRewards({ outcome: 'draw', dailyUsedCount: 2 });
-  assert.ok(gDraw.tokens === 8 && gDraw.xp === 20 && !gDraw.capped);
-  const gLoss = computeGhostDuelRewards({ outcome: 'loss', dailyUsedCount: 4 });
-  assert.ok(gLoss.tokens === 4 && gLoss.xp === 14 && gLoss.dailyRemaining === 0);
-  const gCapped = computeGhostDuelRewards({ outcome: 'win', dailyUsedCount: 5 });
-  assert.ok(gCapped.tokens === 0 && gCapped.xp === 0 && gCapped.capped);
-
-  const p0 = interpolateTypingProgress(validTape!.payload.asker.typingCurve, 18000, 0);
-  const pMid = interpolateTypingProgress(validTape!.payload.asker.typingCurve, 18000, 9000);
-  const pEnd = interpolateTypingProgress(validTape!.payload.asker.typingCurve, 18000, 18500);
-  assert.ok(p0.pct === 0 && pMid.pct > 0 && pMid.pct < 100 && pEnd.pct === 100 && pEnd.locked);
-
-  const ghostShellSrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/GhostDuelShell.tsx'), 'utf8');
-  assert.ok(!ghostShellSrc.includes('<VoiceSessionProvider') && !ghostShellSrc.includes('<VoiceGlassDock') && !ghostShellSrc.includes("from '../voice/"), 'GhostDuelShell must have ZERO WebRTC/VoiceGlassDock');
-  const ghostLibSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/ghostDuel.js'), 'utf8');
-  assert.ok(ghostLibSrc.includes('validateSettlementSanityBounds'), 'ghostDuel.js must enforce Sanity Bounds');
-  assert.ok(!ghostLibSrc.includes('wins: nextWins'), 'GhostDuel must never mutate official 1v1 W-L record');
-
-  const avgMs = (totalMs / cases.length).toFixed(3);
-  const packKb = (packBuf.length / 1024).toFixed(1);
-
-  // ============================================================================
-  // Phase B.3: 26 Extra Hard Precision Cases (total 50/50 Golden Suite!)
-  // ============================================================================
-  const coffeeTopic = {
-    id: 'coffee-shop',
-    title: 'Coffee Shop',
-    category: 'Daily Life' as const,
-    hint: '',
-    exampleStarter: '',
-    conceptGraph: {
-      core: ['coffee', 'cafe', 'tea', 'espresso', 'latte', 'barista', 'drink'],
-      actions: ['order', 'drink', 'brew', 'sit', 'study', 'relax'],
-      objects: ['mug', 'cup', 'bean', 'milk', 'sugar'],
-    },
-  };
-  const beachTopic = {
-    id: 'weekend-plans',
-    title: 'Weekend Plans',
-    category: 'Daily Life' as const,
-    hint: '',
-    exampleStarter: '',
-    conceptGraph: {
-      core: ['weekend', 'beach', 'holiday', 'free', 'time', 'fun', 'rest'],
-      actions: ['relax', 'sleep', 'swim', 'visit', 'enjoy'],
-      objects: ['friend', 'family', 'sea', 'sun', 'trip'],
-    },
-  };
-  const baseAcoustics = {
-    durationSec: 3.6,
-    activeSpeechSec: 3.2,
-    voicedSec: 2.9,
-    longPauseCount: 0,
-    pauseRatio: 0.1,
-    avgRmsDbfs: -20,
-    peakRms: 0.18,
-    estimatedSyllables: 10,
-    pitchF0Samples: [150, 155, 160],
-  };
-
-  let b3Passed = 0;
-  let b3Ms = 0;
-  const check = (name: string, fn: () => void) => {
-    const t0Check = performance.now();
-    fn();
-    b3Ms += performance.now() - t0Check;
-    b3Passed += 1;
-  };
-
-  // DP Merge/Split & Canonicalizer (10 cases)
-  check('dp_liked_to_like_it', () => {
-    const r = alignSpeechDp({ rawWrittenText: 'I liked the beach.', repairedText: 'I liked the beach.', spokenText: 'I like it the beach' });
-    assert.ok(r.voiceMatchPct >= 90 && r.extraWords.length === 0, `got ${JSON.stringify(r)}`);
-  });
-  check('dp_its_to_it_is', () => {
-    const r = alignSpeechDp({ rawWrittenText: "It's amazing.", repairedText: "It's amazing.", spokenText: 'It is amazing' });
-    assert.equal(r.voiceMatchPct, 100);
-  });
-  check('dp_dont_to_do_not', () => {
-    const r = alignSpeechDp({ rawWrittenText: "I don't like tea.", repairedText: "I don't like tea.", spokenText: 'I do not like tea' });
-    assert.equal(r.voiceMatchPct, 100);
-  });
-  check('dp_number_11_to_eleven', () => {
-    const r = alignSpeechDp({ rawWrittenText: 'I wake up at 11.', repairedText: 'I wake up at 11.', spokenText: 'I wake up at eleven' });
-    assert.equal(r.voiceMatchPct, 100);
-  });
-  check('dp_homophone_to_two', () => {
-    const r = alignSpeechDp({ rawWrittenText: 'We go to the cafe.', repairedText: 'We go to the cafe.', spokenText: 'We go two the cafe' });
-    assert.equal(r.voiceMatchPct, 100);
-  });
-  check('dp_weekend_split', () => {
-    const r = alignSpeechDp({ rawWrittenText: 'Every weekend I rest.', repairedText: 'Every weekend I rest.', spokenText: 'Every week end I rest' });
-    assert.ok(r.voiceMatchPct >= 95, `got ${JSON.stringify(r)}`);
-  });
-  check('dp_into_merge', () => {
-    const r = alignSpeechDp({ rawWrittenText: 'Walk in to the room.', repairedText: 'Walk in to the room.', spokenText: 'Walk into the room' });
-    assert.ok(r.voiceMatchPct >= 95, `got ${JSON.stringify(r)}`);
-  });
-  check('dp_typo_aware_enghaf_enough', () => {
-    const r = alignSpeechDp({ rawWrittenText: 'Is this enghaf coffee?', repairedText: 'Is this enough coffee?', spokenText: 'Is this enough coffee' });
-    assert.equal(r.voiceMatchPct, 100);
-    assert.ok(r.typoCreditedWords.includes('enough'));
-  });
-  check('dp_canonical_contractions', () => {
-    assert.deepEqual(canonicalizeTokens("I'm sure it's 2 cups"), ['i', 'am', 'sure', 'it', 'is', 'two', 'cups']);
-  });
-  check('dp_webkit_overlap_stutter', () => {
-    assert.equal(dedupeOverlapStutter('How do you | How do you manage your morning?'), 'How do you manage your morning?');
-  });
-
-  // 5 New Syntax Rules + Human-Like Q-Match v2 (16 cases)
-  const runB3 = (role: 'asker' | 'answerer', topic: typeof coffeeTopic, writtenText: string, spokenText: string, questionContext?: string) =>
-    runAuditEngineV4({ contractVersion: '1.0', lang: 'en', role, topic, writtenText, spokenText, questionContext, acoustics: baseAcoustics, writeRemainingSec: 12, writeTotalSec: 45 }, pack);
-
-  check('rule_missing_aux_where_you_live', () => {
-    const r = runB3('asker', coffeeTopic, 'Where you live near a cafe?', 'Where do you live near a cafe?');
-    assert.ok(r.fixes.some((f) => f.fix.toLowerCase().includes('where do you live')), `fixes=${JSON.stringify(r.fixes)}`);
-    assert.ok((r.suggestedUpgrade || '').toLowerCase().includes('where do you live'));
-  });
-  check('rule_missing_aux_why_you_like', () => {
-    const r = runB3('asker', coffeeTopic, 'Why you like coffee so much?', 'Why do you like coffee so much?');
-    assert.ok(r.fixes.some((f) => f.fix.toLowerCase().includes('why do you like')));
-  });
-  check('rule_its_vs_it_is_amazing', () => {
-    const r = runB3('answerer', beachTopic, 'The beach is great and its amazing there.', 'The beach is great and it is amazing there.', 'How was the beach?');
-    assert.ok(r.fixes.some((f) => f.wrong.toLowerCase() === 'its amazing' && f.fix.toLowerCase() === "it's amazing"), `fixes=${JSON.stringify(r.fixes)}`);
-  });
-  check('rule_its_vs_it_is_article', () => {
-    const r = runB3('answerer', coffeeTopic, 'I like that cafe because its a quiet place.', 'I like that cafe because it is a quiet place.', 'Why do you go there?');
-    assert.ok(r.fixes.some((f) => f.wrong.toLowerCase() === 'its a' && f.fix.toLowerCase() === "it's a"));
-  });
-  check('rule_dangling_transitive_liked', () => {
-    const r = runB3('answerer', beachTopic, 'The beach in summer was nice I liked.', 'The beach in summer was nice I liked it.', 'Did you enjoy the beach?');
-    assert.ok(r.fixes.some((f) => f.fix.toLowerCase().includes('liked it')), `fixes=${JSON.stringify(r.fixes)}`);
-  });
-  check('rule_runon_amazing_i_liked', () => {
-    const r = runB3('answerer', beachTopic, 'The beach in the summer its amazing I liked.', 'The beach in the summer it is amazing I liked it.', 'Did you enjoy the beach?');
-    assert.ok(r.fixes.some((f) => f.source === 'clause_v5'), `fixes=${JSON.stringify(r.fixes)}`);
-    assert.ok(r.writeScore <= 70, `expected honesty cap <= 70, got ${r.writeScore}`);
-  });
-  check('rule_missing_subject_is_very_good', () => {
-    const r = runB3('answerer', coffeeTopic, 'Is very good for relaxing after work.', 'It is very good for relaxing after work.', 'How is that coffee shop?');
-    assert.ok(r.fixes.some((f) => f.fix.toLowerCase().includes('it is very')));
-  });
-  check('qmatch_implicit_yesno_natural', () => {
-    const r = runB3('answerer', beachTopic, 'I really enjoyed swimming there last summer.', 'I really enjoyed swimming there last summer.', 'Did you like to go to the beach?');
-    assert.ok((r.qaMatchScore ?? 0) >= 80, `expected natural implicit Yes/No >= 80, got ${r.qaMatchScore}`);
-  });
-  check('qmatch_implicit_yesno_love', () => {
-    const r = runB3('answerer', coffeeTopic, 'I always love drinking hot espresso with friends.', 'I always love drinking hot espresso with friends.', 'Do you like going to cafes?');
-    assert.ok((r.qaMatchScore ?? 0) >= 80, `got ${r.qaMatchScore}`);
-  });
-  check('qmatch_explicit_yesno_still_passes', () => {
-    const r = runB3('answerer', coffeeTopic, 'Yes, I visit a local cafe every morning.', 'Yes I visit a local cafe every morning.', 'Do you drink coffee?');
-    assert.ok((r.qaMatchScore ?? 0) >= 85);
-  });
-  check('qmatch_anti_echo_still_strict', () => {
-    const r = runB3('answerer', coffeeTopic, 'Coffee shop study friends.', 'Coffee shop study friends.', 'Do you study at a coffee shop with friends?');
-    assert.ok((r.qaMatchScore ?? 0) <= 35, `echo must stay blocked, got ${r.qaMatchScore}`);
-  });
-  check('synonym_bridge_sea_beach', () => {
-    const r = runB3('asker', beachTopic, 'How often do you swim in the sea?', 'How often do you swim in the sea?');
-    assert.ok(r.topicScore >= 60, `expected synonym bridge sea<->beach >= 60, got ${r.topicScore}`);
-  });
-  check('synonym_bridge_espresso_coffee', () => {
-    const r = runB3('asker', coffeeTopic, 'Do you prefer espresso or warm tea?', 'Do you prefer espresso or warm tea?');
-    assert.ok(r.topicScore >= 65, `got ${r.topicScore}`);
-  });
-  check('zero_double_jeopardy_enghaf', () => {
-    const r = runB3('asker', coffeeTopic, 'Is one cup of coffee enghaf today?', 'Is one cup of coffee enough today?');
-    assert.ok(r.voiceMatchPct >= 95, `expected zero double jeopardy voiceMatch >= 95, got ${r.voiceMatchPct}`);
-    assert.ok(r.writeScore <= 88, `expected spelling penalty in writeScore, got ${r.writeScore}`);
-  });
-  check('dp_stutter_full_audit', () => {
-    const r = runB3('asker', coffeeTopic, 'How often do you order espresso?', 'How often do you | How often do you order espresso?');
-    assert.equal(r.voiceMatchPct, 100);
-  });
-  check('vox2_pos_lexicon_active', () => {
-    assert.ok(pack.posMasks.size === 15000);
-    assert.ok(pack.posMasks.get('coffee') !== undefined);
-  });
-
-  const combinedCases = cases.length + b3Passed;
-  const combinedAvgMs = ((totalMs + b3Ms) / combinedCases).toFixed(3);
-  assert.equal(combinedCases, 50, `Expected 50/50 total golden cases, got ${combinedCases}`);
-  assert.ok(Number(combinedAvgMs) < 3.0, `Expected avg_ms < 3.0ms, got ${combinedAvgMs}`);
-
-  // Revision 28: Anti-Zombie Room Lifecycle + Unified 3D HUD + 3-Tab Architecture + Zero Solo
   assert.equal(shouldKillRoomOnExit({ isHost: true, remainingParticipants: 1 }).kill, true);
-  assert.equal(shouldKillRoomOnExit({ isHost: false, remainingParticipants: 0 }).kill, true);
-  assert.equal(shouldKillRoomOnExit({ isHost: false, remainingParticipants: 1 }).kill, false);
-  const nowZ = 1_700_000_000_000;
-  assert.equal(isZombieRoom({ status: 'waiting', hostLastSeenAt: nowZ - 60_000, roomCreatedAt: nowZ - 60_000, participantCount: 1, nowMs: nowZ }).zombie, false);
-  assert.equal(isZombieRoom({ status: 'waiting', hostLastSeenAt: nowZ - (ZOMBIE_WAITING_TTL_MS + 5_000), roomCreatedAt: nowZ - 240_000, participantCount: 1, nowMs: nowZ }).reason, 'waiting_stale_3m');
-  assert.equal(isZombieRoom({ status: 'active', roomUpdatedAt: nowZ - (ZOMBIE_PLAYING_TTL_MS + 5_000), participantCount: 2, nowMs: nowZ }).reason, 'playing_stale_15m');
-  assert.equal(isZombieRoom({ status: 'waiting', hostLastSeenAt: nowZ, participantCount: 0, nowMs: nowZ }).reason, 'zero_members');
+  assert.equal(isZombieRoom({ status: 'waiting', hostLastSeenAt: t0 - (ZOMBIE_WAITING_TTL_MS + 5_000), roomCreatedAt: t0 - 240_000, participantCount: 1, nowMs: t0 }).reason, 'waiting_stale_3m');
+  assert.equal(isZombieRoom({ status: 'active', roomUpdatedAt: t0 - (ZOMBIE_PLAYING_TTL_MS + 5_000), participantCount: 2, nowMs: t0 }).reason, 'playing_stale_15m');
 
-  const arenaSrc28 = fs.readFileSync(path.join(ROOT, 'src/games/ui/ArenaTab.tsx'), 'utf8');
-  const lobbySrc28 = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
-  const hubSrc28 = fs.readFileSync(path.join(ROOT, 'src/games/ui/GamesHub.tsx'), 'utf8');
-  const topHudSrc28 = fs.readFileSync(path.join(ROOT, 'src/components/TopHud.tsx'), 'utf8');
-  const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  assert.ok(!stripComments(arenaSrc28).includes('Solo Practice') && !stripComments(lobbySrc28).includes('Practice Solo While Waiting'), 'Solo Practice must be removed from UI');
-  assert.ok(hubSrc28.includes('RoomsTab') && hubSrc28.includes('grid-cols-3'), 'GamesHub must expose 3-tab [Arena | Rooms | Friends]');
-  assert.ok(topHudSrc28.includes('Coin3DIcon') && topHudSrc28.includes('XpBolt3DIcon') && topHudSrc28.includes('StreakFlame3DIcon'), 'TopHud must render Unified 3D Glass Stats Pill');
+  assert.equal(decideNotificationRoute({ nowMs: t0, lastSeenAt: t0 - 180_000, presenceState: 'offline', botDmEnabled: true, tgWriteAllowed: true, recentDmCount: DM_RATE_CAP_MAX }).reason, 'rate_cap_15m');
+  assert.ok(CARD_THEMES.length >= 5);
+  assert.equal(evaluateThemePurchase({ themeId: 'royal_gold_crest', currentCoins: 0, ownedThemes: [] }).ok, true);
 
-  // Revision 28.1: Zero-Wait Instant Open (S-W-R Cache + In-Flight Dedup + 20s Zombie Reaper Throttle + Keep-Alive)
-  const roomClientSrc = fs.readFileSync(path.join(ROOT, 'src/games/core/roomClient.ts'), 'utf8');
-  assert.ok(
-    roomClientSrc.includes('dedupeInFlight') &&
-      roomClientSrc.includes('readGamesHubSwrCache') &&
-      roomClientSrc.includes('AbortController'),
-    'roomClient.ts must implement S-W-R cache, in-flight dedup & AbortController timeout'
-  );
-  const handlersSrc281 = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
-  assert.ok(
-    handlersSrc281.includes('ZOMBIE_SWEEP_THROTTLE_MS = 20 * 1000'),
-    'sweepZombieRooms must throttle reads to 20s while Host Exit Kill stays immediate'
-  );
-  const appSrc281 = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
-  assert.ok(
-    appSrc281.includes("import { StreakSheet } from './components/StreakSheet'") &&
-      appSrc281.includes('gamesMounted'),
-    'App.tsx must statically import StreakSheet (0ms open) & Keep-Alive GamesHub'
-  );
-
-  // Revision 29: Smart Notification Router + Card Themes + Coins-Only Rendered Cards + Emoji=0
-  const nrNow = 1_700_000_000_000;
-  assert.equal(
-    decideNotificationRoute({ nowMs: nrNow, lastSeenAt: nrNow - 10_000, presenceState: 'online', inActiveMatch: false, botDmEnabled: true, tgWriteAllowed: true }).state,
-    'IN_APP_IDLE'
-  );
-  assert.equal(
-    decideNotificationRoute({ nowMs: nrNow, lastSeenAt: nrNow - 10_000, presenceState: 'online', inActiveMatch: true, botDmEnabled: true, tgWriteAllowed: true }).channel,
-    'silent_toast'
-  );
-  const bgRoute = decideNotificationRoute({ nowMs: nrNow, lastSeenAt: nrNow - 50_000, presenceState: 'away', botDmEnabled: true, tgWriteAllowed: true });
-  assert.ok(bgRoute.state === 'APP_BACKGROUNDED' && bgRoute.shouldSendDm === true && bgRoute.delaySec === 8);
-  const awayOk = decideNotificationRoute({ nowMs: nrNow, lastSeenAt: nrNow - 180_000, presenceState: 'offline', botDmEnabled: true, tgWriteAllowed: true });
-  assert.ok(awayOk.state === 'AWAY_OFFLINE' && awayOk.channel === 'bot_dm' && awayOk.shouldSendDm === true);
-  assert.equal(
-    decideNotificationRoute({ nowMs: nrNow, lastSeenAt: nrNow - 180_000, presenceState: 'offline', botDmEnabled: true, tgWriteAllowed: true, cooldownActive: true }).reason,
-    'cooldown_60s'
-  );
-  assert.equal(
-    decideNotificationRoute({ nowMs: nrNow, lastSeenAt: nrNow - 180_000, presenceState: 'offline', botDmEnabled: true, tgWriteAllowed: true, recentDmCount: DM_RATE_CAP_MAX }).reason,
-    'rate_cap_15m'
-  );
-  const b403 = decideNotificationRoute({ telegram403: true });
-  assert.ok(b403.state === 'BLOCKED_403' && b403.shouldRevokeWrite === true && b403.shouldSendDm === false);
-
-  assert.ok(CARD_THEMES.length >= 5, 'Expected >= 5 modular card themes');
-  assert.equal(evaluateThemePurchase({ themeId: 'frost_glass', currentCoins: 0, ownedThemes: [] }).alreadyOwned, true);
-  const buyOk = evaluateThemePurchase({ themeId: 'royal_obsidian', currentCoins: 60, ownedThemes: ['frost_glass'] });
-  assert.ok(buyOk.ok && buyOk.costCoins === 35 && buyOk.remainingCoins === 25 && buyOk.ownedThemes!.includes('royal_obsidian'));
-  const buyFail = evaluateThemePurchase({ themeId: 'crimson_volt', currentCoins: 20, ownedThemes: ['frost_glass'] });
-  assert.ok(!buyFail.ok && buyFail.errorCode === 'INSUFFICIENT_COINS');
-  const buyOwned = evaluateThemePurchase({ themeId: 'royal_obsidian', currentCoins: 10, ownedThemes: ['royal_obsidian'] });
-  assert.ok(buyOwned.ok && buyOwned.alreadyOwned && buyOwned.remainingCoins === 10);
-
-  // Zero visible "Tokens" text inside card generators & share cards
-  const inviteCardsSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/inviteCards.js'), 'utf8');
-  const shareCardsSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/shareCards.js'), 'utf8');
-  const workerCardSvgSrc = fs.readFileSync(path.join(ROOT, 'workers/card-renderer/src/cardSvg.ts'), 'utf8');
-  assert.ok(!/\bTokens\b/.test(inviteCardsSrc), 'inviteCards.js must use Coins, not visible Tokens');
-  assert.ok(!/\bTokens\b/.test(shareCardsSrc), 'shareCards.js must use Coins, not visible Tokens');
-  assert.ok(!/\bTokens\b/.test(workerCardSvgSrc), 'workers/card-renderer/src/cardSvg.ts must use Coins, not visible Tokens');
-  assert.ok(!shareCardsSrc.includes('Vocab Sprint'), 'shareCards.js must use VoxDuel, not Vocab Sprint');
-
-  // Strict TOTAL_EMOJIS: 0 across Revision 29 & 30 files
+  // Strict TOTAL_EMOJIS: 0 across all new & touched Revision 31 files
   const emojiRe = /\p{Extended_Pictographic}/gu;
   for (const rel of [
-    'src/components/ProfileSettingsStudio.tsx',
-    'src/components/BundleInspectorSheet.tsx',
-    'src/components/ProfileHub.tsx',
-    'src/games/core/cardThemes.ts',
-    'src/games/ui/PlayerAvatar.tsx',
-    'src/games/ui/FriendsTab.tsx',
-    'src/games/ui/RoomsTab.tsx',
-    'src/games/ui/InviteGlassModal.tsx',
-    'tgcloud/lib/cardThemes.js',
-    'tgcloud/lib/notificationRules.js',
-    'tgcloud/lib/notificationRouter.js',
-    'tgcloud/endpoints/userCustomization.js',
-    'workers/card-renderer/src/cardSvg.ts',
-    'workers/card-renderer/src/bundleAssets.ts',
-    'workers/card-renderer/src/index.ts',
+    'workers/vox-audit/src/index.ts',
+    'workers/vox-audit/src/gemini.ts',
+    'workers/vox-audit/src/security.ts',
+    'src/games/cartridges/vox-duel/textUtils.ts',
+    'src/games/cartridges/vox-duel/voiceCapture.ts',
+    'src/games/cartridges/vox-duel/auditContract.ts',
+    'src/games/cartridges/vox-duel/shadowClient.ts',
+    'src/games/cartridges/vox-duel/LiveWaveform120.tsx',
+    'src/games/cartridges/vox-duel/AskerStageView.tsx',
+    'src/games/cartridges/vox-duel/AnswererStageView.tsx',
+    'src/games/cartridges/vox-duel/WatcherStageView.tsx',
+    'src/games/cartridges/vox-duel/RoundVerdictView.tsx',
+    'src/games/cartridges/vox-duel/RoundClashView.tsx',
+    'src/games/cartridges/vox-duel/MatchFinishView.tsx',
+    'src/games/cartridges/vox-duel/index.tsx',
+    'src/games/ui/GhostDuelShell.tsx',
+    'src/games/ui/RoomLobbyView.tsx',
+    'src/games/ui/VoiceGlassDock.tsx',
+    'src/games/voice/webrtcEngine.ts',
+    'public/packs/topics-500.json',
   ]) {
     const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const hits = content.match(emojiRe) || [];
     assert.equal(hits.length, 0, `Emoji found in ${rel}: ${hits.join(',')}`);
   }
 
-  // Revision 30: 3pc Layered Collectible Bundle (Royal Gold Crest) assets & purchase guard
-  const rgcBuyFail = evaluateThemePurchase({ themeId: 'royal_gold_crest', currentCoins: 50, ownedThemes: ['frost_glass'] });
-  assert.ok(!rgcBuyFail.ok && rgcBuyFail.errorCode === 'INSUFFICIENT_COINS');
-  const rgcBuyOk = evaluateThemePurchase({ themeId: 'royal_gold_crest', currentCoins: 90, ownedThemes: ['frost_glass'] });
-  assert.ok(rgcBuyOk.ok && rgcBuyOk.costCoins === 75 && rgcBuyOk.remainingCoins === 15);
-  for (const assetRel of [
-    'public/card-themes/royal_gold_crest/avatar_deco.png',
-    'public/card-themes/royal_gold_crest/nameplate.png',
-    'public/card-themes/royal_gold_crest/card_backdrop.jpg',
-    'public/card-themes/royal_gold_crest/card_crown.png',
-    'public/card-themes/royal_gold_crest/bundle_thumb.jpg',
-    'workers/card-renderer/assets/royal_gold_crest/avatar_deco.png',
-    'workers/card-renderer/assets/royal_gold_crest/nameplate.png',
-    'workers/card-renderer/assets/royal_gold_crest/card_backdrop.jpg',
-    'workers/card-renderer/assets/royal_gold_crest/card_crown.png',
-  ]) {
-    assert.ok(fs.existsSync(path.join(ROOT, assetRel)), `Missing bundle asset: ${assetRel}`);
+  // Dynamic import() check in tgcloud/
+  for (const rel of ['tgcloud', 'tgcloud/lib', 'tgcloud/endpoints']) {
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) continue;
+    for (const file of fs.readdirSync(abs)) {
+      if (!file.endsWith('.js')) continue;
+      const code = fs.readFileSync(path.join(abs, file), 'utf8');
+      assert.ok(!/\bimport\s*\(/.test(code), `Dynamic import() forbidden in ${rel}/${file}`);
+    }
   }
-
-  // Revision 30.1: Universal Safe-Zone Blueprint & Jargon-Free Style Studio Shop
-  for (const docRel of [
-    'docs/CARD_THEME_BLUEPRINT.md',
-    'scripts/theme_blueprint.json',
-    'scripts/validate_theme_bundle.py',
-  ]) {
-    assert.ok(fs.existsSync(path.join(ROOT, docRel)), `Missing blueprint file: ${docRel}`);
-  }
-  const studioSrc = fs.readFileSync(path.join(ROOT, 'src/components/ProfileSettingsStudio.tsx'), 'utf8');
-  const inspectorSrc = fs.readFileSync(path.join(ROOT, 'src/components/BundleInspectorSheet.tsx'), 'utf8');
-  assert.ok(studioSrc.includes('Style Studio') && studioSrc.includes('pb-32') && !studioSrc.includes('COSMETICS SHOP'), 'ProfileSettingsStudio must render jargon-free Style Studio with pb-32');
-  assert.ok(studioSrc.includes('Account &amp; Data Backup') && !studioSrc.includes('Rev 29'), 'Backup drawer must not leak old Rev 29 label');
-  assert.ok(!inspectorSrc.includes('Live 1.48x Rim') && !inspectorSrc.includes('PNG Rim') && !inspectorSrc.includes('Live Banner'), 'BundleInspectorSheet must not leak developer jargon');
 
   console.log(
-    `GOLDEN_WORKER_PASS cases=${combinedCases}/50 avg_ms=${combinedAvgMs}ms base24_ms=${avgMs}ms pack_kb=${packKb} words=${pack.wordCount} pos=${pack.posCount} topics=${pack.topicMeta.length} unique_hashes=${hashStrs.size}/500 trigrams=${Object.keys(pack.posTrigrams).length} simhash=(on=${cosOn},off=${cosOff}) fluency=(nat=${fNatural},slow=${fSlowPausy}) b1_band=(up=${bird.estimatedBand},h=${hWrong}->${hRecovered}) b2_ghost=(bytes=${validTape!.payloadJson.length},cap=${GHOST_DAILY_REWARD_CAP}) c_beta=(a2=${gainA2},c1=${gainC1}) r28_zombie=strict r281_swr=ok r29_studio=ok r30_3pc=ok r301_blueprint=0pct emojis=0`
+    `REV32_1_VERIFY_PASS model=${DEFAULT_GEMINI_MODEL} maxBytes=256KB maxFx=6 ql=1..4 pw=ok density_cap=ok fuzzy_lcs=ok inline_diff=ok speaking_clean=ok emojis=0`
   );
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

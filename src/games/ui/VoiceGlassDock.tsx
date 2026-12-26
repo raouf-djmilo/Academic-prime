@@ -265,16 +265,14 @@ export function VoiceGlassDock({
           </button>
         )}
 
-        {/* Pure Minimal Light-Mode Liquid Glass Split-Wave Pill */}
+        {/* Pure Minimal Light-Mode Frosted Pill (zero runtime blur for cool mobile GPU) */}
         <div
           className="relative w-full h-[54px] px-2 rounded-full flex items-center justify-between gap-2"
           style={{
-            background: 'rgba(255, 255, 255, 0.78)',
-            backdropFilter: 'blur(24px) saturate(180%)',
-            WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+            background: 'rgba(255, 255, 255, 0.94)',
             border: '1px solid rgba(15, 23, 42, 0.08)',
             boxShadow:
-              '0 10px 28px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
+              '0 8px 22px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
           }}
         >
           {/* Left: 38px light frosted Mic button */}

@@ -98,6 +98,12 @@ export interface FriendPresence {
   profileCardTheme?: string;
   roomCardTheme?: string;
   avatarFrame?: string;
+  cardSlots?: {
+    avatarDeco?: string;
+    nameplate?: string;
+    cardCrown?: string;
+    backdrop?: string;
+  };
 }
 
 export interface FriendRequestPeer {
@@ -166,6 +172,12 @@ export interface GameInvite {
   hostRankTier?: RankTier;
   hostCardTheme?: string;
   hostAvatarFrame?: string;
+  hostCardSlots?: {
+    avatarDeco?: string;
+    nameplate?: string;
+    cardCrown?: string;
+    backdrop?: string;
+  };
   targetUserId: string;
   channel: InviteChannel;
   status: InviteStatus;

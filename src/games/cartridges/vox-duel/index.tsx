@@ -22,9 +22,9 @@ import { MatchFinishView } from './MatchFinishView';
 import { RoundClashView } from './RoundClashView';
 import { ROUND_INTRO_MS, RoundIntroView } from './RoundIntroView';
 import { WatcherStageView } from './WatcherStageView';
-import { auditTurnAsync, warmVoxAuditWorker, type TaskSpec } from './auditContract';
+import { auditTurnAsync, type TaskSpec } from './auditContract';
 import { extractTurnSkillSignals } from './shadowClient';
-import { tokenizeWords } from './grammarAudit';
+import { tokenizeWords } from './textUtils';
 import { useVoxLiveSync } from './liveSyncBridge';
 import {
   ROUND_CLASH_MS,
@@ -46,8 +46,12 @@ import {
   getManifestTopicId,
   type MatchManifest,
 } from './roleEngine';
-import { getTopicById, pickRoundTopic } from './topicDeck';
-import { startVoxVoiceCapture, type VoiceCaptureController } from './voiceCapture';
+import { getTopicById, loadTopics500Lazy, pickRoundTopic } from './topicDeck';
+import {
+  isCapturedAudioValid,
+  startVoxVoiceCapture,
+  type VoiceCaptureController,
+} from './voiceCapture';
 import type {
   AcousticMetricsInput,
   AnswerAuditResult,
@@ -123,12 +127,17 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [isLocked, setIsLocked] = useState(false);
   const [pasteWarning, setPasteWarning] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [silenceAlert, setSilenceAlert] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
-  const [liveTranscript, setLiveTranscript] = useState('');
   const [micError, setMicError] = useState<string | null>(null);
+  const [shadowActive, setShadowActive] = useState(false);
+  const shadowActiveRef = useRef(false);
+  shadowActiveRef.current = shadowActive;
 
   const [askerAudit, setAskerAudit] = useState<AskerAuditResult | null>(null);
   const [answerAudit, setAnswerAudit] = useState<AnswerAuditResult | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditErrorCode, setAuditErrorCode] = useState<string | null>(null);
   const [roundScores, setRoundScores] = useState<VoxRoundScore[]>([]);
   const [settlement, setSettlement] = useState<MatchSettlementResult | null>(null);
   const [settling, setSettling] = useState(false);
@@ -188,6 +197,13 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const lastInputTsRef = useRef(Date.now());
   const lastInputLenRef = useRef(0);
   const captureRef = useRef<VoiceCaptureController | null>(null);
+  const pendingAuditRef = useRef<{
+    role: 'asker' | 'answerer';
+    audioBlob: Blob | null;
+    audioMimeType: string;
+    transcript: string;
+    metrics: AcousticMetricsInput;
+  } | null>(null);
   const remoteLevelRef = useRef(0);
   const questionTextRef = useRef('');
   questionTextRef.current = questionText;
@@ -270,7 +286,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           setAnswerText(packet.answerText || '');
           setAskerAudit(null);
           setAnswerAudit(null);
-          setLiveTranscript('');
           setIsLocked(false);
           setIsRecording(false);
           remoteLevelRef.current = 0;
@@ -308,7 +323,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           setIsLocked(true);
         } else if (packet.phase === 'ANSWERER_WRITE' || packet.phase === 'ASKER_WRITE') {
           setIsLocked(false);
-          setLiveTranscript('');
           setRecordElapsedSec(0);
         }
       } else if (packet.t === 'vox_typing') {
@@ -318,7 +332,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       } else if (packet.t === 'vox_speak') {
         setIsRecording(packet.recording);
         remoteLevelRef.current = packet.recording ? packet.liveLevel : 0;
-        setLiveTranscript(packet.previewTranscript);
         setRecordElapsedSec(packet.elapsedSec);
       } else if (packet.t === 'vox_verdict') {
         remoteLevelRef.current = 0;
@@ -418,7 +431,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     let timerId: number | null = null;
     const scheduleNext = () => {
       if (!active) return;
-      const delayMs = isLiveChannelOpen() ? 5000 : 1500;
+      const delayMs = isLiveChannelOpen() ? 6000 : 2500;
       timerId = window.setTimeout(() => {
         syncFromServer();
       }, delayMs);
@@ -458,9 +471,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     };
   }, [isSolo, isLiveChannelOpen, phase, sdk.room.roomCode]);
 
-  // Pre-warm On-Device Web Worker v4 + VOX1 binary pack into IndexedDB on mount
+  // Lazy-load lightweight 500-topic JSON bank once on mount (zero Worker, zero 80k dict)
   useEffect(() => {
-    warmVoxAuditWorker();
+    loadTopics500Lazy().catch(() => {});
   }, []);
 
   // Strict hardware mic cleanup on unmount
@@ -476,7 +489,21 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   }, [sdk, setListeningClipActive]);
 
   const runAskerAudit = useCallback(
-    async (finalTranscript: string, metrics: AcousticMetricsInput) => {
+    async (
+      finalTranscript: string,
+      metrics: AcousticMetricsInput,
+      audioBlob: Blob | null = null,
+      audioMimeType = ''
+    ) => {
+      setAuditError(null);
+      setAuditErrorCode(null);
+      pendingAuditRef.current = {
+        role: 'asker',
+        audioBlob,
+        audioMimeType,
+        transcript: finalTranscript,
+        metrics,
+      };
       totalActiveMsRef.current += Math.round(Math.max(0, metrics.durationSec) * 1000);
       const res = await auditTurnAsync({
         contractVersion: '1.0',
@@ -486,13 +513,23 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         taskSpec: activeTaskSpecRef.current,
         writtenText: questionTextRef.current,
         spokenText: finalTranscript,
+        audioBlob,
+        audioMimeType,
+        roomCode: sdk.room.roomCode,
+        round,
         acoustics: metrics,
         writeRemainingSec: writeRemainingOnLockRef.current,
         writeTotalSec,
       });
+      if (!res.ok || res.networkError || !res.rawAskerAudit) {
+        setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
+        setAuditErrorCode(res.errorCode || 'ERR_NET');
+        return;
+      }
+      pendingAuditRef.current = null;
       const turnSkills = extractTurnSkillSignals(res);
       const verdict: AskerAuditResult = {
-        ...res.rawAskerAudit!,
+        ...res.rawAskerAudit,
         engine: res.engine,
         coherenceProbability: res.coherenceProbability,
         turnSkills,
@@ -532,7 +569,21 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   );
 
   const runAnswererAudit = useCallback(
-    async (finalTranscript: string, metrics: AcousticMetricsInput) => {
+    async (
+      finalTranscript: string,
+      metrics: AcousticMetricsInput,
+      audioBlob: Blob | null = null,
+      audioMimeType = ''
+    ) => {
+      setAuditError(null);
+      setAuditErrorCode(null);
+      pendingAuditRef.current = {
+        role: 'answerer',
+        audioBlob,
+        audioMimeType,
+        transcript: finalTranscript,
+        metrics,
+      };
       totalActiveMsRef.current += Math.round(Math.max(0, metrics.durationSec) * 1000);
       const res = await auditTurnAsync({
         contractVersion: '1.0',
@@ -543,13 +594,23 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         questionContext: questionForAnswerer,
         writtenText: answerTextRef.current,
         spokenText: finalTranscript,
+        audioBlob,
+        audioMimeType,
+        roomCode: sdk.room.roomCode,
+        round,
         acoustics: metrics,
         writeRemainingSec: writeRemainingOnLockRef.current,
         writeTotalSec,
       });
+      if (!res.ok || res.networkError || !res.rawAnswerAudit) {
+        setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
+        setAuditErrorCode(res.errorCode || 'ERR_NET');
+        return;
+      }
+      pendingAuditRef.current = null;
       const turnSkills = extractTurnSkillSignals(res);
       const verdict: AnswerAuditResult = {
-        ...res.rawAnswerAudit!,
+        ...res.rawAnswerAudit,
         engine: res.engine,
         coherenceProbability: res.coherenceProbability,
         turnSkills,
@@ -613,8 +674,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       totalActiveMsRef.current += Math.max(0, Date.now() - writeStartedAtRef.current);
     }
     setIsLocked(true);
-    setLiveTranscript('');
     setRecordElapsedSec(0);
+    setSilenceAlert(false);
     setMicError(null);
 
     if (!isSolo) {
@@ -660,18 +721,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     const role: 'asker' | 'answerer' = phase === 'ANSWERER_SPEAK' ? 'answerer' : 'asker';
     const ctrl = captureRef.current;
     if (!ctrl) {
-      if (role === 'asker') runAskerAudit(liveTranscript, EMPTY_ACOUSTIC);
-      else runAnswererAudit(liveTranscript, EMPTY_ACOUSTIC);
+      if (role === 'asker') runAskerAudit('', EMPTY_ACOUSTIC);
+      else runAnswererAudit('', EMPTY_ACOUSTIC);
       return;
     }
     captureRef.current = null;
     setIsRecording(false);
+    setSilenceAlert(false);
     setListeningClipActive(false);
-    broadcastPhase(
-      role === 'asker' ? 'ASKER_AUDIT' : 'ANSWERER_AUDIT',
-      Date.now() + 1500,
-      { q: questionTextRef.current, a: answerTextRef.current }
-    );
     const captured = await ctrl.stop();
     if (!isSolo) {
       sendPacket({
@@ -679,19 +736,30 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         round,
         role,
         recording: false,
-        previewTranscript: captured.transcript,
+        previewTranscript: '',
         liveLevel: 0,
         elapsedSec: captured.metrics.durationSec,
         ts: Date.now(),
       });
     }
-    if (role === 'asker') runAskerAudit(captured.transcript, captured.metrics);
-    else runAnswererAudit(captured.transcript, captured.metrics);
+    // Pre-Upload Audio Integrity Gate (0 tokens on silent or too-short clip!)
+    const audioGate = isCapturedAudioValid(captured);
+    if (!audioGate.ok) {
+      setMicError(audioGate.reason || 'No voice captured — tap to record again.');
+      setRecordElapsedSec(0);
+      return;
+    }
+    broadcastPhase(
+      role === 'asker' ? 'ASKER_AUDIT' : 'ANSWERER_AUDIT',
+      Date.now() + 8500,
+      { q: questionTextRef.current, a: answerTextRef.current }
+    );
+    if (role === 'asker') runAskerAudit(captured.transcript, captured.metrics, captured.audioBlob, captured.audioMimeType);
+    else runAnswererAudit(captured.transcript, captured.metrics, captured.audioBlob, captured.audioMimeType);
   }, [
     phase,
     runAskerAudit,
     runAnswererAudit,
-    liveTranscript,
     setListeningClipActive,
     broadcastPhase,
     isSolo,
@@ -699,14 +767,45 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     round,
   ]);
 
+  const handleCancelRecord = useCallback(() => {
+    const role: 'asker' | 'answerer' = phase === 'ANSWERER_SPEAK' ? 'answerer' : 'asker';
+    const ctrl = captureRef.current;
+    captureRef.current = null;
+    ctrl?.cancel();
+    setIsRecording(false);
+    setSilenceAlert(false);
+    setRecordElapsedSec(0);
+    setMicError(null);
+    setListeningClipActive(false);
+    if (!isSolo) {
+      sendPacket({
+        t: 'vox_speak',
+        round,
+        role,
+        recording: false,
+        previewTranscript: '',
+        liveLevel: 0,
+        elapsedSec: 0,
+        ts: Date.now(),
+      });
+    }
+  }, [phase, setListeningClipActive, isSolo, sendPacket, round]);
+
+  const handleShadowActiveChange = useCallback((active: boolean) => {
+    setShadowActive(active);
+    if (!active) {
+      setPhaseEndsAt((prev) => Math.max(prev, Date.now() + 5000));
+    }
+  }, []);
+
   const startAnswererTurn = useCallback(() => {
     writeStartedAtRef.current = Date.now();
     lastInputLenRef.current = 0;
     setAnswerText('');
     setAnswerAudit(null);
     setIsLocked(false);
-    setLiveTranscript('');
     setRecordElapsedSec(0);
+    setSilenceAlert(false);
     setMicError(null);
     setTimeLeftSec(writeTotalSec);
     broadcastPhase('ANSWERER_WRITE', Date.now() + writeTotalSec * 1000, {
@@ -771,8 +870,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     setAskerAudit(null);
     setAnswerAudit(null);
     setIsLocked(false);
-    setLiveTranscript('');
     setRecordElapsedSec(0);
+    setSilenceAlert(false);
     const roundStartedAt = Date.now();
     broadcastPhase('ROLE_SWAP', roundStartedAt + ROUND_INTRO_MS, {
       nextRound: nextRoundNum,
@@ -784,8 +883,19 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     sdk.audio.playTone(620, 100);
   }, [isSolo, round, effectiveTotalRounds, sdk.room.seed, broadcastPhase, sdk.audio]);
 
-  // Deterministic phase countdown + Lockstep auto-advance + Watcher anti-freeze guard
+  const retryPendingAudit = useCallback(() => {
+    const pending = pendingAuditRef.current;
+    if (!pending) return;
+    if (pending.role === 'asker') {
+      runAskerAudit(pending.transcript, pending.metrics, pending.audioBlob, pending.audioMimeType);
+    } else {
+      runAnswererAudit(pending.transcript, pending.metrics, pending.audioBlob, pending.audioMimeType);
+    }
+  }, [runAskerAudit, runAnswererAudit]);
+
+  // Deterministic phase countdown (500ms thermal-safe tick, halted on MATCH_SUMMARY)
   useEffect(() => {
+    if (phase === 'MATCH_SUMMARY') return;
     const timer = window.setInterval(() => {
       const now = Date.now();
       const remainingMs = phaseEndsAt - now;
@@ -800,6 +910,10 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       }
 
       if (phase === 'ASKER_VERDICT' || phase === 'ANSWERER_VERDICT' || phase === 'ROUND_CLASH') {
+        if ((phase === 'ASKER_VERDICT' || phase === 'ANSWERER_VERDICT') && shadowActiveRef.current) {
+          setVerdictCountdownSec(null);
+          return;
+        }
         setVerdictCountdownSec(isSolo ? null : Math.max(0, Math.ceil(remainingMs / 1000)));
       } else {
         setVerdictCountdownSec(null);
@@ -866,7 +980,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             else handleAfterAnswererVerdict();
           });
       }
-    }, 150);
+    }, 500);
 
     return () => window.clearInterval(timer);
   }, [
@@ -925,7 +1039,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     }
     const role: 'asker' | 'answerer' = phase === 'ANSWERER_SPEAK' ? 'answerer' : 'asker';
     setMicError(null);
-    setLiveTranscript('');
+    setSilenceAlert(false);
     setRecordElapsedSec(0);
     try {
       const ctrl = await startVoxVoiceCapture({
@@ -933,14 +1047,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         maxDurationSec: speakTotalSec,
         onTick: (snap) => {
           setRecordElapsedSec(snap.elapsedSec);
-          setLiveTranscript(snap.liveTranscript);
+          setSilenceAlert(snap.silenceAlert);
           if (!isSolo) {
             sendPacket({
               t: 'vox_speak',
               round,
               role,
               recording: true,
-              previewTranscript: snap.liveTranscript,
+              previewTranscript: '',
               liveLevel: snap.liveLevel,
               elapsedSec: snap.elapsedSec,
               ts: Date.now(),
@@ -1248,14 +1362,18 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             answerText={answerText}
             pasteWarning={pasteWarning}
             isRecording={isRecording}
+            silenceAlert={silenceAlert}
             recordElapsedSec={recordElapsedSec}
             getLiveLevel={getLocalLiveLevel}
-            liveTranscript={liveTranscript}
             micError={micError}
             auditResult={answerAudit}
+            auditError={auditError}
+            auditErrorCode={auditErrorCode}
+            onRetryAudit={retryPendingAudit}
             watcherName={isSolo ? null : askerParticipant?.displayName || null}
-            completeLabel={isSolo ? 'View Practice Score' : 'Round Result'}
+            completeLabel={isSolo ? 'View Practice Score' : 'Continue'}
             transitionCountdownSec={verdictCountdownSec}
+            onShadowActiveChange={handleShadowActiveChange}
             shadowRecovery={{
               enabled: true,
               cloneLocalMicTrack,
@@ -1276,6 +1394,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             onPasteBlocked={() => flashPasteWarning('Pasting is disabled — type your own answer.')}
             onLockAnswer={lockActiveWrite}
             onToggleRecord={handleToggleRecord}
+            onCancelRecord={handleCancelRecord}
             onCompleteTurn={handleAfterAnswererVerdict}
           />
         );
@@ -1296,10 +1415,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           isLocked={isLocked}
           actorRecording={isRecording}
           getActorLiveLevel={getRemoteLiveLevel}
-          actorTranscriptPreview={liveTranscript}
           askerVerdict={askerAudit}
           answerVerdict={answerAudit}
-          continueLabel="Round Result"
+          continueLabel="Continue"
           transitionCountdownSec={verdictCountdownSec}
           onAcknowledgeContinue={handleAfterAnswererVerdict}
         />
@@ -1324,14 +1442,18 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           questionText={questionText}
           pasteWarning={pasteWarning}
           isRecording={isRecording}
+          silenceAlert={silenceAlert}
           recordElapsedSec={recordElapsedSec}
           getLiveLevel={getLocalLiveLevel}
-          liveTranscript={liveTranscript}
           micError={micError}
           auditResult={askerAudit}
+          auditError={auditError}
+          auditErrorCode={auditErrorCode}
+          onRetryAudit={retryPendingAudit}
           opponentName={opponent?.displayName || null}
-          completeLabel={isSolo ? 'Answer Your Question' : 'Pass to Answerer'}
+          completeLabel={isSolo ? 'Answer Your Question' : 'Continue'}
           transitionCountdownSec={verdictCountdownSec}
+          onShadowActiveChange={handleShadowActiveChange}
           shadowRecovery={{
             enabled: true,
             cloneLocalMicTrack,
@@ -1352,6 +1474,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           onPasteBlocked={() => flashPasteWarning('Pasting is disabled — type your own question.')}
           onLockQuestion={lockActiveWrite}
           onToggleRecord={handleToggleRecord}
+          onCancelRecord={handleCancelRecord}
           onCompleteTurn={startAnswererTurn}
         />
       );
@@ -1371,7 +1494,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         isLocked={isLocked}
         actorRecording={isRecording}
         getActorLiveLevel={getRemoteLiveLevel}
-        actorTranscriptPreview={liveTranscript}
         askerVerdict={askerAudit}
         answerVerdict={answerAudit}
         transitionCountdownSec={verdictCountdownSec}

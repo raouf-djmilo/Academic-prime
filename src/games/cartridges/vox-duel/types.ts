@@ -186,7 +186,7 @@ export interface FeedbackItem {
   detail: string;
 }
 
-export type SpeechScoringMode = 'stt_dsp' | 'acoustic_only';
+export type SpeechScoringMode = 'gemini_audio' | 'text_only' | 'stt_dsp' | 'acoustic_only';
 
 export interface AskerAuditResult {
   overallScore: number; // 0..100
@@ -206,6 +206,8 @@ export interface AskerAuditResult {
   tip: string;
   engine?: string;
   coherenceProbability?: number;
+  qualityLevel?: 1 | 2 | 3 | 4;
+  pronunciationWords?: string[];
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
 }
 
@@ -233,6 +235,8 @@ export interface AnswerAuditResult {
   tip: string;
   engine?: string;
   coherenceProbability?: number;
+  qualityLevel?: 1 | 2 | 3 | 4;
+  pronunciationWords?: string[];
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
 }
 

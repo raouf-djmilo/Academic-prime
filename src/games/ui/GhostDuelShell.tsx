@@ -12,12 +12,16 @@ import { AnswererStageView } from '../cartridges/vox-duel/AnswererStageView';
 import { AskerStageView } from '../cartridges/vox-duel/AskerStageView';
 import { GhostPaceRibbon } from '../cartridges/vox-duel/GhostPaceRibbon';
 import { MatchFinishView } from '../cartridges/vox-duel/MatchFinishView';
-import { auditTurnAsync, warmVoxAuditWorker } from '../cartridges/vox-duel/auditContract';
-import { tokenizeWords } from '../cartridges/vox-duel/grammarAudit';
+import { auditTurnAsync } from '../cartridges/vox-duel/auditContract';
+import { tokenizeWords } from '../cartridges/vox-duel/textUtils';
 import { getPaceDurations } from '../cartridges/vox-duel/matchConfig';
 import { extractTurnSkillSignals } from '../cartridges/vox-duel/shadowClient';
-import { getTopicById, pickRoundTopic } from '../cartridges/vox-duel/topicDeck';
-import { startVoxVoiceCapture, type VoiceCaptureController } from '../cartridges/vox-duel/voiceCapture';
+import { getTopicById, loadTopics500Lazy, pickRoundTopic } from '../cartridges/vox-duel/topicDeck';
+import {
+  isCapturedAudioValid,
+  startVoxVoiceCapture,
+  type VoiceCaptureController,
+} from '../cartridges/vox-duel/voiceCapture';
 import type {
   GamePlayerIdentity,
   GameProfile,
@@ -82,12 +86,14 @@ export function GhostDuelShell({
   const [phaseEndsAt, setPhaseEndsAt] = useState(() => Date.now() + writeTotalSec * 1000);
   const [pasteWarning, setPasteWarning] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [silenceAlert, setSilenceAlert] = useState(false);
   const [recordElapsedSec, setRecordElapsedSec] = useState(0);
-  const [liveTranscript, setLiveTranscript] = useState('');
   const [micError, setMicError] = useState<string | null>(null);
 
   const [askerAudit, setAskerAudit] = useState<AskerAuditResult | null>(null);
   const [answerAudit, setAnswerAudit] = useState<AnswerAuditResult | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditErrorCode, setAuditErrorCode] = useState<string | null>(null);
   const [settlement, setSettlement] = useState<MatchSettlementResult | null>(null);
   const [settling, setSettling] = useState(false);
 
@@ -95,6 +101,13 @@ export function GhostDuelShell({
   const matchStartedAtRef = useRef(Date.now());
   const writeRemainingRef = useRef(writeTotalSec);
   const captureRef = useRef<VoiceCaptureController | null>(null);
+  const pendingAuditRef = useRef<{
+    role: 'asker' | 'answerer';
+    audioBlob: Blob | null;
+    audioMimeType: string;
+    transcript: string;
+    metrics: AcousticMetricsInput;
+  } | null>(null);
   const questionRef = useRef('');
   questionRef.current = questionText;
   const answerRef = useRef('');
@@ -105,9 +118,9 @@ export function GhostDuelShell({
 
   const getLiveLevel = useCallback(() => captureRef.current?.getLiveLevel() ?? 0, []);
 
-  // Pre-warm On-Device Web Worker v4 + strict mic cleanup on unmount
+  // Lazy-load 500-topic JSON bank + strict mic cleanup on unmount
   useEffect(() => {
-    warmVoxAuditWorker();
+    loadTopics500Lazy().catch(() => {});
     return () => {
       captureRef.current?.cancel();
       captureRef.current = null;
@@ -120,7 +133,15 @@ export function GhostDuelShell({
   }, []);
 
   const runAskerAudit = useCallback(
-    async (transcript: string, metrics: AcousticMetricsInput) => {
+    async (
+      transcript: string,
+      metrics: AcousticMetricsInput,
+      audioBlob: Blob | null = null,
+      audioMimeType = ''
+    ) => {
+      setAuditError(null);
+      setAuditErrorCode(null);
+      pendingAuditRef.current = { role: 'asker', audioBlob, audioMimeType, transcript, metrics };
       setPhase('ASKER_AUDIT');
       const res = await auditTurnAsync({
         contractVersion: '1.0',
@@ -129,13 +150,23 @@ export function GhostDuelShell({
         topic,
         writtenText: questionRef.current,
         spokenText: transcript,
+        audioBlob,
+        audioMimeType,
+        roomCode: `GHOST_${ghost.tapeId.slice(-8)}`,
+        round: 1,
         acoustics: metrics,
         writeRemainingSec: writeRemainingRef.current,
         writeTotalSec,
       });
+      if (!res.ok || res.networkError || !res.rawAskerAudit) {
+        setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
+        setAuditErrorCode(res.errorCode || 'ERR_NET');
+        return;
+      }
+      pendingAuditRef.current = null;
       const turnSkills = extractTurnSkillSignals(res);
       const verdict: AskerAuditResult = {
-        ...res.rawAskerAudit!,
+        ...res.rawAskerAudit,
         engine: res.engine,
         coherenceProbability: res.coherenceProbability,
         turnSkills,
@@ -144,11 +175,19 @@ export function GhostDuelShell({
       setAskerAudit(verdict);
       setPhase('ASKER_VERDICT');
     },
-    [topic, writeTotalSec]
+    [topic, writeTotalSec, ghost.tapeId]
   );
 
   const runAnswererAudit = useCallback(
-    async (transcript: string, metrics: AcousticMetricsInput) => {
+    async (
+      transcript: string,
+      metrics: AcousticMetricsInput,
+      audioBlob: Blob | null = null,
+      audioMimeType = ''
+    ) => {
+      setAuditError(null);
+      setAuditErrorCode(null);
+      pendingAuditRef.current = { role: 'answerer', audioBlob, audioMimeType, transcript, metrics };
       setPhase('ANSWERER_AUDIT');
       const res = await auditTurnAsync({
         contractVersion: '1.0',
@@ -158,13 +197,23 @@ export function GhostDuelShell({
         questionContext: ghost.payload.asker.questionClean,
         writtenText: answerRef.current,
         spokenText: transcript,
+        audioBlob,
+        audioMimeType,
+        roomCode: `GHOST_${ghost.tapeId.slice(-8)}`,
+        round: 1,
         acoustics: metrics,
         writeRemainingSec: writeRemainingRef.current,
         writeTotalSec,
       });
+      if (!res.ok || res.networkError || !res.rawAnswerAudit) {
+        setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
+        setAuditErrorCode(res.errorCode || 'ERR_NET');
+        return;
+      }
+      pendingAuditRef.current = null;
       const turnSkills = extractTurnSkillSignals(res);
       const verdict: AnswerAuditResult = {
-        ...res.rawAnswerAudit!,
+        ...res.rawAnswerAudit,
         engine: res.engine,
         coherenceProbability: res.coherenceProbability,
         turnSkills,
@@ -172,8 +221,18 @@ export function GhostDuelShell({
       setAnswerAudit(verdict);
       setPhase('ANSWERER_VERDICT');
     },
-    [topic, ghost.payload.asker.questionClean, writeTotalSec]
+    [topic, ghost.payload.asker.questionClean, ghost.tapeId, writeTotalSec]
   );
+
+  const retryPendingAudit = useCallback(() => {
+    const pending = pendingAuditRef.current;
+    if (!pending) return;
+    if (pending.role === 'asker') {
+      runAskerAudit(pending.transcript, pending.metrics, pending.audioBlob, pending.audioMimeType);
+    } else {
+      runAnswererAudit(pending.transcript, pending.metrics, pending.audioBlob, pending.audioMimeType);
+    }
+  }, [runAskerAudit, runAnswererAudit]);
 
   const lockActiveWrite = useCallback(() => {
     const isAsker = phase === 'ASKER_WRITE';
@@ -185,9 +244,9 @@ export function GhostDuelShell({
       else runAnswererAudit('', EMPTY_ACOUSTIC);
       return;
     }
-    setLiveTranscript('');
     setRecordElapsedSec(0);
     setMicError(null);
+    setSilenceAlert(false);
     setTimeLeftSec(speakTotalSec);
     setPhaseStartedAt(Date.now());
     setPhaseEndsAt(Date.now() + speakTotalSec * 1000);
@@ -198,16 +257,34 @@ export function GhostDuelShell({
     const isAsker = phase === 'ASKER_SPEAK';
     const ctrl = captureRef.current;
     if (!ctrl) {
-      if (isAsker) runAskerAudit(liveTranscript, EMPTY_ACOUSTIC);
-      else runAnswererAudit(liveTranscript, EMPTY_ACOUSTIC);
+      if (isAsker) runAskerAudit('', EMPTY_ACOUSTIC);
+      else runAnswererAudit('', EMPTY_ACOUSTIC);
       return;
     }
     captureRef.current = null;
     setIsRecording(false);
+    setSilenceAlert(false);
     const captured = await ctrl.stop();
-    if (isAsker) runAskerAudit(captured.transcript, captured.metrics);
-    else runAnswererAudit(captured.transcript, captured.metrics);
-  }, [phase, liveTranscript, runAskerAudit, runAnswererAudit]);
+    // Pre-Upload Audio Integrity Gate (0 tokens on silent or too-short clip!)
+    const audioGate = isCapturedAudioValid(captured);
+    if (!audioGate.ok) {
+      setMicError(audioGate.reason || 'No voice captured — tap to record again.');
+      setRecordElapsedSec(0);
+      return;
+    }
+    if (isAsker) runAskerAudit(captured.transcript, captured.metrics, captured.audioBlob, captured.audioMimeType);
+    else runAnswererAudit(captured.transcript, captured.metrics, captured.audioBlob, captured.audioMimeType);
+  }, [phase, runAskerAudit, runAnswererAudit]);
+
+  const handleCancelRecord = useCallback(() => {
+    const ctrl = captureRef.current;
+    captureRef.current = null;
+    ctrl?.cancel();
+    setIsRecording(false);
+    setSilenceAlert(false);
+    setRecordElapsedSec(0);
+    setMicError(null);
+  }, []);
 
   const handleToggleRecord = useCallback(async () => {
     if (isRecording) {
@@ -215,7 +292,7 @@ export function GhostDuelShell({
       return;
     }
     setMicError(null);
-    setLiveTranscript('');
+    setSilenceAlert(false);
     setRecordElapsedSec(0);
     setIsRecording(true);
     try {
@@ -224,7 +301,7 @@ export function GhostDuelShell({
         cloneLocalMicTrack: () => null,
         onTick: (snap) => {
           setRecordElapsedSec(snap.elapsedSec);
-          setLiveTranscript(snap.liveTranscript);
+          setSilenceAlert(snap.silenceAlert);
         },
       });
       captureRef.current = ctrl;
@@ -252,15 +329,15 @@ export function GhostDuelShell({
         if (phase === 'ASKER_WRITE' || phase === 'ANSWERER_WRITE') lockActiveWrite();
         else stopAndScore();
       }
-    }, 250);
+    }, 500);
     return () => window.clearInterval(id);
   }, [phase, phaseEndsAt, lockActiveWrite, stopAndScore]);
 
   const startStage2Answer = useCallback(() => {
     setAnswerText('');
     setAnswerAudit(null);
-    setLiveTranscript('');
     setRecordElapsedSec(0);
+    setSilenceAlert(false);
     setMicError(null);
     setTimeLeftSec(writeTotalSec);
     setPhaseStartedAt(Date.now());
@@ -310,7 +387,9 @@ export function GhostDuelShell({
       .finally(() => setSettling(false));
   }, [phase, ghost, askerAudit, answerAudit, questionText, answerText, onProfileUpdated]);
 
-  const myTotal = (askerAudit?.overallScore ?? 0) + (answerAudit?.overallScore ?? 0);
+  const myTotal =
+    (phase === 'ASKER_AUDIT' ? 0 : askerAudit?.overallScore ?? 0) +
+    (phase === 'ANSWERER_AUDIT' ? 0 : answerAudit?.overallScore ?? 0);
   const ghostRunningTotal =
     phase === 'ASKER_VERDICT'
       ? ghost.askerScore
@@ -368,9 +447,9 @@ export function GhostDuelShell({
   };
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#F8FAFC] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-[#F8FAFC] flex flex-col">
       {/* Compact Header (ZERO VoiceGlassDock) */}
-      <header className="px-3.5 pt-2.5 pb-2 bg-white/90 backdrop-blur-xl border-b border-slate-900/8 flex items-center justify-between gap-2 shrink-0">
+      <header className="px-3.5 pt-2.5 pb-2 bg-white/95 border-b border-slate-900/8 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={onClose}
@@ -382,13 +461,13 @@ export function GhostDuelShell({
         <div className="text-center min-w-0">
           <p className="text-xs font-black text-[#0F172A] truncate inline-flex items-center gap-1">
             <Ghost className="w-3.5 h-3.5 text-[#0284C7]" />
-            <span>Ghost Duel · {ghost.ownerDisplayName}</span>
+            <span>Ghost Duel</span>
           </p>
           <p className="text-[10px] font-bold text-[#64748B]">
             {phase.startsWith('ASKER')
               ? 'Stage 1/2 · Same-Topic Race'
               : phase.startsWith('ANSWERER')
-              ? 'Stage 2/2 · Answer Ghost Question'
+              ? 'Stage 2/2 · Answer Question'
               : 'Duel Complete'}
           </p>
         </div>
@@ -457,13 +536,16 @@ export function GhostDuelShell({
                   questionText={questionText}
                   pasteWarning={pasteWarning}
                   isRecording={isRecording}
+                  silenceAlert={silenceAlert}
                   recordElapsedSec={recordElapsedSec}
                   getLiveLevel={getLiveLevel}
-                  liveTranscript={liveTranscript}
                   micError={micError}
                   auditResult={askerAudit}
+                  auditError={auditError}
+                  auditErrorCode={auditErrorCode}
+                  onRetryAudit={retryPendingAudit}
                   opponentName={`${ghost.ownerDisplayName}'s Ghost`}
-                  completeLabel="Stage 2: Answer Ghost's Question"
+                  completeLabel="Stage 2: Answer Question"
                   shadowRecovery={{
                     enabled: true,
                     onRecover: async (payload) => {
@@ -483,6 +565,7 @@ export function GhostDuelShell({
                   onPasteBlocked={() => flashPasteWarning('Pasting is disabled — type your own question.')}
                   onLockQuestion={lockActiveWrite}
                   onToggleRecord={handleToggleRecord}
+                  onCancelRecord={handleCancelRecord}
                   onCompleteTurn={startStage2Answer}
                 />
               ) : (
@@ -503,13 +586,16 @@ export function GhostDuelShell({
                   answerText={answerText}
                   pasteWarning={pasteWarning}
                   isRecording={isRecording}
+                  silenceAlert={silenceAlert}
                   recordElapsedSec={recordElapsedSec}
                   getLiveLevel={getLiveLevel}
-                  liveTranscript={liveTranscript}
                   micError={micError}
                   auditResult={answerAudit}
+                  auditError={auditError}
+                  auditErrorCode={auditErrorCode}
+                  onRetryAudit={retryPendingAudit}
                   watcherName={null}
-                  completeLabel="View Ghost Duel Result"
+                  completeLabel="View Duel Results"
                   shadowRecovery={{
                     enabled: true,
                     onRecover: async (payload) => {
@@ -529,6 +615,7 @@ export function GhostDuelShell({
                   onPasteBlocked={() => flashPasteWarning('Pasting is disabled — type your own answer.')}
                   onLockAnswer={lockActiveWrite}
                   onToggleRecord={handleToggleRecord}
+                  onCancelRecord={handleCancelRecord}
                   onCompleteTurn={() => setPhase('MATCH_SUMMARY')}
                 />
               )}

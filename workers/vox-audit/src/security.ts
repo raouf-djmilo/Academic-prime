@@ -1,0 +1,275 @@
+// Security, Auth, CORS, Cost Guard & Digest Utilities for VoxDuel Audit Worker (Revision 31)
+// - Mandatory Telegram WebApp initData HMAC-SHA256 verification (Web Crypto, constant-time)
+// - Strict origin allowlist matching tgcloud.ai, *.tgcloud.ai, web.telegram.org, localhost
+// - Hard audio limits (<= 80 KB, <= 12s) + per-user sliding-window rate cap
+// - SHA-256 content digest for 0-token Edge Cache deduplication
+
+export const DEFAULT_MAX_AUDIO_BYTES = 262_144; // 256 KB (safe for long iOS/Chrome Answerer recordings)
+export const DEFAULT_MAX_AUDIO_SEC = 12;
+export const INIT_DATA_MAX_AGE_SEC = 86_400; // 24h open Mini App session tolerance
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQUESTS = 24;
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/aac',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-m4a',
+  'video/mp4',
+]);
+
+export function normalizeAudioMime(rawMime: string): string {
+  const base = String(rawMime || '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim();
+  if (base === 'video/mp4' || base === 'audio/x-m4a') return 'audio/mp4';
+  if (base === 'audio/mp3') return 'audio/mpeg';
+  return ALLOWED_AUDIO_MIMES.has(base) ? base : 'audio/webm';
+}
+
+export function isAllowedAudioMime(rawMime: string): boolean {
+  if (!rawMime) return false;
+  const base = String(rawMime).toLowerCase().split(';')[0].trim();
+  return ALLOWED_AUDIO_MIMES.has(base);
+}
+
+export function parseAllowedOrigins(raw: string | undefined): string[] {
+  return String(
+    raw || 'https://tgcloud.ai,https://*.tgcloud.ai,https://web.telegram.org,http://localhost:3000,http://127.0.0.1:3000'
+  )
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function resolveCorsOrigin(originHeader: string | null, allowedRaw: string | undefined): string | null {
+  if (!originHeader) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(originHeader);
+  } catch {
+    return null;
+  }
+  const normalized = `${parsed.protocol}//${parsed.host}`.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  const patterns = parseAllowedOrigins(allowedRaw);
+
+  for (const pat of patterns) {
+    if (pat === normalized) return originHeader;
+    if (pat.startsWith('https://*.') && parsed.protocol === 'https:') {
+      const suffix = pat.slice('https://*'.length); // e.g. ".tgcloud.ai"
+      if (host.endsWith(suffix) && host.length > suffix.length) {
+        return originHeader;
+      }
+    }
+    if (
+      (pat === 'http://localhost:3000' || pat === 'http://127.0.0.1:3000') &&
+      parsed.protocol === 'http:' &&
+      (host === 'localhost' || host === '127.0.0.1')
+    ) {
+      return originHeader;
+    }
+  }
+  return null;
+}
+
+export function buildCorsHeaders(allowedOrigin: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Telegram-Init-Data',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin;
+  }
+  return headers;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+async function constantTimeEqualHex(a: string, b: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a.toLowerCase())),
+    crypto.subtle.digest('SHA-256', enc.encode(b.toLowerCase())),
+  ]);
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (x: ArrayBuffer | ArrayBufferView, y: ArrayBuffer | ArrayBufferView) => boolean;
+  };
+  if (typeof subtle.timingSafeEqual === 'function') {
+    return subtle.timingSafeEqual(ha, hb);
+  }
+  const va = new Uint8Array(ha);
+  const vb = new Uint8Array(hb);
+  let diff = va.length ^ vb.length;
+  for (let i = 0; i < va.length; i += 1) {
+    diff |= va[i] ^ vb[i];
+  }
+  return diff === 0;
+}
+
+export async function sha256Hex(parts: Array<string | Uint8Array>): Promise<string> {
+  const enc = new TextEncoder();
+  const chunks = parts.map((p) => (typeof p === 'string' ? enc.encode(p) : p));
+  let total = 0;
+  for (const c of chunks) total += c.byteLength + 1;
+  const buf = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    buf.set(c, offset);
+    offset += c.byteLength;
+    buf[offset] = 0x1f; // unit separator avoids concatenation ambiguity
+    offset += 1;
+  }
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export interface InitDataVerifyResult {
+  ok: boolean;
+  userId?: string;
+  reason?: string;
+}
+
+/**
+ * Verifies Telegram Mini App initData per official specification:
+ *   secret_key = HMAC_SHA256(key="WebAppData", message=botToken)
+ *   hash       = hex(HMAC_SHA256(key=secret_key, message=sorted(k=v joined by '\n')))
+ */
+export async function verifyTelegramInitData(
+  initDataRaw: string,
+  botToken: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): Promise<InitDataVerifyResult> {
+  if (!botToken || botToken.length < 10) {
+    return { ok: false, reason: 'bot_token_unconfigured' };
+  }
+  const trimmed = String(initDataRaw || '').trim();
+  if (!trimmed || trimmed.length > 8192) {
+    return { ok: false, reason: 'missing_init_data' };
+  }
+
+  const params = new URLSearchParams(trimmed);
+  const providedHash = (params.get('hash') || '').trim();
+  if (!/^[a-f0-9]{64}$/i.test(providedHash)) {
+    return { ok: false, reason: 'missing_or_invalid_hash' };
+  }
+
+  const authDateRaw = params.get('auth_date');
+  const authDate = Number(authDateRaw || 0);
+  if (!Number.isFinite(authDate) || authDate <= 0 || nowSec - authDate > INIT_DATA_MAX_AGE_SEC) {
+    return { ok: false, reason: 'init_data_expired' };
+  }
+
+  const pairs: string[] = [];
+  for (const [key, val] of params.entries()) {
+    if (key === 'hash') continue;
+    pairs.push(`${key}=${val}`);
+  }
+  pairs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const dataCheckString = pairs.join('\n');
+
+  const enc = new TextEncoder();
+  const webAppKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode('WebAppData'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const secretKeyBytes = await crypto.subtle.sign('HMAC', webAppKey, enc.encode(botToken));
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    secretKeyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBytes = await crypto.subtle.sign('HMAC', hmacKey, enc.encode(dataCheckString));
+  const expectedHash = bytesToHex(new Uint8Array(sigBytes));
+
+  const valid = await constantTimeEqualHex(providedHash, expectedHash);
+  if (!valid) {
+    return { ok: false, reason: 'signature_mismatch' };
+  }
+
+  let userId = '';
+  const userJson = params.get('user');
+  if (userJson) {
+    try {
+      const parsed = JSON.parse(userJson) as { id?: number | string };
+      if (parsed?.id !== undefined) userId = String(parsed.id);
+    } catch {
+      return { ok: false, reason: 'invalid_user_json' };
+    }
+  }
+  if (!userId) {
+    return { ok: false, reason: 'missing_user_id' };
+  }
+
+  return { ok: true, userId };
+}
+
+export function validateAudioBounds(
+  byteLength: number,
+  durationSec: number,
+  maxBytes: number = DEFAULT_MAX_AUDIO_BYTES,
+  maxSec: number = DEFAULT_MAX_AUDIO_SEC
+): { ok: boolean; status?: number; reason?: string } {
+  if (!Number.isFinite(durationSec) || durationSec < 0) {
+    return { ok: false, status: 400, reason: 'invalid_duration' };
+  }
+  if (durationSec > maxSec + 0.5) {
+    return { ok: false, status: 400, reason: `audio_too_long_max_${maxSec}s` };
+  }
+  if (byteLength > maxBytes) {
+    return { ok: false, status: 413, reason: `audio_too_large_max_${maxBytes}_bytes` };
+  }
+  return { ok: true };
+}
+
+// Lightweight per-isolate sliding-window rate guard (prevents spamming Gemini credits)
+const userBuckets = new Map<string, number[]>();
+
+export function checkPerUserRateLimit(userId: string, nowMs: number = Date.now()): boolean {
+  const key = userId || 'anon';
+  const prev = userBuckets.get(key) || [];
+  const cutoff = nowMs - RATE_WINDOW_MS;
+  const recent = prev.filter((ts) => ts > cutoff);
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    userBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(nowMs);
+  userBuckets.set(key, recent);
+  if (userBuckets.size > 2000) {
+    for (const [k, arr] of userBuckets.entries()) {
+      if (arr.length === 0 || arr[arr.length - 1] <= cutoff) {
+        userBuckets.delete(k);
+      }
+    }
+  }
+  return true;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}

@@ -6,9 +6,30 @@ import { eq } from 'sdk/db';
 import { gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
 import { buildMiniAppDeepLink, escapeHtml } from './botUx.js';
 import { resolveCardRendererEnv } from './cardConfig.js';
+import { normalizeCardSlots, pickPaletteTheme } from './cardThemes.js';
+import { resolveDisplayBand } from './displayBand.js';
 import { normalizeRoomCode } from './gameHandlers.js';
 import { buildExternalCardImageUrl } from './inviteCards.js';
 import { requireAuthUser } from './profileSync.js';
+
+export function formatRoomRulesPill(configJson) {
+  let cfg = {};
+  try {
+    cfg = typeof configJson === 'string' ? JSON.parse(configJson || '{}') : configJson || {};
+  } catch {
+    cfg = {};
+  }
+  const rounds = Math.max(1, Math.min(10, Number(cfg.totalRounds || 2)));
+  const roleRaw = String(cfg.roleMode || 'alternating').toLowerCase();
+  const roleLabel =
+    roleRaw === 'one_by_one' || roleRaw === 'swap' || roleRaw === 'alternating'
+      ? '1-by-1'
+      : roleRaw === 'random'
+      ? 'Random'
+      : '1-by-1';
+  const paceLabel = String(cfg.paceMode || 'classic').toLowerCase() === 'blitz' ? 'Blitz' : 'Classic';
+  return `${rounds}R · ${roleLabel} · ${paceLabel}`;
+}
 
 export const GAME_CARD_META = {
   'vox-duel': { title: 'VoxDuel', skill: 'Live Voice · 500 Topics' },
@@ -29,9 +50,11 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
   let hostName = fallbackSenderName || 'Player';
   let hostRank = 'Bronze';
   let hostTokens = 0;
+  let hostBand;
   let hostSeed = code || 'host';
   let roomTheme = 'frost_glass';
   let avatarFrame = 'clean_ring';
+  let hostSlots = normalizeCardSlots({}, roomTheme);
   let oppName = '';
   let oppRank = '';
   let oppSeed = 'opp';
@@ -52,7 +75,9 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
       hostTokens = Number(hp.tokens || 0);
       roomTheme = hp.roomCardTheme || 'frost_glass';
       avatarFrame = hp.avatarFrame || 'clean_ring';
+      hostSlots = normalizeCardSlots(hp.cardSlotsJson, roomTheme);
     }
+    hostBand = resolveDisplayBand(host, hp);
     const parts = await db
       .select()
       .from(gameParticipants)
@@ -74,25 +99,34 @@ export async function buildRoomInlineCard(roomCodeRaw, fallbackSenderName = 'Pla
     shortName: cardEnv.MINI_APP_SHORT_NAME || '',
   });
 
+  const rulesPill = room?.configJson ? formatRoomRulesPill(room.configJson) : meta.skill;
+
   // InlineQueryResultPhoto requires JPEG (image/jpeg)
   const cardUrl = buildExternalCardImageUrl(
     'room',
     {
       roomCode: code,
       gameTitle: meta.title,
-      skillLabel: meta.skill,
+      skillLabel: rulesPill,
+      rules: rulesPill,
       hostName,
       hostRank,
       hostTokens,
+      hostBand: typeof hostBand === 'number' ? hostBand : undefined,
       hostSeed,
       hostAvatarUrl,
-      theme: roomTheme,
+      theme: pickPaletteTheme(hostSlots, roomTheme),
       frame: avatarFrame,
+      deco: hostSlots.avatarDeco,
+      np: hostSlots.nameplate,
+      crown: hostSlots.cardCrown,
+      bg: hostSlots.backdrop,
       opponentName: oppName,
       opponentRank: oppRank,
       opponentSeed: oppSeed,
       opponentAvatarUrl: oppAvatarUrl,
       rewardTokens: 30,
+      v: '306',
     },
     cardEnv,
     { format: 'jpg' }
@@ -162,6 +196,7 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
   const tokens = Number(gp?.tokens || 0);
   const profileTheme = gp?.profileCardTheme || 'frost_glass';
   const avatarFrame = gp?.avatarFrame || 'clean_ring';
+  const profileSlots = normalizeCardSlots(gp?.cardSlotsJson, profileTheme);
 
   const friendUrl = buildMiniAppDeepLink(`friend_${uid}`, {
     shortName: cardEnv.MINI_APP_SHORT_NAME || '',
@@ -174,10 +209,17 @@ export async function buildFriendInlineCard(userIdRaw, fallbackSenderName = 'Pla
       username: u?.username || '',
       rankTier,
       tokens,
-      theme: profileTheme,
+      xp: Number(gp?.arcadeXp || 0),
+      band: resolveDisplayBand(u, gp),
+      theme: pickPaletteTheme(profileSlots, profileTheme),
       frame: avatarFrame,
+      deco: profileSlots.avatarDeco,
+      np: profileSlots.nameplate,
+      crown: profileSlots.cardCrown,
+      bg: profileSlots.backdrop,
       avatarUrl: u?.photoUrl || '',
       userSeed: String(uid || displayName),
+      v: '306',
     },
     cardEnv,
     { format: 'jpg' }

@@ -5,6 +5,7 @@ import { api, cache, db, EndpointError } from 'sdk';
 import { and, desc, eq, or, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { buildMiniAppDeepLink, buildWebAppUrl, escapeHtml } from './botUx.js';
+import { normalizeCardSlots } from './cardThemes.js';
 import { getPresenceMap } from './gamePresence.js';
 import { isHostDisconnected, shouldAutoUnreadyGuest } from './presenceFsm.js';
 import {
@@ -896,6 +897,7 @@ export async function handleGetGameFriends(ctx) {
       profileCardTheme: fProfile?.profileCardTheme || 'frost_glass',
       roomCardTheme: fProfile?.roomCardTheme || 'frost_glass',
       avatarFrame: fProfile?.avatarFrame || 'clean_ring',
+      cardSlots: normalizeCardSlots(fProfile?.cardSlotsJson, fProfile?.profileCardTheme || 'frost_glass'),
       lastSeenAt: pState.lastSeenAt,
       isOnline: pState.isOnline,
       presenceStatus: pState.presenceStatus,
@@ -1725,6 +1727,7 @@ export async function handleListOpenRooms(ctx) {
         hostAvatarUrl: hostP?.avatarUrl || hostP?.photoUrl || '',
         hostCardTheme: hostGp?.roomCardTheme || hostGp?.profileCardTheme || 'frost_glass',
         hostAvatarFrame: hostGp?.avatarFrame || 'clean_ring',
+        hostCardSlots: normalizeCardSlots(hostGp?.cardSlotsJson, hostGp?.roomCardTheme || hostGp?.profileCardTheme || 'frost_glass'),
         totalRounds: vox.totalRounds,
         roleMode: vox.roleMode,
         paceMode: vox.paceMode,

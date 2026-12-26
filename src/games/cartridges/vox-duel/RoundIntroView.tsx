@@ -98,7 +98,7 @@ export function RoundIntroView({
             ? { duration: 0.35, ease: 'easeOut' }
             : { type: 'spring', stiffness: 380, damping: 30 }
         }
-        className="w-full rounded-[28px] bg-white/92 backdrop-blur-xl border border-slate-900/10 shadow-[0_18px_48px_rgba(15,23,42,0.08)] p-4 sm:p-5 space-y-4 text-center"
+        className="w-full rounded-[28px] bg-white/95 border border-slate-900/10 shadow-[0_14px_36px_rgba(15,23,42,0.07)] p-4 sm:p-5 space-y-4 text-center"
       >
         {/* Phase 1 (0.0s -> 0.4s): Header Drop-In + Optional Mini Scoreboard */}
         <m.div

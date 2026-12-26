@@ -4,7 +4,7 @@
 // - Bounded streaming read (256 KB max) + JPEG/PNG magic byte verification
 
 const MAX_AVATAR_BYTES = 262_144; // 256 KB hard cap
-const AVATAR_TIMEOUT_MS = 1500;
+const AVATAR_TIMEOUT_MS = 900; // fast fail -> initials fallback so Telegram never times out
 const MAX_REDIRECT_HOPS = 2;
 
 const ALLOWED_TELESCOPE_RE = /^cdn[1-9]\d?\.telesco\.pe$/i;

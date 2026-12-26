@@ -40,14 +40,14 @@ export function GhostPaceRibbon({
       setState(interpCurve(typingCurve, writeMs, elapsed));
     };
     update();
-    const id = window.setInterval(update, 250);
+    const id = window.setInterval(update, 500);
     return () => window.clearInterval(id);
   }, [typingCurve, writeMs, startedAt]);
 
   const lockSec = Math.max(4, Math.round(writeMs / 1000));
 
   return (
-    <div className="rounded-2xl bg-white/90 backdrop-blur-lg border border-[#CBD5E1] px-3 py-2 space-y-1.5 shadow-[0_6px_20px_rgba(15,23,42,0.04)]">
+    <div className="rounded-2xl bg-white/95 border border-[#CBD5E1] px-3 py-2 space-y-1.5 shadow-[0_6px_18px_rgba(15,23,42,0.04)]">
       <div className="flex items-center justify-between gap-2 text-[10.5px] font-extrabold">
         <span className="inline-flex items-center gap-1.5 text-[#334155] min-w-0 truncate">
           <Ghost className="w-3.5 h-3.5 text-[#0284C7] shrink-0" strokeWidth={2.2} />

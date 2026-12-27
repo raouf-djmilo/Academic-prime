@@ -14,11 +14,14 @@ import {
   isRemovalFix,
   tokenizeWords,
 } from './textUtils';
+import { evaluateLocalChallenge } from './challengeEngine';
+import type { ChallengeSpec } from './challengeMatrix';
 import type {
   AcousticAuditResult,
   AcousticMetricsInput,
   AnswerAuditResult,
   AskerAuditResult,
+  ChallengeOutcome,
   CollocationIssue,
   FeedbackItem,
   GrammarIssue,
@@ -121,6 +124,13 @@ export interface GeminiCompactAudit {
   nt: string;
   nc?: NoteCriterion;
   er: string[];
+  ch?: {
+    id: string;
+    cleared: boolean;
+    note: string;
+    bonusPts: number;
+    coinMult: number;
+  };
 }
 
 export interface TurnAuditRequest {
@@ -128,6 +138,7 @@ export interface TurnAuditRequest {
   lang: 'en' | 'fr' | 'es';
   role: TurnRole;
   topic: TopicCard;
+  challenge?: ChallengeSpec | null;
   taskSpec?: TaskSpec;
   questionContext?: string;
   writtenText: string;
@@ -270,8 +281,14 @@ function buildQuickAst(role: TurnRole, text: string): TurnAuditAst {
   };
 }
 
-function buildAcousticResult(speakScore: number, wpm: number, hasAudio: boolean): AcousticAuditResult {
+function buildAcousticResult(
+  speakScore: number,
+  wpm: number,
+  hasAudio: boolean,
+  longPauseCount = 0
+): AcousticAuditResult {
   const { paceLabel, paceHint } = classifyPaceLabel(wpm);
+  const safePauses = hasAudio ? Math.max(0, Math.round(longPauseCount || 0)) : 0;
   return {
     score: hasAudio ? speakScore : 0,
     wpm: hasAudio ? wpm : 0,
@@ -279,7 +296,8 @@ function buildAcousticResult(speakScore: number, wpm: number, hasAudio: boolean)
     fluencyScore: hasAudio ? speakScore : 0,
     voicedRatio: hasAudio ? 0.85 : 0,
     clarityScore: hasAudio ? speakScore : 0,
-    pausePenalty: 0,
+    pausePenalty: safePauses >= 3 ? 20 : safePauses === 2 ? 10 : 0,
+    longPauseCount: safePauses,
     prosody: {
       score: hasAudio ? speakScore : 0,
       startF0Hz: 0,
@@ -439,7 +457,7 @@ export function runZeroTokenPreGate(req: TurnAuditRequest): TurnAuditResponse | 
   if (isGibberishText(trimmed)) {
     return buildPreGateResponse(
       req,
-      'Remove random letters and write a real English sentence.',
+      'Please write a real English sentence before locking.',
       'word_order',
       12,
       10
@@ -588,9 +606,13 @@ export function adaptGeminiAuditToTurnResponse(
 
   const normCmp = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
   const rawUpgrade = String(gemini.up || '').trim();
+  const minModelWords = req.role === 'answerer' ? 6 : 3;
+  const rawUpgradeWordCount = tokenizeWords(rawUpgrade).length;
+  // Keep any real, complete model sentence (>=6 words for answerer, >=3 for asker) even on incomplete_sentence;
+  // only suppress short/broken upgrade lines (e.g. "Yes very good.")!
   const suggestedUpgrade =
     rawUpgrade &&
-    !erClean.includes('incomplete_sentence') &&
+    rawUpgradeWordCount >= minModelWords &&
     normCmp(rawUpgrade) !== normCmp(req.writtenText)
       ? rawUpgrade
       : null;
@@ -634,7 +656,12 @@ export function adaptGeminiAuditToTurnResponse(
     });
   }
 
-  const acoustic = buildAcousticResult(speakScore, paceWpm, hasAudio && !nonSpeech);
+  const acoustic = buildAcousticResult(
+    speakScore,
+    paceWpm,
+    hasAudio && !nonSpeech,
+    req.acoustics?.longPauseCount ?? 0
+  );
   const lcsResult = hasAudio
     ? buildOrderedLcsAlignments(req.writtenText, transcriptUsed, fixPairs)
     : { alignments: [], extraSpokenWords: [] };
@@ -673,7 +700,7 @@ export function adaptGeminiAuditToTurnResponse(
   const speechMode = hasAudio ? ('gemini_audio' as const) : ('text_only' as const);
 
   const rawQl = Math.round(Number(gemini.ql || 0));
-  const qualityLevel: 1 | 2 | 3 | 4 =
+  const baseQl: 1 | 2 | 3 | 4 =
     rawQl >= 1 && rawQl <= 4
       ? (rawQl as 1 | 2 | 3 | 4)
       : erClean.includes('incomplete_sentence') || writeScore < 50
@@ -683,13 +710,39 @@ export function adaptGeminiAuditToTurnResponse(
       : writeScore < 90
       ? 3
       : 4;
+  // Deterministic client mirror: closed Yes/No asker questions never show L3/L4
+  const qualityLevel: 1 | 2 | 3 | 4 =
+    req.role === 'asker' && ast.questionType === 'yes_no' && baseQl > 2 ? 2 : baseQl;
+  const wrongFxSet = new Set<string>();
+  for (const pair of fixPairs) {
+    for (const t of tokenizeWords(pair.wrong)) wrongFxSet.add(t);
+  }
+  const modelTokenSet = new Set(suggestedUpgrade ? tokenizeWords(suggestedUpgrade) : []);
   const pronunciationWords =
     hasAudio && !nonSpeech && Array.isArray(gemini.pw)
       ? gemini.pw
           .map((w) => String(w || '').toLowerCase().replace(/[^a-z']/g, '').trim())
-          .filter((w) => w.length >= 2)
+          .filter(
+            (w) =>
+              w.length >= 2 &&
+              !wrongFxSet.has(w) &&
+              (modelTokenSet.size === 0 || modelTokenSet.has(w))
+          )
           .slice(0, 2)
       : [];
+
+  const challengeOutcome: ChallengeOutcome | null =
+    req.challenge && gemini.ch
+      ? {
+          id: req.challenge.id,
+          tier: req.challenge.tier,
+          title: req.challenge.title,
+          cleared: Boolean(gemini.ch.cleared),
+          note: String(gemini.ch.note || '').trim(),
+          bonusPts: Math.max(0, Number(gemini.ch.bonusPts || 0)),
+          coinMultiplier: Math.max(1.0, Math.min(1.75, Number(gemini.ch.coinMult || 1.0))),
+        }
+      : null;
 
   const commonRaw = {
     overallScore,
@@ -709,6 +762,7 @@ export function adaptGeminiAuditToTurnResponse(
     coherenceProbability: cohProb,
     qualityLevel,
     pronunciationWords,
+    challengeOutcome,
     turnSkills,
   };
 
@@ -920,6 +974,29 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   if (req.roomCode) form.set('roomCode', req.roomCode);
   if (req.round) form.set('round', String(req.round));
 
+  if (req.challenge) {
+    const localEval = evaluateLocalChallenge({
+      challenge: req.challenge,
+      role: req.role,
+      text: req.writtenText,
+      topic: req.topic,
+    });
+    const ruleText = req.challenge.geminiPromptRule || (req.role === 'asker' ? req.challenge.askerRule : req.challenge.answererRule);
+    const failHintText = !localEval.passed
+      ? localEval.label
+      : req.role === 'asker'
+      ? req.challenge.askerRule
+      : req.challenge.answererRule;
+    form.set('chId', req.challenge.id);
+    form.set('chTitle', req.challenge.title);
+    form.set('chTier', String(req.challenge.tier));
+    form.set('chRule', ruleText);
+    form.set('chFailHint', failHintText);
+    form.set('chVerifier', req.challenge.verifier);
+    form.set('chLocalPass', localEval.passed ? '1' : '0');
+    form.set('chCoinMult', String(req.challenge.coinMultiplier));
+  }
+
   const durationSec = Math.max(0, req.acoustics?.durationSec || 0);
   const activeSpeechSec = Math.max(0, req.acoustics?.activeSpeechSec || durationSec);
   const hasUsableAudio = Boolean(
@@ -930,9 +1007,15 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   );
   form.set('durationSec', durationSec.toFixed(2));
   form.set('wpm', String(hasUsableAudio ? computeQuickWpm(req.writtenText, durationSec, activeSpeechSec) : 0));
+  if (hasUsableAudio && req.acoustics) {
+    form.set('activeSec', activeSpeechSec.toFixed(2));
+    form.set('longPauses', String(Math.max(0, Math.round(req.acoustics.longPauseCount || 0))));
+    form.set('pauseRatio', Math.max(0, Math.min(1, req.acoustics.pauseRatio ?? 1)).toFixed(2));
+    form.set('avgDbfs', String(Math.round(req.acoustics.avgRmsDbfs ?? -65)));
+  }
 
   if (hasUsableAudio && req.audioBlob) {
-    const ext = (req.audioMimeType || req.audioBlob.type || '').includes('mp4') ? 'm4a' : 'webm';
+    const ext = pickAudioUploadExt(req.audioMimeType || req.audioBlob.type || '');
     form.set('audioMime', req.audioMimeType || req.audioBlob.type || 'audio/webm');
     form.set('audio', req.audioBlob, `turn.${ext}`);
   }
@@ -953,6 +1036,15 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
 /**
  * Micro Shadow Recovery verification via Cloudflare Worker mode="shadow" (<=36 output tokens).
  */
+export function pickAudioUploadExt(rawMime: string): string {
+  const m = String(rawMime || '').toLowerCase();
+  if (m.includes('wav')) return 'wav';
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
+  if (m.includes('ogg')) return 'ogg';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3';
+  return 'webm';
+}
+
 export async function verifyShadowSpeechAsync(params: {
   targetText: string;
   audioBlob: Blob | null;
@@ -998,7 +1090,7 @@ export async function verifyShadowSpeechAsync(params: {
   form.set('durationSec', Math.min(12, Math.max(0.4, params.durationSec)).toFixed(2));
   if (params.roomCode) form.set('roomCode', params.roomCode);
   if (params.round) form.set('round', String(params.round));
-  const ext = (params.audioMimeType || params.audioBlob.type || '').includes('mp4') ? 'm4a' : 'webm';
+  const ext = pickAudioUploadExt(params.audioMimeType || params.audioBlob.type || '');
   form.set('audioMime', params.audioMimeType || params.audioBlob.type || 'audio/webm');
   form.set('audio', params.audioBlob, `shadow.${ext}`);
 

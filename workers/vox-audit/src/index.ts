@@ -54,10 +54,13 @@ export default {
         {
           ok: true,
           service: 'premium-academic-vox-audit',
-          version: '32.1',
+          version: '38.0',
           thinkingMode: 'minimal',
           audioFirst: true,
+          telemetry: true,
           maxFxPairs: 6,
+          topicsBank: 150,
+          challengeCount: 20,
           model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
           configured: Boolean(env.GEMINI_API_KEY && env.TELEGRAM_BOT_TOKEN),
           maxAudioBytes: Number(env.MAX_AUDIO_BYTES || DEFAULT_MAX_AUDIO_BYTES),
@@ -141,7 +144,7 @@ export default {
 
       const digest = await sha256Hex(['shadow', targetText.toLowerCase(), audioBytes]);
       const cache = caches.default;
-      const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v32_1/shadow/${digest}`, { method: 'GET' });
+      const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v37/shadow/${digest}`, { method: 'GET' });
       const cached = await cache.match(cacheKey);
       if (cached) {
         const body = await cached.text();
@@ -223,10 +226,55 @@ export default {
     const writtenText = String(form.get('writtenText') || '').trim().slice(0, 320);
     const questionContext = String(form.get('questionContext') || '').trim().slice(0, 320);
     const wpm = Math.max(0, Math.min(350, Math.round(Number(form.get('wpm') || 0))));
+    const activeSecRaw = form.get('activeSec');
+    const longPausesRaw = form.get('longPauses');
+    const pauseRatioRaw = form.get('pauseRatio');
+    const avgDbfsRaw = form.get('avgDbfs');
+    const activeSec =
+      activeSecRaw !== null && activeSecRaw !== ''
+        ? Math.max(0, Math.min(maxSec, Number(activeSecRaw) || 0))
+        : undefined;
+    const longPauses =
+      longPausesRaw !== null && longPausesRaw !== ''
+        ? Math.max(0, Math.min(10, Math.round(Number(longPausesRaw) || 0)))
+        : undefined;
+    const pauseRatio =
+      pauseRatioRaw !== null && pauseRatioRaw !== ''
+        ? Math.max(0, Math.min(1, Number(pauseRatioRaw) || 0))
+        : undefined;
+    const avgDbfs =
+      avgDbfsRaw !== null && avgDbfsRaw !== ''
+        ? Math.max(-65, Math.min(-3, Math.round(Number(avgDbfsRaw) || -65)))
+        : undefined;
 
     if (!writtenText || !topicTitle) {
       return jsonWithCors({ ok: false, error: 'Missing writtenText or topicTitle' }, 400, corsHeaders);
     }
+
+    const chId = String(form.get('chId') || '').trim().slice(0, 40);
+    const chTitle = String(form.get('chTitle') || '').trim().slice(0, 60);
+    const chTier = Math.max(1, Math.min(5, Math.round(Number(form.get('chTier') || 1))));
+    const chRule = String(form.get('chRule') || '').trim().slice(0, 140);
+    const chFailHint = String(form.get('chFailHint') || '').trim().slice(0, 120);
+    const chVerifierRaw = String(form.get('chVerifier') || 'js').trim().toLowerCase();
+    const chVerifier: 'js' | 'gemini' | 'hybrid' | 'score' =
+      chVerifierRaw === 'gemini' || chVerifierRaw === 'hybrid' || chVerifierRaw === 'score'
+        ? chVerifierRaw
+        : 'js';
+    const chLocalPass = String(form.get('chLocalPass') || '') === '1';
+    const chCoinMult = Math.max(1.0, Math.min(1.75, Number(form.get('chCoinMult') || 1.0)));
+    const challenge = chId
+      ? {
+          id: chId,
+          title: chTitle,
+          tier: chTier,
+          rule: chRule,
+          failHint: chFailHint,
+          verifier: chVerifier,
+          localPass: chLocalPass,
+          coinMult: chCoinMult,
+        }
+      : null;
 
     const digest = await sha256Hex([
       'audit',
@@ -234,12 +282,14 @@ export default {
       topicId || topicTitle.toLowerCase(),
       writtenText.toLowerCase(),
       questionContext.toLowerCase(),
+      chId,
+      chLocalPass ? '1' : '0',
       roomCode,
       round,
       audioBytes || new Uint8Array(0),
     ]);
     const cache = caches.default;
-    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v32_1/audit/${digest}`, { method: 'GET' });
+    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v37/audit/${digest}`, { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
       const body = await cached.text();
@@ -261,8 +311,13 @@ export default {
       topicTitle,
       writtenText,
       questionContext,
+      challenge,
       durationSec,
       wpm,
+      activeSec,
+      longPauses,
+      pauseRatio,
+      avgDbfs,
       audioBytes,
       audioMime,
     });

@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "premium-academic-voice-hub",
+  "main": "src/index.ts",
+  "workers_dev": true,
+  "preview_urls": false,
+  "compatibility_date": "2026-04-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VOICE_ROOM",
+        "class_name": "VoiceRoomDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["VoiceRoomDO"]
+    }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://tgcloud.ai,https://*.tgcloud.ai,https://web.telegram.org,http://localhost:3000,http://127.0.0.1:3000",
+    "STUN_URLS": "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun2.l.google.com:19302",
+    "MAX_ROOM_SOCKETS": "8",
+    "ROOM_IDLE_ALARM_MS": "1800000"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  }
+}

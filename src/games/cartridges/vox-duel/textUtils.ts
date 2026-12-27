@@ -68,9 +68,45 @@ export function shannonEntropy(raw: string): number {
   return Number(h.toFixed(3));
 }
 
+const SHORT_NO_VOWEL_ALLOWLIST = new Set([
+  'tv', 'pc', 'uk', 'us', 'mr', 'ms', 'dr', 'vs', 'hr', 'km', 'kg', 'dj', 'cd', 'pm', 'cm', 'mm', 'ft', 'lb', 'st', 'rd',
+]);
+
+/**
+ * Deterministic check for random/gibberish tokens (e.g. "jh", "avhah", "asdfg", "qwrty")
+ * while keeping real English words and common abbreviations safe.
+ */
+export function isLikelyGibberishToken(rawToken: string): boolean {
+  const w = String(rawToken || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  if (!w) return false;
+  if (/^\d+$/.test(w)) return false;
+  if (SHORT_NO_VOWEL_ALLOWLIST.has(w)) return false;
+  // 4+ identical characters in a row
+  if (/(.)\1{3,}/.test(w)) return true;
+  // 2+ letter alphabetic token with zero vowels (e.g. "jh", "bc", "fgh", "dfg")
+  if (w.length >= 2 && /^[a-z]+$/.test(w) && !/[aeiouy]/.test(w)) return true;
+  // Keyboard mash rows or impossible consonant-pair/cluster bursts
+  if (/(asdf|fdsa|qwer|rewq|zxcv|vcxz|hjkl|lkjh|jklm|mnbv|qazw)/.test(w)) return true;
+  if (/[bcdfghjklmnpqrstvwxz]{5,}/.test(w)) return true;
+  if (/(vh|hj|jh|zj|qj|xj|jq|qx|vq|zx|kz|jf|jg|jd|jk|jl|jz|gv|fv|bv|cv|dv|pv|xv|kv)/.test(w)) return true;
+  return false;
+}
+
+export function countGibberishTokens(raw: string): number {
+  const words = tokenizeWords(raw);
+  let count = 0;
+  for (const w of words) {
+    if (isLikelyGibberishToken(w)) count += 1;
+  }
+  return count;
+}
+
 export function isGibberishText(raw: string): boolean {
   const words = tokenizeWords(raw);
   if (words.length === 0) return true;
+  if (countGibberishTokens(raw) >= 2) return true;
   if (shannonEntropy(raw) < 2.1) return true;
   const hasLongRepeat = /(.)\1{4,}/i.test(raw);
   if (hasLongRepeat) return true;
@@ -155,7 +191,7 @@ export interface LcsAlignmentOutput {
 }
 
 export interface InlineDiffToken {
-  kind: 'ok' | 'spelling' | 'replace' | 'remove';
+  kind: 'ok' | 'spelling' | 'replace' | 'remove' | 'add';
   text: string;
   fix?: string;
 }
@@ -307,7 +343,8 @@ export function buildOrderedLcsAlignments(
 
 /**
  * Deterministic Inline Diff between writtenText and modelText (up) via LCS + fixPairs.
- * Highlights removed/extra words in red strikethrough and spelling/grammar fixes in amber.
+ * Highlights removed/extra words in red strikethrough, spelling/grammar swaps in amber,
+ * and inserted model words (+you, +were) in emerald so the corrected sentence reads completely.
  */
 export function buildInlineWritingDiff(
   writtenText: string,
@@ -318,6 +355,7 @@ export function buildInlineWritingDiff(
   if (writtenTokens.length === 0) return [];
 
   const fixMap = new Map<string, string>();
+  const multiFixMap = new Map<string, string[]>();
   const removalSet = new Set<string>();
   for (const p of fixPairs) {
     const wt = tokenizeWords(p.wrong);
@@ -326,27 +364,44 @@ export function buildInlineWritingDiff(
       removalSet.add(wt[0]);
     } else {
       const ft = tokenizeWords(p.fix);
-      if (ft.length === 1) fixMap.set(wt[0], ft[0]);
+      // Skip punctuation-only no-ops (e.g. "watches,->watches" or "watches?->watches")!
+      if (ft.length === 1 && wt[0] !== ft[0]) {
+        fixMap.set(wt[0], ft[0]);
+      } else if (ft.length > 1) {
+        multiFixMap.set(wt[0], ft);
+      }
     }
   }
 
   const modelTokens = modelText ? tokenizeWords(modelText) : [];
   if (modelTokens.length === 0) {
-    return writtenTokens.map((w) => {
-      if (removalSet.has(w)) return { kind: 'remove', text: w };
+    const fallbackOut: InlineDiffToken[] = [];
+    for (const w of writtenTokens) {
+      if (removalSet.has(w) || isLikelyGibberishToken(w)) {
+        fallbackOut.push({ kind: 'remove', text: w });
+        continue;
+      }
       const mapped = fixMap.get(w);
       if (mapped) {
-        return {
+        fallbackOut.push({
           kind: isFuzzyTypoMatch(w, mapped) ? 'spelling' : 'replace',
           text: w,
           fix: mapped,
-        };
+        });
+        continue;
       }
-      return { kind: 'ok', text: w };
-    });
+      const multi = multiFixMap.get(w);
+      if (multi) {
+        fallbackOut.push({ kind: 'remove', text: w });
+        for (const mTok of multi) fallbackOut.push({ kind: 'add', text: mTok });
+        continue;
+      }
+      fallbackOut.push({ kind: 'ok', text: w });
+    }
+    return fallbackOut;
   }
 
-  // LCS between writtenTokens and modelTokens (exact match = 2, fix/fuzzy = 1.5)
+  // LCS between writtenTokens and modelTokens (exact match = 2, fix/fuzzy = 1.4..1.7)
   const pairKind = (w: string, mTok: string): { kind: InlineDiffToken['kind']; weight: number } | null => {
     if (w === mTok) return { kind: 'ok', weight: 2 };
     if (fixMap.get(w) === mTok) {
@@ -395,6 +450,7 @@ export function buildInlineWritingDiff(
       }
       i += 1;
     } else {
+      out.push({ kind: 'add', text: modelTokens[j] });
       j += 1;
     }
   }
@@ -408,29 +464,66 @@ export function buildInlineWritingDiff(
     }
     i += 1;
   }
-  return out;
+  while (j < n) {
+    out.push({ kind: 'add', text: modelTokens[j] });
+    j += 1;
+  }
+
+  // Collapse any redundant adjacent remove + add of the exact same word (e.g. "study×" + "+study" -> "study")
+  // AND enforce hard invariant: NEVER emit a self-replacement pill like "watches -> watches"!
+  const collapsed: InlineDiffToken[] = [];
+  for (let k = 0; k < out.length; k += 1) {
+    const curr = out[k];
+    const next = out[k + 1];
+    if (
+      next &&
+      ((curr.kind === 'remove' && next.kind === 'add') || (curr.kind === 'add' && next.kind === 'remove')) &&
+      curr.text.toLowerCase() === next.text.toLowerCase()
+    ) {
+      collapsed.push({ kind: 'ok', text: next.text });
+      k += 1;
+      continue;
+    }
+    if (
+      (curr.kind === 'spelling' || curr.kind === 'replace') &&
+      curr.fix !== undefined &&
+      normalizeText(curr.text) === normalizeText(curr.fix)
+    ) {
+      collapsed.push({ kind: 'ok', text: curr.text });
+      continue;
+    }
+    collapsed.push(curr);
+  }
+  return collapsed;
 }
 
 /**
  * Clean Standard-English Speaking Check pills derived from `tr` (NOT raw misspelled writtenText!).
- * Guarantees spelling typos like "whot" or "likid" never render as green pills in Speaking Check.
+ * Aligns spoken words against `modelText` (up) AND `writtenText` (with fixPairs) so clean spoken
+ * words like "you" and "were" (when the student wrote "your") render green instead of red +extra!
  */
 export function buildSpeakingWordChecks(
   spokenTranscript: string,
   writtenText: string,
   fixPairs: Array<{ wrong: string; fix: string }> = [],
-  pronunciationWords: string[] = []
+  pronunciationWords: string[] = [],
+  modelText: string | null = null
 ): SpeakingWordCheck[] {
   if (!spokenTranscript || isNonSpeechTranscript(spokenTranscript)) return [];
   const spkTokens = tokenizeWords(spokenTranscript);
   if (spkTokens.length === 0) return [];
 
-  const lcs = buildOrderedLcsAlignments(writtenText, spokenTranscript, fixPairs);
-  const pwSet = new Set(pronunciationWords.map((w) => w.toLowerCase().trim()).filter(Boolean));
+  const lcsWritten = buildOrderedLcsAlignments(writtenText, spokenTranscript, fixPairs);
+  const lcsModel = modelText
+    ? buildOrderedLcsAlignments(modelText, spokenTranscript, [])
+    : null;
+
+  const wrongFxTokens = new Set<string>();
   const removalSet = new Set<string>();
   const fixMap = new Map<string, string>();
   for (const p of fixPairs) {
     const wt = tokenizeWords(p.wrong);
+    for (const t of wt) wrongFxTokens.add(t);
     if (wt.length !== 1) continue;
     if (isRemovalFix(p.fix)) removalSet.add(wt[0]);
     else {
@@ -439,14 +532,35 @@ export function buildSpeakingWordChecks(
     }
   }
 
+  // Never mark spelling-error words as unclear pronunciation warnings
+  const pwSet = new Set(
+    pronunciationWords
+      .map((w) => w.toLowerCase().trim())
+      .filter((w) => w.length >= 2 && !wrongFxTokens.has(w))
+  );
+
+  // Exclude any word marked as `remove` by Inline Diff against modelText (e.g. extra "the", replaced "your")
+  if (modelText) {
+    const diff = buildInlineWritingDiff(writtenText, modelText, fixPairs);
+    for (const d of diff) {
+      if (d.kind === 'remove') removalSet.add(d.text.toLowerCase());
+    }
+  }
+
   const checks: SpeakingWordCheck[] = spkTokens.map((tok, idx) => {
     if (pwSet.has(tok)) return { text: tok, status: 'unclear' };
-    if (lcs.usedSpokenIndices.has(idx)) return { text: tok, status: 'clear' };
+    // Never mark gibberish or words absent from modelText as green "clear"
+    if (isLikelyGibberishToken(tok)) return { text: `+${tok}`, status: 'extra' };
+    if (lcsModel) {
+      if (lcsModel.usedSpokenIndices.has(idx)) return { text: tok, status: 'clear' };
+      return { text: `+${tok}`, status: 'extra' };
+    }
+    if (lcsWritten.usedSpokenIndices.has(idx)) return { text: tok, status: 'clear' };
     return { text: `+${tok}`, status: 'extra' };
   });
 
-  // Append genuinely omitted target words (never deleted extras like "the->(remove)")
-  for (const entry of lcs.alignments) {
+  // Append genuinely omitted words from writtenText only (never deleted extras or newly added challenge words in modelText)
+  for (const entry of lcsWritten.alignments) {
     if (entry.status !== 'miss') continue;
     if (removalSet.has(entry.expected)) continue;
     checks.push({ text: fixMap.get(entry.expected) || entry.expected, status: 'missed' });

@@ -238,19 +238,17 @@ body {
 
 .liquid-glass-bar {
   position: relative;
+  /* Zero-blur GPU-cool surface (eliminates heavy WebKit blur(22px) RAM & heating) */
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.72) 0%,
-    rgba(241, 245, 249, 0.52) 100%
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(248, 250, 252, 0.94) 100%
   );
-  backdrop-filter: blur(22px) saturate(200%) brightness(1.04);
-  -webkit-backdrop-filter: blur(22px) saturate(200%) brightness(1.04);
-  border: 0.75px solid rgba(15, 23, 42, 0.09);
+  border: 1px solid rgba(226, 232, 240, 0.95);
   box-shadow:
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
-    inset 0 -1.5px 2px rgba(15, 23, 42, 0.05),
-    0 14px 34px rgba(15, 23, 42, 0.12),
-    0 3px 10px rgba(15, 23, 42, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 6px 18px rgba(15, 23, 42, 0.06),
+    0 1px 3px rgba(15, 23, 42, 0.04);
   border-radius: 9999px;
 }
 
@@ -259,11 +257,9 @@ body {
   background: linear-gradient(
     180deg,
     rgba(242, 244, 248, 1) 82%,
-    rgba(242, 244, 248, 0.85) 92%,
+    rgba(242, 244, 248, 0.88) 92%,
     rgba(242, 244, 248, 0) 100%
   );
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 /* Dynamic Streak Glass Bubble states */
@@ -347,7 +343,6 @@ body {
 
 .flame-gentle-float {
   animation: flame-gentle-float-anim 3.6s ease-in-out infinite;
-  will-change: transform;
 }
 
 @keyframes flame-ignite-anim {
@@ -383,13 +378,11 @@ body {
 
 .liquid-glass-dark-rim {
   position: relative;
-  background: rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
-  border: 0.75px solid rgba(255, 255, 255, 0.50);
+  background: rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.60),
-    0 4px 12px rgba(15, 23, 42, 0.14);
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 4px 12px rgba(15, 23, 42, 0.12);
   border-radius: 9999px;
 }
 
@@ -657,7 +650,6 @@ nav button:focus-visible,
 
 .voice-ring-pulse {
   animation: voice-ring-pulse-anim 900ms cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes voice-mic-breath-anim {
@@ -704,7 +696,12 @@ nav button:focus-visible,
   .pa-stroke-draw-2,
   .pa-ring-expand-1,
   .pa-ring-expand-2,
-  .pa-opener-dot {
+  .pa-opener-dot,
+  .eval-ring-outer,
+  .eval-ring-inner,
+  .eval-spark-breathe,
+  .eval-dot-pulse,
+  .eval-shimmer-bar {
     animation: none !important;
   }
   .check-draw-path,
@@ -753,5 +750,122 @@ button:focus-visible,
 a:focus-visible {
   outline: 2px solid rgba(2, 132, 199, 0.55);
   outline-offset: 2px;
+}
+
+/* Revision 34.1: GPU-only Evaluation Loading Animations (transform + opacity only, 0% heat) */
+@keyframes evalRingExpand {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.52;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes evalSparkBreathe {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.94;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes evalDotPulse {
+  0%, 100% {
+    transform: scale(0.86);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+  }
+}
+
+@keyframes evalShimmerSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.eval-ring-outer {
+  animation: evalRingExpand 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.eval-ring-inner {
+  animation: evalRingExpand 2.1s cubic-bezier(0.16, 1, 0.3, 1) 0.7s infinite;
+  will-change: transform, opacity;
+}
+
+.eval-spark-breathe {
+  animation: evalSparkBreathe 2.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.eval-dot-pulse {
+  animation: evalDotPulse 1.15s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.eval-shimmer-bar {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.78) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: evalShimmerSlide 1.45s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Revision 53: Ultra-lightweight pure-GPU Round Intro celebration (0% JS rAF, 0% blur) */
+@keyframes paPopSettle {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.045);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes paConfettiDrift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.75);
+  }
+  14% {
+    opacity: 0.95;
+    transform: translate3d(var(--cf-x1, 0px), -28px, 0) rotate(95deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--cf-x2, 0px), 255px, 0) rotate(420deg) scale(0.88);
+  }
+}
+
+.pa-pop-settle {
+  animation: paPopSettle 420ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+.pa-confetti-piece {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  border-radius: 2px;
+  pointer-events: none;
+  animation: paConfettiDrift var(--cf-dur, 1.55s) cubic-bezier(0.2, 0.72, 0.32, 1) var(--cf-delay, 0ms) forwards;
 }
 

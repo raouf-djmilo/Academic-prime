@@ -48,6 +48,15 @@ export interface VoiceDiagnostics {
   hasRelayCandidate: boolean;
   hasTurnConfigured: boolean;
   lastSignalAt: number | null;
+  transportState?: string;
+  audioCtxState?: string;
+  audioPaused?: boolean;
+  txBytes?: number;
+  rxBytes?: number;
+  txDir?: string;
+  txCount?: number;
+  speakerRoute?: 'html_audio' | 'web_audio';
+  lastError?: string | null;
 }
 
 export interface VoiceStatusBadgeInfo {
@@ -63,6 +72,8 @@ export interface VoiceSessionSnapshot {
   mode: VoiceMode;
   speakerMuted: boolean;
   pttPressed: boolean;
+  micAutoPaused?: boolean;
+  voiceIdlePaused?: boolean;
   localEnergy: number;
   localSpeaking: boolean;
   remotePeers: Record<string, PeerVoiceSnapshot>;
@@ -71,7 +82,7 @@ export interface VoiceSessionSnapshot {
   jitterMs: number;
   audioDuckGain: number;
   errorHint: string | null;
-  signalingMode: 'go_ws' | 'tgcloud_relay' | 'local';
+  signalingMode: 'go_ws' | 'edge_ws' | 'tgcloud_relay' | 'local';
   diagnostics: VoiceDiagnostics;
 }
 

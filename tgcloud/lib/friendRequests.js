@@ -500,11 +500,15 @@ export async function handleInspectFriendProfile(ctx, payload = {}) {
   }
 
   const projected = projectPublicPlayerProfile(targetUser, targetProfile, presence, computeRankTier);
+  const profileCardTheme = targetProfile?.profileCardTheme || 'frost_glass';
 
   return {
     ok: true,
     profile: {
       ...projected,
+      profileCardTheme,
+      avatarFrame: targetProfile?.avatarFrame || 'clean_ring',
+      cardSlots: normalizeCardSlots(targetProfile?.cardSlotsJson, profileCardTheme),
       relationship,
       requestId,
       cooldownUntil,

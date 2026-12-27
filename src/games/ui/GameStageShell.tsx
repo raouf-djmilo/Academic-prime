@@ -3,17 +3,20 @@
 // - In-Room Invite Sheet: sends direct dual-channel Room Invites (InviteGlassModal popup + Bot DM)
 //   to accepted friends OR shares a native Telegram Mini App deep link (t.me/premium_academic_bot?startapp=room_CODE)
 // - Persistent VoiceGlassDock across Lobby -> Playing -> Summary
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookmarkPlus, Check, Copy, Plus, RotateCcw, Send, Share2, X } from 'lucide-react';
 import type { UnitModule } from '../../types/ielts';
 import { haptics } from '../../services/tgServerless';
 import { useTelegramBackButton } from '../../lib/telegramNative';
 import { LazyErrorBoundary, LazyLoadingFallback } from '../../components/LazyErrorBoundary';
+import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import { formatSkillBadgeLabel, getGameManifest } from '../core/registry';
 import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
   getGameRoom,
+  kickGamePlayer,
+  leaveGameRoom,
   prepareAndShareTelegramRoomInvite,
   respondToFriendRequest,
   sendFriendRequest,
@@ -89,6 +92,8 @@ export function GameStageShell({
   const [shareHint, setShareHint] = useState<string | null>(null);
   const [savedMissedCount, setSavedMissedCount] = useState<number | null>(null);
   const [inviteSheetOpen, setInviteSheetOpen] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
+  const [exitingRoom, setExitingRoom] = useState(false);
   const [invitedFriendIds, setInvitedFriendIds] = useState<Record<string, boolean>>({});
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [busyLobbyAction, setBusyLobbyAction] = useState(false);
@@ -97,10 +102,11 @@ export function GameStageShell({
   const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
   const [configNotice, setConfigNotice] = useState<string | null>(null);
   const [changedConfigFields, setChangedConfigFields] = useState<
-    Array<'totalRounds' | 'roleMode' | 'paceMode'>
+    Array<'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'>
   >([]);
   const [guestNeedsReconfirm, setGuestNeedsReconfirm] = useState(false);
   const [soloPracticeActive, setSoloPracticeActive] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lastConfigVersionRef = useRef<number>(Math.max(1, Number(initialRoom.config?.configVersion || 1)));
   const lastSeenConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
   const lastConfirmedRoomConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
@@ -109,6 +115,9 @@ export function GameStageShell({
     totalRounds?: VoxTotalRounds;
     roleMode?: VoxRoleMode;
     paceMode?: VoxPaceMode;
+    ladderMode?: 'relaxed' | 'standard' | 'pro';
+    topicCategory?: string;
+    customIdea?: string;
   }>({});
   const highlightClearTimerRef = useRef<number | null>(null);
   const noticeClearTimerRef = useRef<number | null>(null);
@@ -126,15 +135,55 @@ export function GameStageShell({
   onCloseRef.current = onClose;
   const onRoomTerminatedRef = useRef(onRoomTerminated);
   onRoomTerminatedRef.current = onRoomTerminated;
+  const onSaveToSrsRef = useRef(onSaveToSrs);
+  onSaveToSrsRef.current = onSaveToSrs;
+  const stableSaveToSrs = useCallback((entry: UnitModule['guidebookVocab'][number]) => {
+    onSaveToSrsRef.current(entry);
+  }, []);
 
   const manifest = getGameManifest(room.gameId);
   useTelegramBackButton(true, () => {
+    if (confirmExitOpen) {
+      setConfirmExitOpen(false);
+      return;
+    }
     if (inviteSheetOpen) {
       setInviteSheetOpen(false);
       return;
     }
-    onCloseRef.current();
+    if (isSoloPractice) {
+      onCloseRef.current();
+      return;
+    }
+    setConfirmExitOpen(true);
   });
+
+  // Listen for mid-match host-close notifications dispatched by VoxDuel's active poll
+  useEffect(() => {
+    const onClosed = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ code?: string; reason?: string }>).detail;
+      if (!detail || (detail.code && detail.code !== room.roomCode)) return;
+      onRoomTerminatedRef.current?.(detail.reason || 'Host closed the room.');
+    };
+    window.addEventListener('pa_room_closed', onClosed);
+    return () => window.removeEventListener('pa_room_closed', onClosed);
+  }, [room.roomCode]);
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [phase]);
+
+  useEffect(() => {
+    const onStageScrollTop = () => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    };
+    window.addEventListener('pa_stage_scroll_top', onStageScrollTop);
+    return () => window.removeEventListener('pa_stage_scroll_top', onStageScrollTop);
+  }, []);
 
   useEffect(() => {
     setRoom(initialRoom);
@@ -165,10 +214,11 @@ export function GameStageShell({
         if (!active) return;
         if (
           res.errorCode === 'ROOM_CLOSED' ||
+          res.errorCode === 'PLAYER_KICKED' ||
           res.errorCode === 'ROOM_NOT_FOUND' ||
           res.room?.status === 'closed'
         ) {
-          onRoomTerminatedRef.current?.('Host closed the room.');
+          onRoomTerminatedRef.current?.(res.error || 'Host closed the room.');
           return;
         }
         if (res.errorCode === 'ROOM_EXPIRED' || res.room?.status === 'expired') {
@@ -181,7 +231,7 @@ export function GameStageShell({
           const isHostUser = res.room.hostUserId === currentUser.telegramId;
           const prevCfg = lastSeenConfigRef.current;
           if (!isHostUser && nextVer > lastConfigVersionRef.current) {
-            const changed: Array<'totalRounds' | 'roleMode' | 'paceMode'> = [];
+            const changed: Array<'totalRounds' | 'roleMode' | 'paceMode' | 'topicCategory'> = [];
             if (Number(prevCfg.totalRounds || 2) !== Number(nextCfg.totalRounds || 2)) {
               changed.push('totalRounds');
             }
@@ -190,6 +240,9 @@ export function GameStageShell({
             }
             if (String(prevCfg.paceMode || 'classic') !== String(nextCfg.paceMode || 'classic')) {
               changed.push('paceMode');
+            }
+            if (String(prevCfg.topicCategory || 'all') !== String(nextCfg.topicCategory || 'all')) {
+              changed.push('topicCategory');
             }
             lastConfigVersionRef.current = nextVer;
             lastSeenConfigRef.current = { ...nextCfg };
@@ -249,7 +302,7 @@ export function GameStageShell({
       }
     };
     poll();
-    const timer = window.setInterval(poll, 2000);
+    const timer = window.setInterval(poll, 4500);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -268,7 +321,7 @@ export function GameStageShell({
         room,
         networkMode: manifest?.networkMode || 'async-tgcloud',
         units,
-        onSaveToSrs,
+        onSaveToSrs: stableSaveToSrs,
         registerCleanup: (fn) => {
           cleanupFnsRef.current.push(fn);
         },
@@ -303,13 +356,17 @@ export function GameStageShell({
       room.config?.paceMode,
       manifest?.networkMode,
       units,
-      onSaveToSrs,
+      stableSaveToSrs,
     ]
   );
 
+  const sdkRef = useRef(sdk);
+  sdkRef.current = sdk;
+
+  // Strict unmount-only cleanup (Rev 56): NEVER kill active cartridge microphones on sdk metadata churn!
   useEffect(() => {
     return () => {
-      sdk.audio.stopAll();
+      sdkRef.current.audio.stopAll();
       const fns = cleanupFnsRef.current.splice(0);
       for (const fn of fns) {
         try {
@@ -319,7 +376,7 @@ export function GameStageShell({
         }
       }
     };
-  }, [sdk]);
+  }, []);
 
   const peerNames = useMemo(() => {
     const map: Record<string, string> = {};
@@ -462,16 +519,20 @@ export function GameStageShell({
       aria-modal="true"
       aria-label={manifest?.title || 'Match Room'}
     >
-      <header className="relative z-10 pt-safe px-4 h-[56px] bg-white/95 backdrop-blur-md border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
+      <header className="relative z-10 pt-safe px-4 h-[56px] bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={() => {
             haptics.tap('light');
-            sdk.audio.stopAll();
-            onClose();
+            if (isSoloPractice) {
+              sdk.audio.stopAll();
+              onClose();
+              return;
+            }
+            setConfirmExitOpen(true);
           }}
-          className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[36px] h-[36px] flex items-center justify-center text-[#334155]"
-          aria-label="Leave match room"
+          className="w-[36px] h-[36px] rounded-full bg-[#F1F5F9] border border-[#E2E8F0] hover:bg-[#E2E8F0] active:scale-95 transition-transform flex items-center justify-center text-[#334155]"
+          aria-label="Leave or close room"
         >
           <X className="relative z-10 w-4 h-4" strokeWidth={2.5} />
         </button>
@@ -507,7 +568,7 @@ export function GameStageShell({
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 py-3 flex flex-col">
         <div className="max-w-lg w-full mx-auto flex-1 flex flex-col space-y-3">
           {phase === 'lobby' && (() => {
             const isFriend = Boolean(
@@ -800,166 +861,324 @@ export function GameStageShell({
         <VoiceGlassDock
           peerNames={peerNames}
           currentUserId={currentUser.telegramId}
-          participants={room.participants.map((p) => ({
-            userId: p.userId,
-            displayName: p.displayName,
-            avatarUrl: p.avatarUrl || p.photoUrl,
-            isOnline: Boolean(p.isOnline),
-            presenceStatus: p.presenceStatus,
-          }))}
+          participants={room.participants.map((p) => {
+            const pAssets = resolveEffectiveBundleAssets(p.profileCardTheme, p.cardSlots);
+            return {
+              userId: p.userId,
+              displayName: p.displayName,
+              avatarUrl: p.avatarUrl || p.photoUrl,
+              decorationUrl: pAssets?.avatarDeco,
+              isOnline: Boolean(p.isOnline),
+              presenceStatus: p.presenceStatus,
+            };
+          })}
         />
       )}
 
       {/* Public Player Profile Modal (opens over Lobby without disconnecting WebRTC voice) */}
-      <PlayerProfileModal
-        targetUserId={inspectPlayerId}
-        fromInviteCard={false}
-        onClose={() => setInspectPlayerId(null)}
-        onRelationshipChanged={() => onFriendsChanged?.()}
-        onNotice={flashHint}
-      />
+      {(() => {
+        const inspectedP = inspectPlayerId
+          ? room.participants.find((p) => p.userId === inspectPlayerId)
+          : undefined;
+        const canKickTarget = Boolean(
+          inspectPlayerId &&
+            room.hostUserId === currentUser.telegramId &&
+            inspectPlayerId !== currentUser.telegramId &&
+            inspectedP
+        );
+        return (
+          <PlayerProfileModal
+            targetUserId={inspectPlayerId}
+            fromInviteCard={false}
+            fallbackCardTheme={inspectedP?.profileCardTheme}
+            fallbackCardSlots={inspectedP?.cardSlots}
+            canKick={canKickTarget}
+            onKickFromRoom={async (targetProfile) => {
+              const res = await kickGamePlayer({
+                roomCode: room.roomCode,
+                targetUserId: targetProfile.userId,
+              });
+              if (res.ok && res.room) {
+                setRoom(res.room);
+                onRoomUpdatedRef.current(res.room);
+                setInspectPlayerId(null);
+                haptics.success();
+                flashHint(`Removed ${targetProfile.displayName} from room.`);
+              } else {
+                flashHint(res.error || 'Could not remove player.');
+              }
+            }}
+            onClose={() => setInspectPlayerId(null)}
+            onRelationshipChanged={() => onFriendsChanged?.()}
+            onNotice={flashHint}
+          />
+        );
+      })()}
 
-      {/* In-Room Friend Invite Sheet (sends dual-channel Room Invite popup OR Telegram Mini App deep link) */}
+      {/* In-Room Exit / Close Confirmation Modal (Rev 48 Tranche 2) */}
+      {confirmExitOpen && (() => {
+        const isHostUser = room.hostUserId === currentUser.telegramId;
+        return (
+          <div
+            className="fixed inset-0 z-[75] bg-slate-900/35 flex items-center justify-center p-5"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={isHostUser ? 'Confirm close room' : 'Confirm leave room'}
+            onClick={() => !exitingRoom && setConfirmExitOpen(false)}
+          >
+            <div
+              className="spring-pop w-full max-w-[320px] rounded-[28px] overflow-hidden bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.18)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 pt-5 pb-4 text-center space-y-2">
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${
+                    isHostUser
+                      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                      : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                  }`}
+                >
+                  {isHostUser ? 'Host Action' : 'Leave Room'}
+                </span>
+                <h3 className="text-[16px] font-black text-[#0F172A] tracking-tight">
+                  {isHostUser ? `Close room ${room.roomCode}?` : `Leave room ${room.roomCode}?`}
+                </h3>
+                <p className="text-[12px] font-medium text-[#64748B] leading-relaxed">
+                  {isHostUser
+                    ? 'Closing this room will end the session and remove all players inside.'
+                    : phase === 'playing'
+                    ? 'The round timer will pause until you rejoin or the host closes the room.'
+                    : 'You can rejoin from the Rooms tab as long as this room stays open.'}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  disabled={exitingRoom}
+                  onClick={() => {
+                    haptics.tap('light');
+                    setConfirmExitOpen(false);
+                  }}
+                  className="h-[50px] text-[14px] font-semibold text-[#475569] border-r border-[#E2E8F0] active:bg-[#F8FAFC]"
+                >
+                  Stay
+                </button>
+                <button
+                  type="button"
+                  disabled={exitingRoom}
+                  onClick={async () => {
+                    setExitingRoom(true);
+                    haptics.tap('medium');
+                    sdk.audio.stopAll();
+                    try {
+                      if (isHostUser && onHostCloseRoom) {
+                        setConfirmExitOpen(false);
+                        onHostCloseRoom(room);
+                      } else {
+                        await leaveGameRoom(room.roomCode).catch(() => {});
+                        setConfirmExitOpen(false);
+                        onClose();
+                      }
+                    } finally {
+                      setExitingRoom(false);
+                    }
+                  }}
+                  className={`h-[50px] text-[14px] font-black ${
+                    isHostUser
+                      ? 'text-[#DC2626] active:bg-[#FEF2F2]'
+                      : 'text-[#B45309] active:bg-[#FFFBEB]'
+                  }`}
+                >
+                  {exitingRoom ? 'Closing...' : isHostUser ? 'Close Room' : 'Leave Room'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* In-Room Friend Invite Sheet — Luminous Slate (Apple x Gemini) w/ full avatarDeco skin parity */}
       {inviteSheetOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-slate-900/35 backdrop-blur-[4px] flex items-end justify-center p-3 pb-safe"
+          className="fixed inset-0 z-[60] bg-slate-900/35 flex items-end sm:items-center justify-center p-3 pb-[calc(env(safe-area-inset-bottom)+14px)]"
           role="dialog"
           aria-modal="true"
           aria-label="Invite friend to room"
           onClick={() => setInviteSheetOpen(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_20px_50px_rgba(15,23,42,0.22)] p-4 space-y-3"
+            className="spring-pop w-full max-w-[390px] rounded-[28px] bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.18)] p-4 pt-2.5 space-y-3.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-black text-[#0F172A]">Invite to Room {room.roomCode}</h3>
-                <p className="text-[11px] font-bold text-[#64748B]">
+            <div className="mx-auto w-9 h-1 rounded-full bg-[#E2E8F0]" aria-hidden="true" />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-[15.5px] font-black text-[#0F172A] tracking-tight truncate">
+                    Invite to Room
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[10px] font-black tracking-widest text-[#0F172A] num-tabular shrink-0">
+                    {room.roomCode}
+                  </span>
+                </div>
+                <p className="text-[11.5px] font-medium text-[#64748B]">
                   Online friends receive a live popup inside the app.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setInviteSheetOpen(false)}
-                className="w-8 h-8 rounded-full bg-[#F1F5F9] text-[#475569] flex items-center justify-center"
+                className="w-8 h-8 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[#475569] flex items-center justify-center shrink-0 active:scale-95"
                 aria-label="Close invite picker"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Native React VS Preview Card with real Telegram PlayerAvatars */}
+            {/* Clean Luminous Slate VS Preview Card with full avatarDeco skin breathing room */}
             {(() => {
               const hostP =
                 room.participants.find((p) => p.role === 'host') ||
                 room.participants.find((p) => p.userId === room.hostUserId) ||
                 room.participants[0];
+              const hostDeco = hostP
+                ? resolveEffectiveBundleAssets(hostP.profileCardTheme, hostP.cardSlots)?.avatarDeco
+                : undefined;
+              const oppDeco = opponent
+                ? resolveEffectiveBundleAssets(opponent.profileCardTheme, opponent.cardSlots)?.avatarDeco
+                : undefined;
+              const anySkinned = Boolean(hostDeco || oppDeco);
               return (
-                <div className="w-full rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] p-3 space-y-2.5">
+                <div className="w-full rounded-[22px] bg-[#F8FAFC] border border-[#E2E8F0] px-4 py-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-black text-[#0F172A] truncate">
-                      {manifest?.title || 'Premium Academic Match'}
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] truncate">
+                      {manifest?.title || 'VoxDuel'}
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#0F172A] text-white text-[10.5px] font-black tracking-widest num-tabular shrink-0">
-                      {room.roomCode}
+                    <span className="text-[10.5px] font-bold text-[#0284C7] shrink-0">
+                      {opponent ? '2 / 2 Seated' : '1 Seat Open'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
-                    <div className="flex flex-col items-center gap-1 min-w-0">
-                      <PlayerAvatar
-                        userId={hostP?.userId || currentUser.telegramId}
-                        displayName={hostP?.displayName || currentUser.displayName}
-                        avatarUrl={hostP?.avatarUrl || hostP?.photoUrl || currentUser.photoUrl}
-                        isOnline={true}
-                        presenceStatus={hostP?.presenceStatus || 'in_room'}
-                        size="md"
-                      />
-                      <span className="text-[11px] font-black text-[#0F172A] truncate max-w-full">
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-1">
+                    <div className="flex flex-col items-center min-w-0">
+                      <div className={`flex items-center justify-center ${anySkinned ? 'py-2' : 'py-0.5'}`}>
+                        <PlayerAvatar
+                          userId={hostP?.userId || currentUser.telegramId}
+                          displayName={hostP?.displayName || currentUser.displayName}
+                          avatarUrl={hostP?.avatarUrl || hostP?.photoUrl || currentUser.photoUrl}
+                          decorationUrl={hostDeco}
+                          isOnline={true}
+                          presenceStatus={hostP?.presenceStatus || 'in_room'}
+                          size="md"
+                        />
+                      </div>
+                      <span className={`text-[12px] font-black text-[#0F172A] truncate max-w-full ${anySkinned ? 'mt-1.5' : 'mt-1'}`}>
                         {hostP?.displayName || currentUser.displayName}
                       </span>
+                      <span className="text-[10px] font-bold text-[#64748B]">Host</span>
                     </div>
-                    <div className="w-7 h-7 rounded-full bg-white border border-[#CBD5E1] flex items-center justify-center text-[10px] font-black text-[#334155] shrink-0">
+
+                    <div className="w-8 h-8 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[10px] font-black text-[#475569] shrink-0">
                       VS
                     </div>
-                    <div className="flex flex-col items-center gap-1 min-w-0">
-                      {opponent ? (
-                        <>
+
+                    <div className="flex flex-col items-center min-w-0">
+                      <div className={`flex items-center justify-center ${anySkinned ? 'py-2' : 'py-0.5'}`}>
+                        {opponent ? (
                           <PlayerAvatar
                             userId={opponent.userId}
                             displayName={opponent.displayName}
                             avatarUrl={opponent.avatarUrl || opponent.photoUrl}
+                            decorationUrl={oppDeco}
                             isOnline={Boolean(opponent.isOnline)}
                             presenceStatus={opponent.presenceStatus}
                             size="md"
                           />
-                          <span className="text-[11px] font-black text-[#0F172A] truncate max-w-full">
-                            {opponent.displayName}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <div className="w-11 h-11 rounded-full bg-[#E0F2FE] border-2 border-dashed border-[#38BDF8] flex items-center justify-center text-[#0284C7]">
-                            <Plus className="w-5 h-5" strokeWidth={2.5} />
+                        ) : (
+                          <div className="w-11 h-11 rounded-full bg-white border-[1.5px] border-dashed border-[#38BDF8] flex items-center justify-center text-[#0284C7]">
+                            <Plus className="w-5 h-5" strokeWidth={2.2} />
                           </div>
-                          <span className="text-[11px] font-extrabold text-[#0284C7]">
-                            Open Seat
-                          </span>
-                        </>
-                      )}
+                        )}
+                      </div>
+                      <span className={`text-[12px] font-black truncate max-w-full ${opponent ? 'text-[#0F172A]' : 'text-[#0284C7]'} ${anySkinned ? 'mt-1.5' : 'mt-1'}`}>
+                        {opponent ? opponent.displayName : 'Open Seat'}
+                      </span>
+                      <span className="text-[10px] font-bold text-[#64748B]">
+                        {opponent ? 'Joined' : 'Waiting'}
+                      </span>
                     </div>
                   </div>
                 </div>
               );
             })()}
 
-            {invitableFriends.length > 0 && (
-              <div className="max-h-52 overflow-y-auto space-y-2">
-                {invitableFriends.map((f) => {
-                  const sent = Boolean(invitedFriendIds[f.telegramId]);
-                  return (
-                    <div
-                      key={f.telegramId}
-                      className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 flex items-center justify-between gap-2.5"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <PlayerAvatar
-                          userId={f.telegramId}
-                          displayName={f.displayName}
-                          avatarUrl={f.avatarUrl || f.photoUrl}
-                          isOnline={f.isOnline}
-                          presenceStatus={f.presenceStatus}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-black text-[#0F172A] truncate">
-                            {f.displayName}
-                          </p>
-                          <p className="text-[10.5px] font-bold text-[#64748B]">
-                            {f.presenceStatus === 'away'
-                              ? 'Away · Bot message'
-                              : f.isOnline
-                              ? 'Online · Live popup'
-                              : 'Offline · Bot message'}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={sent || invitingId === f.telegramId}
-                        onClick={() => handleDirectRoomInvite(f)}
-                        className={`h-8 px-3 rounded-xl text-[11px] font-black inline-flex items-center gap-1 shrink-0 border ${
-                          sent
-                            ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
-                            : 'bg-[#0EA5E9] border-[#0284C7] text-white'
-                        }`}
+            {invitableFriends.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B] px-0.5">
+                  Friends ({invitableFriends.length})
+                </p>
+                <div className="max-h-52 overflow-y-auto divide-y divide-[#F1F5F9] rounded-2xl border border-[#E2E8F0] bg-white">
+                  {invitableFriends.map((f) => {
+                    const sent = Boolean(invitedFriendIds[f.telegramId]);
+                    const friendDeco = resolveEffectiveBundleAssets(
+                      f.profileCardTheme,
+                      f.cardSlots
+                    )?.avatarDeco;
+                    return (
+                      <div
+                        key={f.telegramId}
+                        className="px-3 py-2.5 flex items-center justify-between gap-2.5"
                       >
-                        {sent ? <Check className="w-3 h-3" /> : <Send className="w-3 h-3" />}
-                        <span>{sent ? 'Sent' : invitingId === f.telegramId ? '...' : 'Invite'}</span>
-                      </button>
-                    </div>
-                  );
-                })}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-11 h-11 shrink-0 flex items-center justify-center">
+                            <PlayerAvatar
+                              userId={f.telegramId}
+                              displayName={f.displayName}
+                              avatarUrl={f.avatarUrl || f.photoUrl}
+                              decorationUrl={friendDeco}
+                              isOnline={f.isOnline}
+                              presenceStatus={f.presenceStatus}
+                              size="sm"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-black text-[#0F172A] truncate leading-tight">
+                              {f.displayName}
+                            </p>
+                            <p className="text-[11px] font-medium text-[#64748B] leading-tight mt-0.5">
+                              {f.presenceStatus === 'in_room'
+                                ? 'In room · Bot message'
+                                : f.presenceStatus === 'away'
+                                ? 'Away · Bot message'
+                                : f.isOnline
+                                ? 'Online · Live popup'
+                                : 'Offline · Bot message'}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={sent || invitingId === f.telegramId}
+                          onClick={() => handleDirectRoomInvite(f)}
+                          className={`h-8 px-3.5 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1.5 shrink-0 border transition-colors active:scale-95 ${
+                            sent
+                              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                              : 'bg-[#0284C7] border-[#0284C7] text-white'
+                          }`}
+                        >
+                          {sent ? <Check className="w-3.5 h-3.5" strokeWidth={2.5} /> : <Send className="w-3 h-3" />}
+                          <span>{sent ? 'Sent' : invitingId === f.telegramId ? '...' : 'Invite'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3.5 py-2.5 text-center">
+                <p className="text-[11.5px] font-medium text-[#64748B]">
+                  No other friends available right now — share your VS card directly in Telegram.
+                </p>
               </div>
             )}
 
@@ -967,8 +1186,7 @@ export function GameStageShell({
               type="button"
               disabled={sharingRoomCard}
               onClick={handleShareTelegram}
-              className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#0369A1] text-xs font-black inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-              style={{ ['--lip-color' as string]: '#CBD5E1' }}
+              className="w-full h-11 rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-[13px] font-bold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.99] disabled:opacity-60"
             >
               <Share2 className="w-4 h-4" />
               <span>{sharingRoomCard ? 'Preparing VS Card...' : 'Share VS Card in Telegram'}</span>

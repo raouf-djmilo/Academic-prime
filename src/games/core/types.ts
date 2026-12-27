@@ -50,6 +50,13 @@ export interface GameParticipant {
   isOnline?: boolean;
   presenceStatus?: PresenceStatus;
   lastSeenAt?: number;
+  profileCardTheme?: string;
+  cardSlots?: {
+    avatarDeco?: string;
+    nameplate?: string;
+    cardCrown?: string;
+    backdrop?: string;
+  };
   role: GameParticipantRole;
   status: GameParticipantStatus;
   score: number;
@@ -58,6 +65,63 @@ export interface GameParticipant {
   payload: Record<string, unknown>;
   readyConfigVersion?: number;
   submittedAt: number | null;
+}
+
+export type ServerMatchPhase =
+  | 'LOBBY_READY'
+  | 'ROUND_INTRO'
+  | 'ASKER_TURN'
+  | 'ASKER_RESULT'
+  | 'ANSWERER_TURN'
+  | 'ANSWERER_RESULT'
+  | 'ROUND_SUMMARY'
+  | 'MATCH_FINISH';
+
+export interface ServerMatchTurnSummary {
+  role: 'asker' | 'answerer';
+  timedOut?: boolean;
+  overallScore: number;
+  writeScore: number;
+  speakScore: number;
+  topicScore?: number;
+  qaMatchScore?: number;
+  voiceMatchPct: number;
+  wpm: number;
+  qualityLevel?: number;
+  transcript?: string;
+  suggestedUpgrade?: string;
+  writtenText?: string;
+  note?: string;
+  auditJson?: Record<string, unknown> | null;
+  updatedAt?: number;
+}
+
+export interface ServerMatchState {
+  seq: number;
+  roundIndex: number;
+  totalRounds: number;
+  phase: ServerMatchPhase;
+  phaseStartedAt: number;
+  phaseEndsAt: number;
+  askerId: string;
+  answererId: string;
+  topicId: string;
+  challengeId: string;
+  challengeTier: number;
+  lockedQuestion: string;
+  askerTurn: ServerMatchTurnSummary | null;
+  answererTurn: ServerMatchTurnSummary | null;
+  askerSubStep?: 'write' | 'speak' | 'audit';
+  answererSubStep?: 'write' | 'speak' | 'audit';
+  resultExtended?: boolean;
+  readyUserIds: string[];
+  roundHistory: Array<Record<string, unknown>>;
+  paused?: boolean;
+  pausedByUserId?: string | null;
+  pausedByName?: string | null;
+  pausedAt?: number;
+  pauseRemainingMs?: number;
+  updatedAt: number;
 }
 
 export interface GameRoomRecord {
@@ -69,6 +133,7 @@ export interface GameRoomRecord {
   hostDisconnected?: boolean;
   seed: number;
   config: Record<string, unknown>;
+  matchState?: ServerMatchState | null;
   realtimeEndpoint: string | null;
   expiresAt: number;
   createdAt: number;
@@ -114,6 +179,14 @@ export interface FriendRequestPeer {
   arcadeXp: number;
   tokens: number;
   rankTier: RankTier;
+  profileCardTheme?: string;
+  avatarFrame?: string;
+  cardSlots?: {
+    avatarDeco?: string;
+    nameplate?: string;
+    cardCrown?: string;
+    backdrop?: string;
+  };
 }
 
 export interface FriendRequestItem {
@@ -152,6 +225,14 @@ export interface PublicPlayerProfile {
   requestId?: string | null;
   cooldownUntil?: number | null;
   materialized?: boolean;
+  profileCardTheme?: string;
+  avatarFrame?: string;
+  cardSlots?: {
+    avatarDeco?: string;
+    nameplate?: string;
+    cardCrown?: string;
+    backdrop?: string;
+  };
 }
 
 export interface FriendSearchResult extends PublicPlayerProfile {
@@ -189,11 +270,24 @@ export interface GameInvite {
 export type VoxTotalRounds = 1 | 2 | 4 | 6;
 export type VoxRoleMode = 'one_by_one' | 'random';
 export type VoxPaceMode = 'classic' | 'blitz';
+export type VoxLadderMode = 'relaxed' | 'standard' | 'pro';
+
+export type VoxTopicCategory =
+  | 'all'
+  | 'Daily Life'
+  | 'Work & Study'
+  | 'Tech & AI'
+  | 'Society & Debate'
+  | 'Travel & Culture'
+  | 'Health & Habits';
 
 export interface VoxDuelMatchConfig {
   totalRounds: VoxTotalRounds;
   roleMode: VoxRoleMode;
   paceMode: VoxPaceMode;
+  ladderMode?: VoxLadderMode;
+  topicCategory?: VoxTopicCategory;
+  customIdea?: string;
   configVersion?: number;
   updatedAt?: number;
   configUpdatedAt?: number;
@@ -214,6 +308,10 @@ export interface MatchRoundPayload {
   answererWpm?: number;
   askerSkills?: { failedSkills: string[]; passedSkills: string[] };
   answererSkills?: { failedSkills: string[]; passedSkills: string[] };
+  challengeId?: string;
+  challengeTier?: number;
+  challengeClearedCount?: number;
+  challengeCoinMultiplier?: number;
   questionText: string;
   answerText: string;
 }

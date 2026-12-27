@@ -8,6 +8,7 @@ interface LiveWaveform120Props {
   active: boolean;
   getLevel?: () => number;
   accentColor?: string;
+  bare?: boolean;
 }
 
 const BAR_WEIGHTS = [
@@ -18,7 +19,8 @@ const BAR_WEIGHTS = [
 export function LiveWaveform120({
   active,
   getLevel,
-  accentColor = '#0F172A',
+  accentColor = '#0284C7',
+  bare = false,
 }: LiveWaveform120Props) {
   const barsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const getLevelRef = useRef(getLevel);
@@ -71,12 +73,11 @@ export function LiveWaveform120({
 
   return (
     <div
-      className="flex items-center justify-center gap-[5px] h-14 px-5 rounded-full mx-auto"
-      style={{
-        background: 'rgba(255, 255, 255, 0.94)',
-        border: '1px solid rgba(15, 23, 42, 0.08)',
-        boxShadow: '0 4px 14px rgba(15, 23, 42, 0.04)',
-      }}
+      className={
+        bare
+          ? 'flex items-center justify-center gap-[5px] h-12 px-2 mx-auto'
+          : 'flex items-center justify-center gap-[5px] h-14 px-5 rounded-full mx-auto bg-white border border-[#E2E8F0]'
+      }
       aria-hidden="true"
     >
       {BAR_WEIGHTS.map((weight, idx) => {

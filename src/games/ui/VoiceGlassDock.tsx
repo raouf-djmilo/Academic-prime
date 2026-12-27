@@ -1,11 +1,7 @@
-// Pure Minimal Apple/Gemini Liquid Glass Split-Wave Voice Pill (Revision 25C)
-// Directional 14-bar Split-Wave at 120 FPS (zero React re-renders):
-// - Left 7 bars (0..6): P1 / You ONLY (inward ripple from left avatar to center)
-// - Tiny center hairline dot separator
-// - Right 7 bars (7..13): P2 / Friend ONLY (inward ripple from right avatar to center)
-// - Silence: subtle resting dots (scaleY 0.16, opacity 0.22)
-// - Active: Bell Window + Inward Phase-Shift Ripple, dynamic alpha 0.22 + 0.73 * E(t)
-// - Full-Duplex: both halves pulse independently if both players speak at once
+// Minimal Apple x Gemini Avatar-Glow Voice Pill (Revision 40)
+// - ZERO 14-bar waveform loops, ZERO Math.sin(), ZERO backdrop-blur, ZERO React setState per tick
+// - Clean symmetric speaking ring glow on BOTH avatars (Sky #0284C7 You · Emerald #059669 Friend)
+// - Dual-source sync via webrtcEngine (512-sample FFT + DataChannel tail + getStats fallback)
 import React, { useEffect, useRef } from 'react';
 import { Mic, MicOff, UserPlus, VolumeX } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
@@ -18,6 +14,7 @@ export interface VoiceDockParticipant {
   userId: string;
   displayName: string;
   avatarUrl?: string;
+  decorationUrl?: string;
   isOnline?: boolean;
   presenceStatus?: PresenceStatus;
 }
@@ -27,13 +24,6 @@ interface VoiceGlassDockProps {
   currentUserId?: string;
   participants?: VoiceDockParticipant[];
 }
-
-// 7-bar Bell Window per player channel (index 0 = nearest avatar, index 6 = nearest center dot)
-const HALF_BELL_WEIGHTS = [0.34, 0.56, 0.78, 0.96, 1.0, 0.82, 0.52];
-const LEFT_INDICES = [0, 1, 2, 3, 4, 5, 6];
-const RIGHT_INDICES = [7, 8, 9, 10, 11, 12, 13];
-const REST_SCALE_Y = 0.16;
-const REST_OPACITY = 0.22;
 
 export function VoiceGlassDock({
   peerNames = {},
@@ -60,91 +50,74 @@ export function VoiceGlassDock({
     participants.find((p) => p.userId === currentUserId) || participants[0] || null;
   const peerP =
     participants.find((p) => p.userId !== (selfP?.userId || currentUserId)) || null;
-  const peerUserId = peerP?.userId || '';
+  const peerUserId = peerP ? String(peerP.userId) : '';
 
-  // 120 FPS DOM refs (zero React setState inside rAF!)
+  // Keep unlocking AudioContext & paused remote <audio> on taps (iOS WebKit gesture rule)
+  useEffect(() => {
+    const onGesture = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+    };
+  }, [unlockAudio]);
+
+  // Lightweight DOM refs (zero React setState, zero 14-bar waveform!)
   const selfRingRef = useRef<HTMLSpanElement | null>(null);
   const selfHaloRef = useRef<HTMLSpanElement | null>(null);
   const peerRingRef = useRef<HTMLSpanElement | null>(null);
   const peerHaloRef = useRef<HTMLSpanElement | null>(null);
-  const waveBarsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const speakerIconWrapRef = useRef<HTMLSpanElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressFiredRef = useRef(false);
+
+  const selfHasSkin = Boolean(selfP?.decorationUrl);
+  const peerHasSkin = Boolean(peerP?.decorationUrl);
 
   useEffect(() => {
     const paintRing = (
       level: number,
       muted: boolean,
+      hasSkin: boolean,
       ringEl: HTMLSpanElement | null,
       haloEl: HTMLSpanElement | null
     ) => {
       const clamped = muted ? 0 : Math.max(0, Math.min(1, level));
-      const speaking = clamped > 0.08;
+      // Sensitive symmetric threshold (0.04) so quiet speakers light up clearly on BOTH devices
+      const speaking = clamped > 0.04;
       if (ringEl) {
-        ringEl.style.opacity = speaking ? String(0.45 + clamped * 0.55) : '0';
-        ringEl.style.transform = `scale(${(1 + clamped * 0.1).toFixed(3)})`;
+        ringEl.style.opacity = speaking
+          ? String(Math.min(1, (hasSkin ? 0.55 : 0.65) + clamped * (hasSkin ? 0.45 : 0.35)))
+          : '0';
+        ringEl.style.transform = speaking ? (hasSkin ? 'scale(1.03)' : 'scale(1.08)') : 'scale(1)';
       }
       if (haloEl) {
-        haloEl.style.opacity = speaking ? String(clamped * 0.22) : '0';
-        haloEl.style.transform = `scale(${(1 + clamped * 0.18).toFixed(3)})`;
-      }
-    };
-
-    const paintHalfWave = (
-      barIndices: number[],
-      level: number,
-      phase: number,
-      reverseDirection: boolean
-    ) => {
-      const energy = Math.max(0, Math.min(1, level));
-      const active = energy > 0.045;
-      const alpha = Math.min(0.95, REST_OPACITY + 0.73 * energy);
-
-      for (let step = 0; step < barIndices.length; step += 1) {
-        // distFromAvatar: 0 nearest avatar -> 6 nearest center dot
-        const distFromAvatar = reverseDirection ? barIndices.length - 1 - step : step;
-        const barIdx = barIndices[step];
-        const el = waveBarsRef.current[barIdx];
-        if (!el) continue;
-
-        if (!active) {
-          el.style.transform = `scaleY(${REST_SCALE_Y})`;
-          el.style.opacity = String(REST_OPACITY);
-          continue;
-        }
-
-        const bellWeight = HALF_BELL_WEIGHTS[distFromAvatar];
-        // Inward phase-shift ripple traveling from the speaker's avatar toward the center dot
-        const ripple = 0.62 + 0.38 * Math.sin(phase - distFromAvatar * 0.74);
-        const h = Math.max(
-          REST_SCALE_Y,
-          Math.min(1, (0.18 + bellWeight * (0.3 + energy * 0.92)) * ripple)
-        );
-        el.style.transform = `scaleY(${h.toFixed(3)})`;
-        el.style.opacity = alpha.toFixed(3);
+        haloEl.style.opacity = speaking
+          ? String((hasSkin ? 0.12 : 0.14) + clamped * 0.18)
+          : '0';
+        haloEl.style.transform = speaking ? (hasSkin ? 'scale(1.05)' : 'scale(1.18)') : 'scale(1)';
       }
     };
 
     const unsub = subscribeVoiceFrames((frame) => {
       const localLv = frame.localMuted ? 0 : Math.max(0, Math.min(1, frame.localLevel));
-      const rawRemote = peerUserId
-        ? frame.peerLevels[peerUserId] ?? frame.remoteLevel
-        : frame.remoteLevel;
+      const directPeerLv = peerUserId ? frame.peerLevels[peerUserId] : undefined;
+      const fallbackMaxPeer = Object.values(frame.peerLevels).reduce(
+        (m, v) => (Number.isFinite(v) && v > m ? v : m),
+        0
+      );
+      const rawRemote =
+        directPeerLv !== undefined ? directPeerLv : Math.max(frame.remoteLevel, fallbackMaxPeer);
       const remoteLv = frame.speakerMuted ? 0 : Math.max(0, Math.min(1, rawRemote));
 
-      paintRing(localLv, frame.localMuted, selfRingRef.current, selfHaloRef.current);
-      paintRing(remoteLv, frame.speakerMuted, peerRingRef.current, peerHaloRef.current);
-
-      const phase = performance.now() * 0.0125;
-      // Independent Full-Duplex channels: Left = P1 / You, Right = P2 / Friend
-      paintHalfWave(LEFT_INDICES, localLv, phase, false);
-      paintHalfWave(RIGHT_INDICES, remoteLv, phase + 0.9, true);
+      paintRing(localLv, frame.localMuted, selfHasSkin, selfRingRef.current, selfHaloRef.current);
+      paintRing(remoteLv, frame.speakerMuted, peerHasSkin, peerRingRef.current, peerHaloRef.current);
 
       if (speakerIconWrapRef.current) {
         speakerIconWrapRef.current.style.opacity = frame.speakerMuted
           ? '0.45'
-          : remoteLv > 0.06
+          : remoteLv > 0.04
           ? '1'
           : '0.82';
       }
@@ -153,7 +126,7 @@ export function VoiceGlassDock({
     return () => {
       unsub();
     };
-  }, [subscribeVoiceFrames, peerUserId]);
+  }, [subscribeVoiceFrames, peerUserId, selfHasSkin, peerHasSkin]);
 
   const badge = resolveVoiceDiagnosticBadge({
     connectionState: snapshot.connectionState,
@@ -213,7 +186,7 @@ export function VoiceGlassDock({
                 ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
                 : badge.tone === 'warning'
                 ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
-                : 'bg-white/90 border-slate-900/10 text-[#334155]'
+                : 'bg-white border-[#E2E8F0] text-[#334155]'
             }`}
           >
             <span
@@ -222,7 +195,7 @@ export function VoiceGlassDock({
                   ? 'bg-[#EF4444]'
                   : badge.tone === 'warning'
                   ? 'bg-[#F59E0B]'
-                  : 'bg-[#0EA5E9] animate-pulse'
+                  : 'bg-[#0EA5E9]'
               }`}
             />
             <span className="truncate">
@@ -242,6 +215,50 @@ export function VoiceGlassDock({
               </button>
             )}
           </div>
+        )}
+
+        {snapshot.diagnostics.audioPaused && !snapshot.speakerMuted && snapshot.peerConnectedCount >= 1 && (
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap('light');
+              unlockAudio();
+            }}
+            className="px-3 py-1 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-semibold text-[#B91C1C] inline-flex items-center gap-1.5"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+            <span>Tap to enable speaker audio</span>
+          </button>
+        )}
+
+        {snapshot.micAutoPaused && isMicMuted && (
+          <button
+            type="button"
+            onClick={() => {
+              unlockAudio();
+              haptics.tap('light');
+              setMode('open');
+            }}
+            className="px-3 py-1 rounded-full bg-[#FFFBEB] border border-[#FDE68A] text-[10.5px] font-semibold text-[#B45309] inline-flex items-center gap-1.5"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
+            <span>Mic paused — tap to resume</span>
+          </button>
+        )}
+
+        {snapshot.voiceIdlePaused && !snapshot.micAutoPaused && isMicMuted && (
+          <button
+            type="button"
+            onClick={() => {
+              unlockAudio();
+              haptics.tap('light');
+              setMode('open');
+            }}
+            className="px-3 py-1 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[10.5px] font-semibold text-[#0369A1] inline-flex items-center gap-1.5"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-[#0284C7]" />
+            <span>Voice paused to save battery — tap to resume</span>
+          </button>
         )}
 
         {isPttMode && (
@@ -267,6 +284,7 @@ export function VoiceGlassDock({
 
         {/* Pure Minimal Light-Mode Frosted Pill (zero runtime blur for cool mobile GPU) */}
         <div
+          onPointerDown={() => unlockAudio()}
           className="relative w-full h-[54px] px-2 rounded-full flex items-center justify-between gap-2"
           style={{
             background: 'rgba(255, 255, 255, 0.94)',
@@ -297,86 +315,56 @@ export function VoiceGlassDock({
             )}
           </button>
 
-          {/* Center: Directional Split-Wave (7 bars P1 · dot · 7 bars P2) */}
-          <div className="flex-1 flex items-center justify-center gap-2 min-w-0">
-            <div className="w-6 h-6 shrink-0 flex items-center justify-center" title={resolvedSelfName}>
-              <div className="scale-[0.86] origin-center flex items-center justify-center">
+          {/* Center: Clean Symmetric Avatar Glow Indicators w/ exact equipped avatarDeco skin parity */}
+          <div className="flex-1 flex items-center justify-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 shrink-0 flex items-center justify-center" title={resolvedSelfName}>
+              <PlayerAvatar
+                userId={selfP?.userId || currentUserId || 'me'}
+                displayName={resolvedSelfName}
+                avatarUrl={selfP?.avatarUrl}
+                decorationUrl={selfP?.decorationUrl}
+                isOnline={true}
+                presenceStatus={selfP?.presenceStatus || 'in_room'}
+                ringRef={selfRingRef}
+                haloRef={selfHaloRef}
+                ringColor="#0284C7"
+                size="xs"
+                showPresenceDot={false}
+              />
+            </div>
+
+            <span
+              className="h-[1.5px] w-6 rounded-full shrink-0"
+              style={{
+                background:
+                  snapshot.peerConnectedCount >= 1
+                    ? 'linear-gradient(90deg, rgba(2,132,199,0.35), rgba(5,150,105,0.35))'
+                    : 'rgba(15, 23, 42, 0.12)',
+              }}
+              aria-hidden="true"
+            />
+
+            <div className="w-9 h-9 shrink-0 flex items-center justify-center" title={resolvedPeerName}>
+              {peerP ? (
                 <PlayerAvatar
-                  userId={selfP?.userId || currentUserId || 'me'}
-                  displayName={resolvedSelfName}
-                  avatarUrl={selfP?.avatarUrl}
-                  isOnline={true}
-                  presenceStatus={selfP?.presenceStatus || 'in_room'}
-                  ringRef={selfRingRef}
-                  haloRef={selfHaloRef}
+                  userId={peerP.userId}
+                  displayName={peerP.displayName}
+                  avatarUrl={peerP.avatarUrl}
+                  decorationUrl={peerP.decorationUrl}
+                  isOnline={Boolean(peerP.isOnline)}
+                  presenceStatus={peerP.presenceStatus}
+                  ringRef={peerRingRef}
+                  haloRef={peerHaloRef}
+                  ringColor="#059669"
                   size="xs"
                   showPresenceDot={false}
                 />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-[3.5px] h-6" aria-hidden="true">
-              {LEFT_INDICES.map((barIdx) => (
-                <span
-                  key={barIdx}
-                  ref={(el) => {
-                    waveBarsRef.current[barIdx] = el;
-                  }}
-                  data-wave-side="left"
-                  className="w-[2px] h-[22px] rounded-full origin-center"
-                  style={{
-                    backgroundColor: '#0F172A',
-                    transform: `scaleY(${REST_SCALE_Y})`,
-                    opacity: REST_OPACITY,
-                    willChange: 'transform, opacity',
-                  }}
-                />
-              ))}
-
-              <span
-                className="w-[3px] h-[3px] rounded-full mx-[2px] shrink-0"
-                style={{ backgroundColor: 'rgba(15, 23, 42, 0.25)' }}
-              />
-
-              {RIGHT_INDICES.map((barIdx) => (
-                <span
-                  key={barIdx}
-                  ref={(el) => {
-                    waveBarsRef.current[barIdx] = el;
-                  }}
-                  data-wave-side="right"
-                  className="w-[2px] h-[22px] rounded-full origin-center"
-                  style={{
-                    backgroundColor: '#0F172A',
-                    transform: `scaleY(${REST_SCALE_Y})`,
-                    opacity: REST_OPACITY,
-                    willChange: 'transform, opacity',
-                  }}
-                />
-              ))}
-            </div>
-
-            <div className="w-6 h-6 shrink-0 flex items-center justify-center" title={resolvedPeerName}>
-              {peerP ? (
-                <div className="scale-[0.86] origin-center flex items-center justify-center">
-                  <PlayerAvatar
-                    userId={peerP.userId}
-                    displayName={peerP.displayName}
-                    avatarUrl={peerP.avatarUrl}
-                    isOnline={Boolean(peerP.isOnline)}
-                    presenceStatus={peerP.presenceStatus}
-                    ringRef={peerRingRef}
-                    haloRef={peerHaloRef}
-                    size="xs"
-                    showPresenceDot={false}
-                  />
-                </div>
               ) : (
                 <span
-                  className="w-6 h-6 rounded-full border border-dashed border-slate-900/20 flex items-center justify-center text-slate-500"
+                  className="w-7 h-7 rounded-full border border-dashed border-slate-900/20 flex items-center justify-center text-slate-500"
                   aria-label="Waiting for friend"
                 >
-                  <UserPlus className="w-3 h-3" strokeWidth={1.75} />
+                  <UserPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </span>
               )}
             </div>

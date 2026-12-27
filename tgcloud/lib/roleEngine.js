@@ -1,10 +1,11 @@
 // Pure Server-Seeded Role Assignment Engine & MatchManifest (Revision 26.2 + Phase C Flow Zone)
 // Zero SDK imports, zero dynamic imports, zero DOM — shared by tgcloud & verify_phase_a.ts.
-import { TOPIC_DOMAINS_500, TOPIC_INDEX_500, getTopicBeta } from './topicIndex500.js';
+import { TOPIC_DOMAINS_150, TOPIC_INDEX_150, getTopicBeta } from './topicIndex150.js';
+import { pickChallengeSchedule } from './challengeMatrix.js';
 
 export const DEFAULT_RANDOM_STRATEGY = 'balanced_bag';
 export const TIMEOUT_GRACE_MS = 2500;
-export const VERDICT_HOLD_MS = 6000;
+export const VERDICT_HOLD_MS = 12000;
 export const ROUND_CLASH_MS = 5000;
 export const ROUND_INTRO_MS = 2600;
 
@@ -213,9 +214,9 @@ export function pickFlowZoneTopics({
     return seededShuffle(customTopicIds, seed ^ 0x517cc1b7).slice(0, Math.max(1, count));
   }
 
-  let pool = TOPIC_INDEX_500;
+  let pool = TOPIC_INDEX_150;
   if (category && category !== 'all') {
-    const catIdx = TOPIC_DOMAINS_500.indexOf(category);
+    const catIdx = TOPIC_DOMAINS_150.indexOf(category);
     if (catIdx >= 0) {
       const filtered = pool.filter((t) => t.catIdx === catIdx);
       if (filtered.length >= Math.max(1, count)) pool = filtered;
@@ -262,6 +263,8 @@ export function buildMatchManifest({
   roleMode = 'one_by_one',
   randomStrategy = DEFAULT_RANDOM_STRATEGY,
   paceMode = 'classic',
+  ladderMode = 'standard',
+  customIdea = '',
   topicIds = VOX_TOPIC_IDS,
   avgTheta = null,
   topicCategory = 'all',
@@ -274,6 +277,8 @@ export function buildMatchManifest({
     randomStrategy === 'guarded_streak' || randomStrategy === 'pure'
       ? randomStrategy
       : DEFAULT_RANDOM_STRATEGY;
+  const cleanLadder = ladderMode === 'relaxed' || ladderMode === 'pro' ? ladderMode : 'standard';
+  const cleanCustomIdea = typeof customIdea === 'string' ? customIdea.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
   const timing = getPaceTimingSpec(paceMode);
   const selectedTopics = pickFlowZoneTopics({
     seed: cleanSeed,
@@ -288,10 +293,16 @@ export function buildMatchManifest({
     roleMode,
     randomStrategy: strategy,
   });
+  const challengeSeq = pickChallengeSchedule({
+    seed: cleanSeed,
+    totalRounds: n,
+    ladderMode: cleanLadder,
+  });
 
   const schedule = [];
   for (let r = 1; r <= n; r += 1) {
     const roleEntry = roleSeq[r - 1];
+    const chEntry = challengeSeq[r - 1] || { challengeId: 'clean_classic', challengeTier: 1, coinMultiplier: 1.0 };
     const askerUserId = safeSeats[roleEntry.askerIdx];
     const answererUserId = safeSeats[1 - roleEntry.askerIdx];
     const topicId = selectedTopics[(r - 1) % selectedTopics.length];
@@ -299,6 +310,9 @@ export function buildMatchManifest({
       roundIndex: r,
       topicId,
       topicBeta: getTopicBeta(topicId),
+      challengeId: chEntry.challengeId,
+      challengeTier: chEntry.challengeTier,
+      coinMultiplier: chEntry.coinMultiplier,
       askerUserId,
       answererUserId,
       reason: roleEntry.reason,
@@ -332,6 +346,8 @@ export function buildMatchManifest({
     roleMode: roleMode === 'random' ? 'random' : 'one_by_one',
     randomStrategy: strategy,
     paceMode: paceMode === 'blitz' ? 'blitz' : 'classic',
+    ladderMode: cleanLadder,
+    customIdea: cleanCustomIdea,
     schedule,
     createdAt,
   };

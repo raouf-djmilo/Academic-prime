@@ -161,6 +161,7 @@ export const gameRooms = table(
     status: text('status').notNull().default('waiting'), // 'waiting' | 'active' | 'finished' | 'expired'
     seed: integer('seed').notNull(),
     configJson: text('config_json').notNull().default('{}'),
+    matchStateJson: text('match_state_json').notNull().default('{}'),
     realtimeEndpoint: text('realtime_endpoint'),
     expiresAt: integer('expires_at').notNull(),
     createdAt: integer('created_at').notNull(),

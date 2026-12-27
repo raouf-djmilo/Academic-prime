@@ -1,8 +1,8 @@
-// Global Incoming Notification Liquid Glass Modal (Revision 22)
-// Mounted at app root so an IN_APP player sees BOTH notification types on ANY tab,
-// while keeping them strictly visually separated:
-// 1) Room Invite (sky/VS card · 45s timer · Join Match / Decline)
-// 2) Friend Request (emerald/social card · Accept / Decline · permanent social graph)
+// Global Incoming Notification Modal — Luminous Slate (Apple x Gemini, Revision 46)
+// Mounted at app root so an IN_APP player sees BOTH notification types on ANY tab:
+// 1) Room Invite (VS preview card w/ avatarDeco skin · 1s timeline bar · Join Room / Decline)
+// 2) Friend Request (dedicated social card w/ avatarDeco skin · Accept / Decline)
+// Zero backdrop-blur, zero duplicate avatars, zero emojis.
 import React, { useEffect, useState } from 'react';
 import { Check, Plus, UserPlus, X } from 'lucide-react';
 import type { FriendRequestItem, GameInvite } from '../core/types';
@@ -53,7 +53,8 @@ export function InviteGlassModal({
       }
     };
     update();
-    const timer = window.setInterval(update, 250);
+    // 1000ms tick cuts React re-renders 4x vs 250ms while CSS transitions the bar smoothly
+    const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
   }, [invite, onDecline]);
 
@@ -68,32 +69,23 @@ export function InviteGlassModal({
     const darkHostCard = isDarkTheme(hostTheme);
     const progressPct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
     const secondsLeft = Math.ceil(remainingMs / 1000);
+    const hasSkin = Boolean(hostAssets?.avatarDeco);
 
     return (
       <div
-        className="fixed inset-0 z-[70] bg-slate-900/35 backdrop-blur-[6px] flex items-center justify-center p-5"
+        className="fixed inset-0 z-[70] bg-slate-900/35 flex items-center justify-center p-5"
         role="alertdialog"
         aria-modal="true"
         aria-label="Incoming match invite"
       >
-        <div
-          className="spring-pop w-full max-w-[320px] rounded-[28px] overflow-hidden border border-white/80 shadow-[0_24px_64px_rgba(15,23,42,0.28)]"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(255,255,255,0.94) 0%, rgba(241,245,249,0.88) 100%)',
-            backdropFilter: 'blur(28px) saturate(190%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
-          }}
-        >
-          <div className="px-4 pt-4 pb-3.5 text-center space-y-2.5 flex flex-col items-center">
-            {/* Native React VS Preview Card — Borderless Top-Perch w/ Contact Drop Shadow */}
+        <div className="spring-pop w-full max-w-[336px] rounded-[28px] overflow-hidden bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.18)]">
+          <div className="px-4 pt-4 pb-3 text-center space-y-3 flex flex-col items-center">
+            {/* Single Unified VS Preview Card — crown & backdrop hug exact rounded-[22px] corners cleanly */}
             <div
-              className={`relative w-full rounded-2xl ${
-                hostAssets?.cardCrown ? 'pt-8 px-2 pb-2 overflow-visible' : 'p-3 border overflow-hidden'
-              }`}
+              className="relative w-full rounded-[22px] border overflow-hidden"
               style={{
                 background: `linear-gradient(135deg, ${hostTheme.palette.bgGradient[0]} 0%, ${hostTheme.palette.bgGradient[1]} 55%, ${hostTheme.palette.bgGradient[2]} 100%)`,
-                borderColor: hostAssets?.cardCrown ? undefined : hostTheme.palette.borderGlow,
+                borderColor: hostTheme.palette.borderGlow,
               }}
             >
               {hostAssets?.cardBackdrop && (
@@ -101,7 +93,7 @@ export function InviteGlassModal({
                   src={hostAssets.cardBackdrop}
                   alt=""
                   aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover rounded-2xl opacity-90 pointer-events-none"
+                  className="absolute inset-0 w-full h-full object-cover opacity-85 pointer-events-none select-none"
                 />
               )}
               {hostAssets?.cardCrown && (
@@ -109,134 +101,150 @@ export function InviteGlassModal({
                   src={hostAssets.cardCrown}
                   alt=""
                   aria-hidden="true"
-                  className="absolute left-1/2 -translate-x-1/2 -top-4 w-[104%] max-w-none h-auto pointer-events-none z-20"
-                  style={{ filter: 'drop-shadow(0 8px 14px rgba(0,0,0,0.68))' }}
+                  className="absolute top-0 left-0 right-0 w-full h-auto max-h-[68px] object-cover object-top pointer-events-none select-none z-10"
                 />
               )}
-              <div
-                className={`relative z-10 space-y-2.5 ${
-                  hostAssets?.cardCrown ? 'rounded-xl p-2.5 pt-5 shadow-[0_10px_28px_rgba(0,0,0,0.45)]' : ''
-                }`}
-                style={
-                  hostAssets?.cardCrown
-                    ? { backgroundColor: `${hostTheme.palette.cardSurface}F0` }
-                    : undefined
-                }
-              >
-              <div className="flex flex-col items-center gap-0.5 pt-0.5">
+              {hostAssets?.cardBackdrop && (
                 <span
-                  className="text-[12.5px] font-black leading-none truncate max-w-full"
-                  style={{ color: hostTheme.palette.textPrimary }}
-                >
-                  {manifest?.title || 'VoxDuel'}
-                </span>
-                <span
-                  className="px-2 py-0.5 rounded-full text-[9px] font-black tracking-widest num-tabular"
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-[5]"
                   style={{
-                    backgroundColor: darkHostCard ? 'rgba(255,255,255,0.1)' : '#E0F2FE',
-                    color: darkHostCard ? hostTheme.palette.accentPrimary : '#0369A1',
+                    background:
+                      'linear-gradient(180deg, rgba(15,23,42,0.32) 0%, rgba(15,23,42,0.52) 55%, rgba(15,23,42,0.72) 100%)',
                   }}
-                >
-                  ROOM {invite.roomCode}
-                </span>
-              </div>
+                />
+              )}
 
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
-                <div className="flex flex-col items-center gap-1 min-w-0">
-                  <div
-                    className={hostAssets?.avatarDeco ? 'p-1' : 'rounded-full p-0.5'}
-                    style={
-                      hostAssets?.avatarDeco
-                        ? undefined
-                        : {
-                            border: `2.5px solid ${hostFrame.ringColor}`,
-                            boxShadow: `0 0 12px ${hostFrame.glowColor}`,
-                          }
-                    }
-                  >
-                    <PlayerAvatar
-                      userId={invite.hostUserId}
-                      displayName={invite.hostDisplayName}
-                      avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
-                      decorationUrl={hostAssets?.avatarDeco}
-                      isOnline={true}
-                      size="md"
-                    />
-                  </div>
+              <div
+                className={`relative z-20 px-4 pb-3.5 space-y-3 ${
+                  hostAssets?.cardCrown ? 'pt-12' : 'pt-3.5'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
                   <span
-                    className="text-[11px] font-black truncate max-w-full"
+                    className="text-[11px] font-black uppercase tracking-wider leading-none truncate"
                     style={{ color: hostTheme.palette.textPrimary }}
                   >
-                    {invite.hostDisplayName}
+                    {manifest?.title || 'VoxDuel'}
                   </span>
-                </div>
-
-                <div
-                  className="w-7 h-7 rounded-full border flex items-center justify-center text-[10px] font-black shrink-0"
-                  style={{
-                    backgroundColor: darkHostCard ? '#1E293B' : '#FFFFFF',
-                    borderColor: hostTheme.palette.borderGlow,
-                    color: hostTheme.palette.textPrimary,
-                  }}
-                >
-                  VS
-                </div>
-
-                <div className="flex flex-col items-center gap-1 min-w-0">
-                  <div
-                    className="w-11 h-11 rounded-full border-2 border-dashed flex items-center justify-center"
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[9.5px] font-black tracking-widest num-tabular shrink-0 border"
                     style={{
-                      backgroundColor: darkHostCard ? '#1E293B80' : '#E0F2FE',
-                      borderColor: hostTheme.palette.accentPrimary,
-                      color: hostTheme.palette.accentPrimary,
+                      backgroundColor: darkHostCard ? 'rgba(15,23,42,0.65)' : '#E0F2FE',
+                      borderColor: darkHostCard ? 'rgba(255,255,255,0.18)' : '#BAE6FD',
+                      color: darkHostCard ? hostTheme.palette.accentPrimary : '#0369A1',
                     }}
                   >
-                    <Plus className="w-5 h-5" strokeWidth={2.5} />
-                  </div>
-                  <span
-                    className="text-[11px] font-extrabold truncate max-w-full"
-                    style={{ color: hostTheme.palette.accentPrimary }}
-                  >
-                    Open Seat
+                    ROOM {invite.roomCode}
                   </span>
                 </div>
-              </div>
+
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-0.5">
+                  <div className="flex flex-col items-center min-w-0">
+                    <div
+                      className={`flex items-center justify-center ${
+                        hasSkin ? 'py-2' : 'rounded-full p-0.5'
+                      }`}
+                      style={
+                        hasSkin
+                          ? undefined
+                          : {
+                              border: `2px solid ${hostFrame.ringColor}`,
+                            }
+                      }
+                    >
+                      <PlayerAvatar
+                        userId={invite.hostUserId}
+                        displayName={invite.hostDisplayName}
+                        avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
+                        decorationUrl={hostAssets?.avatarDeco}
+                        isOnline={true}
+                        presenceStatus="in_room"
+                        size="md"
+                      />
+                    </div>
+                    <span
+                      className={`text-[11.5px] font-black truncate max-w-full ${
+                        hasSkin ? 'mt-1.5' : 'mt-1'
+                      }`}
+                      style={{ color: hostTheme.palette.textPrimary }}
+                    >
+                      {invite.hostDisplayName}
+                    </span>
+                  </div>
+
+                  <div
+                    className="w-7 h-7 rounded-full border flex items-center justify-center text-[9.5px] font-black shrink-0"
+                    style={{
+                      backgroundColor: darkHostCard ? '#0F172A' : '#FFFFFF',
+                      borderColor: darkHostCard ? 'rgba(255,255,255,0.22)' : hostTheme.palette.borderGlow,
+                      color: hostTheme.palette.textPrimary,
+                    }}
+                  >
+                    VS
+                  </div>
+
+                  <div className="flex flex-col items-center min-w-0">
+                    <div className={`flex items-center justify-center ${hasSkin ? 'py-2' : 'py-0.5'}`}>
+                      <div
+                        className="w-11 h-11 rounded-full border-[1.5px] border-dashed flex items-center justify-center"
+                        style={{
+                          backgroundColor: darkHostCard ? 'rgba(15,23,42,0.55)' : '#FFFFFF',
+                          borderColor: hostTheme.palette.accentPrimary,
+                          color: hostTheme.palette.accentPrimary,
+                        }}
+                      >
+                        <Plus className="w-5 h-5" strokeWidth={2.2} />
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11.5px] font-extrabold truncate max-w-full ${
+                        hasSkin ? 'mt-1.5' : 'mt-1'
+                      }`}
+                      style={{ color: hostTheme.palette.accentPrimary }}
+                    >
+                      Open Seat
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 w-full justify-center">
-              <PlayerAvatar
-                userId={invite.hostUserId}
-                displayName={invite.hostDisplayName}
-                avatarUrl={invite.hostAvatarUrl || invite.hostPhotoUrl}
-                isOnline={true}
-                size="sm"
-              />
-              <div className="text-left min-w-0">
-                <p className="text-[14px] font-black text-[#0F172A] truncate leading-tight">
-                  {invite.hostDisplayName} challenged you
-                </p>
-                <p className="text-[11.5px] font-bold text-[#475569] leading-tight mt-0.5">
-                  {invite.hostRankTier || 'Bronze'}
-                  {typeof invite.hostTokens === 'number' ? ` · ${invite.hostTokens} Coins` : ''}
-                </p>
+            {/* Single clean identity summary (no duplicate unskinned avatar!) */}
+            <div className="space-y-1.5 w-full">
+              <p className="text-[15px] font-black text-[#0F172A] tracking-tight leading-snug truncate">
+                {invite.hostDisplayName} invited you to play
+              </p>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#475569]">
+                <span>{invite.hostRankTier || 'Bronze'}</span>
+                {typeof invite.hostTokens === 'number' && (
+                  <>
+                    <span className="text-[#CBD5E1]">·</span>
+                    <span className="inline-flex items-center gap-0.5 num-tabular">
+                      <TokenCoinEmblem className="w-3.5 h-3.5" />
+                      {invite.hostTokens} Coins
+                    </span>
+                  </>
+                )}
               </div>
             </div>
 
+            {/* Smooth CSS-interpolated timeline bar (1s React updates) */}
             <div className="w-full space-y-1 pt-0.5">
-              <div className="h-1.5 rounded-full bg-slate-900/10 overflow-hidden">
+              <div className="h-1.5 rounded-full bg-[#F1F5F9] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#0EA5E9] transition-all duration-200"
+                  className="h-full rounded-full bg-[#0EA5E9] transition-[width] duration-1000 ease-linear"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
-              <p className="text-[10.5px] font-extrabold text-[#64748B] num-tabular">
-                Room invite expires in {secondsLeft}s
+              <p className="text-[10.5px] font-semibold text-[#64748B] num-tabular">
+                Invite expires in {secondsLeft}s
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 border-t border-slate-900/10">
+          {/* Duolingo Tactile 2.5D Action Footer (matches Home tab buttons) */}
+          <div className="px-4 pb-4 pt-1 grid grid-cols-2 gap-2.5">
             <button
               type="button"
               disabled={busy}
@@ -244,7 +252,8 @@ export function InviteGlassModal({
                 haptics.tap('light');
                 onDecline(invite);
               }}
-              className="h-12 text-[14.5px] font-bold text-[#475569] border-r border-slate-900/10 hover:bg-white/40 active:bg-white/60 transition-colors"
+              className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#475569] text-[12.5px] font-black uppercase tracking-wide"
+              style={{ ['--lip-color' as string]: '#CBD5E1' }}
             >
               Decline
             </button>
@@ -255,7 +264,8 @@ export function InviteGlassModal({
                 haptics.tap('medium');
                 onAccept(invite);
               }}
-              className="h-12 text-[14.5px] font-black text-[#0284C7] hover:bg-sky-50/70 active:bg-sky-100/70 transition-colors"
+              className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[12.5px] font-black uppercase tracking-wide"
+              style={{ ['--lip-color' as string]: '#0284C7' }}
             >
               {busy ? 'Joining...' : 'Join Room'}
             </button>
@@ -265,61 +275,65 @@ export function InviteGlassModal({
     );
   }
 
-  // Priority 2: Dedicated Friend Request Popup (strictly separated from Room Invites)
+  // Priority 2: Dedicated Friend Request Popup — Luminous Slate w/ full avatarDeco skin parity
   if (friendRequest && onAcceptFriend && onDeclineFriend) {
     const peer = friendRequest.peer;
+    const peerDeco = resolveEffectiveBundleAssets(
+      peer.profileCardTheme,
+      peer.cardSlots
+    )?.avatarDeco;
+
     return (
       <div
-        className="fixed inset-0 z-[70] bg-slate-900/30 backdrop-blur-[5px] flex items-center justify-center p-5"
+        className="fixed inset-0 z-[70] bg-slate-900/35 flex items-center justify-center p-5"
         role="alertdialog"
         aria-modal="true"
         aria-label="Incoming friend request"
       >
-        <div
-          className="spring-pop w-full max-w-[300px] rounded-[28px] overflow-hidden border border-white/80 shadow-[0_24px_64px_rgba(15,23,42,0.25)]"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(255,255,255,0.94) 0%, rgba(236,253,245,0.88) 100%)',
-            backdropFilter: 'blur(28px) saturate(190%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
-          }}
-        >
-          <div className="px-5 pt-5 pb-4 text-center space-y-2.5 flex flex-col items-center">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#86EFAC] text-[10px] font-extrabold uppercase tracking-wider text-[#15803D]">
-              <UserPlus className="w-3 h-3" />
+        <div className="spring-pop w-full max-w-[320px] rounded-[28px] overflow-hidden bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.18)]">
+          <div className="px-5 pt-5 pb-4 text-center flex flex-col items-center">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-extrabold uppercase tracking-wider text-[#047857]">
+              <UserPlus className="w-3 h-3" strokeWidth={2.2} />
               Friend Request
             </span>
 
-            <PlayerAvatar
-              userId={peer.userId}
-              displayName={peer.displayName}
-              avatarUrl={peer.avatarUrl}
-              isOnline={true}
-              size="lg"
-            />
+            {/* Generous safe spacing so 1.44x dragon skins never overlap pill or display name */}
+            <div className={`flex items-center justify-center ${peerDeco ? 'my-5' : 'my-3.5'}`}>
+              <PlayerAvatar
+                userId={peer.userId}
+                displayName={peer.displayName}
+                avatarUrl={peer.avatarUrl}
+                decorationUrl={peerDeco}
+                isOnline={true}
+                presenceStatus="online"
+                size="lg"
+              />
+            </div>
 
-            <div className="space-y-1">
-              <h2 className="text-[16.5px] font-black text-[#0F172A] leading-snug">
+            <div className="space-y-1.5 w-full">
+              <h2 className="text-[17px] font-black text-[#0F172A] tracking-tight leading-snug truncate">
                 {peer.displayName}
               </h2>
               {peer.username && (
-                <p className="text-xs font-bold text-[#059669]">@{peer.username}</p>
+                <p className="text-[12px] font-semibold text-[#059669]">@{peer.username}</p>
               )}
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/80 border border-white text-[10.5px] font-black text-[#334155]">
-                <span>{peer.rankTier || 'Bronze'}</span>
-                <span className="text-[#CBD5E1]">·</span>
-                <span className="inline-flex items-center gap-0.5 num-tabular">
-                  <TokenCoinEmblem className="w-3.5 h-3.5" />
-                  {peer.tokens || 0}
-                </span>
+              <div className="pt-0.5">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#334155]">
+                  <span>{peer.rankTier || 'Bronze'}</span>
+                  <span className="text-[#CBD5E1]">·</span>
+                  <span className="inline-flex items-center gap-0.5 num-tabular">
+                    <TokenCoinEmblem className="w-3.5 h-3.5" />
+                    {peer.tokens || 0} Coins
+                  </span>
+                </div>
               </div>
-              <p className="text-[11.5px] font-bold text-[#475569] leading-snug pt-0.5">
-                Wants to add you to their Friends list so you can challenge each other anytime.
+              <p className="text-[11.5px] font-medium text-[#64748B] leading-relaxed pt-1">
+                Wants to add you as a friend so you can challenge each other anytime.
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 border-t border-slate-900/10">
+          <div className="px-4 pb-4 pt-1 grid grid-cols-2 gap-2.5">
             <button
               type="button"
               disabled={busy}
@@ -327,7 +341,8 @@ export function InviteGlassModal({
                 haptics.tap('light');
                 onDeclineFriend(friendRequest);
               }}
-              className="h-12 text-[14.5px] font-bold text-[#475569] border-r border-slate-900/10 hover:bg-white/40 inline-flex items-center justify-center gap-1"
+              className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-white border-[#CBD5E1] text-[#475569] text-[12.5px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-1.5"
+              style={{ ['--lip-color' as string]: '#CBD5E1' }}
             >
               <X className="w-4 h-4" />
               <span>Decline</span>
@@ -339,9 +354,10 @@ export function InviteGlassModal({
                 haptics.tap('medium');
                 onAcceptFriend(friendRequest);
               }}
-              className="h-12 text-[14.5px] font-black text-[#059669] hover:bg-emerald-50/80 inline-flex items-center justify-center gap-1"
+              className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-[#22C55E] border-[#16A34A] text-white text-[12.5px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-1.5"
+              style={{ ['--lip-color' as string]: '#16A34A' }}
             >
-              <Check className="w-4 h-4" strokeWidth={2.8} />
+              <Check className="w-4 h-4" strokeWidth={2.6} />
               <span>{busy ? 'Saving...' : 'Accept'}</span>
             </button>
           </div>

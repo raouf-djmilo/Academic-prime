@@ -22,6 +22,7 @@ const INITIAL_SNAPSHOT: VoiceSessionSnapshot = {
   mode: 'muted',
   speakerMuted: false,
   pttPressed: false,
+  micAutoPaused: false,
   localEnergy: 0,
   localSpeaking: false,
   remotePeers: {},
@@ -52,6 +53,7 @@ interface VoiceSessionContextValue {
   setMode: (mode: VoiceMode) => Promise<void>;
   setPttPressed: (pressed: boolean) => void;
   toggleSpeakerMuted: () => void;
+  toggleSpeakerOutputRoute: () => void;
   unlockAudio: () => void;
   retryConnection: () => Promise<void>;
   setListeningClipActive: (active: boolean) => void;
@@ -65,6 +67,8 @@ interface VoiceSessionContextValue {
   subscribeDataMessages: (listener: VoiceDataListener) => () => void;
   isDataChannelOpen: () => boolean;
   cloneLocalMicTrack: () => MediaStreamTrack | null;
+  suspendLocalMicForCapture: () => Promise<void>;
+  resumeLocalMicAfterCapture: () => Promise<void>;
 }
 
 const VoiceSessionContext = createContext<VoiceSessionContextValue>({
@@ -73,6 +77,7 @@ const VoiceSessionContext = createContext<VoiceSessionContextValue>({
   setMode: async () => {},
   setPttPressed: () => {},
   toggleSpeakerMuted: () => {},
+  toggleSpeakerOutputRoute: () => {},
   unlockAudio: () => {},
   retryConnection: async () => {},
   setListeningClipActive: () => {},
@@ -86,6 +91,8 @@ const VoiceSessionContext = createContext<VoiceSessionContextValue>({
   subscribeDataMessages: () => () => {},
   isDataChannelOpen: () => false,
   cloneLocalMicTrack: () => null,
+  suspendLocalMicForCapture: async () => {},
+  resumeLocalMicAfterCapture: async () => {},
 });
 
 interface VoiceSessionProviderProps {
@@ -103,6 +110,9 @@ export function VoiceSessionProvider({
 }: VoiceSessionProviderProps) {
   const [snapshot, setSnapshot] = useState<VoiceSessionSnapshot>(INITIAL_SNAPSHOT);
   const engineRef = useRef<WebRtcVoiceEngine | null>(null);
+  // Queue listeners registered by child effects (e.g. VoiceGlassDock for Guest!) before engine mounts
+  const pendingFrameListenersRef = useRef<Set<VoiceFrameListener>>(new Set());
+  const pendingDataListenersRef = useRef<Set<VoiceDataListener>>(new Set());
   const peerIdsKey = peerUserIds.slice().sort().join(',');
 
   useEffect(() => {
@@ -113,19 +123,41 @@ export function VoiceSessionProvider({
     });
     engineRef.current = engine;
 
+    const frameUnsubs: Array<() => void> = [];
+    for (const listener of pendingFrameListenersRef.current) {
+      frameUnsubs.push(engine.subscribeVoiceFrames(listener));
+    }
+    const dataUnsubs: Array<() => void> = [];
+    for (const listener of pendingDataListenersRef.current) {
+      dataUnsubs.push(engine.subscribeDataMessages(listener));
+    }
+
+    let hideMuteTimer: number | null = null;
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         engine.setPttPressed(false);
-        if (engine.getSnapshot().mode === 'open') {
-          engine.setMode('muted');
-        }
+        if (hideMuteTimer !== null) window.clearTimeout(hideMuteTimer);
+        // 1.5s grace avoids silently muting Player 2 on brief notification/Control Center glances
+        hideMuteTimer = window.setTimeout(() => {
+          hideMuteTimer = null;
+          if (document.visibilityState === 'hidden' && engine.getSnapshot().mode === 'open') {
+            engine.setMode('muted');
+            engine.markMicAutoPaused(true);
+          }
+        }, 1500);
+      } else if (hideMuteTimer !== null) {
+        window.clearTimeout(hideMuteTimer);
+        hideMuteTimer = null;
       }
       engine.syncVisibility();
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      if (hideMuteTimer !== null) window.clearTimeout(hideMuteTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
+      for (const u of frameUnsubs) u();
+      for (const u of dataUnsubs) u();
       engine.dispose();
       engineRef.current = null;
       setSnapshot(INITIAL_SNAPSHOT);
@@ -157,6 +189,10 @@ export function VoiceSessionProvider({
     engineRef.current?.toggleSpeakerMuted();
   }, []);
 
+  const toggleSpeakerOutputRoute = useCallback(() => {
+    engineRef.current?.toggleSpeakerOutputRoute();
+  }, []);
+
   const unlockAudio = useCallback(() => {
     engineRef.current?.unlockAudio();
   }, []);
@@ -179,8 +215,15 @@ export function VoiceSessionProvider({
     []
   );
   const subscribeVoiceFrames = useCallback(
-    (listener: VoiceFrameListener) =>
-      engineRef.current ? engineRef.current.subscribeVoiceFrames(listener) : () => {},
+    (listener: VoiceFrameListener) => {
+      if (engineRef.current) {
+        return engineRef.current.subscribeVoiceFrames(listener);
+      }
+      pendingFrameListenersRef.current.add(listener);
+      return () => {
+        pendingFrameListenersRef.current.delete(listener);
+      };
+    },
     [roomCode, currentUserId]
   );
   const sendDataMessage = useCallback(
@@ -188,8 +231,15 @@ export function VoiceSessionProvider({
     []
   );
   const subscribeDataMessages = useCallback(
-    (listener: VoiceDataListener) =>
-      engineRef.current ? engineRef.current.subscribeDataMessages(listener) : () => {},
+    (listener: VoiceDataListener) => {
+      if (engineRef.current) {
+        return engineRef.current.subscribeDataMessages(listener);
+      }
+      pendingDataListenersRef.current.add(listener);
+      return () => {
+        pendingDataListenersRef.current.delete(listener);
+      };
+    },
     [roomCode, currentUserId]
   );
   const isDataChannelOpen = useCallback(
@@ -200,6 +250,18 @@ export function VoiceSessionProvider({
     () => engineRef.current?.cloneLocalMicTrack() || null,
     []
   );
+  const suspendLocalMicForCapture = useCallback(
+    async () => {
+      await engineRef.current?.suspendLocalMicForCapture();
+    },
+    []
+  );
+  const resumeLocalMicAfterCapture = useCallback(
+    async () => {
+      await engineRef.current?.resumeLocalMicAfterCapture();
+    },
+    []
+  );
 
   const value = useMemo<VoiceSessionContextValue>(
     () => ({
@@ -208,6 +270,7 @@ export function VoiceSessionProvider({
       setMode,
       setPttPressed,
       toggleSpeakerMuted,
+      toggleSpeakerOutputRoute,
       unlockAudio,
       retryConnection,
       setListeningClipActive,
@@ -227,6 +290,8 @@ export function VoiceSessionProvider({
       subscribeDataMessages,
       isDataChannelOpen,
       cloneLocalMicTrack,
+      suspendLocalMicForCapture,
+      resumeLocalMicAfterCapture,
     }),
     [
       snapshot,
@@ -234,6 +299,7 @@ export function VoiceSessionProvider({
       setMode,
       setPttPressed,
       toggleSpeakerMuted,
+      toggleSpeakerOutputRoute,
       unlockAudio,
       retryConnection,
       setListeningClipActive,
@@ -246,6 +312,8 @@ export function VoiceSessionProvider({
       subscribeDataMessages,
       isDataChannelOpen,
       cloneLocalMicTrack,
+      suspendLocalMicForCapture,
+      resumeLocalMicAfterCapture,
     ]
   );
 

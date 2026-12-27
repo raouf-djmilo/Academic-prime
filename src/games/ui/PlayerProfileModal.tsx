@@ -3,9 +3,10 @@
 // - Strict Public Projection Only (identity + game stats; zero private learning settings)
 // - Drives all 6 Friend FSM states: self | none | pending_in | pending_out | friends | declined_cooldown
 import React, { useEffect, useState } from 'react';
-import { Calendar, Check, Clock, Swords, Trophy, UserMinus, UserPlus, X } from 'lucide-react';
+import { Calendar, Check, Clock, Swords, Trophy, UserMinus, UserPlus, UserX, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { useTelegramBackButton } from '../../lib/telegramNative';
+import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import {
   cancelFriendRequest,
   inspectFriendProfile,
@@ -20,6 +21,10 @@ import type { PublicPlayerProfile } from '../core/types';
 interface PlayerProfileModalProps {
   targetUserId: string | null;
   fromInviteCard?: boolean;
+  fallbackCardTheme?: string;
+  fallbackCardSlots?: PublicPlayerProfile['cardSlots'];
+  canKick?: boolean;
+  onKickFromRoom?: (profile: PublicPlayerProfile) => Promise<void> | void;
   onClose: () => void;
   onChallengeFriend?: (profile: PublicPlayerProfile) => void;
   onRelationshipChanged?: () => void;
@@ -49,6 +54,10 @@ function formatMemberSince(tsMs: number): string {
 export function PlayerProfileModal({
   targetUserId,
   fromInviteCard = false,
+  fallbackCardTheme,
+  fallbackCardSlots,
+  canKick = false,
+  onKickFromRoom,
   onClose,
   onChallengeFriend,
   onRelationshipChanged,
@@ -59,6 +68,7 @@ export function PlayerProfileModal({
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmKick, setConfirmKick] = useState(false);
 
   const isOpen = Boolean(targetUserId);
   useTelegramBackButton(isOpen, onClose);
@@ -68,6 +78,7 @@ export function PlayerProfileModal({
       setProfile(null);
       setError(null);
       setConfirmRemove(false);
+      setConfirmKick(false);
       return;
     }
 
@@ -214,14 +225,14 @@ export function PlayerProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-slate-900/40 backdrop-blur-[6px] flex items-end sm:items-center justify-center p-3 pb-safe"
+      className="fixed inset-0 z-[75] bg-slate-900/45 flex items-end sm:items-center justify-center p-3 pb-safe"
       role="dialog"
       aria-modal="true"
       aria-label="Player Profile"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-[28px] bg-white/95 backdrop-blur-xl border border-white/80 shadow-[0_24px_60px_rgba(15,23,42,0.24)] p-4 space-y-4"
+        className="w-full max-w-md rounded-[28px] bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.22)] p-4 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top bar */}
@@ -235,7 +246,7 @@ export function PlayerProfileModal({
               haptics.tap('light');
               onClose();
             }}
-            className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-8 h-8 flex items-center justify-center text-[#475569]"
+            className="w-8 h-8 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] hover:bg-[#E2E8F0] active:scale-95 transition-transform flex items-center justify-center text-[#475569]"
             aria-label="Close player profile"
           >
             <X className="relative z-10 w-4 h-4" strokeWidth={2.5} />
@@ -265,16 +276,24 @@ export function PlayerProfileModal({
           </div>
         ) : (
           <>
-            {/* Identity Hero */}
+            {/* Identity Hero w/ full avatarDeco skin parity & Discord outer presence dot */}
+            {(() => {
+              const effTheme = profile.profileCardTheme || fallbackCardTheme;
+              const effSlots = profile.cardSlots?.avatarDeco ? profile.cardSlots : fallbackCardSlots;
+              const heroDeco = resolveEffectiveBundleAssets(effTheme, effSlots)?.avatarDeco;
+              return (
             <div className="flex flex-col items-center text-center space-y-1.5">
-              <PlayerAvatar
-                userId={profile.userId}
-                displayName={profile.displayName}
-                avatarUrl={profile.avatarUrl}
-                isOnline={profile.isOnline}
-                presenceStatus={profile.presenceStatus}
-                size="xl"
-              />
+              <div className={`flex items-center justify-center ${heroDeco ? 'my-4' : 'my-1'}`}>
+                <PlayerAvatar
+                  userId={profile.userId}
+                  displayName={profile.displayName}
+                  avatarUrl={profile.avatarUrl}
+                  decorationUrl={heroDeco}
+                  isOnline={profile.isOnline}
+                  presenceStatus={profile.presenceStatus}
+                  size="xl"
+                />
+              </div>
               <div className="space-y-0.5 pt-1">
                 <div className="flex items-center justify-center gap-1.5 flex-wrap">
                   <h2 className="text-lg font-black text-[#0F172A] leading-tight">
@@ -320,6 +339,8 @@ export function PlayerProfileModal({
                 </p>
               </div>
             </div>
+              );
+            })()}
 
             {/* Public Arena Stats Grid */}
             <div className="grid grid-cols-2 gap-2">
@@ -505,6 +526,61 @@ export function PlayerProfileModal({
             {profile.relationship === 'self' && (
               <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] py-2.5 px-3 text-center text-xs font-extrabold text-[#0369A1]">
                 This is your public Premium Academic profile card.
+              </div>
+            )}
+
+            {/* Host-Only Kick Player Authority (Rev 50 Tranche 1) */}
+            {canKick && onKickFromRoom && profile.relationship !== 'self' && (
+              <div className="pt-2 border-t border-[#F1F5F9]">
+                {!confirmKick ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => {
+                      haptics.tap('light');
+                      setConfirmKick(true);
+                    }}
+                    className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#FEF2F2] border-[#FECACA] text-[#DC2626] text-xs font-black uppercase tracking-wide inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    style={{ ['--lip-color' as string]: '#FCA5A5' }}
+                  >
+                    <UserX className="w-4 h-4" />
+                    <span>Kick from Room</span>
+                  </button>
+                ) : (
+                  <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#991B1B] leading-tight">
+                      Remove {profile.displayName} from room?
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => setConfirmKick(false)}
+                        className="h-8 px-2.5 rounded-xl bg-white border border-[#E2E8F0] text-[10.5px] font-extrabold text-[#475569]"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={async () => {
+                          setActionBusy(true);
+                          haptics.tap('medium');
+                          try {
+                            await onKickFromRoom(profile);
+                            setConfirmKick(false);
+                          } finally {
+                            setActionBusy(false);
+                          }
+                        }}
+                        className="tactile-25d tactile-25d-interactive h-8 px-3 rounded-xl bg-[#DC2626] border-[#B91C1C] text-white text-[10.5px] font-black"
+                        style={{ ['--lip-color' as string]: '#B91C1C' }}
+                      >
+                        {actionBusy ? '...' : 'Confirm Kick'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </>

@@ -566,6 +566,10 @@ export interface SlimTopic500Row {
   category: string;
   promptHint?: string;
   hint?: string;
+  ideaPrompt?: string;
+  tabooWords?: string[];
+  targetWords?: string[];
+  starter?: string;
   beta: number;
   cefr: 'A2' | 'B1' | 'B2' | 'C1';
   hlrFocus: string[];
@@ -577,15 +581,29 @@ export function registerPackTopics(rows: SlimTopic500Row[]): void {
   _packById.clear();
   for (const r of rows) {
     const existing = _baseById.get(r.id);
-    const resolvedHint = r.promptHint || r.hint || 'Ask a clear, specific question about this topic.';
+    const resolvedHint = r.ideaPrompt || r.promptHint || r.hint || 'Ask a clear, specific question about this topic.';
     const card: TopicCard = existing
-      ? { ...existing, cefr: r.cefr, beta: r.beta, hlrFocus: r.hlrFocus }
+      ? {
+          ...existing,
+          category: (r.category as TopicCard['category']) || existing.category,
+          hint: resolvedHint,
+          ideaPrompt: r.ideaPrompt || resolvedHint,
+          tabooWords: Array.isArray(r.tabooWords) ? r.tabooWords : existing.tabooWords,
+          targetWords: Array.isArray(r.targetWords) ? r.targetWords : existing.targetWords,
+          exampleStarter: r.starter || existing.exampleStarter,
+          cefr: r.cefr,
+          beta: r.beta,
+          hlrFocus: r.hlrFocus,
+        }
       : {
           id: r.id,
           title: r.title,
           category: (r.category as TopicCard['category']) || 'Daily Life',
           hint: resolvedHint,
-          exampleStarter: 'How do you usually think about...',
+          ideaPrompt: r.ideaPrompt || resolvedHint,
+          tabooWords: Array.isArray(r.tabooWords) ? r.tabooWords : undefined,
+          targetWords: Array.isArray(r.targetWords) ? r.targetWords : undefined,
+          exampleStarter: r.starter || 'How do you usually think about...',
           cefr: r.cefr,
           beta: r.beta,
           hlrFocus: r.hlrFocus,
@@ -602,19 +620,27 @@ export function registerPackTopics(rows: SlimTopic500Row[]): void {
 }
 
 /**
- * Lazy-loads public/packs/topics-500.json once into memory (0 KB added to boot bundle).
- * Falls back silently to the built-in 44 VOX_TOPIC_DECK entries when offline/unavailable.
+ * Lazy-loads public/packs/topics-150.json (150 real Discussion Ideas, 52.7 KB)
+ * once into memory with zero boot-bundle bloat. Keeps `loadTopics500Lazy` alias
+ * so all existing callers continue working smoothly.
  */
-export async function loadTopics500Lazy(): Promise<TopicCard[]> {
+export async function loadTopics150Lazy(): Promise<TopicCard[]> {
   if (_packTopics && _packTopics.length >= 44) return _packTopics;
   if (_topicsLoadPromise) return _topicsLoadPromise;
   if (typeof fetch === 'undefined') return VOX_TOPIC_DECK;
 
   _topicsLoadPromise = (async () => {
     try {
-      const resp = await fetch('./packs/topics-500.json');
+      const resp = await fetch('./packs/topics-150.json');
       if (!resp.ok) return VOX_TOPIC_DECK;
-      const rows = (await resp.json()) as SlimTopic500Row[];
+      const rows = (await resp.json()) as Array<
+        SlimTopic500Row & {
+          ideaPrompt?: string;
+          tabooWords?: string[];
+          targetWords?: string[];
+          starter?: string;
+        }
+      >;
       if (Array.isArray(rows) && rows.length >= 44) {
         registerPackTopics(rows);
         return _packTopics || VOX_TOPIC_DECK;
@@ -628,6 +654,38 @@ export async function loadTopics500Lazy(): Promise<TopicCard[]> {
   })();
 
   return _topicsLoadPromise;
+}
+
+export const loadTopics500Lazy = loadTopics150Lazy;
+
+export function buildCustomTopicCard(customIdeaRaw: string): TopicCard {
+  const clean = String(customIdeaRaw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 80);
+  const words = clean
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4);
+  return {
+    id: `custom-${words.slice(0, 3).join('-') || 'idea'}`,
+    title: clean.length > 34 ? `${clean.slice(0, 31)}...` : clean,
+    category: 'Society & Debate',
+    hint: clean,
+    ideaPrompt: clean,
+    tabooWords: words.slice(0, 1).length ? [words[0], 'good'] : ['good', 'very'],
+    targetWords: ['reason', 'impact'],
+    exampleStarter: 'Why do you think this matters...',
+    cefr: 'B1',
+    beta: 0,
+    hlrFocus: ['question_format'],
+    conceptGraph: {
+      core: words,
+      actions: ['think', 'prefer', 'choose', 'agree', 'compare'],
+      objects: ['idea', 'people', 'life', 'choice'],
+    },
+  };
 }
 
 export function getActiveTopicPool(category?: string): TopicCard[] {

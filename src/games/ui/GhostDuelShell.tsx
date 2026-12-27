@@ -13,10 +13,12 @@ import { AskerStageView } from '../cartridges/vox-duel/AskerStageView';
 import { GhostPaceRibbon } from '../cartridges/vox-duel/GhostPaceRibbon';
 import { MatchFinishView } from '../cartridges/vox-duel/MatchFinishView';
 import { auditTurnAsync } from '../cartridges/vox-duel/auditContract';
+import { pushRecentId, readRecentIds } from '../cartridges/vox-duel/challengeEngine';
+import { pickChallengeSchedule } from '../cartridges/vox-duel/challengeMatrix';
 import { tokenizeWords } from '../cartridges/vox-duel/textUtils';
 import { getPaceDurations } from '../cartridges/vox-duel/matchConfig';
 import { extractTurnSkillSignals } from '../cartridges/vox-duel/shadowClient';
-import { getTopicById, loadTopics500Lazy, pickRoundTopic } from '../cartridges/vox-duel/topicDeck';
+import { getTopicById, loadTopics150Lazy, pickRoundTopic } from '../cartridges/vox-duel/topicDeck';
 import {
   isCapturedAudioValid,
   startVoxVoiceCapture,
@@ -71,6 +73,17 @@ export function GhostDuelShell({
     () => getTopicById(ghost.topicId) || pickRoundTopic(1337, 0),
     [ghost.topicId]
   );
+  const ghostChallenge = useMemo(() => {
+    const picked = pickChallengeSchedule({
+      seed: Math.abs(
+        ghost.tapeId.split('').reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, Date.now() % 100_000)
+      ),
+      totalRounds: 1,
+      ladderMode: 'standard',
+      excludeChallengeIds: readRecentIds('challenges'),
+    });
+    return picked[0]?.challenge || null;
+  }, [ghost.tapeId]);
   const paceDurations = useMemo(
     () => getPaceDurations(ghost.paceMode),
     [ghost.paceMode]
@@ -116,11 +129,17 @@ export function GhostDuelShell({
   askerAuditRef.current = askerAudit;
   const settleStartedRef = useRef(false);
 
+  const mainRef = useRef<HTMLElement | null>(null);
   const getLiveLevel = useCallback(() => captureRef.current?.getLiveLevel() ?? 0, []);
+
+  // Reset scroll to top on every phase transition so Step Nav & Timer stay pinned in view
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [phase]);
 
   // Lazy-load 500-topic JSON bank + strict mic cleanup on unmount
   useEffect(() => {
-    loadTopics500Lazy().catch(() => {});
+    loadTopics150Lazy().catch(() => {});
     return () => {
       captureRef.current?.cancel();
       captureRef.current = null;
@@ -142,12 +161,14 @@ export function GhostDuelShell({
       setAuditError(null);
       setAuditErrorCode(null);
       pendingAuditRef.current = { role: 'asker', audioBlob, audioMimeType, transcript, metrics };
+      const startedAt = Date.now();
       setPhase('ASKER_AUDIT');
       const res = await auditTurnAsync({
         contractVersion: '1.0',
         lang: 'en',
         role: 'asker',
         topic,
+        challenge: ghostChallenge,
         writtenText: questionRef.current,
         spokenText: transcript,
         audioBlob,
@@ -163,6 +184,8 @@ export function GhostDuelShell({
         setAuditErrorCode(res.errorCode || 'ERR_NET');
         return;
       }
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
       pendingAuditRef.current = null;
       const turnSkills = extractTurnSkillSignals(res);
       const verdict: AskerAuditResult = {
@@ -175,7 +198,7 @@ export function GhostDuelShell({
       setAskerAudit(verdict);
       setPhase('ASKER_VERDICT');
     },
-    [topic, writeTotalSec, ghost.tapeId]
+    [topic, ghostChallenge, writeTotalSec, ghost.tapeId]
   );
 
   const runAnswererAudit = useCallback(
@@ -188,12 +211,14 @@ export function GhostDuelShell({
       setAuditError(null);
       setAuditErrorCode(null);
       pendingAuditRef.current = { role: 'answerer', audioBlob, audioMimeType, transcript, metrics };
+      const startedAt = Date.now();
       setPhase('ANSWERER_AUDIT');
       const res = await auditTurnAsync({
         contractVersion: '1.0',
         lang: 'en',
         role: 'answerer',
         topic,
+        challenge: ghostChallenge,
         questionContext: ghost.payload.asker.questionClean,
         writtenText: answerRef.current,
         spokenText: transcript,
@@ -210,6 +235,8 @@ export function GhostDuelShell({
         setAuditErrorCode(res.errorCode || 'ERR_NET');
         return;
       }
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
       pendingAuditRef.current = null;
       const turnSkills = extractTurnSkillSignals(res);
       const verdict: AnswerAuditResult = {
@@ -221,7 +248,7 @@ export function GhostDuelShell({
       setAnswerAudit(verdict);
       setPhase('ANSWERER_VERDICT');
     },
-    [topic, ghost.payload.asker.questionClean, ghost.tapeId, writeTotalSec]
+    [topic, ghostChallenge, ghost.payload.asker.questionClean, ghost.tapeId, writeTotalSec]
   );
 
   const retryPendingAudit = useCallback(() => {
@@ -351,6 +378,8 @@ export function GhostDuelShell({
     settleStartedRef.current = true;
     captureRef.current?.cancel();
     captureRef.current = null;
+    if (ghostChallenge?.id) pushRecentId('challenges', ghostChallenge.id);
+    pushRecentId('topics', topic.id);
     setSettling(true);
 
     const durationSec = Math.max(5, Math.round((Date.now() - matchStartedAtRef.current) / 1000));
@@ -411,15 +440,28 @@ export function GhostDuelShell({
     {
       round: 1,
       topicId: topic.id,
-      topicTitle: `${topic.title} (vs Ghost)`,
+      topicTitle: topic.title,
       askerUserId: currentUser.telegramId,
       answererUserId: ghost.ownerUserId,
       askerScore: askerAudit?.overallScore ?? 0,
       answererScore: answerAudit?.overallScore ?? 0,
+      challengeId: ghostChallenge?.id,
+      challengeTier: ghostChallenge?.tier,
+      challengeClearedCount:
+        (askerAudit?.challengeOutcome?.cleared ? 1 : 0) +
+        (answerAudit?.challengeOutcome?.cleared ? 1 : 0),
+      challengeCoinMultiplier: Math.max(
+        askerAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
+        answerAudit?.challengeOutcome?.coinMultiplier ?? 1.0
+      ),
       questionText: askerAudit?.writing.suggestedUpgrade || questionText,
       answerText,
     },
   ];
+
+  const cleanGhostName = /\bghost\b/i.test(ghost.ownerDisplayName)
+    ? ghost.ownerDisplayName.trim()
+    : `${ghost.ownerDisplayName.trim()} Ghost`;
 
   const myParticipant = {
     userId: currentUser.telegramId,
@@ -435,7 +477,7 @@ export function GhostDuelShell({
   };
   const ghostParticipant = {
     userId: ghost.ownerUserId,
-    displayName: `${ghost.ownerDisplayName} (Ghost)`,
+    displayName: cleanGhostName,
     avatarUrl: ghost.ownerAvatarUrl,
     role: 'guest' as const,
     status: 'submitted' as const,
@@ -448,35 +490,34 @@ export function GhostDuelShell({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#F8FAFC] flex flex-col">
-      {/* Compact Header (ZERO VoiceGlassDock) */}
-      <header className="px-3.5 pt-2.5 pb-2 bg-white/95 border-b border-slate-900/8 flex items-center justify-between gap-2 shrink-0">
+      {/* Slim Unified Shell Header (Apple Calm, zero nested slab) */}
+      <header className="px-4 h-12 bg-[#F8FAFC] border-b border-[#E2E8F0]/80 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={onClose}
-          className="w-8 h-8 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[#334155]"
+          className="w-8 h-8 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[#334155] active:scale-95 transition-transform"
           aria-label="Exit Ghost Duel"
         >
-          <X className="w-4 h-4" />
+          <X className="w-4 h-4" strokeWidth={1.9} />
         </button>
         <div className="text-center min-w-0">
-          <p className="text-xs font-black text-[#0F172A] truncate inline-flex items-center gap-1">
-            <Ghost className="w-3.5 h-3.5 text-[#0284C7]" />
-            <span>Ghost Duel</span>
-          </p>
-          <p className="text-[10px] font-bold text-[#64748B]">
-            {phase.startsWith('ASKER')
-              ? 'Stage 1/2 · Same-Topic Race'
-              : phase.startsWith('ANSWERER')
-              ? 'Stage 2/2 · Answer Question'
-              : 'Duel Complete'}
+          <p className="text-[12.5px] font-semibold text-[#0F172A] truncate inline-flex items-center gap-1.5">
+            <Ghost className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={1.9} />
+            <span>
+              {phase.startsWith('ASKER')
+                ? 'Ghost Duel · Stage 1/2'
+                : phase.startsWith('ANSWERER')
+                ? 'Ghost Duel · Stage 2/2'
+                : 'Ghost Duel · Complete'}
+            </span>
           </p>
         </div>
-        <span className="px-2 py-0.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[9.5px] font-black text-[#0369A1] shrink-0">
-          Band {Number(ghost.ownerEstimatedBand || 6.0).toFixed(1)}
+        <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#E2E8F0] text-[10.5px] font-semibold text-[#0369A1] shrink-0 num-tabular">
+          Target B{Number(ghost.ownerEstimatedBand || 6.0).toFixed(1)}
         </span>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-3.5 py-2.5 max-w-md w-full mx-auto space-y-2.5">
+      <main ref={mainRef} className="flex-1 overflow-y-auto px-4 pt-3 pb-0 max-w-md w-full mx-auto flex flex-col gap-3">
         {phase === 'ASKER_WRITE' && (
           <GhostPaceRibbon
             ghostName={ghost.ownerDisplayName.split(' ')[0]}
@@ -494,6 +535,8 @@ export function GhostDuelShell({
                 <MatchFinishView
                   key="ghost-finish"
                   isSolo={false}
+                  isGhost={true}
+                  challengeTotalTurns={ghostChallenge ? 2 : 0}
                   currentUserId={currentUser.telegramId}
                   myParticipant={myParticipant}
                   opponent={ghostParticipant}
@@ -527,9 +570,10 @@ export function GhostDuelShell({
                   key="ghost-asker"
                   round={1}
                   totalRounds={1}
-                  scoreboard={scoreboard}
+                  scoreboard={phase === 'ASKER_WRITE' ? null : scoreboard}
                   phase={phase}
                   topic={topic}
+                  challenge={ghostChallenge}
                   timeLeftSec={timeLeftSec}
                   writeTotalSec={writeTotalSec}
                   speakTotalSec={speakTotalSec}
@@ -544,7 +588,7 @@ export function GhostDuelShell({
                   auditError={auditError}
                   auditErrorCode={auditErrorCode}
                   onRetryAudit={retryPendingAudit}
-                  opponentName={`${ghost.ownerDisplayName}'s Ghost`}
+                  opponentName={cleanGhostName}
                   completeLabel="Stage 2: Answer Question"
                   shadowRecovery={{
                     enabled: true,
@@ -573,11 +617,12 @@ export function GhostDuelShell({
                   key="ghost-answerer"
                   round={1}
                   totalRounds={1}
-                  scoreboard={scoreboard}
+                  scoreboard={phase === 'ASKER_WRITE' ? null : scoreboard}
                   phase={phase}
                   topic={topic}
+                  challenge={ghostChallenge}
                   questionToAnswer={ghost.payload.asker.questionClean}
-                  askerLabel={`${ghost.ownerDisplayName}'s Ghost`}
+                  askerLabel={cleanGhostName}
                   askerUserId={ghost.ownerUserId}
                   askerAvatarUrl={ghost.ownerAvatarUrl}
                   timeLeftSec={timeLeftSec}

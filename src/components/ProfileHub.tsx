@@ -46,7 +46,7 @@ interface ProfileHubProps {
   onPracticeSpeakingTrap?: (unitId: string) => void;
 }
 
-const APP_VERSION_LABEL = 'Rev 29';
+const APP_VERSION_LABEL = 'Rev 35';
 
 function formatRelativeSync(ts?: number): string {
   if (!ts || ts <= 0) return 'Pending';
@@ -260,11 +260,8 @@ export function ProfileHub({
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-3.5 pb-nav-safe space-y-3.5">
-      {/* ================= PINNED COMPACT IDENTITY CARD (2 TIGHT ROWS) ================= */}
-      <section
-        className="tactile-25d rounded-3xl bg-white px-4 py-3 space-y-2"
-        style={{ ['--lip-color' as string]: '#CBD5E1' }}
-      >
+      {/* ================= PINNED COMPACT IDENTITY CARD (Luminous Slate) ================= */}
+      <section className="rounded-3xl bg-white border border-[#E2E8F0] px-4 py-3.5 space-y-2">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-full bg-[#E0F2FE] border border-[#7DD3FC] flex items-center justify-center overflow-hidden shrink-0">
             {showPhoto ? (
@@ -357,28 +354,30 @@ export function ProfileHub({
         })}
       </div>
 
-      {/* ================= TAB 1: OVERVIEW (PROGRESS & ANALYTICS) ================= */}
+      {/* ================= TAB 1: OVERVIEW (PROGRESS & ANALYTICS · Luminous Slate) ================= */}
       {profileTab === 'overview' && (
       <section
         ref={radarSectionRef}
-        className="tactile-25d rounded-3xl bg-white p-4 sm:p-5 space-y-4"
-        style={{ ['--lip-color' as string]: '#CBD5E1' }}
+        className="rounded-3xl bg-white border border-[#E2E8F0] overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="px-4 sm:px-5 pt-4 pb-3 flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <p className="eyebrow-track text-[#0284C7]">PROGRESS &amp; ANALYTICS</p>
-            <h2 className="text-base font-black text-[#0F172A]">
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0284C7]">
+              Progress &amp; Analytics
+            </p>
+            <h2 className="text-[17px] font-semibold text-[#0F172A] tracking-[-0.015em]">
               Unit {currentUnit?.number || 1} / {units.length} · {currentUnit?.title}
             </h2>
           </div>
           {daysUntilExam !== null && (
-            <span className="px-2.5 py-1 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[11px] font-black text-[#0284C7] num-tabular">
+            <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] text-[11px] font-semibold text-[#0284C7] num-tabular">
               {daysUntilExam > 0 ? `${daysUntilExam} days left` : 'Exam day'}
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+        {/* Flat Hairline Stat Matrix (divide-x / divide-y — zero 6 nested boxes!) */}
+        <div className="border-t border-b border-[#E2E8F0] grid grid-cols-3 sm:grid-cols-6 divide-x divide-y sm:divide-y-0 divide-[#E2E8F0] text-center">
           {[
             { label: 'Est. Band', value: bandStatus.label },
             { label: 'Units Passed', value: `${unitsPassed}/${units.length}` },
@@ -387,32 +386,29 @@ export function ProfileHub({
             { label: 'Vocab', value: `${user.srsCards.length} (${dueVocabCount})` },
             { label: 'Mocks', value: `${checkpointsDone}/${units.length}` },
           ].map((stat) => (
-            <div
-              key={stat.label}
-              className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-2"
-            >
-              <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-[#64748B]">
+            <div key={stat.label} className="px-2 py-2.5">
+              <p className="text-[9.5px] font-medium uppercase tracking-[0.03em] text-[#64748B]">
                 {stat.label}
               </p>
-              <p className="text-xs sm:text-sm font-black text-[#0F172A] num-tabular mt-0.5 truncate">
+              <p className="text-[13px] font-semibold text-[#0F172A] num-tabular mt-0.5 truncate">
                 {stat.value}
               </p>
             </div>
           ))}
         </div>
 
-        {/* 4-Skill Calibration & Focus Matrix */}
-        <div className="space-y-2">
+        {/* 4-Skill Calibration & Focus List (hairline divide-y, zero nested boxes!) */}
+        <div className="divide-y divide-[#E2E8F0]">
           {skillRows.map((row) => (
             <div
               key={row.id}
-              className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2.5 flex items-center justify-between gap-2"
+              className="px-4 sm:px-5 py-3 flex items-center justify-between gap-2"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-black text-[#0F172A]">{row.label}</span>
+                  <span className="text-[13.5px] font-semibold text-[#0F172A]">{row.label}</span>
                   <span
-                    className="text-[11px] font-black num-tabular"
+                    className="text-[12px] font-semibold num-tabular"
                     style={{ color: row.band > 0 ? row.color : '#64748B' }}
                   >
                     {row.band > 0 && bandStatus.calibrated
@@ -422,7 +418,7 @@ export function ProfileHub({
                       : 'Not started'}
                   </span>
                 </div>
-                <p className="text-[11px] font-semibold text-[#64748B] truncate">
+                <p className="text-[11.5px] font-normal text-[#64748B] truncate">
                   {row.focusLabel
                     ? `Focus: ${row.focusLabel} (${row.attempts || 0} tracked)`
                     : 'Complete lessons to log focus traps'}
@@ -435,10 +431,10 @@ export function ProfileHub({
                     haptics.tap('light');
                     row.onPractice?.();
                   }}
-                  className="h-7 px-2.5 rounded-lg bg-white border border-[#CBD5E1] text-[11px] font-black text-[#0F172A] inline-flex items-center gap-1 shrink-0"
+                  className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-semibold text-[#0F172A] inline-flex items-center gap-1 shrink-0 active:scale-95 transition-transform"
                 >
                   <span>Drill</span>
-                  <ArrowRight className="w-3 h-3" />
+                  <ArrowRight className="w-3 h-3 text-[#64748B]" strokeWidth={1.9} />
                 </button>
               )}
             </div>
@@ -446,21 +442,21 @@ export function ProfileHub({
         </div>
 
         {/* Collapsible Full Band Radar */}
-        <div className="pt-1 border-t border-[#F1F5F9]">
+        <div className="px-4 sm:px-5 py-1 border-t border-[#E2E8F0]">
           <button
             type="button"
             onClick={() => {
               haptics.select();
               setRadarOpen((o) => !o);
             }}
-            className="w-full py-2 flex items-center justify-between text-xs font-black text-[#0284C7]"
+            className="w-full py-2 flex items-center justify-between text-[12.5px] font-semibold text-[#0284C7]"
           >
             <span>{radarOpen ? 'Hide Band Radar & History' : 'Expand Band Radar & History'}</span>
             {radarOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
 
           {radarOpen && (
-            <div className="pt-2">
+            <div className="pb-3 pt-1">
               <BandRadar
                 embedded
                 user={user}

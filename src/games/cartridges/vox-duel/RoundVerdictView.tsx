@@ -1,11 +1,18 @@
-// Academic 3-Card Liquid Glass Round Results View (Revision 32.1)
-// - Card 1: Header + adaptive L1-L4 Quality badge + 4 balanced metrics (Task/Relevance, Writing, Speaking, Fluency WPM)
-// - Card 2: Writing Review (Inline LCS Diff: remove strikethrough + amber spelling/replace) + Model + Practice (+5 XP)
-// - Card 3: Speaking Check (standard English words from Gemini ONLY — ZERO misspelled typos green!) + real audio note
-// - Optional integrated CTA keeps the Continue / Stage 2 button mounted inside AnimatePresence (zero exit flash!)
+// Apple Calm + Google Gemini Academic 3-Section Round Results View (Revision 34)
+// - Section 1: Hero summary (score ring, L1-L4 badge, unclipped challenge strip) + flat hairline 4-col stat strip (zero 4 boxes!)
+// - Section 2: Writing Review (Inline LCS Diff incl. +you +were additions!) + challenge-compliant Model + Practice (+5 XP)
+// - Section 3: Speaking Check (standard English words vs modelText -> ZERO red +you/+were, ZERO spelling typo pronunciation advice!)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
 import { ArrowRight, CheckCircle2, Mic, Square } from 'lucide-react';
+
+function GeminiStarIcon({ className = 'w-3 h-3' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M12 2.2C12.55 7.45 16.55 11.45 21.8 12C16.55 12.55 12.55 16.55 12 21.8C11.45 16.55 7.45 12.55 2.2 12C7.45 11.45 11.45 7.45 12 2.2Z" />
+    </svg>
+  );
+}
 import { verifyShadowSpeechAsync } from './auditContract';
 import {
   buildInlineWritingDiff,
@@ -31,6 +38,8 @@ interface RoundVerdictViewProps {
   shadowRecovery?: {
     enabled: boolean;
     cloneLocalMicTrack?: () => MediaStreamTrack | null;
+    prepareMic?: () => Promise<void>;
+    releaseMic?: () => Promise<void>;
     onRecover: (payload: {
       expectedText: string;
       spokenText: string;
@@ -39,8 +48,8 @@ interface RoundVerdictViewProps {
   } | null;
 }
 
-const RING_SIZE = 52;
-const RING_RADIUS = 21.5;
+const RING_SIZE = 60;
+const RING_RADIUS = 25;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function normalizeForCompare(raw: string): string {
@@ -50,39 +59,11 @@ function normalizeForCompare(raw: string): string {
 function getAcademicTier(score: number): {
   label: string;
   stroke: string;
-  ringBg: string;
-  badgeClass: string;
 } {
-  if (score >= 90) {
-    return {
-      label: 'Exemplary',
-      stroke: '#10B981',
-      ringBg: 'bg-[#F0FDF4] text-[#059669]',
-      badgeClass: 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]',
-    };
-  }
-  if (score >= 75) {
-    return {
-      label: 'Proficient',
-      stroke: '#0EA5E9',
-      ringBg: 'bg-[#F0F9FF] text-[#0369A1]',
-      badgeClass: 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]',
-    };
-  }
-  if (score >= 55) {
-    return {
-      label: 'Developing',
-      stroke: '#D97706',
-      ringBg: 'bg-[#FFFBEB] text-[#B45309]',
-      badgeClass: 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]',
-    };
-  }
-  return {
-    label: 'Needs Practice',
-    stroke: '#E11D48',
-    ringBg: 'bg-[#FFF1F2] text-[#BE123C]',
-    badgeClass: 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]',
-  };
+  if (score >= 90) return { label: 'Exemplary', stroke: '#10B981' };
+  if (score >= 75) return { label: 'Proficient', stroke: '#0284C7' };
+  if (score >= 55) return { label: 'Developing', stroke: '#D97706' };
+  return { label: 'Needs Practice', stroke: '#E11D48' };
 }
 
 function getQualityBadgeMeta(
@@ -91,15 +72,15 @@ function getQualityBadgeMeta(
 ): { label: string; cls: string } {
   const ql = level || 2;
   if (role === 'asker') {
-    if (ql === 1) return { label: 'L1 Broken', cls: 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]' };
-    if (ql === 2) return { label: 'L2 Basic Closed', cls: 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]' };
-    if (ql === 3) return { label: 'L3 Clear Open', cls: 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]' };
-    return { label: 'L4 Academic', cls: 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]' };
+    if (ql === 1) return { label: 'L1 Broken', cls: 'bg-[#FFF1F2] text-[#BE123C]' };
+    if (ql === 2) return { label: 'L2 Basic Closed', cls: 'bg-[#FFFBEB] text-[#B45309]' };
+    if (ql === 3) return { label: 'L3 Clear Open', cls: 'bg-[#EFF6FF] text-[#0369A1]' };
+    return { label: 'L4 Academic', cls: 'bg-[#ECFDF5] text-[#047857]' };
   }
-  if (ql === 1) return { label: 'L1 Incomplete', cls: 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]' };
-  if (ql === 2) return { label: 'L2 Simple', cls: 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]' };
-  if (ql === 3) return { label: 'L3 Clear Direct', cls: 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]' };
-  return { label: 'L4 Developed', cls: 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]' };
+  if (ql === 1) return { label: 'L1 Incomplete', cls: 'bg-[#FFF1F2] text-[#BE123C]' };
+  if (ql === 2) return { label: 'L2 Simple', cls: 'bg-[#FFFBEB] text-[#B45309]' };
+  if (ql === 3) return { label: 'L3 Clear Direct', cls: 'bg-[#EFF6FF] text-[#0369A1]' };
+  return { label: 'L4 Developed', cls: 'bg-[#ECFDF5] text-[#047857]' };
 }
 
 function metricColor(score: number): string {
@@ -129,12 +110,17 @@ export function RoundVerdictView({
   const [shadowMsg, setShadowMsg] = useState<string | null>(null);
   const shadowCapRef = useRef<VoiceCaptureController | null>(null);
   const shadowTimerRef = useRef<number | null>(null);
+  const shadowDidSuspendRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (shadowTimerRef.current !== null) window.clearTimeout(shadowTimerRef.current);
       shadowCapRef.current?.cancel();
       shadowCapRef.current = null;
+      if (shadowDidSuspendRef.current && shadowRecovery?.releaseMic) {
+        shadowDidSuspendRef.current = false;
+        shadowRecovery.releaseMic().catch(() => {});
+      }
       onShadowActiveChange?.(false);
     };
   }, [onShadowActiveChange]);
@@ -146,7 +132,7 @@ export function RoundVerdictView({
     }
     let rafId = 0;
     const startTs = performance.now();
-    const duration = 520;
+    const duration = 500;
     const tick = (now: number) => {
       const t = Math.min(1, (now - startTs) / duration);
       const eased = 1 - Math.pow(1 - t, 3);
@@ -233,11 +219,18 @@ export function RoundVerdictView({
     return out.slice(0, 6);
   }, [auditResult.writing]);
 
+  const wrongFxSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of fixPairs) {
+      for (const tok of tokenizeWords(p.wrong)) s.add(tok);
+    }
+    return s;
+  }, [fixPairs]);
+
   const upgradeText = auditResult.writing.suggestedUpgrade?.trim() || '';
   const showSuggestedModel = Boolean(
     upgradeText &&
-      !isCleanPass &&
-      !isIncompleteAnswer &&
+      (!isCleanPass || auditResult.challengeOutcome?.cleared === false || isIncompleteAnswer) &&
       (!writtenText || normalizeForCompare(upgradeText) !== normalizeForCompare(writtenText))
   );
 
@@ -250,10 +243,14 @@ export function RoundVerdictView({
     [inlineDiffTokens]
   );
 
-  const pronunciationWords = useMemo(
-    () => (auditResult.pronunciationWords || []).filter(Boolean),
-    [auditResult.pronunciationWords]
-  );
+  const pronunciationWords = useMemo(() => {
+    const modelSet = new Set(upgradeText ? tokenizeWords(upgradeText) : []);
+    return (auditResult.pronunciationWords || [])
+      .map((w) => w.toLowerCase().trim())
+      .filter((w) => w.length >= 2 && !wrongFxSet.has(w) && (modelSet.size === 0 || modelSet.has(w)));
+  }, [auditResult.pronunciationWords, wrongFxSet, upgradeText]);
+
+  // Also hide generic "no English" / gibberish strings cleanly from speaking pills
   const nonSpeech = Boolean(
     auditResult.transcriptUsed && isNonSpeechTranscript(auditResult.transcriptUsed)
   );
@@ -263,9 +260,10 @@ export function RoundVerdictView({
         auditResult.transcriptUsed,
         writtenText,
         fixPairs,
-        pronunciationWords
+        pronunciationWords,
+        upgradeText || null
       ),
-    [auditResult.transcriptUsed, writtenText, fixPairs, pronunciationWords]
+    [auditResult.transcriptUsed, writtenText, fixPairs, pronunciationWords, upgradeText]
   );
 
   const heardStatus = nonSpeech
@@ -276,15 +274,18 @@ export function RoundVerdictView({
     ? { label: 'Needs Clarity', cls: 'text-[#B45309]' }
     : { label: 'Audio Mismatch', cls: 'text-[#BE123C]' };
 
-  // Split coaching notes strictly: writing/grammar/task -> Card 2; real acoustic -> Card 3
+  // Split coaching notes strictly: writing/grammar/task -> Card 2; genuine acoustic ONLY -> Card 3
   const { writingNote, speakingNote } = useMemo(() => {
     const items = auditResult.feedbackItems || [];
     let wNote: string | null = null;
     let sNote: string | null = null;
     for (const item of items) {
       if (item.kind === 'pronunciation') {
-        // Never display a note that mixes "spelling" into the Speaking Check card
-        if (!/spelling/i.test(item.detail)) {
+        const lowerDetail = item.detail.toLowerCase();
+        const referencesTypo = Array.from(wrongFxSet).some(
+          (w) => w.length >= 3 && lowerDetail.includes(w)
+        );
+        if (!/spelling/i.test(item.detail) && !referencesTypo && (pronunciationWords.length > 0 || nonSpeech)) {
           sNote = item.detail;
         } else if (!wNote) {
           wNote = item.detail;
@@ -297,7 +298,7 @@ export function RoundVerdictView({
       sNote = `Clarify pronunciation of: ${pronunciationWords.join(', ')}.`;
     }
     return { writingNote: wNote, speakingNote: sNote };
-  }, [auditResult.feedbackItems, pronunciationWords, nonSpeech]);
+  }, [auditResult.feedbackItems, pronunciationWords, nonSpeech, wrongFxSet]);
 
   const stopAndCheckShadow = async () => {
     if (shadowTimerRef.current !== null) {
@@ -355,6 +356,10 @@ export function RoundVerdictView({
       setShadowState('retry');
       setShadowMsg('Mic stopped — tap to try again.');
     } finally {
+      if (shadowDidSuspendRef.current && shadowRecovery?.releaseMic) {
+        shadowDidSuspendRef.current = false;
+        await shadowRecovery.releaseMic().catch(() => {});
+      }
       onShadowActiveChange?.(false);
     }
   };
@@ -368,18 +373,44 @@ export function RoundVerdictView({
     if (shadowState === 'checking' || shadowState === 'recovered') return;
     setShadowMsg(null);
     setShadowState('recording');
+    shadowDidSuspendRef.current = false;
     onShadowActiveChange?.(true);
     try {
-      const ctrl = await startVoxVoiceCapture({
-        maxDurationSec: 4,
-        cloneLocalMicTrack: shadowRecovery.cloneLocalMicTrack ?? (() => null),
-        onTick: () => {},
-      });
+      const preCloned = shadowRecovery.cloneLocalMicTrack?.() ?? null;
+      if (preCloned) preCloned.enabled = true;
+      const canUseClone = Boolean(preCloned && preCloned.readyState === 'live' && !preCloned.muted);
+      let ctrl: VoiceCaptureController;
+      try {
+        ctrl = await startVoxVoiceCapture({
+          maxDurationSec: 4,
+          preClonedTrack: canUseClone ? preCloned : null,
+          preferFreshMic: !canUseClone,
+          enablePcmFallback: true,
+          cloneLocalMicTrack: () => null,
+          onTick: () => {},
+        });
+      } catch (firstErr) {
+        if (!shadowRecovery.prepareMic) throw firstErr;
+        shadowDidSuspendRef.current = true;
+        await shadowRecovery.prepareMic().catch(() => {});
+        ctrl = await startVoxVoiceCapture({
+          maxDurationSec: 4,
+          preClonedTrack: null,
+          preferFreshMic: true,
+          enablePcmFallback: true,
+          cloneLocalMicTrack: () => null,
+          onTick: () => {},
+        });
+      }
       shadowCapRef.current = ctrl;
       shadowTimerRef.current = window.setTimeout(() => {
         stopAndCheckShadow();
       }, 3400);
     } catch {
+      if (shadowDidSuspendRef.current && shadowRecovery.releaseMic) {
+        shadowDidSuspendRef.current = false;
+        await shadowRecovery.releaseMic().catch(() => {});
+      }
       setShadowState('retry');
       setShadowMsg('Microphone unavailable.');
       onShadowActiveChange?.(false);
@@ -396,167 +427,217 @@ export function RoundVerdictView({
           ? { duration: 0.14 }
           : { type: 'spring', stiffness: 420, damping: 34 }
       }
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-3"
     >
-      {/* CARD 1: Academic Score Header + L1-L4 Quality Badge + 4 Metrics (WPM Explicit) */}
-      <div className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2.5">
-          <div className="min-w-0 space-y-1">
-            <p
-              className={`text-[9.5px] font-black uppercase tracking-wider leading-none ${
-                isAsker ? 'text-[#0284C7]' : 'text-[#059669]'
-              }`}
-            >
-              {isAsker ? 'Question Results' : 'Answer Results'}
-            </p>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <h3 className="text-[18px] font-black text-[#0F172A] leading-none">
+      {/* SECTION 1: Hero Academic Summary Sheet + Flat Hairline 4-Column Stat Strip */}
+      <section className="rounded-3xl bg-white border border-[#E2E8F0] overflow-hidden">
+        <div className="px-5 pt-4.5 pb-4 space-y-3.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1.5">
+              <p
+                className={`text-[10.5px] font-semibold uppercase tracking-[0.04em] leading-none ${
+                  isAsker ? 'text-[#0284C7]' : 'text-[#059669]'
+                }`}
+              >
+                {isAsker ? 'Question Results' : 'Answer Results'}
+              </p>
+              <h3 className="text-[24px] font-semibold text-[#0F172A] tracking-[-0.02em] leading-none">
                 {tier.label}
               </h3>
-              <span
-                className={`px-1.5 py-0.5 rounded-full border text-[9px] font-black leading-none ${qualityBadge.cls}`}
+              <div className="pt-0.5">
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-none ${qualityBadge.cls}`}
+                >
+                  {qualityBadge.label}
+                </span>
+              </div>
+            </div>
+
+            <div
+              className="relative flex items-center justify-center shrink-0"
+              style={{ width: RING_SIZE, height: RING_SIZE }}
+            >
+              <svg
+                width={RING_SIZE}
+                height={RING_SIZE}
+                viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+                className="absolute inset-0 -rotate-90"
               >
-                {qualityBadge.label}
+                <circle
+                  cx={RING_SIZE / 2}
+                  cy={RING_SIZE / 2}
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="#EFF4FF"
+                  strokeWidth={3.5}
+                />
+                <m.circle
+                  cx={RING_SIZE / 2}
+                  cy={RING_SIZE / 2}
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke={tier.stroke}
+                  strokeWidth={3.5}
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  initial={{
+                    strokeDashoffset: prefersReducedMotion ? strokeOffset : RING_CIRCUMFERENCE,
+                  }}
+                  animate={{ strokeDashoffset: strokeOffset }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.1 }
+                      : { duration: 0.56, ease: [0.16, 1, 0.3, 1] }
+                  }
+                />
+              </svg>
+              <span className="relative z-10 text-[19px] font-semibold text-[#0F172A] num-tabular leading-none">
+                {displayScore}
               </span>
             </div>
           </div>
 
-          <div
-            className={`relative rounded-full flex items-center justify-center shrink-0 ${tier.ringBg}`}
-            style={{ width: RING_SIZE, height: RING_SIZE }}
-          >
-            <svg
-              width={RING_SIZE}
-              height={RING_SIZE}
-              viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
-              className="absolute inset-0 -rotate-90"
+          {/* Unclipped Challenge Banner inside Section 1 */}
+          {auditResult.challengeOutcome && (
+            <div
+              className={`rounded-2xl px-3.5 py-2 flex items-start justify-between gap-3 text-[11.5px] leading-snug ${
+                auditResult.challengeOutcome.cleared
+                  ? 'bg-[#ECFDF5] text-[#047857]'
+                  : 'bg-[#FFFBEB] text-[#92400E]'
+              }`}
             >
-              <circle
-                cx={RING_SIZE / 2}
-                cy={RING_SIZE / 2}
-                r={RING_RADIUS}
-                fill="none"
-                stroke="rgba(15,23,42,0.08)"
-                strokeWidth={4}
-              />
-              <m.circle
-                cx={RING_SIZE / 2}
-                cy={RING_SIZE / 2}
-                r={RING_RADIUS}
-                fill="none"
-                stroke={tier.stroke}
-                strokeWidth={4}
-                strokeLinecap="round"
-                strokeDasharray={RING_CIRCUMFERENCE}
-                initial={{
-                  strokeDashoffset: prefersReducedMotion ? strokeOffset : RING_CIRCUMFERENCE,
-                }}
-                animate={{ strokeDashoffset: strokeOffset }}
-                transition={
-                  prefersReducedMotion
-                    ? { duration: 0.1 }
-                    : { duration: 0.56, ease: [0.16, 1, 0.3, 1] }
-                }
-              />
-            </svg>
-            <span className="relative z-10 text-[15.5px] font-black num-tabular leading-none">
-              {displayScore}
-            </span>
-          </div>
+              <span className="font-semibold shrink-0">
+                Tier {auditResult.challengeOutcome.tier} · {auditResult.challengeOutcome.title}
+              </span>
+              <span className="font-medium text-right num-tabular whitespace-normal break-words">
+                {auditResult.challengeOutcome.cleared
+                  ? `Cleared (+${auditResult.challengeOutcome.bonusPts} · x${auditResult.challengeOutcome.coinMultiplier.toFixed(2)})`
+                  : `Missed${auditResult.challengeOutcome.note ? ` — ${auditResult.challengeOutcome.note}` : ''}`}
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-4 gap-1.5 text-center num-tabular">
-          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-1 py-1.5 min-h-[52px] flex flex-col justify-center">
-            <p className="text-[8.5px] font-extrabold uppercase text-[#64748B]">
+        {/* Flat Hairline 4-Column Stat Strip (ZERO 4 bordered mini-boxes!) */}
+        <div className="border-t border-[#E2E8F0] grid grid-cols-4 divide-x divide-[#E2E8F0] text-center num-tabular">
+          <div className="py-3 px-1.5 flex flex-col items-center justify-center gap-0.5">
+            <p className="text-[10px] font-medium uppercase tracking-[0.02em] text-[#64748B]">
               {primaryMetric.label}
             </p>
-            <p className={`text-[13.5px] font-black leading-tight ${primaryMetric.color}`}>
+            <p className={`text-[14px] font-semibold leading-tight ${primaryMetric.color}`}>
               {primaryMetric.value}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-1 py-1.5 min-h-[52px] flex flex-col justify-center">
-            <p className="text-[8.5px] font-extrabold uppercase text-[#64748B]">Writing</p>
-            <p className={`text-[13.5px] font-black leading-tight ${metricColor(auditResult.writing.score)}`}>
+          <div className="py-3 px-1.5 flex flex-col items-center justify-center gap-0.5">
+            <p className="text-[10px] font-medium uppercase tracking-[0.02em] text-[#64748B]">
+              Writing
+            </p>
+            <p className={`text-[14px] font-semibold leading-tight ${metricColor(auditResult.writing.score)}`}>
               {auditResult.writing.score}%
             </p>
           </div>
-          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-1 py-1.5 min-h-[52px] flex flex-col justify-center">
-            <p className="text-[8.5px] font-extrabold uppercase text-[#64748B]">Speaking</p>
-            <p className={`text-[13.5px] font-black leading-tight ${metricColor(speakingScore)}`}>
+          <div className="py-3 px-1.5 flex flex-col items-center justify-center gap-0.5">
+            <p className="text-[10px] font-medium uppercase tracking-[0.02em] text-[#64748B]">
+              Speaking
+            </p>
+            <p className={`text-[14px] font-semibold leading-tight ${metricColor(speakingScore)}`}>
               {speakingScore}%
             </p>
           </div>
-          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-1 py-1.5 min-h-[52px] flex flex-col justify-center">
-            <p className="text-[8.5px] font-extrabold uppercase text-[#64748B]">Fluency</p>
-            <p className="text-[12.5px] font-black text-[#0F172A] leading-tight">
+          <div className="py-3 px-1.5 flex flex-col items-center justify-center gap-0.5">
+            <p className="text-[10px] font-medium uppercase tracking-[0.02em] text-[#64748B]">
+              Fluency
+            </p>
+            <p className="text-[13px] font-semibold text-[#0F172A] leading-tight">
               {auditResult.acoustic.wpm > 0 ? `${auditResult.acoustic.wpm}` : '--'}
               {auditResult.acoustic.wpm > 0 && (
-                <span className="text-[7.5px] font-extrabold text-[#64748B] ml-0.5">WPM</span>
+                <span className="text-[8.5px] font-medium text-[#64748B] ml-0.5">WPM</span>
               )}
             </p>
-            <p className="text-[7.5px] font-bold text-[#64748B] truncate leading-none mt-0.5">
-              {auditResult.acoustic.wpm > 0 ? displayPaceLabel : 'No Speech'}
+            <p
+              className={`text-[9px] truncate max-w-full leading-none ${
+                (auditResult.acoustic.longPauseCount ?? 0) >= 2
+                  ? 'font-semibold text-[#B45309]'
+                  : 'font-normal text-[#64748B]'
+              }`}
+            >
+              {auditResult.acoustic.wpm > 0
+                ? (auditResult.acoustic.longPauseCount ?? 0) >= 2
+                  ? `${auditResult.acoustic.longPauseCount} pauses`
+                  : displayPaceLabel
+                : 'No Speech'}
             </p>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* CARD 2: Writing Review (Inline LCS Diff) + Model + Practice (+5 XP) */}
-      <div className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-3 space-y-2">
+      {/* SECTION 2: Writing & Model Sheet (Inline LCS Diff with +add pills!) */}
+      <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3.5">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-[9.5px] font-black uppercase tracking-wider text-[#64748B]">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
             Writing Review
           </p>
           {failedSkills.length > 0 ? (
-            <div className="flex items-center gap-1 flex-wrap justify-end">
+            <div className="flex items-center gap-1.5 flex-wrap justify-end">
               {failedSkills.slice(0, 2).map((skill) => (
                 <span
                   key={skill}
-                  className="rounded-full bg-[#FFFBEB] border border-[#FDE68A] px-1.5 py-0.5 text-[8.5px] font-black text-[#B45309] leading-none"
+                  className="rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[10.5px] font-medium text-[#92400E] leading-none"
                 >
                   {formatSkillLabel(skill)}
                 </span>
               ))}
             </div>
           ) : !hasDiffEdits ? (
-            <span className="text-[9px] font-black uppercase text-[#059669]">Clean</span>
+            <span className="text-[10.5px] font-semibold uppercase text-[#059669]">Clean</span>
           ) : null}
         </div>
 
-        {/* Inline Diff of student's exact written sentence */}
+        {/* Inline Diff flow on soft #F8FAFC tint (NO nested card border!) */}
         {inlineDiffTokens.length > 0 && (
-          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-[12.5px] font-bold leading-snug">
+          <div className="rounded-2xl bg-[#F8FAFC] px-3.5 py-3 flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[14px] font-medium leading-relaxed">
             {inlineDiffTokens.map((tok, idx) => {
               if (tok.kind === 'remove') {
                 return (
                   <span
-                    key={`${tok.text}-${idx}`}
-                    className="inline-flex items-center gap-0.5 rounded-md bg-[#FEE2E2] border border-[#FCA5A5] px-1.5 py-0.5 text-[11px] font-extrabold text-[#B91C1C]"
+                    key={`${tok.text}-rem-${idx}`}
+                    className="inline-flex items-center gap-0.5 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[12.5px] font-medium text-[#B91C1C]"
                     title="Remove extra word"
                   >
                     <span className="line-through">{tok.text}</span>
-                    <span className="text-[9.5px] opacity-80">×</span>
+                    <span className="text-[10.5px] opacity-80">×</span>
+                  </span>
+                );
+              }
+              if (tok.kind === 'add') {
+                return (
+                  <span
+                    key={`${tok.text}-add-${idx}`}
+                    className="inline-flex items-center rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[12.5px] font-semibold text-[#047857]"
+                    title="Add missing word"
+                  >
+                    +{tok.text}
                   </span>
                 );
               }
               if (tok.kind === 'spelling' || tok.kind === 'replace') {
                 return (
                   <span
-                    key={`${tok.text}-${idx}`}
-                    className="inline-flex items-center gap-0.5 rounded-md bg-[#FFFBEB] border border-[#FCD34D] px-1.5 py-0.5 text-[11px] font-extrabold"
+                    key={`${tok.text}-fix-${idx}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[12.5px] font-medium"
                   >
-                    <span className="text-[#B45309] line-through">{tok.text}</span>
+                    <span className="text-[#92400E] line-through">{tok.text}</span>
                     {tok.fix && (
                       <>
-                        <ArrowRight className="w-2.5 h-2.5 text-[#D97706] shrink-0" />
-                        <span className="text-[#059669]">{tok.fix}</span>
+                        <ArrowRight className="w-3 h-3 text-[#B45309] shrink-0" strokeWidth={2} />
+                        <span className="text-[#047857] font-semibold">{tok.fix}</span>
                       </>
                     )}
                   </span>
                 );
               }
               return (
-                <span key={`${tok.text}-${idx}`} className="text-[#0F172A]">
+                <span key={`${tok.text}-ok-${idx}`} className="text-[#0F172A]">
                   {tok.text}
                 </span>
               );
@@ -565,49 +646,52 @@ export function RoundVerdictView({
         )}
 
         {showSuggestedModel && (
-          <div className="pt-1.5 border-t border-[#E2E8F0] space-y-1.5">
-            <div>
-              <p className="text-[9px] font-black uppercase tracking-wider text-[#0284C7]">
-                {isAsker ? 'Model Question' : 'Model Answer'}
+          <div className="pt-3 border-t border-[#E2E8F0] space-y-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0284C7]">
+                <GeminiStarIcon className="w-3 h-3 text-[#0284C7]" />
+                <span>{isAsker ? 'Model Question' : 'Model Answer'}</span>
+              </div>
+              <p className="text-[15px] font-semibold text-[#0F172A] leading-snug">
+                {upgradeText}
               </p>
-              <p className="text-[12.5px] font-black text-[#0F172A] leading-snug">{upgradeText}</p>
             </div>
 
             {shadowRecovery?.enabled && (
-              <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center justify-between gap-2.5 pt-0.5">
                 {shadowState === 'recovered' ? (
-                  <div className="w-full rounded-xl bg-[#ECFDF5] border border-[#6EE7B7] px-2.5 py-1 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[10.5px] font-black text-[#059669]">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                  <div className="w-full rounded-full bg-[#ECFDF5] px-3.5 py-1.5 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#059669]">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                       <span>Practiced +5 XP</span>
                     </span>
-                    <span className="text-[10px] font-extrabold text-[#047857] num-tabular">
+                    <span className="text-[11px] font-medium text-[#047857] num-tabular">
                       {shadowPct}% match
                     </span>
                   </div>
                 ) : (
                   <>
-                    <p className="text-[10px] font-bold text-[#64748B] leading-tight min-w-0">
+                    <p className="text-[11.5px] font-normal text-[#64748B] leading-snug min-w-0">
                       {shadowMsg || 'Read the model line aloud to reinforce it.'}
                     </p>
                     <button
                       type="button"
                       disabled={shadowState === 'checking'}
                       onClick={handleToggleShadow}
-                      className={`shrink-0 h-7 px-2.5 rounded-xl border text-[10px] font-black inline-flex items-center gap-1 transition-colors ${
+                      className={`shrink-0 h-8 px-3.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors active:scale-95 ${
                         shadowState === 'recording'
-                          ? 'bg-[#EF4444] border-[#DC2626] text-white'
-                          : 'bg-[#F0F9FF] border-[#7DD3FC] text-[#0284C7] hover:bg-[#E0F2FE]'
+                          ? 'bg-[#DC2626] text-white'
+                          : 'bg-[#EFF6FF] text-[#0284C7] hover:bg-[#DBEAFE]'
                       }`}
                     >
                       {shadowState === 'recording' ? (
                         <>
-                          <Square className="w-2.5 h-2.5 fill-current" strokeWidth={2} />
+                          <Square className="w-3 h-3 fill-current" strokeWidth={1.8} />
                           <span>Done</span>
                         </>
                       ) : (
                         <>
-                          <Mic className="w-3 h-3" strokeWidth={2.2} />
+                          <Mic className="w-3.5 h-3.5" strokeWidth={1.9} />
                           <span>{shadowState === 'checking' ? 'Checking...' : 'Practice (+5 XP)'}</span>
                         </>
                       )}
@@ -620,69 +704,75 @@ export function RoundVerdictView({
         )}
 
         {writingNote && (
-          <p className="text-[10.5px] font-bold text-[#475569] leading-snug pt-0.5">
+          <p className="text-[12px] font-normal text-[#475569] leading-snug">
             {writingNote}
           </p>
         )}
-      </div>
+      </section>
 
-      {/* CARD 3: Speaking Check (Standard English words from tr ONLY — zero typo pills) */}
-      {(auditResult.transcriptUsed || speakingChecks.length > 0 || speakingNote) && (
-        <div className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2 text-[9.5px] font-black uppercase">
-            <span className="text-[#64748B]">Speaking Check</span>
-            <span className={heardStatus.cls}>{heardStatus.label}</span>
-          </div>
-
-          {nonSpeech ? (
-            <p className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] px-2.5 py-1.5 text-[11px] font-bold text-[#BE123C]">
-              {formatNonSpeechTranscript(auditResult.transcriptUsed)}
-            </p>
-          ) : (
-            <>
-              {auditResult.transcriptUsed && (
-                <p className="text-[11.5px] font-bold text-[#334155] leading-snug">
-                  &ldquo;{auditResult.transcriptUsed}&rdquo;
-                </p>
-              )}
-              {speakingChecks.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {speakingChecks.map((w, idx) => (
-                    <span
-                      key={`${w.text}-${w.status}-${idx}`}
-                      className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-extrabold border ${
-                        w.status === 'clear'
-                          ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#166534]'
-                          : w.status === 'unclear'
-                          ? 'bg-[#FEF3C7] border-[#FCD34D] text-[#92400E]'
-                          : w.status === 'missed'
-                          ? 'bg-[#FFF1F2] border-dashed border-[#FCA5A5] text-[#B91C1C]'
-                          : 'bg-[#FEE2E2] border-[#FCA5A5] text-[#991B1B] line-through'
-                      }`}
-                    >
-                      {w.text}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-
-          {speakingNote && !nonSpeech && (
-            <p className="text-[10.5px] font-bold text-[#B45309] leading-snug">
-              {speakingNote}
-            </p>
-          )}
+      {/* SECTION 3: Speaking Check Sheet (Clean standard English words — always clarifies No Speech!) */}
+      <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-[0.04em]">
+          <span className="text-[#64748B]">Speaking Check</span>
+          <span className={heardStatus.cls}>
+            {!auditResult.transcriptUsed && speakingScore === 0 ? 'No Speech' : heardStatus.label}
+          </span>
         </div>
-      )}
 
-      {/* Integrated Results CTA (mounted WITH the Results card so zero flash over Preparing Your Results) */}
+        {!auditResult.transcriptUsed && speakingScore === 0 ? (
+          <p className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-[12.5px] font-medium text-[#64748B]">
+            No voice was recorded for this turn.
+          </p>
+        ) : nonSpeech ? (
+          <p className="rounded-2xl bg-[#FFF1F2] px-3 py-2 text-[12.5px] font-medium text-[#BE123C]">
+            {formatNonSpeechTranscript(auditResult.transcriptUsed)}
+          </p>
+        ) : (
+          <>
+            {auditResult.transcriptUsed && (
+              <p className="text-[13.5px] font-normal text-[#334155] italic leading-snug">
+                &ldquo;{auditResult.transcriptUsed}&rdquo;
+              </p>
+            )}
+            {speakingChecks.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {speakingChecks.map((w, idx) => (
+                  <span
+                    key={`${w.text}-${w.status}-${idx}`}
+                    className={`rounded-full px-2.5 py-1 text-[12px] font-medium ${
+                      w.status === 'clear'
+                        ? 'bg-[#ECFDF5] text-[#047857]'
+                        : w.status === 'unclear'
+                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                        : w.status === 'missed'
+                        ? 'bg-[#FFF1F2] border border-dashed border-[#FCA5A5] text-[#B91C1C]'
+                        : 'bg-[#FEE2E2] text-[#991B1B] line-through'
+                    }`}
+                  >
+                    {w.text}
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {speakingNote && !nonSpeech && (
+          <p className="text-[12px] font-medium text-[#B45309] leading-snug">
+            {speakingNote}
+          </p>
+        )}
+      </section>
+
+      {/* Full-Width Tactile 2.5D Lip CTA */}
       {onContinue && continueLabel && (
         <button
           type="button"
           onClick={onContinue}
-          className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black mt-0.5"
-          style={{ ['--lip-color' as string]: '#0284C7' }}
+          className={`tactile-25d tactile-25d-interactive w-full h-[50px] rounded-2xl text-white text-[14px] font-black uppercase tracking-wide mt-0.5 ${
+            isAsker ? 'bg-[#0EA5E9] border-[#0284C7]' : 'bg-[#22C55E] border-[#16A34A]'
+          }`}
+          style={{ ['--lip-color' as string]: isAsker ? '#0284C7' : '#16A34A' }}
         >
           {transitionCountdownSec && transitionCountdownSec > 0
             ? `${continueLabel} (${transitionCountdownSec}s)`

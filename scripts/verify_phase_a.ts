@@ -1154,10 +1154,10 @@ function testRevision20AIdentityAndVoice(): void {
   assert.equal(updateRfc3550Jitter(0, 16), 1);
   assert.ok(updateRfc3550Jitter(499, 10000) <= 500);
 
-  // Mobile Opus DTX bandwidth estimator
+  // Mobile Opus DTX bandwidth estimator (20 kbps stable wideband in Rev 41)
   const dtxLow = estimateOpusBandwidthKbps({ dtxEnabled: true, speakingRatio: 0.4 });
   const dtxOff = estimateOpusBandwidthKbps({ dtxEnabled: false, speakingRatio: 0.4 });
-  assert.ok(dtxLow < dtxOff && dtxLow <= 12 && dtxOff === 24);
+  assert.ok(dtxLow < dtxOff && dtxLow <= 10 && dtxOff === 20);
 
   // AudioArbiter ducking + IELTS listening auto-mute
   assert.equal(getDuckingGain(true), 0.25);
@@ -1165,10 +1165,10 @@ function testRevision20AIdentityAndVoice(): void {
   assert.equal(shouldAutoMuteForListening(true), true);
   assert.equal(shouldAutoMuteForListening(false), false);
 
-  // Opus SDP tuning appends FEC, DTX, maxaveragebitrate=24000
-  const sdp = 'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=0\r\n';
-  const tuned = tuneOpusSdp(sdp, 24_000);
-  assert.ok(tuned.includes('useinbandfec=1') && tuned.includes('usedtx=1') && tuned.includes('maxaveragebitrate=24000'));
+  // Opus SDP tuning (Rev 41): native 20ms framing (no forced a=ptime:60 / maxplaybackrate mismatch)
+  const sdp = 'v=0\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=0\r\na=ptime:60\r\n';
+  const tuned = tuneOpusSdp(sdp, 20_000);
+  assert.ok(tuned.includes('useinbandfec=1') && tuned.includes('usedtx=1') && tuned.includes('stereo=0') && !tuned.includes('a=ptime:60') && !tuned.includes('maxplaybackrate=') && tuned.includes('maxaveragebitrate=20000'));
 
   // Revision 20B — Perceptual dB loudness [-52 dBFS, -12 dBFS] -> [0, 1]
   assert.equal(normalizeDbLoudness(0), 0);
@@ -1821,15 +1821,18 @@ function testRevision24PresenceFsmAndLobbyPolish(): void {
 }
 
 function testRevision26(): void {
-  // 1) Owner Match Config normalization
+  // 1) Owner Match Config normalization (Revision 37 includes ladderMode + topicCategory + customIdea)
   assert.deepEqual(normalizeVoxMatchConfig({}), {
     totalRounds: 2,
     roleMode: 'one_by_one',
     paceMode: 'classic',
+    ladderMode: 'standard',
+    topicCategory: 'all',
+    customIdea: '',
   });
   assert.deepEqual(
     normalizeVoxMatchConfig({ totalRounds: 6, roleMode: 'random', paceMode: 'blitz' }),
-    { totalRounds: 6, roleMode: 'random', paceMode: 'blitz' }
+    { totalRounds: 6, roleMode: 'random', paceMode: 'blitz', ladderMode: 'standard', topicCategory: 'all', customIdea: '' }
   );
   assert.equal(normalizeVoxMatchConfig({ totalRounds: 99 }).totalRounds, 2);
 
@@ -1950,11 +1953,11 @@ function testRevision26(): void {
 
   const finishSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/MatchFinishView.tsx'), 'utf8');
   assert.ok(
-    finishSrc.includes('Rematch (Same Rules)') &&
+    finishSrc.includes('Rematch') &&
       finishSrc.includes('Back to Arena') &&
-      finishSrc.includes('Round-by-Round Breakdown') &&
-      finishSrc.includes('Solo Practice'),
-    'MatchFinishView must show breakdown table, Solo Practice badge, and strictly 2 CTAs (Rematch (Same Rules), Back to Arena)'
+      finishSrc.includes('Round Breakdown') &&
+      finishSrc.includes('Practice Complete'),
+    'MatchFinishView must show breakdown table, Practice Complete header, and strictly 2 CTAs (Rematch, Back to Arena)'
   );
 
   console.log(
@@ -2096,17 +2099,17 @@ function testRevision26Step2(): void {
     'utf8'
   );
   assert.ok(
-    introSrc.includes('ROUND_INTRO_MS = 2600') &&
-      introSrc.includes('REEL_ITEM_HEIGHT = 56') &&
+    introSrc.includes('ROUND_INTRO_MS = 7500') &&
+      introSrc.includes('REEL_ITEM_HEIGHT = 44') &&
       introSrc.includes('maskImage') &&
       introSrc.includes('useReducedMotion') &&
       introSrc.includes('perspective: 1000') &&
-      introSrc.includes('rotateY: 720') &&
+      introSrc.includes('rotateY: 360') &&
       introSrc.includes('isSwapArc') &&
       introSrc.includes('isSolo && onSkip') &&
-      introSrc.includes("haptics.tap('medium')") &&
-      introSrc.includes('pickTopicReelCandidates(roomSeed, Math.max(0, round - 1), 4)'),
-    'RoundIntroView must implement Step 2 2.6s choreography, 4-topic 56px masked reel, 3D flip, swap arc, haptic, Solo-only skip, and reduced motion'
+      introSrc.includes('haptics.tap(style)') &&
+      introSrc.includes('pickTopicReelCandidates('),
+    'RoundIntroView must implement Rev 38 zero-heat cinematic choreography, 7-topic 44px masked reel, 3D flip, swap arc, decelerating haptics, Solo-only skip, and reduced motion'
   );
 
   // 3) Sync & AnimatePresence handoff in VoxDuel index.tsx
@@ -2257,9 +2260,9 @@ function testRevision26Step4(): void {
   const finishSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/MatchFinishView.tsx'), 'utf8');
   assert.ok(
     finishSrc.includes('Rounds Won') &&
-      finishSrc.includes('Rematch (Same Rules)') &&
+      finishSrc.includes('Rematch') &&
       finishSrc.includes('Matches Played'),
-    'MatchFinishView must show Rounds Won, Matches Played, and Rematch (Same Rules)'
+    'MatchFinishView must show Rounds Won, Matches Played, and Rematch'
   );
 
   console.log(

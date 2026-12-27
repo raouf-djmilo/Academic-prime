@@ -193,6 +193,18 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
   const config = normalizeVoxMatchConfig(payload.config || {});
   const durationSec = Math.max(0, Math.round(Number(payload.durationSec || 0)));
 
+  const avgChallengeMult =
+    rawRounds.length > 0
+      ? Math.max(
+          1.0,
+          Math.min(
+            1.75,
+            rawRounds.reduce((s, r) => s + Math.max(1.0, Math.min(1.75, Number(r.challengeCoinMultiplier || 1.0))), 0) /
+              rawRounds.length
+          )
+        )
+      : 1.0;
+
   if (isSolo) {
     const uid = Number(actorUserId);
     const uidStr = String(uid);
@@ -203,6 +215,7 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       totalRounds: config.totalRounds,
       paceMode: config.paceMode,
       isSolo: true,
+      challengeCoinMultiplier: avgChallengeMult,
     });
 
     const profileRow = await ensureProfileRow(dbClient, uid, now);
@@ -356,6 +369,7 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
     totalRounds: config.totalRounds,
     paceMode: config.paceMode,
     isSolo: false,
+    challengeCoinMultiplier: avgChallengeMult,
   });
   const p2Reward = computeMatchRewards({
     outcome: p2Outcome,
@@ -363,6 +377,7 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
     totalRounds: config.totalRounds,
     paceMode: config.paceMode,
     isSolo: false,
+    challengeCoinMultiplier: avgChallengeMult,
   });
 
   const matchId = `m_${roomCode}_${now}`;

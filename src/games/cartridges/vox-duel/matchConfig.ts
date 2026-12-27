@@ -3,15 +3,28 @@
 import { createSeededRng, seededShuffle } from '../../core/seededRng';
 import type {
   VoxDuelMatchConfig,
+  VoxLadderMode,
   VoxPaceMode,
   VoxRoleMode,
+  VoxTopicCategory,
   VoxTotalRounds,
 } from '../../core/types';
-import { VOX_TOPIC_DECK, pickFirstAskerUserId, pickRoundTopic } from './topicDeck';
+import { getActiveTopicPool, pickFirstAskerUserId, pickRoundTopic } from './topicDeck';
 import type { TopicCard } from './types';
 
 export const ALLOWED_VOX_ROUNDS: VoxTotalRounds[] = [1, 2, 4, 6];
 export const ALLOWED_SOLO_ROUNDS: VoxTotalRounds[] = [1, 2, 4];
+export const TOPIC_CATEGORY_OPTIONS: Array<{ id: VoxTopicCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'Daily Life', label: 'Daily' },
+  { id: 'Work & Study', label: 'Work' },
+  { id: 'Tech & AI', label: 'Tech' },
+  { id: 'Society & Debate', label: 'Society' },
+  { id: 'Travel & Culture', label: 'Travel' },
+  { id: 'Health & Habits', label: 'Health' },
+];
+
+const VALID_TOPIC_CATEGORIES = new Set<string>(TOPIC_CATEGORY_OPTIONS.map((c) => c.id));
 
 export interface MatchScheduleRound {
   round: number; // 1-indexed (1 Round = 1 Ask + 1 Answer)
@@ -29,11 +42,24 @@ export function normalizeVoxMatchConfig(
     rNum === 1 || rNum === 2 || rNum === 4 || rNum === 6 ? rNum : 2;
   const roleMode: VoxRoleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
   const paceMode: VoxPaceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
+  const ladderMode: VoxLadderMode =
+    src.ladderMode === 'relaxed' || src.ladderMode === 'pro' ? src.ladderMode : 'standard';
+  const rawCat = String(src.topicCategory || 'all');
+  const topicCategory: VoxTopicCategory = VALID_TOPIC_CATEGORIES.has(rawCat)
+    ? (rawCat as VoxTopicCategory)
+    : 'all';
+  const customIdea =
+    typeof src.customIdea === 'string'
+      ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 80)
+      : '';
   const updatedAt = Number(src.updatedAt || src.configUpdatedAt || 0);
   return {
     totalRounds,
     roleMode,
     paceMode,
+    ladderMode,
+    topicCategory,
+    customIdea,
     configVersion: Math.max(1, Number(src.configVersion || 1)),
     updatedAt,
     configUpdatedAt: updatedAt,
@@ -145,7 +171,7 @@ export function buildMatchSchedule(params: {
   const participants = isSolo ? [p1] : [p1, p2];
 
   const deckRng = createSeededRng(((roomSeed >>> 0) ^ 0x517cc1b7) >>> 0);
-  const shuffledDeck = seededShuffle(VOX_TOPIC_DECK, deckRng);
+  const shuffledDeck = seededShuffle(getActiveTopicPool(), deckRng);
 
   const count = Math.max(1, Math.min(shuffledDeck.length, Math.floor(config.totalRounds || 2)));
   const schedule: MatchScheduleRound[] = [];
@@ -169,17 +195,27 @@ export function buildMatchSchedule(params: {
 }
 
 /**
- * Picks distinct TopicCards for the Topic Reel animation, always ending on the real round topic.
- * Defaults to 3 items; Step 2 RoundIntroView passes 4 for the 56px masked deceleration reel.
+ * Picks distinct TopicCards from the active 150-idea pool for the Topic Reel animation,
+ * always landing deterministically on `targetTopic` (or seeded round topic).
  */
 export function pickTopicReelCandidates(
   roomSeed: number,
   roundIndex: number,
-  count = 3
+  count = 3,
+  targetTopic?: TopicCard | null,
+  category?: string
 ): TopicCard[] {
-  const target = pickRoundTopic(roomSeed, roundIndex);
+  const target = targetTopic || pickRoundTopic(roomSeed, roundIndex, category);
   const rng = createSeededRng(((roomSeed >>> 0) ^ Math.imul(roundIndex + 1, 0x85ebca6b)) >>> 0);
-  const pool = VOX_TOPIC_DECK.filter((t) => t.id !== target.id);
+  const activePool = getActiveTopicPool(category);
+  const sameCatPool =
+    target.category && (!category || category === 'all')
+      ? activePool.filter((t) => t.id !== target.id && t.category === target.category)
+      : [];
+  const pool =
+    sameCatPool.length >= count - 1
+      ? sameCatPool
+      : activePool.filter((t) => t.id !== target.id);
   const decoyTarget = Math.max(0, Math.min(pool.length, Math.floor(count) - 1));
   const decoys: TopicCard[] = [];
   const used = new Set<string>([target.id]);

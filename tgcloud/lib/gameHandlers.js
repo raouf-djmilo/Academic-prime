@@ -29,9 +29,21 @@ import {
   nextCursor,
   validateTurnSyncAuthority,
 } from './roleEngine.js';
+import {
+  applyMatchAction,
+  createInitialMatchState,
+  isValidMatchState,
+  maybeAutoAdvanceMatchState,
+} from './matchStateFsm.js';
 import { handleSendFriendRequest, listFriendRequestsForUser } from './friendRequests.js';
 import { maybePurgeEmptyRoom, purgeRoomAtomic } from './gameRoomPurge.js';
-import { isZombieRoom, shouldKillRoomOnExit } from './zombieGuard.js';
+import {
+  checkRoomCreateRateLimit,
+  evaluateRoomCapacity,
+  isZombieRoom,
+  MAX_ROOM_SEATS,
+  shouldKillRoomOnExit,
+} from './zombieGuard.js';
 import {
   gameInvites,
   gameParticipants,
@@ -315,6 +327,8 @@ async function hydrateRoom(roomRow, now = Date.now()) {
       isOnline: Boolean(pState.isOnline),
       presenceStatus: pState.presenceStatus,
       lastSeenAt: pState.lastSeenAt,
+      profileCardTheme: gp?.profileCardTheme || 'frost_glass',
+      cardSlots: normalizeCardSlots(gp?.cardSlotsJson, gp?.profileCardTheme || 'frost_glass'),
       role: p.role,
       status: effectiveStatus,
       score: Number(p.score || 0),
@@ -337,6 +351,7 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     serverNowMs: now,
   });
 
+  const parsedMatchState = safeParseJson(roomRow.matchStateJson, null);
   return {
     roomCode: roomRow.roomCode,
     gameId: roomRow.gameId,
@@ -346,6 +361,7 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     hostDisconnected,
     seed: Number(roomRow.seed),
     config: safeParseJson(roomRow.configJson, {}),
+    matchState: isValidMatchState(parsedMatchState) ? parsedMatchState : null,
     realtimeEndpoint: roomRow.realtimeEndpoint || null,
     expiresAt: Number(roomRow.expiresAt),
     createdAt: Number(roomRow.createdAt),
@@ -461,6 +477,63 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
   await sweepZombieRooms(now).catch(() => {});
+
+  // Anti-spam guard (Rev 47 Tranche 1): 4s cooldown + max 3 room creations per 60s
+  const cdKey = `cd:createroom:${auth.telegramId}`;
+  const rlKey = `rl:createroom:${auth.telegramId}`;
+  const lastCreateRaw = await cache.get(cdKey).catch(() => 0);
+  const recentRaw = await cache.get(rlKey).catch(() => 0);
+  const rlCheck = checkRoomCreateRateLimit({
+    recentCount: Number(recentRaw || 0),
+    lastCreatedAt: Number(lastCreateRaw || 0),
+    nowMs: now,
+  });
+  if (!rlCheck.allowed) {
+    throw new EndpointError(
+      rlCheck.reason === 'ROOM_COOLDOWN'
+        ? `Please wait ${rlCheck.retryAfterSec}s before opening another room.`
+        : 'Too many rooms created recently. Please wait a moment.',
+      { code: rlCheck.reason }
+    );
+  }
+
+  // Single-Active-Room Invariant: auto-purge user's own stale waiting rooms (<=1 member),
+  // and block opening a second overlapping room while seated in an active 2/2 match.
+  const myParts = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.userId, auth.telegramId))
+    .all();
+  for (const mp of myParts || []) {
+    const rRow = await db
+      .select()
+      .from(gameRooms)
+      .where(eq(gameRooms.roomCode, mp.roomCode))
+      .get();
+    if (!rRow || rRow.status === 'closed' || rRow.status === 'expired' || rRow.status === 'finished') {
+      continue;
+    }
+    const members = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, rRow.roomCode))
+      .all();
+    const isHostOld = Number(rRow.hostUserId) === auth.telegramId;
+    if (isHostOld && (rRow.status === 'waiting' || (members || []).length <= 1)) {
+      await purgeRoomAtomic(db, rRow.roomCode);
+      continue;
+    }
+    if ((members || []).length >= MAX_ROOM_SEATS && rRow.status === 'active' && !payload.forceReplace) {
+      throw new EndpointError(
+        `Finish or close room ${rRow.roomCode} before creating a new one.`,
+        { code: 'ALREADY_IN_ROOM' }
+      );
+    }
+  }
+
+  await cache.set(cdKey, String(now), { ttl: 10 }).catch(() => {});
+  await cache.incr(rlKey, 1, { ttl: 60 }).catch(() => {});
+
   const gameId = String(payload.gameId || 'sandbox-ping').trim().slice(0, 64);
   const networkMode = payload.networkMode === 'realtime' ? 'realtime' : 'async';
   const rawConfig = payload.config && typeof payload.config === 'object' ? payload.config : {};
@@ -547,12 +620,18 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
 }
 
 export async function handleGetGameRoom(ctx, payload = {}) {
-  requireAuthUser(ctx);
+  const auth = requireAuthUser(ctx);
   const now = Date.now();
   await sweepZombieRooms(now).catch(() => {});
   const code = normalizeRoomCode(payload.roomCode || payload.code);
   if (!code) {
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+  const kickerName = await cache.get(`kicked:${code}:${auth.telegramId}`).catch(() => '');
+  if (kickerName) {
+    throw new EndpointError(`You were removed from room ${code} by ${kickerName}.`, {
+      code: 'PLAYER_KICKED',
+    });
   }
   let roomRow = await db
     .select()
@@ -560,11 +639,31 @@ export async function handleGetGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
+    if (closerName) {
+      throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
+    }
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
   roomRow = await expireRoomIfIdle(roomRow, now);
   if (!roomRow) {
     throw new EndpointError('Room has expired and was removed', { code: 'ROOM_EXPIRED' });
+  }
+  // Server Auto-Advance on Poll (Rev 36 Zero-Deadlock Guarantee)
+  const rawMatchState = safeParseJson(roomRow.matchStateJson, null);
+  if (isValidMatchState(rawMatchState) && roomRow.status === 'active') {
+    const cfg = safeParseJson(roomRow.configJson, {});
+    const auto = maybeAutoAdvanceMatchState(rawMatchState, cfg.manifest || null, now);
+    if (auto.advanced) {
+      const nextJson = JSON.stringify(auto.state);
+      await db
+        .update(gameRooms)
+        .set({ matchStateJson: nextJson })
+        .where(eq(gameRooms.roomCode, code))
+        .run()
+        .catch(() => {});
+      roomRow = { ...roomRow, matchStateJson: nextJson };
+    }
   }
   const room = await hydrateRoom(roomRow, now);
   return { ok: true, room };
@@ -585,6 +684,10 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
+    if (closerName) {
+      throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
+    }
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
   if (roomRow.status === 'closed') {
@@ -606,7 +709,48 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     .get();
 
   const isHost = Number(roomRow.hostUserId) === auth.telegramId;
+  if (!isHost) {
+    const kickerName = await cache.get(`kicked:${code}:${auth.telegramId}`).catch(() => '');
+    if (kickerName) {
+      throw new EndpointError(
+        `You were removed from room ${code} by ${kickerName}. Please wait a minute before rejoining.`,
+        { code: 'PLAYER_KICKED' }
+      );
+    }
+  }
   const firstJoinTransition = !existingP || existingP.status === 'invited';
+
+  // Atomic 2-Seat Concurrency Guard (Rev 47 Tranche 1):
+  // Prevents 3 players clicking Join in the same millisecond from overbooking a 1v1 room.
+  const currentMembers = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, code))
+    .all();
+  const capCheck = evaluateRoomCapacity({
+    participantUserIds: (currentMembers || []).map((m) => m.userId),
+    joiningUserId: auth.telegramId,
+    maxSeats: MAX_ROOM_SEATS,
+  });
+  if (!capCheck.allow) {
+    throw new EndpointError('This room is full (2/2 players).', { code: 'ROOM_FULL' });
+  }
+
+  let acquiredSeatLock = false;
+  const seatLockKey = `seatlock:${code}`;
+  if (!existingP) {
+    acquiredSeatLock = await cache
+      .add(seatLockKey, String(auth.telegramId), { ttl: 4 })
+      .catch(() => true);
+    if (!acquiredSeatLock) {
+      const holder = await cache.get(seatLockKey).catch(() => '');
+      if (holder && String(holder) !== String(auth.telegramId)) {
+        throw new EndpointError('This room is filling up right now — try again in a second.', {
+          code: 'ROOM_FULL',
+        });
+      }
+    }
+  }
 
   if (!existingP) {
     await db
@@ -624,6 +768,29 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
         submittedAt: null,
       })
       .run();
+
+    // Defensive post-insert check guarantees zero >2 overbooking even if cache degraded
+    const afterMembers = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, code))
+      .all();
+    const afterUnique = Array.from(
+      new Set((afterMembers || []).map((m) => String(m.userId)))
+    );
+    if (afterUnique.length > MAX_ROOM_SEATS && !isHost) {
+      const hostStr = String(roomRow.hostUserId);
+      const nonHosts = afterUnique.filter((id) => id !== hostStr).sort();
+      // Keep the earliest/lowest deterministic non-host survivor; roll back extras cleanly
+      if (nonHosts[0] !== String(auth.telegramId)) {
+        await db
+          .delete(gameParticipants)
+          .where(eq(gameParticipants.participantKey, pKey))
+          .run()
+          .catch(() => {});
+        throw new EndpointError('This room is full (2/2 players).', { code: 'ROOM_FULL' });
+      }
+    }
   } else if (existingP.status === 'invited') {
     await db
       .update(gameParticipants)
@@ -633,6 +800,29 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   }
 
   if (!isHost) {
+    // Auto-resume match if this guest previously left during an active paused round (Rev 48 Tranche 2)
+    const currMs = safeParseJson(roomRow.matchStateJson, null);
+    if (isValidMatchState(currMs) && currMs.paused === true) {
+      const cfg = safeParseJson(roomRow.configJson, {});
+      const resumed = applyMatchAction({
+        state: currMs,
+        manifest: cfg.manifest || null,
+        action: 'resume_match',
+        payload: {},
+        callerId: auth.telegramId,
+        participantIds: [String(roomRow.hostUserId), String(auth.telegramId)],
+        nowMs: now,
+      });
+      if (resumed.changed && resumed.state) {
+        await db
+          .update(gameRooms)
+          .set({ matchStateJson: JSON.stringify(resumed.state) })
+          .where(eq(gameRooms.roomCode, code))
+          .run()
+          .catch(() => {});
+      }
+    }
+
     // Rev 24: Mark any pending game_invites for (roomCode, auth.telegramId) as accepted
     // so InviteGlassModal never pops up on top of the room the player already joined!
     await db
@@ -694,6 +884,10 @@ export async function handleSubmitGameResult(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
+    if (closerName) {
+      throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
+    }
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
 
@@ -984,6 +1178,10 @@ export async function handleCloseGameRoom(ctx, payload = {}) {
   const isHost = Number(roomRow.hostUserId) === auth.telegramId;
   const now = Date.now();
   if (isHost) {
+    // Mark short-lived host-close reason so guests polling get ROOM_CLOSED naming the host (Rev 48)
+    await cache
+      .set(`closed_by_host:${code}`, auth.firstName || 'Host', { ttl: 90 })
+      .catch(() => {});
     // Hard-delete room + signals + invites + participants + clear presence immediately
     await purgeRoomAtomic(db, code);
     return {
@@ -1011,6 +1209,9 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
   const isHost = Boolean(roomRow && Number(roomRow.hostUserId) === auth.telegramId);
   if (isHost) {
     // Host Exit Kill: leaving as host immediately terminates the room for everyone
+    await cache
+      .set(`closed_by_host:${code}`, auth.firstName || 'Host', { ttl: 90 })
+      .catch(() => {});
     await purgeRoomAtomic(db, code);
     return {
       ok: true,
@@ -1020,6 +1221,39 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
       role: 'host',
       roomCode: code,
     };
+  }
+
+  // Rev 48 Tranche 2: if guest leaves during an active match, pause the match & freeze its timer
+  const leaveNow = Date.now();
+  let paused = false;
+  if (roomRow && roomRow.status === 'active') {
+    const currMs = safeParseJson(roomRow.matchStateJson, null);
+    if (
+      isValidMatchState(currMs) &&
+      !currMs.paused &&
+      currMs.phase !== 'LOBBY_READY' &&
+      currMs.phase !== 'MATCH_FINISH'
+    ) {
+      const cfg = safeParseJson(roomRow.configJson, {});
+      const pausedRes = applyMatchAction({
+        state: currMs,
+        manifest: cfg.manifest || null,
+        action: 'pause_match',
+        payload: { name: auth.firstName || 'Opponent' },
+        callerId: auth.telegramId,
+        participantIds: [String(roomRow.hostUserId), String(auth.telegramId)],
+        nowMs: leaveNow,
+      });
+      if (pausedRes.changed && pausedRes.state) {
+        paused = true;
+        await db
+          .update(gameRooms)
+          .set({ matchStateJson: JSON.stringify(pausedRes.state) })
+          .where(eq(gameRooms.roomCode, code))
+          .run()
+          .catch(() => {});
+      }
+    }
   }
 
   await db
@@ -1054,9 +1288,115 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
     ok: true,
     closed: purged,
     purged,
-    status: purged ? 'closed' : 'left',
+    paused,
+    status: purged ? 'closed' : paused ? 'paused' : 'left',
     role: 'guest',
     roomCode: code,
+  };
+}
+
+/**
+ * Host-Only Kick Authority (Rev 50 Tranche 1):
+ * Removes a guest from the room, clears their presence & pending invites, sets a 90s
+ * kick marker so the guest immediately receives PLAYER_KICKED and cannot insta-rejoin,
+ * and either reopens lobby (waiting 1/2) or pauses an active match cleanly.
+ */
+export async function handleKickGamePlayer(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const code = normalizeRoomCode(payload.roomCode || payload.code);
+  const targetUserId = Number(payload.targetUserId || 0);
+  if (!code || !Number.isFinite(targetUserId) || targetUserId <= 0) {
+    throw new EndpointError('Invalid room or player ID.', { code: 'INVALID_KICK' });
+  }
+
+  const roomRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, code)).get();
+  if (!roomRow) {
+    throw new EndpointError('Room not found.', { code: 'ROOM_NOT_FOUND' });
+  }
+  if (Number(roomRow.hostUserId) !== auth.telegramId) {
+    throw new EndpointError('Only the room host can remove players.', { code: 'HOST_ONLY' });
+  }
+  if (targetUserId === auth.telegramId) {
+    throw new EndpointError('Use Close Room to end your own room.', { code: 'INVALID_KICK' });
+  }
+
+  const targetPart = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.participantKey, `${code}:${targetUserId}`))
+    .get();
+  if (!targetPart) {
+    return { ok: true, kicked: false, room: await hydrateRoom(roomRow, now) };
+  }
+
+  await cache
+    .set(`kicked:${code}:${targetUserId}`, auth.firstName || 'Host', { ttl: 90 })
+    .catch(() => {});
+  await db
+    .delete(gameParticipants)
+    .where(eq(gameParticipants.participantKey, `${code}:${targetUserId}`))
+    .run()
+    .catch(() => {});
+  await db
+    .update(userPresence)
+    .set({ inRoomCode: null })
+    .where(and(eq(userPresence.userId, targetUserId), eq(userPresence.inRoomCode, code)))
+    .run()
+    .catch(() => {});
+  await db
+    .update(gameInvites)
+    .set({ status: 'expired' })
+    .where(
+      and(
+        eq(gameInvites.roomCode, code),
+        eq(gameInvites.targetUserId, targetUserId),
+        eq(gameInvites.status, 'pending')
+      )
+    )
+    .run()
+    .catch(() => {});
+
+  const currMs = safeParseJson(roomRow.matchStateJson, null);
+  const inActiveMatch = Boolean(
+    isValidMatchState(currMs) &&
+      currMs.phase !== 'LOBBY_READY' &&
+      currMs.phase !== 'MATCH_FINISH'
+  );
+  if (inActiveMatch && !currMs.paused) {
+    const cfg = safeParseJson(roomRow.configJson, {});
+    const pausedRes = applyMatchAction({
+      state: currMs,
+      manifest: cfg.manifest || null,
+      action: 'pause_match',
+      payload: { name: 'Removed player' },
+      callerId: auth.telegramId,
+      participantIds: [String(roomRow.hostUserId)],
+      nowMs: now,
+    });
+    if (pausedRes.changed && pausedRes.state) {
+      await db
+        .update(gameRooms)
+        .set({ matchStateJson: JSON.stringify(pausedRes.state) })
+        .where(eq(gameRooms.roomCode, code))
+        .run()
+        .catch(() => {});
+    }
+  } else if (roomRow.status === 'active' && !inActiveMatch) {
+    // Return lobby cleanly to Waiting (1/2) so another friend can take the seat
+    await db
+      .update(gameRooms)
+      .set({ status: 'waiting' })
+      .where(eq(gameRooms.roomCode, code))
+      .run()
+      .catch(() => {});
+  }
+
+  const updatedRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, code)).get();
+  return {
+    ok: true,
+    kicked: true,
+    room: updatedRow ? await hydrateRoom(updatedRow, now) : null,
   };
 }
 
@@ -1073,6 +1413,10 @@ export async function handleSetRoomReady(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
+    if (closerName) {
+      throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
+    }
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
 
@@ -1149,6 +1493,10 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
+    if (closerName) {
+      throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
+    }
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
 
@@ -1215,6 +1563,8 @@ export async function handleStartGameRoom(ctx, payload = {}) {
           roleMode: normalizedVox.roleMode,
           randomStrategy: 'balanced_bag',
           paceMode: normalizedVox.paceMode,
+          ladderMode: normalizedVox.ladderMode,
+          customIdea: normalizedVox.customIdea,
           avgTheta,
           topicCategory: typeof cfg.topicCategory === 'string' ? cfg.topicCategory : 'all',
           createdAt: now,
@@ -1256,12 +1606,22 @@ export async function handleStartGameRoom(ctx, payload = {}) {
       : {}),
   };
 
+  const initialMatchState = manifest
+    ? createInitialMatchState({
+        manifest,
+        seats: [String(roomRow.hostUserId), String(guest?.userId || roomRow.hostUserId)],
+        totalRounds: normalizedVox.totalRounds,
+        nowMs: now,
+      })
+    : null;
+
   await db
     .update(gameRooms)
     .set({
       status: 'active',
       seed: manifest ? matchSeed : roomRow.seed,
       configJson: JSON.stringify(nextConfig),
+      ...(initialMatchState ? { matchStateJson: JSON.stringify(initialMatchState) } : {}),
     })
     .where(eq(gameRooms.roomCode, code))
     .run();
@@ -1296,6 +1656,10 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
+    if (closerName) {
+      throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
+    }
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
 
@@ -1328,12 +1692,18 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
     totalRounds: payload.totalRounds ?? existingCfg.totalRounds,
     roleMode: payload.roleMode ?? existingCfg.roleMode,
     paceMode: payload.paceMode ?? existingCfg.paceMode,
+    ladderMode: payload.ladderMode ?? existingCfg.ladderMode,
+    topicCategory: payload.topicCategory ?? existingCfg.topicCategory,
+    customIdea: payload.customIdea ?? existingCfg.customIdea,
   };
   const normalized = normalizeVoxMatchConfig(mergedRaw);
   const changed =
     Number(existingCfg.totalRounds || 2) !== normalized.totalRounds ||
     String(existingCfg.roleMode || 'one_by_one') !== normalized.roleMode ||
-    String(existingCfg.paceMode || 'classic') !== normalized.paceMode;
+    String(existingCfg.paceMode || 'classic') !== normalized.paceMode ||
+    String(existingCfg.ladderMode || 'standard') !== normalized.ladderMode ||
+    String(existingCfg.topicCategory || 'all') !== normalized.topicCategory ||
+    String(existingCfg.customIdea || '') !== normalized.customIdea;
 
   const baseVersion = Math.max(1, Number(existingCfg.configVersion || 1));
   const nextVersion = changed ? baseVersion + 1 : baseVersion;
@@ -1612,12 +1982,100 @@ export async function handleAdvanceOnTimeout(ctx, payload = {}) {
 }
 
 /**
+ * Server-Authoritative 8-State MatchState Action Handler (Revision 36):
+ * Actions: submit_turn | advance_phase | ready_next_round | extend_result_hold | set_sub_step
+ * All transitions are idempotent (expectedSeq) and auto-advance expired states first.
+ */
+export async function handleMatchAction(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const now = Date.now();
+  const code = normalizeRoomCode(payload.roomCode || payload.code);
+  if (!code) {
+    throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
+  }
+
+  const roomRow = await db
+    .select()
+    .from(gameRooms)
+    .where(eq(gameRooms.roomCode, code))
+    .get();
+  if (!roomRow) {
+    return { ok: false, errorCode: 'ROOM_NOT_FOUND', error: 'Room not found.' };
+  }
+
+  const pRows = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, code))
+    .all();
+  const participantIds = (pRows || []).map((p) => String(p.userId));
+  if (!participantIds.includes(String(roomRow.hostUserId))) {
+    participantIds.push(String(roomRow.hostUserId));
+  }
+
+  const cfg = safeParseJson(roomRow.configJson, {});
+  const manifest = cfg.manifest || null;
+  let currState = safeParseJson(roomRow.matchStateJson, null);
+  if (!isValidMatchState(currState)) {
+    if (manifest) {
+      currState = createInitialMatchState({
+        manifest,
+        seats: manifest.seats || participantIds,
+        totalRounds: manifest.totalRounds || cfg.totalRounds || 1,
+        nowMs: now,
+      });
+    } else {
+      return { ok: false, errorCode: 'NO_MATCH_STATE', error: 'Match state not initialized.' };
+    }
+  }
+
+  if (String(payload.action || '') === 'resume_match' && participantIds.length < MAX_ROOM_SEATS) {
+    return {
+      ok: false,
+      changed: false,
+      errorCode: 'OPPONENT_AWAY',
+      error: 'Waiting for your opponent to rejoin the room.',
+      matchState: currState,
+    };
+  }
+
+  const res = applyMatchAction({
+    state: currState,
+    manifest,
+    action: String(payload.action || ''),
+    payload,
+    callerId: auth.telegramId,
+    participantIds,
+    nowMs: now,
+  });
+
+  if (res.changed && res.state) {
+    await db
+      .update(gameRooms)
+      .set({ matchStateJson: JSON.stringify(res.state) })
+      .where(eq(gameRooms.roomCode, code))
+      .run();
+  }
+
+  return {
+    ok: Boolean(res.ok),
+    changed: Boolean(res.changed),
+    idempotent: Boolean(res.idempotent),
+    errorCode: res.errorCode,
+    error: res.error,
+    matchState: res.state || currState,
+  };
+}
+
+/**
  * Anti-Zombie Room Reaper (Revision 28):
  * Automatically purges stale waiting (>3m without host heartbeat), stale playing (>15m),
  * and zero-member rooms, clearing in_room_code pointers and cancelling pending invites.
  */
 const ZOMBIE_SWEEP_CACHE_KEY = 'zombie_sweep_ts';
-const ZOMBIE_SWEEP_THROTTLE_MS = 20 * 1000; // 20s read-side throttle prevents SQLite write-lock storms
+const ZOMBIE_SWEEP_THROTTLE_MS = 45 * 1000; // 45s read-side throttle prevents SQLite write-lock storms
+const ZOMBIE_ACTIVE_SKIP_MS = 5 * 60 * 1000; // Skip N+1 queries for healthy rooms active in last 5m
+const ZOMBIE_SWEEP_BATCH_CAP = 10;
 
 export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
   if (!options.force) {
@@ -1627,7 +2085,7 @@ export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
       if (lastTs > 0 && nowMs - lastTs < ZOMBIE_SWEEP_THROTTLE_MS) {
         return { reaped: 0, throttled: true };
       }
-      await cache.set(ZOMBIE_SWEEP_CACHE_KEY, String(nowMs), { ttl: 60 });
+      await cache.set(ZOMBIE_SWEEP_CACHE_KEY, String(nowMs), { ttl: 90 });
     } catch {
       // proceed if cache is transiently unavailable
     }
@@ -1641,7 +2099,25 @@ export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
   if (!activeRows || activeRows.length === 0) return { reaped: 0 };
 
   let reaped = 0;
+  let checked = 0;
   for (const row of activeRows) {
+    if (checked >= ZOMBIE_SWEEP_BATCH_CAP) break;
+    const cfg = safeParseJson(row.configJson, {});
+    const roomUpdatedAt = Math.max(
+      Number(cfg?.liveTurnState?.updatedAt || 0),
+      Number(cfg?.configUpdatedAt || 0),
+      Number(cfg?.updatedAt || 0),
+      Number(row.createdAt || 0)
+    );
+    // Skip N+1 SQLite reads for clearly fresh healthy rooms
+    const ageSinceActivity = nowMs - roomUpdatedAt;
+    if (
+      (row.status === 'waiting' && ageSinceActivity < 3 * 60 * 1000) ||
+      (row.status === 'active' && ageSinceActivity < ZOMBIE_ACTIVE_SKIP_MS)
+    ) {
+      continue;
+    }
+    checked += 1;
     const participants = await db
       .select()
       .from(gameParticipants)
@@ -1652,13 +2128,6 @@ export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
       .from(userPresence)
       .where(eq(userPresence.userId, row.hostUserId))
       .get();
-    const cfg = safeParseJson(row.configJson, {});
-    const roomUpdatedAt = Math.max(
-      Number(cfg?.liveTurnState?.updatedAt || 0),
-      Number(cfg?.configUpdatedAt || 0),
-      Number(cfg?.updatedAt || 0),
-      Number(row.createdAt || 0)
-    );
     const check = isZombieRoom({
       status: row.status,
       hostLastSeenAt: Number(hostPresence?.lastSeenAt || 0),
@@ -1703,12 +2172,19 @@ export async function handleListOpenRooms(ctx) {
     .orderBy(desc(gameRooms.createdAt))
     .all();
 
+  const myPartRows = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.userId, uid))
+    .all();
+  const myRoomCodeSet = new Set((myPartRows || []).map((p) => String(p.roomCode)));
+
   let myOpenRoom = null;
   const friendOpenRooms = [];
   for (const r of openRows || []) {
     const hostId = Number(r.hostUserId);
-    const isMine = hostId === uid;
-    const isFriendRoom = friendIdSet.has(hostId) && r.status === 'waiting';
+    const isMine = hostId === uid || myRoomCodeSet.has(String(r.roomCode));
+    const isFriendRoom = friendIdSet.has(hostId) && !isMine;
     if (!isMine && !isFriendRoom) continue;
 
     const hydrated = await hydrateRoom(r, now);
@@ -1716,9 +2192,18 @@ export async function handleListOpenRooms(ctx) {
     const vox = normalizeVoxMatchConfig(cfg);
     if (isMine && !myOpenRoom) {
       myOpenRoom = hydrated;
-    } else if (isFriendRoom && hydrated.participants.length < 2) {
-      const hostP = hydrated.participants.find((p) => Number(p.userId) === hostId) || hydrated.participants[0];
-      const hostGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, hostId)).get().catch(() => null);
+    } else if (isFriendRoom) {
+      const playersCount = hydrated.participants.length;
+      const isFull = playersCount >= MAX_ROOM_SEATS;
+      const hostP =
+        hydrated.participants.find((p) => Number(p.userId) === hostId) ||
+        hydrated.participants[0];
+      const hostGp = await db
+        .select()
+        .from(gameProfiles)
+        .where(eq(gameProfiles.userId, hostId))
+        .get()
+        .catch(() => null);
       friendOpenRooms.push({
         roomCode: hydrated.roomCode,
         gameId: hydrated.gameId,
@@ -1727,11 +2212,15 @@ export async function handleListOpenRooms(ctx) {
         hostAvatarUrl: hostP?.avatarUrl || hostP?.photoUrl || '',
         hostCardTheme: hostGp?.roomCardTheme || hostGp?.profileCardTheme || 'frost_glass',
         hostAvatarFrame: hostGp?.avatarFrame || 'clean_ring',
-        hostCardSlots: normalizeCardSlots(hostGp?.cardSlotsJson, hostGp?.roomCardTheme || hostGp?.profileCardTheme || 'frost_glass'),
+        hostCardSlots: normalizeCardSlots(
+          hostGp?.cardSlotsJson,
+          hostGp?.roomCardTheme || hostGp?.profileCardTheme || 'frost_glass'
+        ),
         totalRounds: vox.totalRounds,
         roleMode: vox.roleMode,
         paceMode: vox.paceMode,
-        playersCount: hydrated.participants.length,
+        playersCount,
+        isFull,
         createdAt: hydrated.createdAt,
         room: hydrated,
       });
@@ -1742,7 +2231,7 @@ export async function handleListOpenRooms(ctx) {
     ok: true,
     myOpenRoom,
     friendOpenRooms,
-    openCount: (myOpenRoom ? 1 : 0) + friendOpenRooms.length,
+    openCount: (myOpenRoom ? 1 : 0) + friendOpenRooms.filter((fr) => !fr.isFull).length,
   };
 }
 

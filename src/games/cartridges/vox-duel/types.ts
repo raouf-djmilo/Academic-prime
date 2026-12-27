@@ -18,11 +18,15 @@ export type VoxPhase =
 
 export type VoxTopicCategory =
   | 'Daily Life'
+  | 'Work & Study'
+  | 'Tech & AI'
+  | 'Society & Debate'
+  | 'Travel & Culture'
+  | 'Health & Habits'
   | 'Food & Dining'
   | 'Travel & Cities'
   | 'Work & Careers'
   | 'Education & Exams'
-  | 'Tech & AI'
   | 'Health & Sports'
   | 'Nature & Climate'
   | 'Culture & Media'
@@ -46,11 +50,24 @@ export interface TopicCard {
   title: string;
   category: VoxTopicCategory;
   hint: string;
+  ideaPrompt?: string;
+  tabooWords?: string[];
+  targetWords?: string[];
   exampleStarter: string;
   cefr?: 'A2' | 'B1' | 'B2' | 'C1';
   beta?: number;
   hlrFocus?: string[];
   conceptGraph: TopicConceptGraph;
+}
+
+export interface ChallengeOutcome {
+  id: string;
+  tier: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  cleared: boolean;
+  note: string;
+  bonusPts: number;
+  coinMultiplier: number;
 }
 
 export type WordMatchStatus = 'exact' | 'near' | 'miss';
@@ -175,6 +192,7 @@ export interface AcousticAuditResult {
   voicedRatio: number; // 0..1
   clarityScore: number; // 0..100
   pausePenalty: number; // 0..25
+  longPauseCount?: number; // Real internal hesitation pauses (>=850ms)
   prosody: ProsodyResult;
   paceLabel: 'Slow' | 'Steady' | 'Natural & Confident' | 'Brisk' | 'Fast' | 'No Speech';
   paceHint: string;
@@ -208,6 +226,7 @@ export interface AskerAuditResult {
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
   pronunciationWords?: string[];
+  challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
 }
 
@@ -237,6 +256,7 @@ export interface AnswerAuditResult {
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
   pronunciationWords?: string[];
+  challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
 }
 
@@ -254,6 +274,10 @@ export interface VoxRoundScore {
   answererWpm?: number;
   askerSkills?: { failedSkills: string[]; passedSkills: string[] };
   answererSkills?: { failedSkills: string[]; passedSkills: string[] };
+  challengeId?: string;
+  challengeTier?: number;
+  challengeClearedCount?: number;
+  challengeCoinMultiplier?: number;
   questionText: string;
   answerText: string;
 }

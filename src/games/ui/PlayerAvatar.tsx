@@ -16,6 +16,7 @@ export interface PlayerAvatarProps {
   voiceEnergy?: number;
   ringRef?: React.RefObject<HTMLSpanElement | null>;
   haloRef?: React.RefObject<HTMLSpanElement | null>;
+  ringColor?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   showPresenceDot?: boolean;
 }
@@ -46,10 +47,15 @@ const PALETTE = [
 ];
 
 function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'P';
-  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  const cleanedParts = String(name || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .map((p) => p.replace(/[^a-z0-9]/gi, ''))
+    .filter(Boolean);
+  if (cleanedParts.length === 0) return 'P';
+  if (cleanedParts.length === 1) return cleanedParts[0].slice(0, 1).toUpperCase();
+  return `${cleanedParts[0][0]}${cleanedParts[cleanedParts.length - 1][0]}`.toUpperCase();
 }
 
 function getDeterministicColors(userId: string): [string, string] {
@@ -72,6 +78,7 @@ export function PlayerAvatar({
   voiceEnergy = 0,
   ringRef,
   haloRef,
+  ringColor = '#22C55E',
   size = 'md',
   showPresenceDot = true,
 }: PlayerAvatarProps) {
@@ -90,20 +97,43 @@ export function PlayerAvatar({
     <div
       className={`relative shrink-0 inline-flex items-center justify-center ${SIZE_CLASSES[size]}`}
     >
-      {/* Live 120 FPS GPU-only Voice Ring (transform + opacity only) */}
+      {/* Live GPU-only Voice Ring — flexible & clean for both bare avatars and equipped skins */}
       {usesExternalVoiceRefs ? (
         <>
           <span
             ref={haloRef}
             aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-[#22C55E] pointer-events-none"
-            style={{ opacity: 0, transform: 'scale(1)', willChange: 'transform, opacity' }}
+            className={`absolute rounded-full pointer-events-none z-0 ${
+              decorationUrl ? '-inset-2' : 'inset-0'
+            }`}
+            style={
+              decorationUrl
+                ? {
+                    boxShadow: `0 0 12px 2px ${ringColor}`,
+                    opacity: 0,
+                    transform: 'scale(1)',
+                    transition: 'transform 90ms cubic-bezier(0.22, 1, 0.36, 1), opacity 95ms linear',
+                  }
+                : {
+                    backgroundColor: ringColor,
+                    opacity: 0,
+                    transform: 'scale(1)',
+                    transition: 'transform 85ms cubic-bezier(0.22, 1, 0.36, 1), opacity 95ms linear',
+                  }
+            }
           />
           <span
             ref={ringRef}
             aria-hidden="true"
-            className="absolute -inset-0.5 rounded-full border-[2.5px] border-[#22C55E] pointer-events-none"
-            style={{ opacity: 0, transform: 'scale(1)', willChange: 'transform, opacity' }}
+            className={`absolute rounded-full pointer-events-none z-0 ${
+              decorationUrl ? '-inset-2 border-[2px]' : '-inset-0.5 border-[2.5px]'
+            }`}
+            style={{
+              borderColor: ringColor,
+              opacity: 0,
+              transform: 'scale(1)',
+              transition: 'transform 85ms cubic-bezier(0.22, 1, 0.36, 1), opacity 95ms linear',
+            }}
           />
         </>
       ) : isSpeaking ? (
@@ -159,7 +189,7 @@ export function PlayerAvatar({
           presenceStatus || (isOnline ? 'online' : 'offline');
         const dotStyle =
           resolved === 'in_room'
-            ? 'bg-[#0EA5E9] animate-pulse'
+            ? 'bg-[#0EA5E9]'
             : resolved === 'online'
             ? 'bg-[#22C55E]'
             : resolved === 'away'
@@ -176,7 +206,11 @@ export function PlayerAvatar({
         return (
           <span
             aria-label={ariaLabel}
-            className={`absolute -bottom-0.5 -right-0.5 rounded-full border-white ${DOT_CLASSES[size]} ${dotStyle}`}
+            className={`absolute rounded-full border-white z-10 ${
+              decorationUrl
+                ? '-bottom-1 -right-1 border-[2.5px] shadow-[0_1px_4px_rgba(15,23,42,0.18)]'
+                : '-bottom-0.5 -right-0.5'
+            } ${DOT_CLASSES[size]} ${dotStyle}`}
           />
         );
       })()}

@@ -59,8 +59,8 @@ export function GhostPickerView({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
-      <div className="w-full max-w-md rounded-3xl bg-white/95 backdrop-blur-xl border border-slate-900/10 shadow-[0_20px_50px_rgba(15,23,42,0.18)] p-4 space-y-3 max-h-[82vh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-end sm:items-center justify-center p-3">
+      <div className="w-full max-w-md rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_20px_50px_rgba(15,23,42,0.18)] p-4 space-y-3 max-h-[82vh] flex flex-col">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-9 h-9 rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] flex items-center justify-center shrink-0">

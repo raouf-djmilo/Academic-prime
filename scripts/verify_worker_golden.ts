@@ -16,6 +16,7 @@ import {
   VOX_MAX_AUDIO_BYTES,
   adaptGeminiAuditToTurnResponse,
   computeQuickWpm,
+  pickAudioUploadExt,
   runZeroTokenPreGate,
   type TurnAuditRequest,
 } from '../src/games/cartridges/vox-duel/auditContract';
@@ -27,15 +28,20 @@ import {
   buildLightWordAlignments,
   buildOrderedLcsAlignments,
   buildSpeakingWordChecks,
+  countGibberishTokens,
   formatNonSpeechTranscript,
   formatSkillLabel,
   hasQuestionCue,
+  isGibberishText,
   isNonSpeechTranscript,
   levenshteinDistance,
 } from '../src/games/cartridges/vox-duel/textUtils';
 import {
+  VOX_WAV_MAX_BYTES,
   computeSpeechSpanSec,
+  encodePcm16Wav,
   isCapturedAudioValid,
+  selectWavTargetSampleRate,
 } from '../src/games/cartridges/vox-duel/voiceCapture';
 import {
   AUDIT_RESPONSE_SCHEMA,
@@ -45,7 +51,11 @@ import {
   buildAuditRequestBody,
   buildShadowRequestBody,
   computeDeterministicAuditScore,
+  computeFluencyScore,
+  computeLcsEditStats,
   extractJsonTextFromGeminiResponse,
+  filterPronunciationWords,
+  isClosedYesNoQuestion,
   mapGeminiError,
   normalizeAuditPayload,
   normalizeShadowPayload,
@@ -84,10 +94,29 @@ import {
 import { CARD_THEMES, evaluateThemePurchase } from '../tgcloud/lib/cardThemes.js';
 // @ts-ignore JS shared pure notification rules module
 import { DM_RATE_CAP_MAX, decideNotificationRoute } from '../tgcloud/lib/notificationRules.js';
-// @ts-ignore JS generated 500-topic micro server index
-import { TOPIC_DOMAINS_500, TOPIC_INDEX_500, getTopicBeta } from '../tgcloud/lib/topicIndex500.js';
-// @ts-ignore JS pure role engine with Flow Zone Picker
-import { VOX_TOPIC_IDS, pickFlowZoneTopics } from '../tgcloud/lib/roleEngine.js';
+import {
+  CHALLENGE_MATRIX as CLIENT_CHALLENGE_MATRIX,
+  getTierCurveForRounds,
+  pickChallengeSchedule as pickClientChallengeSchedule,
+} from '../src/games/cartridges/vox-duel/challengeMatrix';
+import { evaluateLocalChallenge } from '../src/games/cartridges/vox-duel/challengeEngine';
+import { buildCustomTopicCard } from '../src/games/cartridges/vox-duel/topicDeck';
+// @ts-ignore JS generated 150 Discussion Ideas micro server index
+import { TOPIC_DOMAINS_150, TOPIC_INDEX_150, getTopicBeta } from '../tgcloud/lib/topicIndex150.js';
+// @ts-ignore JS pure 5-tier challenge matrix
+import {
+  CHALLENGE_MATRIX as SERVER_CHALLENGE_MATRIX,
+  pickChallengeSchedule as pickServerChallengeSchedule,
+} from '../tgcloud/lib/challengeMatrix.js';
+// @ts-ignore JS pure role engine with Flow Zone Picker & Escalation Ladder
+import { VOX_TOPIC_IDS, buildMatchManifest, pickFlowZoneTopics } from '../tgcloud/lib/roleEngine.js';
+// @ts-ignore JS pure server-authoritative 8-state 1v1 MatchState FSM (Revision 36)
+import {
+  FSM_TIMING,
+  applyMatchAction,
+  createInitialMatchState,
+  maybeAutoAdvanceMatchState,
+} from '../tgcloud/lib/matchStateFsm.js';
 // @ts-ignore JS pure anti-zombie guard
 import { ZOMBIE_PLAYING_TTL_MS, ZOMBIE_WAITING_TTL_MS, isZombieRoom, shouldKillRoomOnExit } from '../tgcloud/lib/zombieGuard.js';
 
@@ -113,44 +142,108 @@ async function main(): Promise<void> {
   const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
   // ============================================================================
-  // 1) topics-500.json Lightweight Bank Verification
+  // 1) topics-150.json Curated Discussion Ideas Bank (Revision 33)
   // ============================================================================
-  const topicsPath = path.join(ROOT, 'public/packs/topics-500.json');
-  assert.ok(fs.existsSync(topicsPath), 'public/packs/topics-500.json must exist');
+  const topicsPath = path.join(ROOT, 'public/packs/topics-150.json');
+  assert.ok(fs.existsSync(topicsPath), 'public/packs/topics-150.json must exist');
+  assert.equal(fs.existsSync(path.join(ROOT, 'public/packs/topics-500.json')), false, 'Old boilerplate topics-500.json must be removed');
   const topicsRaw = fs.readFileSync(topicsPath, 'utf8');
   const topicsKb = Buffer.byteLength(topicsRaw, 'utf8') / 1024;
-  assert.ok(topicsKb <= 160, `topics-500.json must stay lightweight (<=160KB), got ${topicsKb.toFixed(1)}KB`);
+  assert.ok(topicsKb <= 80, `topics-150.json must stay lightweight (<=80KB), got ${topicsKb.toFixed(1)}KB`);
 
   const topics = JSON.parse(topicsRaw) as Array<{
     id: string;
     title: string;
     category: string;
-    promptHint: string;
+    ideaPrompt: string;
+    tabooWords: string[];
+    targetWords: string[];
     cefr: string;
     beta: number;
     hlrFocus: string[];
   }>;
-  assert.equal(topics.length, 500, `Expected 500 topics, got ${topics.length}`);
+  assert.equal(topics.length, 150, `Expected 150 curated ideas, got ${topics.length}`);
   const uniqueIds = new Set(topics.map((t) => t.id));
   const uniqueTitles = new Set(topics.map((t) => t.title.toLowerCase()));
-  assert.equal(uniqueIds.size, 500, 'All 500 topic IDs must be unique');
-  assert.equal(uniqueTitles.size, 500, 'All 500 topic titles must be unique');
+  assert.equal(uniqueIds.size, 150, 'All 150 topic IDs must be unique');
+  assert.equal(uniqueTitles.size, 150, 'All 150 topic titles must be unique');
   for (const oldId of VOX_TOPIC_IDS) {
-    assert.ok(uniqueIds.has(oldId), `Original topic ID missing from topics-500.json: ${oldId}`);
+    assert.ok(uniqueIds.has(oldId), `Original topic ID missing from topics-150.json: ${oldId}`);
   }
-  for (const t of topics.slice(0, 10)) {
-    assert.ok(t.id && t.title && t.category && t.promptHint && t.cefr && Array.isArray(t.hlrFocus));
-    assert.equal('anchors' in t, false, 'topics-500.json must NOT bloat with anchors/SimHash vectors');
+  for (const t of topics) {
+    assert.ok(t.id && t.title && t.category && t.ideaPrompt && t.cefr && Array.isArray(t.hlrFocus));
+    assert.equal(t.tabooWords?.length, 2, `Topic ${t.id} must have 2 tabooWords`);
+    assert.equal(t.targetWords?.length, 2, `Topic ${t.id} must have 2 targetWords`);
+    assert.equal('anchors' in t, false, 'topics-150.json must NOT bloat with anchors/SimHash vectors');
   }
-  assert.equal(TOPIC_INDEX_500.length, 500, 'Server micro index must contain 500 topics');
-  assert.equal(TOPIC_DOMAINS_500.length, 10, 'Must span 10 domains');
-  const flowPicks = pickFlowZoneTopics({ seed: 4242, count: 6, avgTheta: 0.5, category: 'all' });
+  assert.equal(TOPIC_INDEX_150.length, 150, 'Server micro index must contain 150 topics');
+  assert.equal(TOPIC_DOMAINS_150.length, 6, 'Must span 6 curated academic categories');
+  const flowPicks = pickFlowZoneTopics({ seed: 4242, count: 6, avgTheta: 0.2, category: 'all' });
   assert.equal(flowPicks.length, 6);
   const flowCountInZone = flowPicks.filter((id: string) => {
     const b = getTopicBeta(id);
-    return b >= -0.1 && b <= 1.2;
+    return b >= -0.4 && b <= 0.9;
   }).length;
-  assert.ok(flowCountInZone >= 3, `Expected Flow Zone picks near theta=0.5, got ${flowCountInZone}/6`);
+  assert.ok(flowCountInZone >= 4, `Expected Flow Zone picks near theta=0.2, got ${flowCountInZone}/6`);
+
+  // 5-Tier Progressive Challenge Matrix Parity (5 Tiers x 4 = 20)
+  assert.equal(CLIENT_CHALLENGE_MATRIX.length, 20, 'Client matrix must have 20 challenges');
+  assert.equal(SERVER_CHALLENGE_MATRIX.length, 20, 'Server matrix must have 20 challenges');
+  assert.deepEqual(
+    CLIENT_CHALLENGE_MATRIX.map((c) => c.id),
+    SERVER_CHALLENGE_MATRIX.map((c: { id: string }) => c.id),
+    'Client & server challenge IDs must match exactly'
+  );
+  for (let tier = 1; tier <= 5; tier += 1) {
+    assert.equal(
+      CLIENT_CHALLENGE_MATRIX.filter((c) => c.tier === tier).length,
+      4,
+      `Tier ${tier} must have exactly 4 challenges`
+    );
+  }
+  assert.deepEqual(getTierCurveForRounds(2, 'standard'), [1, 3]);
+  assert.deepEqual(getTierCurveForRounds(3, 'standard'), [1, 2, 4]);
+  assert.deepEqual(getTierCurveForRounds(4, 'standard'), [1, 2, 3, 5]);
+  assert.deepEqual(getTierCurveForRounds(5, 'standard'), [1, 2, 3, 4, 5]);
+  assert.ok(getTierCurveForRounds(6, 'relaxed').every((t) => t <= 3), 'Relaxed ladder must cap <= Tier 3');
+  assert.ok(getTierCurveForRounds(4, 'pro').every((t) => t >= 2), 'Pro ladder must start >= Tier 2');
+
+  const manifest4 = buildMatchManifest({
+    roomCode: 'TST123',
+    seed: 98765,
+    seats: ['111', '222'],
+    totalRounds: 4,
+    roleMode: 'one_by_one',
+    paceMode: 'classic',
+    ladderMode: 'standard',
+    customIdea: 'Living abroad vs staying near family',
+  });
+  assert.equal(manifest4.schedule.length, 4);
+  assert.deepEqual(
+    manifest4.schedule.map((s: { challengeTier: number }) => s.challengeTier),
+    [1, 2, 3, 5]
+  );
+  assert.equal(new Set(manifest4.schedule.map((s: { challengeId: string }) => s.challengeId)).size, 4, 'No duplicate challengeId inside same match');
+  const serverSame = pickServerChallengeSchedule({ seed: 98765, totalRounds: 4, ladderMode: 'standard' });
+  const clientSame = pickClientChallengeSchedule({ seed: 98765, totalRounds: 4, ladderMode: 'standard' });
+  assert.deepEqual(
+    serverSame.map((x: { challengeId: string }) => x.challengeId),
+    clientSame.map((x) => x.challenge.id),
+    'Client & server deterministic challenge schedules must match 100%'
+  );
+
+  // 0-Token JS Challenge Evaluator + Custom Idea helper
+  const customCard = buildCustomTopicCard('Living abroad vs staying near family');
+  assert.ok(customCard.id.startsWith('custom-') && customCard.ideaPrompt?.includes('abroad'));
+  const tabooCh = CLIENT_CHALLENGE_MATRIX.find((c) => c.id === 'taboo_single')!;
+  const powerCh = CLIENT_CHALLENGE_MATRIX.find((c) => c.id === 'power_word')!;
+  const openCh = CLIENT_CHALLENGE_MATRIX.find((c) => c.id === 'open_wh')!;
+  const coffeeRef = { ...VOX_TOPIC_DECK.find((t) => t.id === 'coffee-shop')!, tabooWords: ['coffee', 'good'], targetWords: ['atmosphere', 'focus'] };
+  assert.equal(evaluateLocalChallenge({ challenge: tabooCh, role: 'asker', text: 'Do you drink coffee daily?', topic: coffeeRef }).passed, false);
+  assert.equal(evaluateLocalChallenge({ challenge: tabooCh, role: 'asker', text: 'Why do people visit cafes?', topic: coffeeRef }).passed, true);
+  assert.equal(evaluateLocalChallenge({ challenge: powerCh, role: 'asker', text: 'What makes the atmosphere cozy?', topic: coffeeRef }).passed, true);
+  assert.equal(evaluateLocalChallenge({ challenge: openCh, role: 'asker', text: 'Why do you prefer espresso?', topic: coffeeRef }).passed, true);
+  assert.equal(evaluateLocalChallenge({ challenge: openCh, role: 'asker', text: 'Do you prefer espresso?', topic: coffeeRef }).passed, false);
 
   // ============================================================================
   // 2) HLR Enum Exact Parity (Client <-> Worker <-> tgcloud)
@@ -262,12 +355,12 @@ async function main(): Promise<void> {
   assert.equal(auditBody.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
   assert.equal('thinkingBudget' in auditBody.generationConfig.thinkingConfig, false);
   assert.equal(auditBody.generationConfig.temperature, 0);
-  assert.equal(auditBody.generationConfig.maxOutputTokens, 360);
+  assert.equal(auditBody.generationConfig.maxOutputTokens, 390);
   assert.equal(auditBody.generationConfig.responseMimeType, 'application/json');
   assert.ok('inline_data' in auditBody.contents[0].parts[0], 'Audio inline_data MUST come FIRST before writtenText');
   assert.equal(Object.keys(AUDIT_RESPONSE_SCHEMA.properties)[0], 'tr', 'tr MUST be first property in AUDIT_RESPONSE_SCHEMA');
   assert.equal(AUDIT_RESPONSE_SCHEMA.required[0], 'tr', 'tr MUST be first required field in AUDIT_RESPONSE_SCHEMA');
-  assert.ok('ql' in AUDIT_RESPONSE_SCHEMA.properties && 'pw' in AUDIT_RESPONSE_SCHEMA.properties, 'Schema MUST include ql and pw');
+  assert.ok('ql' in AUDIT_RESPONSE_SCHEMA.properties && 'pw' in AUDIT_RESPONSE_SCHEMA.properties && 'ch' in AUDIT_RESPONSE_SCHEMA.properties && 'cn' in AUDIT_RESPONSE_SCHEMA.properties, 'Schema MUST include ql, pw, ch, cn');
   assert.equal('sc' in AUDIT_RESPONSE_SCHEMA.properties, false, 'sc MUST be computed deterministically in Worker code');
   assert.equal(DEFAULT_MAX_AUDIO_BYTES, 262_144, 'Worker MAX_AUDIO_BYTES must be 256 KB');
   assert.equal(VOX_MAX_AUDIO_BYTES, 262_144, 'Client VOX_MAX_AUDIO_BYTES must be 256 KB');
@@ -364,8 +457,27 @@ async function main(): Promise<void> {
     { role: 'asker', wpm: 126, writtenText: 'whot the tapye of expresso do you likid ?' }
   );
   assert.equal(denseBroken.fx.length, 5, 'Worker must preserve up to 6 fx pairs including (remove)');
+  assert.equal(denseBroken.ql, 1, 'Dense error / wr<=45 turn MUST force ql=1 (never L3 Clear Open)');
   assert.ok(denseBroken.wr <= 45, `Dense error turn must cap wr <= 45, got ${denseBroken.wr}`);
   assert.ok(denseBroken.sc <= 55, `Dense error turn must cap sc <= 55, got ${denseBroken.sc}`);
+
+  // Revision 33: Challenge bonus (+10 & coinMult) vs miss cap (task <= 50, coinMult=1.0)
+  const chCleared = normalizeAuditPayload(
+    { tr: 'What did you drink yesterday', wr: 88, sp: 88, tp: 90, qa: 0, vm: 95, ql: 3, pw: [], fx: [], up: '', nt: '', nc: 'praise', er: [], ch: 1, cn: '' },
+    true,
+    { role: 'asker', wpm: 128, writtenText: 'What did you drink yesterday?', challenge: { id: 'past_memory', title: 'Past Memory', tier: 2, rule: 'Past Simple', verifier: 'gemini', localPass: true, coinMult: 1.15 } }
+  );
+  assert.equal(chCleared.ch?.cleared, true);
+  assert.equal(chCleared.ch?.bonusPts, 10);
+  assert.equal(chCleared.ch?.coinMult, 1.15);
+  const chMissed = normalizeAuditPayload(
+    { tr: 'What do you drink', wr: 90, sp: 90, tp: 95, qa: 0, vm: 95, ql: 3, pw: [], fx: [], up: '', nt: '', nc: 'task', er: [], ch: 0, cn: 'Use Past Simple' },
+    true,
+    { role: 'asker', wpm: 128, writtenText: 'What do you drink?', challenge: { id: 'past_memory', title: 'Past Memory', tier: 2, rule: 'Past Simple', verifier: 'gemini', localPass: true, coinMult: 1.15 } }
+  );
+  assert.equal(chMissed.ch?.cleared, false);
+  assert.ok(chMissed.tp <= 50, `Challenge miss must cap taskScore <= 50, got ${chMissed.tp}`);
+  assert.equal(chMissed.ch?.coinMult, 1.0, 'Challenge miss must reset coinMult to 1.0');
   const densityOnly = computeDeterministicAuditScore({
     role: 'asker',
     wr: 80,
@@ -395,6 +507,255 @@ async function main(): Promise<void> {
   });
   assert.ok(l2ClosedCap.overall <= 75, `Asker L2 closed question must cap sc <= 75, got ${l2ClosedCap.overall}`);
 
+  // ============================================================================
+  // Revision 34: All 5 Evaluation Logic Precision Fixes
+  // ============================================================================
+  // 1) Closed Yes/No auxiliary opener cap (ql <= 2, NEVER L3 Clear Open)
+  assert.equal(isClosedYesNoQuestion('Did you like coffee?'), true);
+  assert.equal(isClosedYesNoQuestion('What do you usually drink?'), false);
+  const closedForced = normalizeAuditPayload(
+    {
+      tr: 'did you like coffee when you were younger',
+      wr: 92,
+      sp: 90,
+      tp: 95,
+      qa: 0,
+      vm: 96,
+      ql: 3, // Gemini wrongly claimed L3 Clear Open
+      pw: [],
+      fx: [],
+      up: 'Did you usually like coffee when you were younger?',
+      nt: 'Add a frequency word for the challenge.',
+      nc: 'task',
+      er: [],
+      ch: 0,
+      cn: '',
+    },
+    true,
+    {
+      role: 'asker',
+      wpm: 115,
+      writtenText: 'did you like coffee when you were younger?',
+      challenge: {
+        id: 'everyday_habit',
+        title: 'Everyday Habit',
+        tier: 1,
+        rule: 'Use a frequency word (usually, often, always, every day).',
+        verifier: 'js',
+        localPass: false,
+        coinMult: 1.0,
+      },
+    }
+  );
+  assert.equal(closedForced.ql, 2, 'Clean Yes/No question MUST cap at ql=2 (never L3) and NOT falsely trigger L1 density cap');
+  assert.ok(closedForced.tp <= 50, 'Missed Everyday Habit must cap tp <= 50');
+  assert.ok(closedForced.sc <= 75, 'Asker L2 closed question must cap sc <= 75');
+  assert.ok(/usually/i.test(closedForced.ch?.note || ''), `Expected specific Everyday Habit note, got "${closedForced.ch?.note}"`);
+  assert.ok(!/rule not met/i.test(closedForced.ch?.note || ''), 'Generic "Rule not met." MUST be eliminated');
+
+  // 2) Exact Rev 33 regression case: "did you like the cofe whan your yuonger ?"
+  const rev33Regression = normalizeAuditPayload(
+    {
+      tr: 'did you like coffee when you were younger',
+      wr: 60,
+      sp: 80,
+      tp: 90,
+      qa: 0,
+      vm: 82,
+      ql: 3,
+      pw: ['cofe', 'whan'], // Spelling typos wrongly leaked into pw!
+      fx: ['the->(remove)', 'cofe->coffee'], // Deliberately under-reported fx to prove LCS density catch
+      up: 'Did you usually like coffee when you were younger?',
+      nt: 'Check spelling and grammar carefully.',
+      nc: 'pronunciation',
+      er: ['spelling'],
+      ch: 0,
+      cn: 'Rule not met.',
+    },
+    true,
+    {
+      role: 'asker',
+      wpm: 95,
+      writtenText: 'did you like the cofe whan your yuonger ?',
+      challenge: {
+        id: 'everyday_habit',
+        title: 'Everyday Habit',
+        tier: 1,
+        rule: 'Use a frequency word (usually, often, always, every day).',
+        verifier: 'js',
+        localPass: false,
+        coinMult: 1.0,
+      },
+    }
+  );
+  assert.ok(computeLcsEditStats('did you like the cofe whan your yuonger ?', 'Did you usually like coffee when you were younger?').editCount >= 5);
+  assert.equal(rev33Regression.ql, 1, 'Regression case MUST force ql=1 (L1 Broken)');
+  assert.ok(rev33Regression.wr <= 45, `Regression case must cap wr <= 45, got ${rev33Regression.wr}`);
+  assert.ok(rev33Regression.sc <= 55, `Regression case must cap sc <= 55, got ${rev33Regression.sc}`);
+  assert.ok(rev33Regression.tp <= 50, `Regression case must cap tp <= 50, got ${rev33Regression.tp}`);
+  assert.deepEqual(rev33Regression.pw, [], `Spelling typos MUST be stripped from pw, got ${rev33Regression.pw.join(',')}`);
+  assert.equal(rev33Regression.nc, 'spelling', 'Leaked pronunciation note on empty pw + spelling MUST reclassify to spelling');
+  assert.ok(!/check spelling and grammar carefully/i.test(rev33Regression.nt), `Generic writing note must be replaced, got "${rev33Regression.nt}"`);
+  assert.ok(/usually/i.test(rev33Regression.ch?.note || ''), `Expected specific challenge fail hint, got "${rev33Regression.ch?.note}"`);
+
+  // Verify pw filter keeps genuine mispronounced standard English words in `up`
+  assert.deepEqual(
+    filterPronunciationWords({
+      pwRaw: ['cofe', 'younger'],
+      fx: ['cofe->coffee', 'whan->when'],
+      modelText: 'Did you usually like coffee when you were younger?',
+      transcript: 'did you like coffee when you were younger',
+    }),
+    ['younger']
+  );
+
+  // 3) Inline Diff shows added words (+you +were) AND Speaking Check does NOT penalize clean you/were
+  const rev34Diff = buildInlineWritingDiff(
+    'did you like the cofe whan your yuonger ?',
+    'Did you usually like coffee when you were younger?',
+    [
+      { wrong: 'the', fix: '' },
+      { wrong: 'cofe', fix: 'coffee' },
+      { wrong: 'whan', fix: 'when' },
+      { wrong: 'your', fix: 'you were' },
+      { wrong: 'yuonger', fix: 'younger' },
+    ]
+  );
+  const addedDiffWords = rev34Diff.filter((t) => t.kind === 'add').map((t) => t.text);
+  assert.ok(addedDiffWords.includes('you') && addedDiffWords.includes('were'), `Inline diff MUST include +you and +were, got ${JSON.stringify(rev34Diff)}`);
+  assert.equal(rev34Diff.find((t) => t.text === 'the')?.kind, 'remove');
+
+  const rev34SpeakingChecks = buildSpeakingWordChecks(
+    'did you like coffee when you were younger',
+    'did you like the cofe whan your yuonger ?',
+    [
+      { wrong: 'the', fix: '' },
+      { wrong: 'cofe', fix: 'coffee' },
+      { wrong: 'whan', fix: 'when' },
+      { wrong: 'your', fix: 'you were' },
+      { wrong: 'yuonger', fix: 'younger' },
+    ],
+    ['cofe', 'whan'],
+    'Did you usually like coffee when you were younger?'
+  );
+  assert.ok(rev34SpeakingChecks.every((c) => c.status === 'clear'), `Clean read-aloud must mark ALL 8 words clear (no red +you/+were, no missed "usually"): ${JSON.stringify(rev34SpeakingChecks)}`);
+  assert.equal(rev34SpeakingChecks.length, 8);
+
+  // 4) JS challenge rule must also reach Gemini prompt so Model Question complies with challenge
+  const jsChBody = buildAuditRequestBody({
+    role: 'asker',
+    topicTitle: 'Coffee Shop',
+    writtenText: 'did you like coffee?',
+    challengeRule: 'Use a frequency word (usually, often, always, every day).',
+    durationSec: 3.0,
+    wpm: 110,
+    audioBytes: new Uint8Array(2048),
+    audioMime: 'audio/webm',
+  });
+  const jsChTextPart = jsChBody.contents[0].parts.find((p) => 'text' in p) as { text?: string };
+  assert.ok(jsChTextPart?.text?.includes('challenge:Use a frequency word'), 'Challenge rule MUST be sent to Gemini so Model Question obeys it');
+
+  // ============================================================================
+  // Revision 35: Gibberish Pre-Gate, No Challenge Bonus on Junk, Answerer Model Answer
+  // ============================================================================
+  // 1) Gibberish detector catches "yes i study ??? avhah jh jh" (and keeps real English safe)
+  assert.ok(countGibberishTokens('yes i study ??? avhah jh jh') >= 2);
+  assert.equal(isGibberishText('yes i study ??? avhah jh jh'), true);
+  const junkGate = runZeroTokenPreGate({
+    ...baseReq,
+    role: 'answerer',
+    questionContext: 'What type of espresso do you like?',
+    writtenText: 'yes i study ??? avhah jh jh',
+  });
+  assert.ok(
+    junkGate?.preGateRejected && junkGate.taskNote === 'Please write a real English sentence before locking.',
+    `Pre-Gate MUST reject gibberish sentence cleanly, got ${JSON.stringify(junkGate)}`
+  );
+  assert.equal(isGibberishText('I think English grammar strengthens writing skills through daily practice.'), false);
+  assert.equal(isGibberishText('Yes, I drink tea at 7 pm with Dr. Smith in the UK.'), false);
+
+  // 2) Strict academic challenge guard: NEVER grant Challenge Cleared (+10) to low-writing/gibberish turns
+  const junkChallengeBlocked = normalizeAuditPayload(
+    {
+      tr: 'yes i study avhah',
+      wr: 35,
+      sp: 60,
+      tp: 40,
+      qa: 40,
+      vm: 50,
+      ql: 1,
+      pw: [],
+      fx: ['avhah->(remove)', 'jh->(remove)'],
+      up: 'Yes, I usually study English at a quiet coffee shop.',
+      nt: 'Write a real English answer.',
+      nc: 'grammar',
+      er: ['incomplete_sentence'],
+      ch: 1,
+      cn: '',
+    },
+    true,
+    {
+      role: 'answerer',
+      wpm: 110,
+      writtenText: 'yes i study ??? avhah jh jh',
+      challenge: {
+        id: 'personal_angle',
+        title: 'Personal Angle',
+        tier: 1,
+        rule: 'Include I or my.',
+        verifier: 'js',
+        localPass: true,
+        coinMult: 1.0,
+      },
+    }
+  );
+  assert.equal(junkChallengeBlocked.ch?.cleared, false, 'Gibberish/broken answer with "i" MUST NOT earn Challenge Cleared (+10)');
+  assert.equal(junkChallengeBlocked.ch?.bonusPts, 0);
+
+  // 3) Answerer MUST still receive a complete Model Answer (>= 6 words) even when incomplete_sentence is set
+  const answererModelKept = adaptGeminiAuditToTurnResponse(
+    {
+      sc: 45,
+      wr: 40,
+      sp: 70,
+      tp: 60,
+      qa: 55,
+      vm: 75,
+      ql: 1,
+      pw: [],
+      fx: [],
+      up: 'Yes, I usually study English at a quiet coffee shop.',
+      tr: 'yes i study',
+      nt: 'Expand your answer with a full sentence.',
+      er: ['incomplete_sentence'],
+    },
+    { ...baseReq, role: 'answerer', writtenText: 'yes i study' }
+  );
+  assert.equal(
+    answererModelKept.suggestedUpgrade,
+    'Yes, I usually study English at a quiet coffee shop.',
+    'Complete Model Answer MUST NOT be suppressed on incomplete_sentence'
+  );
+
+  // 4) Inline diff collapses redundant remove+add of same word & strikes out gibberish when modelText is absent
+  const gibDiffNoModel = buildInlineWritingDiff('yes i study ??? avhah jh jh', null, []);
+  assert.equal(gibDiffNoModel.find((t) => t.text === 'avhah')?.kind, 'remove');
+  assert.ok(gibDiffNoModel.filter((t) => t.text === 'jh').every((t) => t.kind === 'remove'), 'Gibberish "jh jh" MUST render red strikethrough, never black');
+  const collapsedDiff = buildInlineWritingDiff('yes i study ??? avhah', 'Yes, I usually study English at home.', []);
+  const studyToks = collapsedDiff.filter((t) => t.text === 'study');
+  assert.equal(studyToks.length, 1, 'Inline diff must never repeat study remove + add');
+  assert.equal(studyToks[0].kind, 'ok');
+
+  // 5) Speaking Check NEVER colors gibberish "avhah" green
+  const gibSpk = buildSpeakingWordChecks(
+    'yes i study avhah',
+    'yes i study avhah',
+    [],
+    [],
+    'Yes, I usually study English at home.'
+  );
+  assert.equal(gibSpk.find((c) => c.text.includes('avhah'))?.status, 'extra', 'Gibberish "avhah" MUST NOT render green in Speaking Check');
+
   // Speech Span WPM (trims leading/trailing silence, keeps natural internal pauses)
   const spanSec = computeSpeechSpanSec(2000, 6500, 8.5);
   assert.ok(spanSec >= 4.5 && spanSec <= 4.65, `Expected ~4.58s speech span, got ${spanSec}`);
@@ -423,14 +784,15 @@ async function main(): Promise<void> {
   assert.equal(inlineDiff.find((t) => t.text === 'expresso')?.kind, 'spelling');
   assert.equal(inlineDiff.find((t) => t.text === 'expresso')?.fix, 'espresso');
 
-  // Speaking Check displays ONLY clean standard English words from tr (ZERO whot/likid green!)
+  // Speaking Check displays ONLY clean standard English words from tr AND excludes deleted "the"
   const spkChecks = buildSpeakingWordChecks(
     'What type of espresso do you like?',
     'whot the tapye of expresso do you likid ?',
     [{ wrong: 'whot', fix: 'what' }, { wrong: 'the', fix: '' }, { wrong: 'tapye', fix: 'type' }, { wrong: 'likid', fix: 'like' }],
-    []
+    [],
+    'What type of espresso do you like?'
   );
-  assert.ok(spkChecks.every((c) => !['whot', 'tapye', 'expresso', 'likid'].includes(c.text)), 'Speaking Check MUST NOT display misspelled written words');
+  assert.ok(spkChecks.every((c) => !['whot', 'tapye', 'expresso', 'likid', 'the'].includes(c.text)), 'Speaking Check MUST NOT display misspelled written words or deleted "the"');
   assert.ok(spkChecks.every((c) => c.status === 'clear'), 'Clean read-aloud of typo text must show all clear standard words');
 
   // Ordered LCS Alignment: zero double jeopardy on spelling fixes + detects repeated extras
@@ -534,10 +896,10 @@ async function main(): Promise<void> {
   assert.ok(
     voiceCapSrc.includes('MediaRecorder') &&
       voiceCapSrc.includes('cloneLocalMicTrack') &&
-      voiceCapSrc.includes('cloned.enabled = true') &&
+      voiceCapSrc.includes('track.enabled = true') &&
       voiceCapSrc.includes('fftSize = 256') &&
       voiceCapSrc.includes('VOX_MIN_VOICED_MS = 450'),
-    'voiceCapture.ts must use MediaRecorder + cloned.enabled=true + fftSize=256 + 450ms gate'
+    'voiceCapture.ts must use MediaRecorder + enabled fresh/live mic + fftSize=256 + 450ms gate'
   );
   assert.ok(!/SpeechRecognition|webkitSpeechRecognition|estimatePitchF0Hz|BiquadFilter/.test(voiceCapSrc), 'voiceCapture.ts must have ZERO SpeechRecognition/F0/BiquadFilter');
 
@@ -548,18 +910,50 @@ async function main(): Promise<void> {
   assert.ok(appSrc31.includes('!inActiveMatch &&') && appSrc31.includes('onMatchActiveChange={setInActiveMatch}'), 'App.tsx must hide BottomNav during active VoxDuel/GhostDuel');
 
   const indexSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
-  assert.ok(indexSrc.includes('auditTurnAsync(') && indexSrc.includes('loadTopics500Lazy()') && indexSrc.includes('isCapturedAudioValid(') && !indexSrc.includes('warmVoxAuditWorker'));
+  assert.ok(indexSrc.includes('auditTurnAsync(') && indexSrc.includes('loadTopics150Lazy()') && indexSrc.includes('isCapturedAudioValid(') && !indexSrc.includes('warmVoxAuditWorker'));
   const lobbySrc = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
-  assert.ok(lobbySrc.includes('loadTopics500Lazy()') && !lobbySrc.includes('warmVoxAuditWorker'));
+  assert.ok(lobbySrc.includes('loadTopics150Lazy()') && !lobbySrc.includes('warmVoxAuditWorker'));
 
   const askerViewSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AskerStageView.tsx'), 'utf8'));
   assert.ok(!askerViewSrc.includes('advanceTeleprompterCursor'), 'AskerStageView must NOT fake word highlighting from RMS loudness');
   assert.ok(askerViewSrc.includes('3 Results') && !askerViewSrc.includes('3 Audit') && askerViewSrc.includes('Retake') && !askerViewSrc.includes('liveTranscript'));
-  assert.ok(askerViewSrc.includes('formatSkillLabel(') && askerViewSrc.includes('Evaluation Unavailable') && askerViewSrc.includes('Try Again') && askerViewSrc.includes('onContinue={onCompleteTurn}'));
+  assert.ok(askerViewSrc.includes('formatSkillLabel(') && askerViewSrc.includes('EvaluationLoadingCard') && askerViewSrc.includes('onContinue={onCompleteTurn}'));
+  assert.ok(askerViewSrc.includes('/ 26 words') && askerViewSrc.includes('whitespace-normal break-words'), 'AskerStageView must show explicit words counter and unclipped challenge text');
 
   const answererViewSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/AnswererStageView.tsx'), 'utf8'));
-  assert.ok(answererViewSrc.includes('3 Results') && !answererViewSrc.includes('3 Audit') && answererViewSrc.includes('wordCount >= 6') && answererViewSrc.includes('onContinue={onCompleteTurn}'));
+  assert.ok(answererViewSrc.includes('3 Results') && !answererViewSrc.includes('3 Audit') && answererViewSrc.includes('wordCount >= 6') && answererViewSrc.includes('EvaluationLoadingCard') && answererViewSrc.includes('onContinue={onCompleteTurn}'));
   assert.ok(answererViewSrc.includes('Retake') && !answererViewSrc.includes('liveTranscript') && !answererViewSrc.includes('Preview'));
+  assert.ok(answererViewSrc.includes('/ 35 words') && answererViewSrc.includes('whitespace-normal break-words'), 'AnswererStageView must show explicit words counter and unclipped challenge text');
+
+  // Revision 34.1: GPU-only EvaluationLoadingCard + MatchFinishView & PlayerAvatar fixes
+  const evalCardSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/EvaluationLoadingCard.tsx'), 'utf8'));
+  assert.ok(
+    evalCardSrc.includes('Evaluating Your Question') &&
+      evalCardSrc.includes('Evaluating Your Answer') &&
+      evalCardSrc.includes('Listening to your voice') &&
+      evalCardSrc.includes('Checking grammar & challenge') &&
+      evalCardSrc.includes('Preparing your scorecard') &&
+      evalCardSrc.includes('Evaluation Unavailable') &&
+      evalCardSrc.includes('Try Again') &&
+      !/requestAnimationFrame|backdrop-blur|backdropFilter/.test(evalCardSrc),
+    'EvaluationLoadingCard must be shared, role-aware, GPU-only (zero rAF / zero backdrop-blur)'
+  );
+
+  const avatarSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/PlayerAvatar.tsx'), 'utf8'));
+  assert.ok(avatarSrc.includes("replace(/\\([^)]*\\)/g, ' ')"), 'PlayerAvatar.getInitials must strip parenthetical tags so (Ghost) never becomes A(');
+
+  const finishSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/MatchFinishView.tsx'), 'utf8'));
+  assert.ok(
+    finishSrc.includes('Math.min(rawChCleared, computedChTotal)') &&
+      finishSrc.includes('safe-area-inset-bottom') &&
+      finishSrc.includes('divide-x divide-[#E2E8F0]') &&
+      finishSrc.includes('cleanOpponentDisplayName') &&
+      finishSrc.includes('Rounds Played:') &&
+      !finishSrc.includes('Rematch (Same Rules)') &&
+      !finishSrc.includes('Est. Band') &&
+      !/backdrop-blur|backdropFilter/.test(finishSrc),
+    'MatchFinishView must fix challenge denominator, safe-area footer, Ghost name/stats, remove duplicate Est. Band, and use Luminous Slate'
+  );
 
   const watcherViewSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/WatcherStageView.tsx'), 'utf8'));
   assert.ok(watcherViewSrc.includes('3 Results') && !watcherViewSrc.includes('3 Audit') && !watcherViewSrc.includes('actorTranscriptPreview'));
@@ -579,6 +973,8 @@ async function main(): Promise<void> {
       verdictSrc.includes('L4 Academic') &&
       verdictSrc.includes('buildInlineWritingDiff') &&
       verdictSrc.includes('buildSpeakingWordChecks') &&
+      verdictSrc.includes("tok.kind === 'add'") &&
+      verdictSrc.includes('divide-x divide-[#E2E8F0]') &&
       verdictSrc.includes('failedSkills.length === 0') &&
       verdictSrc.includes('formatNonSpeechTranscript(') &&
       !verdictSrc.includes('Asker Verdict') &&
@@ -592,21 +988,501 @@ async function main(): Promise<void> {
   assert.ok(
     !ghostShellSrc.includes('liveTranscript') &&
       !ghostShellSrc.includes('Ready for Stage 2: Answer the Ghost') &&
-      ghostShellSrc.includes("phase === 'ASKER_AUDIT' ? 0"),
-    'GhostDuelShell must suppress premature scoreboard score jump during audit and drop redundant Ready for Stage 2 strip'
+      ghostShellSrc.includes("phase === 'ASKER_AUDIT' ? 0") &&
+      ghostShellSrc.includes('Target B') &&
+      !ghostShellSrc.includes("`${ghost.ownerDisplayName}'s Ghost`"),
+    'GhostDuelShell must suppress premature score, label Target B6.0, and never repeat Ghost\'s Ghost'
   );
 
-  // Verify zero backdrop-blur inside VoxDuel active stages & VoiceGlassDock
+  // Revision 35 UI & copy checks across Answerer, RoundVerdict, MatchFinish, Arena, ProfileHub
+  assert.ok(!answererViewSrc.includes('autoFocus') && answererViewSrc.includes('cleanAskerDisplayLabel'), 'AnswererStageView must remove autoFocus and dedupe Ghost label');
+  assert.ok(verdictSrc.includes('|| isIncompleteAnswer'), 'RoundVerdictView must display Model Answer for incomplete Answerer turns when upgradeText exists');
+  assert.ok(finishSrc.includes("'Opponent led'") && !finishSrc.includes("'Trail'"), 'MatchFinishView must clarify Opponent led instead of Trail');
+  const arenaSrc35 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/ArenaTab.tsx'), 'utf8'));
+  assert.ok(arenaSrc35.includes('150 Ideas') && arenaSrc35.includes('20 Challenges') && !arenaSrc35.includes('500 Topics') && !/backdrop-blur|backdropFilter/.test(arenaSrc35), 'ArenaTab must replace 500 Topics with 150 Ideas · 20 Challenges and drop backdrop-blur');
+  const profileSrc35 = fs.readFileSync(path.join(ROOT, 'src/components/ProfileHub.tsx'), 'utf8');
+  assert.ok(profileSrc35.includes('divide-x') && profileSrc35.includes('Rev 35'), 'ProfileHub must use Luminous Slate divide-x stats');
+
+  // ============================================================================
+  // Revision 36: Full Deterministic 3-Round 1v1 Server-Authoritative FSM Simulation
+  // ============================================================================
+  const simNow0 = 1_800_000_000_000;
+  const hostId = '1001';
+  const guestId = '2002';
+  const simManifest = buildMatchManifest({
+    roomCode: 'SIM36X',
+    seed: 202636,
+    seats: [hostId, guestId],
+    totalRounds: 3,
+    roleMode: 'one_by_one',
+    paceMode: 'classic',
+    ladderMode: 'standard',
+    createdAt: simNow0,
+  });
+  assert.equal(simManifest.totalRounds, 3);
+  assert.deepEqual(
+    simManifest.schedule.map((s: { challengeTier: number }) => s.challengeTier),
+    [1, 2, 4],
+    '3-round standard ladder must escalate [1, 2, 4]'
+  );
+
+  // 1) LOBBY_READY -> R1 ROUND_INTRO (seq=1)
+  let ms = createInitialMatchState({ manifest: simManifest, seats: [hostId, guestId], totalRounds: 3, nowMs: simNow0 });
+  assert.equal(ms.seq, 1);
+  assert.equal(ms.roundIndex, 0);
+  assert.equal(ms.totalRounds, 3);
+  assert.equal(ms.phase, 'ROUND_INTRO');
+  const r1Asker = ms.askerId;
+  const r1Answerer = ms.answererId;
+
+  // 2) Auto-advance R1 ROUND_INTRO -> R1 ASKER_TURN on server poll after phaseEndsAt (ZERO client tap!)
+  let auto = maybeAutoAdvanceMatchState(ms, simManifest, ms.phaseEndsAt + 10);
+  assert.equal(auto.advanced, true);
+  ms = auto.state;
+  assert.equal(ms.phase, 'ASKER_TURN');
+  assert.equal(ms.seq, 2);
+
+  // 3) Asker submits turn -> R1 ASKER_RESULT with lockedQuestion persisted on server
+  let act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'submit_turn',
+    callerId: r1Asker,
+    participantIds: [hostId, guestId],
+    payload: {
+      role: 'asker',
+      expectedSeq: ms.seq,
+      lockedQuestion: 'How often do you visit a local cafe?',
+      turn: { overallScore: 84, writeScore: 88, speakScore: 80, voiceMatchPct: 92, wpm: 128, audit: { overallScore: 84, challengeOutcome: { cleared: true, coinMultiplier: 1.0 } } },
+    },
+    nowMs: ms.phaseStartedAt + 5000,
+  });
+  assert.ok(act.ok && act.changed);
+  ms = act.state!;
+  assert.equal(ms.phase, 'ASKER_RESULT');
+  assert.equal(ms.lockedQuestion, 'How often do you visit a local cafe?');
+
+  // Test one-shot Practice (+5 XP) hold extension (+12s capped <= 22s total hold)
+  const beforeExt = ms.phaseEndsAt;
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'extend_result_hold',
+    callerId: r1Asker,
+    participantIds: [hostId, guestId],
+    payload: { expectedSeq: ms.seq },
+    nowMs: ms.phaseStartedAt + 2000,
+  });
+  assert.ok(act.ok && act.changed && act.state!.phaseEndsAt > beforeExt);
+  assert.ok(act.state!.phaseEndsAt <= act.state!.phaseStartedAt + FSM_TIMING.RESULT_MAX_HOLD_MS);
+  ms = act.state!;
+
+  // Duplicate stale expectedSeq advance_phase is safely ignored (idempotent!)
+  const seqBeforeDup = ms.seq;
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'advance_phase',
+    callerId: r1Asker,
+    participantIds: [hostId, guestId],
+    payload: { expectedSeq: seqBeforeDup - 2 },
+    nowMs: ms.phaseStartedAt + 3000,
+  });
+  assert.ok(act.ok && act.idempotent && act.state!.seq === seqBeforeDup, 'Stale expectedSeq MUST be idempotent');
+
+  // 4) Advance ASKER_RESULT -> R1 ANSWERER_TURN (lockedQuestion MUST stay intact!)
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'advance_phase',
+    callerId: r1Asker,
+    participantIds: [hostId, guestId],
+    payload: { expectedSeq: ms.seq },
+    nowMs: ms.phaseStartedAt + 4000,
+  });
+  assert.ok(act.ok && act.changed);
+  ms = act.state!;
+  assert.equal(ms.phase, 'ANSWERER_TURN');
+  assert.equal(ms.lockedQuestion, 'How often do you visit a local cafe?');
+
+  // 5) Answerer submits turn -> R1 ANSWERER_RESULT (roundHistory populated!)
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'submit_turn',
+    callerId: r1Answerer,
+    participantIds: [hostId, guestId],
+    payload: {
+      role: 'answerer',
+      expectedSeq: ms.seq,
+      turn: { overallScore: 79, writeScore: 82, speakScore: 76, voiceMatchPct: 88, wpm: 122, audit: { overallScore: 79, challengeOutcome: { cleared: true, coinMultiplier: 1.0 } } },
+    },
+    nowMs: ms.phaseStartedAt + 8000,
+  });
+  assert.ok(act.ok && act.changed);
+  ms = act.state!;
+  assert.equal(ms.phase, 'ANSWERER_RESULT');
+  assert.equal(ms.roundHistory.length, 1);
+
+  // 6) Advance -> R1 ROUND_SUMMARY -> Ready gate (1/2 waits, 2/2 enters R2 with swapped roles & Tier 2!)
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'advance_phase',
+    callerId: r1Answerer,
+    participantIds: [hostId, guestId],
+    payload: { expectedSeq: ms.seq },
+    nowMs: ms.phaseStartedAt + 3000,
+  });
+  ms = act.state!;
+  assert.equal(ms.phase, 'ROUND_SUMMARY');
+  assert.equal(ms.readyUserIds.length, 0);
+
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'ready_next_round',
+    callerId: hostId,
+    participantIds: [hostId, guestId],
+    payload: { roundIndex: 0 },
+    nowMs: ms.phaseStartedAt + 1000,
+  });
+  ms = act.state!;
+  assert.equal(ms.phase, 'ROUND_SUMMARY', '1/2 ready MUST wait for opponent or 12s auto-timer');
+  assert.equal(ms.readyUserIds.length, 1);
+
+  act = applyMatchAction({
+    state: ms,
+    manifest: simManifest,
+    action: 'ready_next_round',
+    callerId: guestId,
+    participantIds: [hostId, guestId],
+    payload: { roundIndex: 0 },
+    nowMs: ms.phaseStartedAt + 1500,
+  });
+  ms = act.state!;
+  assert.equal(ms.phase, 'ROUND_INTRO', '2/2 ready MUST immediately advance to Round 2 ROUND_INTRO');
+  assert.equal(ms.roundIndex, 1);
+  assert.equal(ms.askerId, r1Answerer, 'Round 2 MUST swap roles (Asker <-> Answerer)');
+  assert.equal(ms.answererId, r1Asker);
+  assert.equal(ms.challengeTier, 2, 'Round 2 MUST escalate to Tier 2');
+  assert.equal(ms.lockedQuestion, '', 'Round 2 MUST clear previous lockedQuestion');
+
+  // 7) Complete R2 & R3 purely via server auto-advance timers -> MATCH_FINISH (zero deadlock!)
+  let hops = 0;
+  while (ms.phase !== 'MATCH_FINISH' && hops < 30) {
+    auto = maybeAutoAdvanceMatchState(ms, simManifest, ms.phaseEndsAt + 1);
+    assert.ok(auto.advanced, `Server auto-advance stalled at phase=${ms.phase}, round=${ms.roundIndex}`);
+    ms = auto.state;
+    hops += 1;
+  }
+  assert.equal(ms.phase, 'MATCH_FINISH', 'Match MUST terminate cleanly at MATCH_FINISH');
+  assert.equal(ms.roundHistory.length, 3, 'All 3 rounds must persist in roundHistory');
+  assert.equal(ms.phaseEndsAt, 0);
+
+  // Static UI checks for Revision 36
+  const introSrc36 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundIntroView.tsx'), 'utf8');
+  assert.ok(introSrc36.includes('Starting Round') && introSrc36.includes('phaseEndsAt'), 'RoundIntroView must show live server-synced countdown');
+  const clashSrc36 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundClashView.tsx'), 'utf8');
+  assert.ok(clashSrc36.includes('/2 Ready') && clashSrc36.includes('nextRoundPreview') && !/backdrop-blur|backdropFilter/.test(stripComments(clashSrc36)), 'RoundClashView must render Luminous Slate next-round ready gate');
+  const voxIdx36 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8');
+  assert.ok(voxIdx36.includes('sendMatchAction(') && voxIdx36.includes('applyServerMatchState') && voxIdx36.includes('Ready for Round'), 'VoxDuel index.tsx must drive 1v1 from ServerMatchState');
+  assert.equal(fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/matchAction.js')), true);
+
+  // ============================================================================
+  // Revision 37: iOS Recording Safety + Results Diff/Zero Guard + Topic Picker/Reel
+  // ============================================================================
+  const vcSrc37 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/voiceCapture.ts'), 'utf8');
+  assert.ok(
+    vcSrc37.includes('preferFreshMic') &&
+      vcSrc37.includes('useSingleContainer') &&
+      vcSrc37.includes('sawAnySampleDelta') &&
+      vcSrc37.includes('analyserFailed = true') &&
+      vcSrc37.includes('recorder.start()'),
+    'voiceCapture.ts must use iOS single-container MP4 start, fresh mic priority, try/catch analyser, and suspended-ctx guard'
+  );
+  const recEngSrc56 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/voxRecorderEngine.ts'), 'utf8');
+  assert.ok(
+    recEngSrc56.includes('preferFreshMic: fresh') &&
+      recEngSrc56.includes('preClonedTrack: track') &&
+      recEngSrc56.includes('setListeningClipActive(true)') &&
+      voxIdx36.includes('startingRecordRef') &&
+      voxIdx36.includes('if (isRecordingRef.current) return;') &&
+      voxIdx36.includes('askerOriginalText'),
+    'VoxDuel + VoxRecorderEngine must lock double-taps, mute P2P TX while recording, guard vox_speak, use dual-path preClonedTrack/fresh mic, and preserve askerOriginalText'
+  );
+
+  // Regression: Screenshot 5 ("What the time do you sleep every day?" with audio:none returning wr=0, tp=0, pos_verb_slot)
+  const reg37 = normalizeAuditPayload(
+    {
+      tr: '',
+      wr: 0,
+      sp: 0,
+      tp: 0,
+      qa: 0,
+      vm: 0,
+      ql: 1,
+      pw: [],
+      fx: ['the->(remove)'],
+      up: 'what time do you sleep every day',
+      nt: 'Fix grammar: remove unnecessary article.',
+      nc: 'grammar',
+      er: ['pos_verb_slot'],
+      ch: 0,
+      cn: '',
+    },
+    false,
+    {
+      role: 'asker',
+      wpm: 0,
+      writtenText: 'What the time do you sleep every day?',
+      challenge: {
+        id: 'clean_classic',
+        title: 'Clean Classic',
+        tier: 1,
+        rule: 'Reach >= 75% writing & speaking accuracy.',
+        verifier: 'score',
+        localPass: true,
+        coinMult: 1.0,
+      },
+    }
+  );
+  assert.ok(reg37.wr >= 70 && reg37.tp >= 50 && reg37.sc > 0 && reg37.ql >= 2, `Expected non-zero text-only recovery for Screenshot 5, got wr=${reg37.wr} tp=${reg37.tp} sc=${reg37.sc} ql=${reg37.ql}`);
+  assert.equal(reg37.up, 'What time do you sleep every day?', 'Model question must be capitalized and end with ?');
+  assert.ok(reg37.er.includes('missing_article') && !reg37.er.includes('pos_verb_slot'), `Expected article skill pill instead of pos_verb_slot, got ${reg37.er.join(',')}`);
+  assert.equal(reg37.ch?.note, 'Record your voice to qualify for this bonus.', 'clean_classic with audio:none must explain missing voice');
+
+  // Verify RoundIntroView compact Luminous Slate reel + Lobby Topics domain picker
+  const matchCfgSrc37 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/matchConfig.ts'), 'utf8');
+  const lobbySrc37 = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8');
+  const shellSrc37 = fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8');
+  assert.ok(
+    introSrc36.includes('REEL_ITEM_HEIGHT = 44') &&
+      introSrc36.includes('size="md"') &&
+      introSrc36.includes('border-[#E2E8F0]') &&
+      !introSrc36.includes('shadow-[0_14px_36px'),
+    'RoundIntroView must use compact Luminous Slate layout fitting 390x844 cleanly'
+  );
+  assert.ok(
+    matchCfgSrc37.includes('TOPIC_CATEGORY_OPTIONS') &&
+      matchCfgSrc37.includes('getActiveTopicPool(') &&
+      lobbySrc37.includes('topicCategory') &&
+      lobbySrc37.includes('TOPIC_CATEGORY_OPTIONS') &&
+      shellSrc37.includes('scrollContainerRef.current.scrollTop = 0'),
+    'Topic category picker & 150-idea reel must be wired end-to-end with scrollTop reset'
+  );
+
+  // ============================================================================
+  // Revision 37.1: Exclusive 1v1 Mic Handoff + watches->watches Diff Regression
+  // ============================================================================
+  const watchesDiff = buildInlineWritingDiff(
+    'Do like to buy smart watches or old nrml watches?',
+    'What do you prefer to buy, smart watches or normal watches?',
+    [
+      { wrong: 'watches,', fix: 'watches' },
+      { wrong: 'watches?', fix: 'watches' },
+      { wrong: 'nrml', fix: 'normal' },
+    ]
+  );
+  const selfPills = watchesDiff.filter(
+    (t) =>
+      (t.kind === 'spelling' || t.kind === 'replace') &&
+      t.fix !== undefined &&
+      t.text.toLowerCase() === t.fix.toLowerCase()
+  );
+  assert.equal(selfPills.length, 0, `MUST emit ZERO self-replacement pills (watches->watches), got: ${JSON.stringify(selfPills)}`);
+  assert.ok(
+    watchesDiff.some((t) => t.kind === 'ok' && t.text === 'watches'),
+    'Clean repeated "watches" tokens must render ok'
+  );
+
+  const rtcSrc371 = fs.readFileSync(path.join(ROOT, 'src/games/voice/webrtcEngine.ts'), 'utf8');
+  const provSrc371 = fs.readFileSync(path.join(ROOT, 'src/games/voice/VoiceSessionProvider.tsx'), 'utf8');
+  assert.ok(
+    rtcSrc371.includes('async suspendLocalMicForCapture()') &&
+      rtcSrc371.includes('async resumeLocalMicAfterCapture()') &&
+      rtcSrc371.includes('sender.replaceTrack(null)') &&
+      provSrc371.includes('suspendLocalMicForCapture') &&
+      provSrc371.includes('resumeLocalMicAfterCapture'),
+    'webrtcEngine + VoiceSessionProvider must expose suspendLocalMicForCapture & resumeLocalMicAfterCapture'
+  );
+  assert.ok(
+    vcSrc37.includes('VOX_MIC_START_TIMEOUT_MS = 3500') &&
+      vcSrc37.includes('MIC_TIMEOUT') &&
+      vcSrc37.includes('MIC_BUSY') &&
+      vcSrc37.includes('MIC_DENIED') &&
+      vcSrc37.includes('REC_NOT_RECORDING') &&
+      vcSrc37.includes('REC_EMPTY') &&
+      vcSrc37.includes("recorder.state !== 'recording'"),
+    'voiceCapture.ts must gate on recorder.state === recording with 3.5s timeout & diagnostic codes'
+  );
+  assert.ok(
+    recEngSrc56.includes('await opts.suspendLocalMicForCapture()') &&
+      recEngSrc56.includes('resumeWebRtcFn?.()') &&
+      voxIdx36.includes('isStartingMic') &&
+      voxIdx36.includes('recordStartedAtRef') &&
+      verdictSrc.includes('No voice was recorded for this turn.'),
+    'VoxRecorderEngine + index.tsx must wire single-mic handoff fallback, Starting mic state, backup clock, and explicit No Speech note'
+  );
+
+  // ============================================================================
+  // Revision 38: Zero-Drop Dual-Source Voice Engine + Zero-Heat Cinematic Topic Draw
+  // ============================================================================
+  const mathSrc38 = fs.readFileSync(path.join(ROOT, 'src/games/voice/voiceMath.ts'), 'utf8');
+  const dockSrc38 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/VoiceGlassDock.tsx'), 'utf8'));
+  const introNoComments38 = stripComments(introSrc36);
+  const mathCode41 = stripComments(mathSrc38);
+  assert.ok(
+    mathCode41.includes('usedtx=1') &&
+      mathCode41.includes('stereo=0') &&
+      !mathCode41.includes('a=ptime:60') &&
+      !mathCode41.includes('maxplaybackrate=16000') &&
+      mathCode41.includes('useinbandfec=1') &&
+      mathCode41.includes('20_000') &&
+      rtcSrc371.includes('ev.track.onunmute') &&
+      rtcSrc371.includes('clearDisconnectedTimer') &&
+      rtcSrc371.includes('lastOfferResendAt') &&
+      rtcSrc371.includes('offerRecoveryAttempted'),
+    'Rev 41 must use native 20ms Opus framing (20 kbps mono, DTX=1), skip remote AnalyserNode hijack, hook onunmute, and fast-recover ICE disconnected'
+  );
+  assert.ok(
+    rtcSrc371.includes('analyser.fftSize = 512') &&
+      rtcSrc371.includes('new Uint8Array(new ArrayBuffer(analyser.fftSize))') &&
+      rtcSrc371.includes('this.micSuspendedForCapture') &&
+      rtcSrc371.includes('pc.onnegotiationneeded') &&
+      rtcSrc371.includes('this.broadcastVoiceLevel(0)') &&
+      rtcSrc371.includes('ch.bufferedAmount < 4096') &&
+      rtcSrc371.includes('inboundAudioLevel') &&
+      rtcSrc371.includes("iceConnectionState === 'checking'"),
+    'webrtcEngine.ts must enforce 512-sample FFT, micSuspendedForCapture guard, Zero-Freeze Tail {t:vl,l:0}, bufferedAmount<4096, stats fallback, and zero-glare retry guard'
+  );
+  assert.ok(
+    dockSrc38.includes('#0284C7') &&
+      dockSrc38.includes('#059669') &&
+      dockSrc38.includes('ringRef={selfRingRef}') &&
+      dockSrc38.includes('ringRef={peerRingRef}') &&
+      dockSrc38.includes('Mic paused') &&
+      !dockSrc38.includes('waveBarsRef') &&
+      !dockSrc38.includes('Math.sin') &&
+      !dockSrc38.includes('setState') &&
+      !/backdrop-blur|backdropFilter/.test(dockSrc38),
+    'VoiceGlassDock (Rev 40) must use pure avatar glow rings (#0284C7/#059669) with zero 14-bar waveform/Math.sin/setState/blur'
+  );
+  assert.ok(
+    !introNoComments38.includes('AudioContext') &&
+      introNoComments38.includes('haptics.tap(style)') &&
+      introNoComments38.includes("'light'") &&
+      introNoComments38.includes("'medium'") &&
+      introNoComments38.includes('onAnimationComplete') &&
+      introNoComments38.includes("reelSettled ? 'auto' : 'transform'"),
+    'RoundIntroView must use zero AudioContext, decelerating Telegram Haptics, and release willChange after settle'
+  );
+
+  // Revision 38.1: Symmetric Both-Player Wave Sync & Ring Color Match
+  assert.ok(
+    rtcSrc371.includes("reason: 'mic_up'") &&
+      rtcSrc371.includes("pc.connectionState !== 'connected' || isMicUp") &&
+      rtcSrc371.includes('this.meterFastMode = false') &&
+      rtcSrc371.includes('channel.onopen = () =>') &&
+      rtcSrc371.includes('lv > 0 || this.meterTimer === null') &&
+      rtcSrc371.includes('localMediaSourceLevel') &&
+      rtcSrc371.includes('String(pkt.senderUserId)'),
+    'webrtcEngine.ts must guarantee symmetric Guest mic_up renegotiation, meterFastMode reset, onopen wake, local stats fallback, and string peer IDs'
+  );
+  assert.ok(
+    dockSrc38.includes('ringColor="#0284C7"') &&
+      dockSrc38.includes('ringColor="#059669"') &&
+      dockSrc38.includes('onGesture') &&
+      dockSrc38.includes('fallbackMaxPeer'),
+    'VoiceGlassDock must color-match Split-Wave avatar rings (#0284C7/#059669), unlock Guest audio on gestures, and fall back to max peer level'
+  );
+
+  // Verify zero backdrop-blur inside VoxDuel active stages, VoiceGlassDock, RoomsTab, modals & GameStageShell header (Rev 38.2 cooling)
   for (const rel of [
     'src/games/cartridges/vox-duel/AskerStageView.tsx',
     'src/games/cartridges/vox-duel/AnswererStageView.tsx',
     'src/games/cartridges/vox-duel/WatcherStageView.tsx',
     'src/games/cartridges/vox-duel/RoundVerdictView.tsx',
+    'src/games/cartridges/vox-duel/RoundIntroView.tsx',
     'src/games/ui/VoiceGlassDock.tsx',
+    'src/games/ui/RoomsTab.tsx',
+    'src/games/ui/GhostPickerView.tsx',
+    'src/games/ui/PlayerProfileModal.tsx',
+    'src/games/ui/InviteGlassModal.tsx',
+    'src/games/ui/GameStageShell.tsx',
   ]) {
     const content = stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     assert.ok(!/backdrop-blur|backdropFilter/.test(content), `${rel} must not use heavy backdrop-blur`);
   }
+
+  // Rev 38.2 assertions: iOS iceConnectionState parity + AudioContext 'interrupted' recovery + zero-repaint Split-Wave + cooling
+  const sigSrc382 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/voice/voiceSignaling.ts'), 'utf8'));
+  const lobbySrc382 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomLobbyView.tsx'), 'utf8'));
+  const shellSrc382 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8'));
+  const voxIdxSrc382 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8'));
+  const appSrc382 = stripComments(fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8'));
+  const cssSrc382 = fs.readFileSync(path.join(ROOT, 'src/index.css'), 'utf8');
+  assert.ok(
+    rtcSrc371.includes("iceState === 'connected' || iceState === 'completed'") &&
+      rtcSrc371.includes("ctxState !== 'running' && ctxState !== 'closed'") &&
+      rtcSrc371.includes('lastCtxResumeAttemptAt') &&
+      rtcSrc371.includes('this.isDataChannelOpen()'),
+    'webrtcEngine.ts must sync remoteSnapshots.connected on ICE up, recover iOS interrupted AudioContext, and use adaptive statsLoop'
+  );
+  assert.ok(
+    !dockSrc38.includes('el.style.backgroundColor') &&
+      !dockSrc38.includes("willChange: 'transform, opacity'") &&
+      !cssSrc382.match(/^\.liquid-glass-bar\s*\{[^}]*backdrop-filter/m) &&
+      !cssSrc382.match(/^\.liquid-glass-dark-rim\s*\{[^}]*backdrop-filter/m),
+    'Rev 40 cooling: VoiceGlassDock drops wave repaints/willChange and .liquid-glass-bar/.liquid-glass-dark-rim drop backdrop-filter blur'
+  );
+  assert.ok(
+    sigSrc382.includes('FAST_POLL_START_MS = 1200') &&
+      sigSrc382.includes('FAST_POLL_BACKOFF_MS = 2200') &&
+      sigSrc382.includes('FAST_POLL_IDLE_MS = 3800') &&
+      sigSrc382.includes('STEADY_POLL_INTERVAL_MS = 3500') &&
+      sigSrc382.includes('DEFAULT_EDGE_VOICE_WS_URL') &&
+      sigSrc382.includes('WS_FALLBACK_TIMEOUT_MS') &&
+      sigSrc382.includes('pendingWsQueue'),
+    'voiceSignaling.ts must support Edge Durable Object WS primary, pending queue (zero split-brain), and adaptive HTTP backoff fallback'
+  );
+  // Rev 42 assertion: VoiceSessionProvider must queue child listeners before engine mounts (fixes Guest missing rings!)
+  const providerSrc42 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/voice/VoiceSessionProvider.tsx'), 'utf8'));
+  assert.ok(
+    providerSrc42.includes('pendingFrameListenersRef') &&
+      providerSrc42.includes('pendingDataListenersRef') &&
+      rtcSrc371.includes('ensureRemotePlayback'),
+    'Rev 42 must queue child subscribeVoiceFrames before engine mounts and re-kick remote <audio> playback after getUserMedia'
+  );
+  // Rev 38.3 + Rev 39 assertions: TopHud/GamesHub unmounted during match, true meter idle sleep, 15m voice pause, VoiceRoomDO worker
+  const gamesHubSrc39 = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/GamesHub.tsx'), 'utf8'));
+  const voiceHubSrc39 = fs.readFileSync(path.join(ROOT, 'workers/voice-hub/src/index.ts'), 'utf8');
+  assert.ok(
+    appSrc382.includes('{!inActiveMatch && (') &&
+      appSrc382.includes('<TopHud') &&
+      gamesHubSrc39.includes('{!activeRoom && (') &&
+      rtcSrc371.includes('voiceIdlePaused') &&
+      rtcSrc371.includes('15 * 60 * 1000'),
+    'Rev 38.3 cooling must unmount TopHud/GamesHub during match and enable true idle sleep + 15m battery pause'
+  );
+  assert.ok(
+    voiceHubSrc39.includes('acceptWebSocket') &&
+      voiceHubSrc39.includes('DurableObject') &&
+      voiceHubSrc39.includes('rtc.live.cloudflare.com/v1/turn/keys'),
+    'workers/voice-hub must use Durable Objects WebSocket Hibernation + Cloudflare Realtime TURN minting'
+  );
+  assert.ok(
+    !lobbySrc382.includes("snapshot.connectionState === 'reconnecting' && oppCard"),
+    'RoomLobbyView must not pin Reconnecting... badge on opponent/self avatar from voice state'
+  );
+  assert.ok(
+    shellSrc382.includes("phase === 'playing'") &&
+      shellSrc382.includes('4500') &&
+      voxIdxSrc382.includes('Math.ceil(prev) === nextIntSec') &&
+      appSrc382.includes('inActiveRoom ? 30000 : 10000') &&
+      !cssSrc382.match(/\.top-hud-fade\s*\{[^}]*backdrop-filter/),
+    'Polling & render cooling guards must be active (shell skips playing, integer-sec gating, 30s in-room invite poll, blur-free top-hud-fade)'
+  );
 
   // ============================================================================
   // 7) Preserved Platform Invariants (HLR, Birdbrain, GhostDuel, R2, Emoji=0)
@@ -645,6 +1521,320 @@ async function main(): Promise<void> {
   assert.ok(CARD_THEMES.length >= 5);
   assert.equal(evaluateThemePurchase({ themeId: 'royal_gold_crest', currentCoins: 0, ownedThemes: [] }).ok, true);
 
+  // Revision 44: Discord-spec outer presence dot + thin skinned ring + WebAudio speaker route switch + X-Ray
+  const avatarSrc44 = fs.readFileSync(path.join(ROOT, 'src/games/ui/PlayerAvatar.tsx'), 'utf8');
+  const dockSrc44 = fs.readFileSync(path.join(ROOT, 'src/games/ui/VoiceGlassDock.tsx'), 'utf8');
+  const provSrc44 = fs.readFileSync(path.join(ROOT, 'src/games/voice/VoiceSessionProvider.tsx'), 'utf8');
+  assert.ok(
+    avatarSrc44.includes('z-10') &&
+      avatarSrc44.includes('-bottom-1 -right-1') &&
+      avatarSrc44.includes('-inset-2 border-[2px]'),
+    'PlayerAvatar must render Discord-spec z-10 outer presence dot and thin outer ring on skinned avatars'
+  );
+  assert.ok(
+    rtcSrc371.includes('toggleSpeakerOutputRoute()') &&
+      rtcSrc371.includes('useWebAudioSpeaker') &&
+      provSrc44.includes('toggleSpeakerOutputRoute') &&
+      dockSrc44.includes('showPresenceDot={false}'),
+    'Rev 44 speaker route helper and dot-free bottom voice pill must stay wired cleanly'
+  );
+  // Revision 45: Strict Unified-Plan single transceiver (prevents Answerer duplicate recvonly transceiver & tx:0KB)
+  assert.ok(
+    rtcSrc371.includes('findPrimaryAudioTransceiver(pc') &&
+      rtcSrc371.includes("role: 'offerer' | 'answerer'") &&
+      rtcSrc371.includes("if (role === 'offerer')") &&
+      rtcSrc371.includes("answerTx.direction = 'sendrecv'") &&
+      rtcSrc371.includes('if (this.isPolitePeer(peerId))'),
+    'Rev 45 must restrict addTransceiver/addTrack to offerer and promote answerer mid=0 transceiver to sendrecv'
+  );
+  // Revision 46: Hide dev telemetry from users + Luminous Slate invite/friend modals w/ avatarDeco skin parity + thermal relaxation
+  const igmSrc46 = fs.readFileSync(path.join(ROOT, 'src/games/ui/InviteGlassModal.tsx'), 'utf8');
+  assert.ok(
+    !dockSrc44.includes('Switch Speaker Route') &&
+      !dockSrc44.includes('showAudioDiag') &&
+      !dockSrc44.includes('diagnostics.offersSent'),
+    'Rev 46 must remove developer-only TX/RX and SDP telemetry from VoiceGlassDock'
+  );
+  assert.ok(
+    igmSrc46.includes('peer.profileCardTheme') &&
+      igmSrc46.includes('decorationUrl={peerDeco}') &&
+      igmSrc46.includes('invited you to play') &&
+      igmSrc46.includes('window.setInterval(update, 1000)') &&
+      igmSrc46.includes('max-h-[68px] object-cover object-top') &&
+      igmSrc46.includes('tactile-25d tactile-25d-interactive h-11') &&
+      shellSrc37.includes('decorationUrl={hostDeco}') &&
+      shellSrc37.includes('decorationUrl={friendDeco}'),
+    'Rev 46 must render avatarDeco skins across Invite-to-Room, Incoming Room Invite, and Friend Request modals'
+  );
+  // Revision 47 Tranche 1: Atomic 2-seat lock + Anti-spam create limiter + Single-room invariant + RoomsTab scrim
+  const zgMod = (await import('../tgcloud/lib/zombieGuard.js')) as unknown as {
+    evaluateRoomCapacity: (args: { participantUserIds: string[]; joiningUserId: string }) => { allow: boolean; reason: string | null };
+    checkRoomCreateRateLimit: (args: { recentCount: number; lastCreatedAt: number; nowMs: number }) => { allowed: boolean; reason: string | null };
+  };
+  assert.equal(zgMod.evaluateRoomCapacity({ participantUserIds: ['1', '2'], joiningUserId: '3' }).reason, 'ROOM_FULL');
+  assert.equal(zgMod.evaluateRoomCapacity({ participantUserIds: ['1', '2'], joiningUserId: '2' }).allow, true);
+  assert.equal(zgMod.evaluateRoomCapacity({ participantUserIds: ['1'], joiningUserId: '2' }).allow, true);
+  assert.equal(zgMod.checkRoomCreateRateLimit({ recentCount: 0, lastCreatedAt: 1000, nowMs: 2500 }).reason, 'ROOM_COOLDOWN');
+  assert.equal(zgMod.checkRoomCreateRateLimit({ recentCount: 3, lastCreatedAt: 1000, nowMs: 20000 }).reason, 'ROOM_RATE_LIMITED');
+  assert.equal(zgMod.checkRoomCreateRateLimit({ recentCount: 2, lastCreatedAt: 1000, nowMs: 20000 }).allowed, true);
+  const ghSrc47 = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  const rtSrc47 = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomsTab.tsx'), 'utf8');
+  assert.ok(
+    ghSrc47.includes('seatlock:') &&
+      ghSrc47.includes("code: 'ROOM_FULL'") &&
+      ghSrc47.includes('ALREADY_IN_ROOM') &&
+      ghSrc47.includes('myRoomCodeSet.has') &&
+      rtSrc47.includes('isRoomFull') &&
+      rtSrc47.includes('rgba(15,23,42,0.88)'),
+    'Rev 47 Tranche 1 must enforce atomic 2-seat lock, anti-spam create guard, guest myOpenRoom visibility, and nameplate scrim'
+  );
+  // Revision 48 Tranche 2: Match pause/resume FSM + Exit confirmation modals + Host-close notification
+  const fsmMod48 = (await import('../tgcloud/lib/matchStateFsm.js')) as unknown as {
+    createInitialMatchState: (a: any) => any;
+    applyMatchAction: (a: any) => { ok: boolean; changed: boolean; state: any };
+    maybeAutoAdvanceMatchState: (s: any, m: any, n: number) => { state: any; advanced: boolean };
+  };
+  const s0 = fsmMod48.createInitialMatchState({ manifest: { totalRounds: 2, schedule: [{ askerUserId: '1', answererUserId: '2', topicId: 'coffee-shop' }] }, seats: ['1', '2'], nowMs: 1000 });
+  const sTurn = fsmMod48.maybeAutoAdvanceMatchState(s0, null, 5000).state;
+  const paused48 = fsmMod48.applyMatchAction({ state: sTurn, manifest: null, action: 'pause_match', payload: { name: 'Raouf' }, callerId: '2', participantIds: ['1', '2'], nowMs: 10000 }).state;
+  assert.equal(paused48.paused, true);
+  assert.equal(fsmMod48.maybeAutoAdvanceMatchState(paused48, null, 9999999).advanced, false, 'Paused match must freeze auto-advance timer');
+  const resumed48 = fsmMod48.applyMatchAction({ state: paused48, manifest: null, action: 'resume_match', payload: {}, callerId: '2', participantIds: ['1', '2'], nowMs: 50000 }).state;
+  assert.equal(resumed48.paused, false);
+  assert.ok(resumed48.phaseEndsAt > 50000, 'Resumed match must restore remaining timer from resume timestamp');
+  const hubSrc48 = fs.readFileSync(path.join(ROOT, 'src/games/ui/GamesHub.tsx'), 'utf8');
+  assert.ok(
+    shellSrc37.includes('confirmExitOpen') &&
+      shellSrc37.includes('pa_room_closed') &&
+      hubSrc48.includes('confirmCloseTarget') &&
+      hubSrc48.includes('terminatedMessage') &&
+      ghSrc47.includes('closed_by_host:'),
+    'Rev 48 Tranche 2 must wire exit confirmation, closed_by_host reason, and terminated notification modal'
+  );
+  // Revision 49: Red-team fixes (no fake local room on server reject, N+1 reaper guard, 2-seat resume guard) + Tranche 3 RoomsTab
+  const rcSrc49 = fs.readFileSync(path.join(ROOT, 'src/games/core/roomClient.ts'), 'utf8');
+  const rtSrc49 = fs.readFileSync(path.join(ROOT, 'src/games/ui/RoomsTab.tsx'), 'utf8');
+  assert.ok(
+    rcSrc49.includes('if (res.source === \'tgcloud\') {\n    if (res.data?.ok && res.data.room)') ||
+      rcSrc49.includes('NEVER fabricate a fake local room on server rejection'),
+    'createGameRoom must NEVER bypass server rate limits by creating a fake local room'
+  );
+  assert.ok(
+    ghSrc47.includes('ZOMBIE_ACTIVE_SKIP_MS') &&
+      ghSrc47.includes('ZOMBIE_SWEEP_BATCH_CAP') &&
+      ghSrc47.includes('OPPONENT_AWAY') &&
+      rtSrc49.includes('roomBarSkin') &&
+      rtSrc49.includes('tactile-25d tactile-25d-interactive') &&
+      rtSrc49.includes('In Match'),
+    'Rev 49 must harden sweepZombieRooms, guard resume_match, and wire RoomsTab roomBarSkin + Duolingo tactile buttons'
+  );
+  // Revision 50 Tranche 1: PlayerProfileModal skin parity + Host Kick authority
+  const ppmSrc50 = fs.readFileSync(path.join(ROOT, 'src/games/ui/PlayerProfileModal.tsx'), 'utf8');
+  const frSrc50 = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/friendRequests.js'), 'utf8');
+  assert.ok(
+    ghSrc47.includes('export async function handleKickGamePlayer') &&
+      ghSrc47.includes("code: 'PLAYER_KICKED'") &&
+      ghSrc47.includes("code: 'HOST_ONLY'") &&
+      fs.existsSync(path.join(ROOT, 'tgcloud/endpoints/kickGamePlayer.js')) &&
+      frSrc50.includes('cardSlots: normalizeCardSlots(targetProfile?.cardSlotsJson') &&
+      ppmSrc50.includes('decorationUrl={heroDeco}') &&
+      ppmSrc50.includes('Kick from Room') &&
+      shellSrc37.includes('kickGamePlayer'),
+    'Rev 50 Tranche 1 must ship host-only kick endpoint, PLAYER_KICKED eviction, and PlayerProfileModal avatarDeco skin parity'
+  );
+  // Revision 52 Tranche 3: RoundIntroView skin parity, drum viewport, outdoor label & clean challenge strip
+  const introSrc52 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundIntroView.tsx'), 'utf8');
+  assert.ok(
+    introSrc52.includes('resolveEffectiveBundleAssets') &&
+      introSrc52.includes('decorationUrl={decoUrl}') &&
+      introSrc52.includes('Travel & Nature') &&
+      introSrc52.includes('REEL_WINDOW_HEIGHT = 112') &&
+      introSrc52.includes('GeminiStarIcon') &&
+      introSrc52.includes('pa-confetti-piece') &&
+      introSrc52.includes('tactile-25d tactile-25d-interactive'),
+    'Rev 53 must render md avatarDeco skins, GeminiStarIcon, 112px casino carousel, pure-CSS confetti burst, and tactile Skip button'
+  );
+  // Revision 54: Clean Write stage (GeminiMiniStar, compact challenge chip, tappable targetWords hint chips, tactile buttons)
+  assert.ok(
+    !askerViewSrc.includes('Sparkles') &&
+      askerViewSrc.includes('GeminiMiniStar') &&
+      askerViewSrc.includes('topic.targetWords') &&
+      !answererViewSrc.includes('Sparkles') &&
+      answererViewSrc.includes('GeminiMiniStar') &&
+      answererViewSrc.includes('topic.targetWords'),
+    'Rev 54 must replace Sparkles with GeminiMiniStar and add interactive keyword hint chips in both write screens'
+  );
+
+  // ============================================================================
+  // Revision 55: Zero-Fail Dual-Path 1v1 Speaking Recorder (Pre-Clone + PCM WAV)
+  // ============================================================================
+  assert.equal(selectWavTargetSampleRate(3.0, 48000), 16000, 'Short clip <=7.5s must keep 16 kHz mono WAV');
+  assert.equal(selectWavTargetSampleRate(9.0, 48000), 12000, 'Medium clip <=10s must step down to 12 kHz');
+  assert.equal(selectWavTargetSampleRate(12.0, 48000), 9600, 'Max 12s clip must step down to 9.6 kHz (<=245KB)');
+  assert.equal(selectWavTargetSampleRate(3.0, 8000), 8000, 'Must never upsample above input rate');
+
+  const testChunks: Float32Array[] = [];
+  const sampleRate48k = 48000;
+  for (let sec = 0; sec < 12; sec += 1) {
+    const buf = new Float32Array(sampleRate48k);
+    for (let i = 0; i < sampleRate48k; i += 1) {
+      buf[i] = 0.4 * Math.sin((2 * Math.PI * 440 * (sec * sampleRate48k + i)) / sampleRate48k);
+    }
+    testChunks.push(buf);
+  }
+  const wav12s = encodePcm16Wav(testChunks, sampleRate48k);
+  assert.equal(wav12s.blob.type, 'audio/wav', 'WAV blob must report audio/wav MIME');
+  assert.equal(wav12s.sampleRate, 9600, '12s 48kHz PCM must downsample to 9600 Hz');
+  assert.ok(wav12s.byteSize <= VOX_WAV_MAX_BYTES && wav12s.byteSize < VOX_MAX_AUDIO_BYTES, `12s WAV must stay <=245KB, got ${wav12s.byteSize}`);
+  assert.ok(wav12s.maxAbs > 0.35, `Expected non-silent sine maxAbs, got ${wav12s.maxAbs}`);
+  const wavBytes = new Uint8Array(await wav12s.blob.arrayBuffer());
+  const riffHdr = String.fromCharCode(wavBytes[0], wavBytes[1], wavBytes[2], wavBytes[3]);
+  const waveHdr = String.fromCharCode(wavBytes[8], wavBytes[9], wavBytes[10], wavBytes[11]);
+  const fmtHdr = String.fromCharCode(wavBytes[12], wavBytes[13], wavBytes[14], wavBytes[15]);
+  const dataHdr = String.fromCharCode(wavBytes[36], wavBytes[37], wavBytes[38], wavBytes[39]);
+  assert.equal(`${riffHdr}|${waveHdr}|${fmtHdr}|${dataHdr}`, 'RIFF|WAVE|fmt |data', 'Invalid RIFF/WAVE header');
+  const wavView = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
+  assert.equal(wavView.getUint16(20, true), 1, 'WAV format must be linear PCM (1)');
+  assert.equal(wavView.getUint16(22, true), 1, 'WAV must be mono (1 ch)');
+  assert.equal(wavView.getUint32(24, true), 9600, 'WAV header sampleRate mismatch');
+  assert.equal(wavView.getUint16(34, true), 16, 'WAV must be 16-bit PCM');
+
+  assert.equal(pickAudioUploadExt('audio/wav'), 'wav');
+  assert.equal(pickAudioUploadExt('audio/mp4;codecs=mp4a.40.2'), 'm4a');
+  assert.equal(pickAudioUploadExt('audio/ogg;codecs=opus'), 'ogg');
+  assert.equal(pickAudioUploadExt('audio/mpeg'), 'mp3');
+  assert.equal(pickAudioUploadExt('audio/webm;codecs=opus'), 'webm');
+
+  assert.ok(
+    vcSrc37.includes('preClonedTrack') &&
+      vcSrc37.includes('enablePcmFallback') &&
+      vcSrc37.includes('createScriptProcessor(2048, 1, 1)') &&
+      vcSrc37.includes('encodePcm16Wav(pcmChunks, pcmSampleRate)') &&
+      vcSrc37.includes('processorNode.onaudioprocess = null') &&
+      vcSrc37.includes('pcmLongPauseCount') &&
+      recEngSrc56.includes('shouldRetryWithSuspend') &&
+      recEngSrc56.includes('cloneLocalMicTrack()') &&
+      recEngSrc56.includes('startClock(mySession)') &&
+      voxIdx36.includes('createVoxRecorderEngine()') &&
+      voxIdx36.includes("recorderRef.current?.cancel('unmount')") &&
+      shellSrc37.includes('stableSaveToSrs') &&
+      !shellSrc37.includes('}, [sdk]);') &&
+      fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8').includes('const handleSaveToSrs = useCallback(') &&
+      verdictSrc.includes('shadowDidSuspendRef'),
+    'Rev 55/56 must decouple VoxRecorderEngine, prevent mid-match sdk cleanup teardown, stabilize handleSaveToSrs, report real pause telemetry, and keep shadow recovery parity'
+  );
+
+  // ============================================================================
+  // Revision 57: Acoustic Telemetry Pipeline + Fluency Hesitation Caps + 2 Speak Polish
+  // ============================================================================
+  assert.equal(computeFluencyScore(130, true, 0), 100, 'Natural pace with 0 pauses must score 100');
+  assert.equal(computeFluencyScore(130, true, 1), 100, 'Natural pace with 1 brief pause must stay 100');
+  assert.equal(computeFluencyScore(130, true, 2), 80, '2 long pauses (>=850ms) must cap fluency at 80');
+  assert.equal(computeFluencyScore(130, true, 3), 65, '3+ long pauses must cap fluency at 65');
+  const telBody = buildAuditRequestBody({
+    role: 'asker',
+    topicTitle: 'Coffee Shop',
+    writtenText: 'Why do you like quiet cafes?',
+    durationSec: 4.2,
+    wpm: 132,
+    activeSec: 3.6,
+    longPauses: 1,
+    pauseRatio: 0.18,
+    avgDbfs: -22,
+    audioBytes: new Uint8Array([1, 2, 3, 4]),
+    audioMime: 'audio/wav',
+  });
+  const telText = String((telBody.contents[0].parts[1] as { text?: string }).text || '');
+  assert.ok(
+    telText.includes('audio_sec:4.2') &&
+      telText.includes('active_sec:3.6') &&
+      telText.includes('wpm_est:132') &&
+      telText.includes('long_pauses:1') &&
+      telText.includes('pause_ratio:0.18') &&
+      telText.includes('rms_dbfs:-22'),
+    `Expected compact acoustic telemetry in Gemini prompt, got: ${telText}`
+  );
+  assert.ok(
+    fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/auditContract.ts'), 'utf8').includes("form.set('longPauses'") &&
+      fs.readFileSync(path.join(ROOT, 'src/games/ui/GameStageShell.tsx'), 'utf8').includes('pa_stage_scroll_top') &&
+      voxIdx36.includes('pa_stage_scroll_top'),
+    'Rev 57 must transmit acoustic telemetry and reset stage scroll on phase change'
+  );
+
+  // Revision 58: RoundClashView + MatchFinishView avatarDeco skin parity + grammar + academic stats
+  assert.ok(
+    clashSrc36.includes('resolveEffectiveBundleAssets') &&
+      clashSrc36.includes('decorationUrl={askerDeco}') &&
+      clashSrc36.includes('decorationUrl={answererDeco}') &&
+      clashSrc36.includes("'You ask next'") &&
+      clashSrc36.includes('GeminiStarIcon') &&
+      clashSrc36.includes('tactile-25d') &&
+      finishSrc.includes('resolveEffectiveBundleAssets') &&
+      finishSrc.includes('decorationUrl={myDeco}') &&
+      finishSrc.includes('decorationUrl={oppDeco}') &&
+      finishSrc.includes('GeminiStarIcon') &&
+      finishSrc.includes('tactile-25d'),
+    'Rev 58 must render avatarDeco skins, fix You ask next grammar, show GeminiStarIcon & tactile 2.5D CTAs across RoundClashView & MatchFinishView'
+  );
+
+  // Revision 59: Tier-aware Gemini rules + pause recompute parity + unified tactile CTAs
+  const tierBody = buildAuditRequestBody({
+    role: 'answerer',
+    topicTitle: 'Remote Work',
+    writtenText: 'I prefer working at home because it saves time.',
+    questionContext: 'Why do you prefer remote work?',
+    challengeRule: 'Use because or since.',
+    challengeTier: 4,
+    durationSec: 3.4,
+    wpm: 140,
+    audioBytes: new Uint8Array([1, 2, 3, 4]),
+    audioMime: 'audio/wav',
+  });
+  const tierText = String((tierBody.contents[0].parts[1] as { text?: string }).text || '');
+  assert.ok(tierText.includes('tier:4'), `Expected tier:4 in Gemini prompt, got: ${tierText}`);
+  const recomputeCheck = normalizeAuditPayload(
+    {
+      tr: 'yes i study avhah',
+      wr: 60,
+      sp: 80,
+      tp: 80,
+      qa: 80,
+      vm: 80,
+      ql: 2,
+      pw: [],
+      fx: ['avhah->(remove)', 'jh->(remove)'],
+      up: 'Yes, I study every day.',
+      nt: 'Remove nonsense tokens.',
+      nc: 'grammar',
+      er: ['spelling'],
+      ch: 1,
+      cn: '',
+    },
+    true,
+    {
+      role: 'answerer',
+      wpm: 130,
+      longPauses: 3,
+      writtenText: 'yes i study avhah jh jh',
+      challenge: {
+        id: 'personal_angle',
+        title: 'Personal Angle',
+        tier: 1,
+        rule: 'Use I or my.',
+        verifier: 'js',
+        localPass: true,
+        coinMult: 1.0,
+      },
+    }
+  );
+  assert.equal(recomputeCheck.ch?.cleared, false, 'Challenge bonus must be stripped on gibberish turn');
+  assert.ok(
+    recomputeCheck.sc <= 55 &&
+      verdictSrc.includes('tactile-25d') &&
+      fs.readFileSync(path.join(ROOT, 'src/games/ui/ArenaTab.tsx'), 'utf8').includes('tactile-25d'),
+    'Rev 59 must keep gibberish capped, recompute longPauses cleanly, and unify tactile CTAs on RoundVerdictView & ArenaTab'
+  );
+
   // Strict TOTAL_EMOJIS: 0 across all new & touched Revision 31 files
   const emojiRe = /\p{Extended_Pictographic}/gu;
   for (const rel of [
@@ -653,21 +1843,34 @@ async function main(): Promise<void> {
     'workers/vox-audit/src/security.ts',
     'src/games/cartridges/vox-duel/textUtils.ts',
     'src/games/cartridges/vox-duel/voiceCapture.ts',
+    'src/games/cartridges/vox-duel/voxRecorderEngine.ts',
     'src/games/cartridges/vox-duel/auditContract.ts',
     'src/games/cartridges/vox-duel/shadowClient.ts',
     'src/games/cartridges/vox-duel/LiveWaveform120.tsx',
+    'src/games/cartridges/vox-duel/EvaluationLoadingCard.tsx',
     'src/games/cartridges/vox-duel/AskerStageView.tsx',
     'src/games/cartridges/vox-duel/AnswererStageView.tsx',
     'src/games/cartridges/vox-duel/WatcherStageView.tsx',
     'src/games/cartridges/vox-duel/RoundVerdictView.tsx',
+    'src/games/cartridges/vox-duel/RoundIntroView.tsx',
     'src/games/cartridges/vox-duel/RoundClashView.tsx',
     'src/games/cartridges/vox-duel/MatchFinishView.tsx',
     'src/games/cartridges/vox-duel/index.tsx',
     'src/games/ui/GhostDuelShell.tsx',
+    'src/games/ui/ArenaTab.tsx',
+    'src/games/ui/PlayerAvatar.tsx',
     'src/games/ui/RoomLobbyView.tsx',
+    'src/games/ui/GameStageShell.tsx',
+    'src/components/ProfileHub.tsx',
+    'tgcloud/lib/matchStateFsm.js',
+    'tgcloud/endpoints/matchAction.js',
     'src/games/ui/VoiceGlassDock.tsx',
     'src/games/voice/webrtcEngine.ts',
-    'public/packs/topics-500.json',
+    'public/packs/topics-150.json',
+    'src/games/cartridges/vox-duel/challengeMatrix.ts',
+    'src/games/cartridges/vox-duel/challengeEngine.ts',
+    'tgcloud/lib/challengeMatrix.js',
+    'tgcloud/lib/topicIndex150.js',
   ]) {
     const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     const hits = content.match(emojiRe) || [];
@@ -686,7 +1889,7 @@ async function main(): Promise<void> {
   }
 
   console.log(
-    `REV32_1_VERIFY_PASS model=${DEFAULT_GEMINI_MODEL} maxBytes=256KB maxFx=6 ql=1..4 pw=ok density_cap=ok fuzzy_lcs=ok inline_diff=ok speaking_clean=ok emojis=0`
+    `REV37_VERIFY_PASS ios_capture=ok text_only_zero_guard=ok article_pill=ok orig_diff_kept=ok topic_picker_reel=ok fsm_3round_sim=ok emojis=0`
   );
 }
 

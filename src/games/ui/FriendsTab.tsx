@@ -698,12 +698,18 @@ export function FriendsTab({
                   }`}
                 >
                   {hasNameplate && fAssets?.nameplate && (
-                    <img
-                      src={fAssets.nameplate}
-                      alt=""
-                      aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
-                    />
+                    <>
+                      <img
+                        src={fAssets.nameplate}
+                        alt=""
+                        aria-hidden="true"
+                        className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                      />
+                      <div
+                        className="absolute inset-0 bg-gradient-to-r from-[#0F172A]/85 via-[#0F172A]/60 to-[#0F172A]/45 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                    </>
                   )}
                   <button
                     type="button"
@@ -713,15 +719,21 @@ export function FriendsTab({
                     }}
                     className="relative z-10 flex items-center gap-3 min-w-0 text-left flex-1"
                   >
-                    <PlayerAvatar
-                      userId={friend.telegramId}
-                      displayName={friend.displayName}
-                      avatarUrl={friend.avatarUrl || friend.photoUrl}
-                      decorationUrl={fAssets?.avatarDeco}
-                      isOnline={friend.isOnline}
-                      presenceStatus={pStatus}
-                      size="md"
-                    />
+                    <div
+                      className={`shrink-0 flex items-center justify-center overflow-visible ${
+                        fAssets?.avatarDeco ? 'w-14 h-14' : ''
+                      }`}
+                    >
+                      <PlayerAvatar
+                        userId={friend.telegramId}
+                        displayName={friend.displayName}
+                        avatarUrl={friend.avatarUrl || friend.photoUrl}
+                        decorationUrl={fAssets?.avatarDeco}
+                        isOnline={friend.isOnline}
+                        presenceStatus={pStatus}
+                        size="md"
+                      />
+                    </div>
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <p

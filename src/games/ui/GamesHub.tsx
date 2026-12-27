@@ -127,7 +127,10 @@ export function GamesHub({
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmCloseTarget, setConfirmCloseTarget] = useState<GameRoomRecord | null>(null);
+  const [terminatedMessage, setTerminatedMessage] = useState<string | null>(null);
   const isMountedRef = useRef(true);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const refreshOpenRooms = useCallback(async () => {
     setLoadingOpenRooms(true);
@@ -178,7 +181,11 @@ export function GamesHub({
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 3000);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, 3400);
   }, []);
 
   const handleRoomUpdated = useCallback((u: GameRoomRecord) => {
@@ -320,13 +327,19 @@ export function GamesHub({
     try {
       // Reuse existing empty waiting room for the same game so stale rooms never pile up
       const reusable = !initialConfig
-        ? rooms.find(
-            (r) =>
-              r.gameId === game.id &&
-              r.status === 'waiting' &&
-              r.hostUserId === currentUser.telegramId &&
-              r.participants.length <= 1
-          )
+        ? myOpenRoom &&
+          myOpenRoom.gameId === game.id &&
+          myOpenRoom.status === 'waiting' &&
+          myOpenRoom.hostUserId === currentUser.telegramId &&
+          myOpenRoom.participants.length <= 1
+          ? myOpenRoom
+          : rooms.find(
+              (r) =>
+                r.gameId === game.id &&
+                r.status === 'waiting' &&
+                r.hostUserId === currentUser.telegramId &&
+                r.participants.length <= 1
+            )
         : undefined;
       if (reusable) {
         setActiveRoom(reusable);
@@ -342,7 +355,11 @@ export function GamesHub({
         currentUser,
         config: initialConfig,
       });
-      setRooms((prev) => [res.room, ...prev.filter((r) => r.roomCode !== res.room.roomCode)]);
+      if (!res.ok || !res.room) {
+        showNotice(res.error || 'Please finish or close your active room first.');
+        return;
+      }
+      setRooms((prev) => [res.room!, ...prev.filter((r) => r.roomCode !== res.room!.roomCode)]);
       setActiveRoom(res.room);
       if (openPicker) {
         prepareAndShareTelegramRoomInvite(res.room, game.title).catch(() => {});
@@ -370,10 +387,17 @@ export function GamesHub({
 
   const handleCloseRoom = async (room: GameRoomRecord) => {
     haptics.tap('light');
+    const isHostUser = room.hostUserId === currentUser.telegramId;
     setRooms((prev) => prev.filter((r) => r.roomCode !== room.roomCode));
     if (myOpenRoom?.roomCode === room.roomCode) setMyOpenRoom(null);
-    await closeGameRoom(room.roomCode);
-    showNotice(`Closed room ${room.roomCode}.`);
+    const res = await closeGameRoom(room.roomCode);
+    if (isHostUser || res.status === 'closed') {
+      showNotice(`Room ${room.roomCode} has been closed and cleared.`);
+    } else if (res.status === 'paused') {
+      showNotice(`You left room ${room.roomCode}. Match paused.`);
+    } else {
+      showNotice(`You left room ${room.roomCode}.`);
+    }
     refreshOpenRooms();
   };
 
@@ -387,6 +411,10 @@ export function GamesHub({
         networkMode: manifest.networkMode,
         currentUser,
       });
+      if (!created.ok || !created.room) {
+        showNotice(created.error || 'Could not open a room right now.');
+        return;
+      }
       const sent = await sendGameInvite({
         hostUserId: currentUser.telegramId,
         targetUserId: friend.telegramId,
@@ -404,7 +432,7 @@ export function GamesHub({
       } else {
         showNotice(sent.error || 'Please wait a moment before sending another invite.');
       }
-      setRooms((prev) => [created.room, ...prev.filter((r) => r.roomCode !== created.room.roomCode)]);
+      setRooms((prev) => [created.room!, ...prev.filter((r) => r.roomCode !== created.room!.roomCode)]);
       setActiveRoom(created.room);
     } finally {
       setBusy(false);
@@ -430,10 +458,12 @@ export function GamesHub({
 
   return (
     <div
-      className="max-w-3xl mx-auto px-4 pt-1.5 space-y-2.5"
-      style={{ paddingBottom: 'calc(7rem + env(safe-area-inset-bottom, 0px))' }}
+      className={activeRoom ? '' : 'max-w-3xl mx-auto px-4 pt-1.5 space-y-2.5'}
+      style={activeRoom ? undefined : { paddingBottom: 'calc(7rem + env(safe-area-inset-bottom, 0px))' }}
     >
-      {/* 3-Tab Liquid Glass Segmented Switcher [ Arena | Rooms | Friends ] */}
+      {!activeRoom && (
+        <>
+          {/* 3-Tab Liquid Glass Segmented Switcher [ Arena | Rooms | Friends ] */}
       <div
         role="tablist"
         aria-label="Game sections"
@@ -485,6 +515,7 @@ export function GamesHub({
         />
       ) : section === 'rooms' ? (
         <RoomsTab
+          currentUserId={currentUser.telegramId}
           myOpenRoom={myOpenRoom}
           friendOpenRooms={friendOpenRooms}
           loadingRooms={loadingOpenRooms}
@@ -492,7 +523,10 @@ export function GamesHub({
           onRefresh={refreshOpenRooms}
           onJoinCode={handleJoinCode}
           onOpenRoom={setActiveRoom}
-          onCloseRoom={handleCloseRoom}
+          onCloseRoom={(r) => {
+            haptics.tap('light');
+            setConfirmCloseTarget(r);
+          }}
           onCreateRoom={() =>
             launchGame(getGameManifest('vox-duel') || GAME_REGISTRY[0], false)
           }
@@ -519,6 +553,8 @@ export function GamesHub({
       )}
 
       {/* Public Friend Profile Modal (opened from deep-link friend_<ID> or tapping any friend/request) */}
+        </>
+      )}
       <PlayerProfileModal
         targetUserId={profileModalTarget?.userId ?? null}
         fromInviteCard={Boolean(profileModalTarget?.fromInviteCard)}
@@ -575,6 +611,102 @@ export function GamesHub({
         />
       )}
 
+      {/* RoomsTab Close/Leave Confirmation Modal (Rev 48 Tranche 2) */}
+      {confirmCloseTarget && (() => {
+        const isHostClosing = confirmCloseTarget.hostUserId === currentUser.telegramId;
+        return (
+          <div
+            className="fixed inset-0 z-[75] bg-slate-900/35 flex items-center justify-center p-5"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={isHostClosing ? 'Confirm close room' : 'Confirm leave room'}
+            onClick={() => setConfirmCloseTarget(null)}
+          >
+            <div
+              className="spring-pop w-full max-w-[320px] rounded-[28px] overflow-hidden bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.18)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 pt-5 pb-4 text-center space-y-2">
+                <h3 className="text-[16px] font-black text-[#0F172A] tracking-tight">
+                  {isHostClosing
+                    ? `Close room ${confirmCloseTarget.roomCode}?`
+                    : `Leave room ${confirmCloseTarget.roomCode}?`}
+                </h3>
+                <p className="text-[12px] font-medium text-[#64748B] leading-relaxed">
+                  {isHostClosing
+                    ? 'Closing this room will end the session and remove all players inside.'
+                    : 'Leaving will remove your seat and pause the match if it is in progress.'}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 border-t border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => setConfirmCloseTarget(null)}
+                  className="h-[50px] text-[14px] font-semibold text-[#475569] border-r border-[#E2E8F0] active:bg-[#F8FAFC]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = confirmCloseTarget;
+                    setConfirmCloseTarget(null);
+                    handleCloseRoom(target);
+                  }}
+                  className={`h-[50px] text-[14px] font-black ${
+                    isHostClosing
+                      ? 'text-[#DC2626] active:bg-[#FEF2F2]'
+                      : 'text-[#B45309] active:bg-[#FFFBEB]'
+                  }`}
+                >
+                  {isHostClosing ? 'Close Room' : 'Leave Room'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Host-Closed / Room Terminated Notification Modal (Rev 48 Tranche 2) */}
+      {terminatedMessage && (
+        <div
+          className="fixed inset-0 z-[75] bg-slate-900/35 flex items-center justify-center p-5"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Room closed notification"
+          onClick={() => setTerminatedMessage(null)}
+        >
+          <div
+            className="spring-pop w-full max-w-[312px] rounded-[28px] overflow-hidden bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.18)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 pt-5 pb-4 text-center space-y-2">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10px] font-extrabold uppercase tracking-wider text-[#B91C1C]">
+                Room Closed
+              </span>
+              <h3 className="text-[16px] font-black text-[#0F172A] tracking-tight">
+                Session Ended
+              </h3>
+              <p className="text-[12px] font-medium text-[#64748B] leading-relaxed">
+                {terminatedMessage}
+              </p>
+            </div>
+            <div className="border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  setTerminatedMessage(null);
+                }}
+                className="w-full h-[50px] text-[14.5px] font-black text-[#0284C7] active:bg-[#F0F9FF]"
+              >
+                Got It
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* VoiceSessionProvider mounted ABOVE GameStageShell so audio stays live continuously */}
       {activeRoom && (
         <VoiceSessionProvider
@@ -611,9 +743,13 @@ export function GamesHub({
                     currentUser,
                     config: preserveConfig,
                   });
+                  if (!res.ok || !res.room) {
+                    showNotice('Could not start rematch room right now.');
+                    return;
+                  }
                   setRooms((prev) => [
-                    res.room,
-                    ...prev.filter((r) => r.roomCode !== res.room.roomCode),
+                    res.room!,
+                    ...prev.filter((r) => r.roomCode !== res.room!.roomCode),
                   ]);
                   setActiveRoom(res.room);
                   if (res.joinedExisting) {
@@ -637,7 +773,7 @@ export function GamesHub({
             }}
             onRoomTerminated={(reason) => {
               setActiveRoom(null);
-              showNotice(reason);
+              setTerminatedMessage(reason || 'The host closed this room.');
               loadHub();
             }}
             onClose={() => {

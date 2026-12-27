@@ -47,25 +47,25 @@ export function GhostPaceRibbon({
   const lockSec = Math.max(4, Math.round(writeMs / 1000));
 
   return (
-    <div className="rounded-2xl bg-white/95 border border-[#CBD5E1] px-3 py-2 space-y-1.5 shadow-[0_6px_18px_rgba(15,23,42,0.04)]">
-      <div className="flex items-center justify-between gap-2 text-[10.5px] font-extrabold">
+    <div className="rounded-2xl bg-[#EFF4FF]/75 border border-[#E2E8F0] px-3.5 py-2 space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium">
         <span className="inline-flex items-center gap-1.5 text-[#334155] min-w-0 truncate">
-          <Ghost className="w-3.5 h-3.5 text-[#0284C7] shrink-0" strokeWidth={2.2} />
+          <Ghost className="w-3.5 h-3.5 text-[#0284C7] shrink-0" strokeWidth={1.8} />
           <span className="truncate">
             {state.locked
               ? `${ghostName}'s Ghost locked at ${lockSec}s`
               : `${ghostName}'s Ghost typing · ${state.pct}%`}
           </span>
         </span>
-        <span className="inline-flex items-center gap-1 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] px-2 py-0.5 text-[9.5px] font-black text-[#0369A1] num-tabular shrink-0">
-          {state.locked && <Lock className="w-2.5 h-2.5" strokeWidth={2.5} />}
+        <span className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#0F172A] num-tabular shrink-0">
+          {state.locked && <Lock className="w-3 h-3 text-[#0284C7]" strokeWidth={2} />}
           <span>Target {targetScore}</span>
         </span>
       </div>
-      <div className="h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+      <div className="h-[3px] rounded-full bg-[#DCE6F5] overflow-hidden">
         <div
-          className={`h-full rounded-full transition-all duration-200 ${
-            state.locked ? 'bg-[#10B981]' : 'bg-[#0EA5E9]'
+          className={`h-full rounded-full transition-[width] duration-200 ${
+            state.locked ? 'bg-[#10B981]' : 'bg-[#0284C7]'
           }`}
           style={{ width: `${state.pct}%` }}
         />

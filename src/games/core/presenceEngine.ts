@@ -5,8 +5,8 @@
 import { callServerlessEndpoint, getTelegramWebApp } from '../../services/tgServerless';
 import type { PresenceStatus } from './types';
 
-export const PRESENCE_HEARTBEAT_MS = 10_000; // Outside rooms
-export const PRESENCE_HEARTBEAT_LOBBY_MS = 4_000; // Inside lobby/match
+export const PRESENCE_HEARTBEAT_MS = 14_000; // Outside rooms (server TTL 24s)
+export const PRESENCE_HEARTBEAT_LOBBY_MS = 5_500; // Inside lobby/match (server TTL 10s)
 export const PRESENCE_JITTER_MS = 2_000;
 export const PRESENCE_TTL_ROOM_MS = 10_000;
 export const PRESENCE_TTL_AWAY_MS = 25_000;

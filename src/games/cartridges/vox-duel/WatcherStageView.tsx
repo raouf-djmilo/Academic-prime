@@ -3,7 +3,15 @@
 // 120 FPS stage transitions, and shared RoundVerdictView.
 import React, { useMemo } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
-import { Clock, Eye, Headphones, Lock, Sparkles } from 'lucide-react';
+import { Clock, Eye, Headphones, Lock } from 'lucide-react';
+
+function GeminiStarIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M12 2.2C12.55 7.45 16.55 11.45 21.8 12C16.55 12.55 12.55 16.55 12 21.8C11.45 16.55 7.45 12.55 2.2 12C7.45 11.45 11.45 7.45 12 2.2Z" />
+    </svg>
+  );
+}
 import { LiveWaveform120 } from './LiveWaveform120';
 import { RoundVerdictView } from './RoundVerdictView';
 import type { AnswerAuditResult, AskerAuditResult, TopicCard, VoxPhase } from './types';
@@ -111,10 +119,10 @@ export function WatcherStageView({
 
   return (
     <div className="flex flex-col gap-3 pb-2">
-      {/* Unified Compact Top Bar */}
-      <div className="flex items-center justify-between gap-2">
-        <div
-          className="inline-flex items-center gap-0.5 p-1 rounded-full bg-white/94 border border-slate-900/10 shadow-[0_2px_8px_rgba(15,23,42,0.04)] shrink-0"
+      {/* Unified Calm Step Row */}
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        <nav
+          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium shrink-0"
           role="tablist"
           aria-label="Opponent turn progress"
         >
@@ -122,74 +130,69 @@ export function WatcherStageView({
             const isCurrent = idx === activeStepIndex;
             const isDone = idx < activeStepIndex;
             return (
-              <span
-                key={step.key}
-                className={`px-2 py-0.5 rounded-full text-[9.5px] font-black tracking-tight transition-colors whitespace-nowrap ${
-                  isCurrent
-                    ? actorRole === 'asker'
-                      ? 'bg-[#0EA5E9] text-white'
-                      : 'bg-[#10B981] text-white'
-                    : isDone
-                    ? actorRole === 'asker'
-                      ? 'bg-[#E0F2FE] text-[#0369A1]'
-                      : 'bg-[#DCFCE7] text-[#15803D]'
-                    : 'text-[#64748B]'
-                }`}
-              >
-                {step.label}
-              </span>
+              <React.Fragment key={step.key}>
+                {idx > 0 && <span className="text-[#CBD5E1] select-none">·</span>}
+                <span
+                  className={`whitespace-nowrap transition-colors ${
+                    isCurrent
+                      ? actorRole === 'asker'
+                        ? 'text-[#0284C7] font-semibold'
+                        : 'text-[#059669] font-semibold'
+                      : isDone
+                      ? 'text-[#475569] font-medium'
+                      : 'text-[#94A3B8] font-normal'
+                  }`}
+                >
+                  {step.label}
+                </span>
+              </React.Fragment>
             );
           })}
-        </div>
+        </nav>
 
         {scoreboard ? (
-          <div className="h-7 px-2.5 rounded-full bg-white/95 border border-slate-900/10 text-[10px] font-black inline-flex items-center gap-1 num-tabular shrink-0 shadow-[0_2px_8px_rgba(15,23,42,0.04)] min-w-0 max-w-[54%]">
-            <span className="text-[#0F172A] shrink-0">R{round}/{totalRounds}</span>
+          <span className="h-7 px-3 rounded-full bg-white border border-[#E2E8F0] text-[11px] font-semibold text-[#475569] inline-flex items-center gap-1 num-tabular shrink-0 max-w-[54%]">
+            <span className="text-[#0284C7]">You {scoreboard.myTotal}</span>
             <span className="text-[#CBD5E1]">·</span>
-            <span className="text-[#0284C7] shrink-0">You {scoreboard.myTotal}</span>
-            <span className="text-[#CBD5E1]">·</span>
-            <span className="text-[#059669] truncate">
+            <span className="truncate">
               {oppShortLabel} {scoreboard.oppTotal}
             </span>
-          </div>
+          </span>
         ) : (
-          <span className="h-7 px-2.5 rounded-full bg-white/94 border border-slate-900/10 text-[10px] font-black text-[#475569] inline-flex items-center gap-1.5 shrink-0 num-tabular">
-            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: roleAccent }} />
-            <span>R{round}/{totalRounds}</span>
+          <span className="text-[11.5px] font-medium text-[#64748B] shrink-0 num-tabular">
+            R{round}/{totalRounds}
           </span>
         )}
       </div>
 
-      {/* Topic Header Card */}
-      <div className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_20px_rgba(15,23,42,0.05)] px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+      {/* Open Topic Context Header */}
+      <div className="flex items-end justify-between gap-2.5 px-0.5">
         <div className="min-w-0 space-y-0.5">
           <div
-            className={`flex items-center gap-1.5 text-[9.5px] font-black uppercase tracking-wider ${
+            className={`flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] ${
               actorRole === 'asker' ? 'text-[#0284C7]' : 'text-[#059669]'
             }`}
           >
-            <Headphones className="w-3 h-3" strokeWidth={2.3} />
+            <Headphones className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
             <span className="truncate">
               Watching {actorName} · {actorRole === 'asker' ? 'Asker' : 'Answerer'}
             </span>
           </div>
-          <h3 className="text-[17px] font-black text-[#0F172A] truncate leading-tight">
+          <h3 className="text-[21px] font-semibold text-[#0F172A] truncate leading-tight tracking-[-0.02em]">
             {topic.title}
           </h3>
         </div>
         {(isWriting || isSpeaking) && (
-          <div
-            className={`shrink-0 rounded-2xl border px-2.5 py-1 flex items-center gap-1 num-tabular ${
+          <span
+            className={`shrink-0 h-7 px-3 rounded-full border text-[12px] font-semibold inline-flex items-center gap-1 num-tabular ${
               timeLeftSec <= 7
                 ? 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
-                : actorRole === 'asker'
-                ? 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]'
-                : 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                : 'bg-white border-[#E2E8F0] text-[#0F172A]'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
-            <span className="text-sm font-black">{Math.ceil(timeLeftSec)}s</span>
-          </div>
+            <Clock className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={1.8} />
+            <span>{Math.ceil(timeLeftSec)}s</span>
+          </span>
         )}
       </div>
 
@@ -232,7 +235,7 @@ export function WatcherStageView({
             animate={stageMotion.animate}
             exit={stageMotion.exit}
             transition={stageTransition}
-            className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_8px_22px_rgba(15,23,42,0.05)] p-3.5 space-y-2.5"
+            className="rounded-3xl bg-white border border-[#E2E8F0] shadow-[0_6px_18px_rgba(15,23,42,0.04)] p-4 space-y-2.5"
           >
             <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-[#64748B]">
               <span className="inline-flex items-center gap-1.5">
@@ -265,7 +268,7 @@ export function WatcherStageView({
                   {liveText}
                   {!isLocked && (
                     <span
-                      className="inline-block w-0.5 h-4 ml-0.5 align-middle animate-pulse"
+                      className="inline-block w-0.5 h-4 ml-0.5 align-middle"
                       style={{ backgroundColor: roleAccent }}
                     />
                   )}
@@ -289,7 +292,7 @@ export function WatcherStageView({
 
             {isAuditing && (
               <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-black text-[#0284C7]">
-                <Sparkles className="w-4 h-4 animate-pulse" />
+                <GeminiStarIcon className="w-4 h-4 text-[#0284C7]" />
                 <span>
                   Preparing {actorName}&apos;s {actorRole === 'asker' ? 'question' : 'answer'} results...
                 </span>
@@ -304,10 +307,47 @@ export function WatcherStageView({
             role={actorRole}
             auditResult={activeVerdict}
             writtenText={liveText}
-            onContinue={phase === 'ANSWERER_VERDICT' ? onAcknowledgeContinue : undefined}
+            onContinue={onAcknowledgeContinue}
             continueLabel={continueLabel}
             transitionCountdownSec={transitionCountdownSec}
           />
+        )}
+
+        {isVerdict && !activeVerdict && (
+          <m.div
+            key={`watch-handoff-${actorRole}`}
+            initial={stageMotion.initial}
+            animate={stageMotion.animate}
+            exit={stageMotion.exit}
+            transition={stageTransition}
+            className="rounded-3xl bg-white border border-[#E2E8F0] p-5 text-center space-y-3"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#0284C7]">
+              {actorRole === 'asker' ? 'Question Locked' : 'Answer Complete'}
+            </p>
+            <h3 className="text-[18px] font-semibold text-[#0F172A] leading-snug">
+              {actorRole === 'asker'
+                ? transitionCountdownSec && transitionCountdownSec > 0
+                  ? `Your turn starts in ${transitionCountdownSec}s...`
+                  : 'Starting your answer turn...'
+                : transitionCountdownSec && transitionCountdownSec > 0
+                ? `Opening round summary in ${transitionCountdownSec}s...`
+                : 'Opening round summary...'}
+            </h3>
+            {actorRole === 'asker' && liveText.trim() && (
+              <p className="text-[14px] font-medium text-[#334155] leading-snug">
+                &ldquo;{liveText}&rdquo;
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={onAcknowledgeContinue}
+              className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[13.5px] font-black uppercase tracking-wide"
+              style={{ ['--lip-color' as string]: '#0284C7' }}
+            >
+              {actorRole === 'asker' ? 'Start Answering Now' : continueLabel}
+            </button>
+          </m.div>
         )}
       </AnimatePresence>
     </div>

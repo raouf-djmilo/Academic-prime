@@ -1,0 +1,573 @@
+// Pure Server-Authoritative 8-State 1v1 MatchState FSM (Revision 36)
+// Zero SDK imports, zero dynamic imports, zero DOM — shared by tgcloud & Node 3-round simulations.
+// States:
+//   LOBBY_READY -> ROUND_INTRO -> ASKER_TURN -> ASKER_RESULT
+//               -> ANSWERER_TURN -> ANSWERER_RESULT -> ROUND_SUMMARY -> (next ROUND_INTRO | MATCH_FINISH)
+// Zero-Deadlock Guarantee: every timed phase carries a hard server phaseEndsAt;
+// maybeAutoAdvanceMatchState() advances stalled states atomically on every poll or action.
+
+export const MATCH_PHASES = [
+  'LOBBY_READY',
+  'ROUND_INTRO',
+  'ASKER_TURN',
+  'ASKER_RESULT',
+  'ANSWERER_TURN',
+  'ANSWERER_RESULT',
+  'ROUND_SUMMARY',
+  'MATCH_FINISH',
+];
+
+export const FSM_TIMING = {
+  ROUND_INTRO_MS: 7500,
+  TURN_GRACE_MS: 18000,
+  RESULT_HOLD_MS: 10000,
+  RESULT_EXTEND_MS: 12000,
+  RESULT_MAX_HOLD_MS: 22000,
+  ROUND_SUMMARY_MS: 12000,
+  FINAL_SUMMARY_MS: 4000,
+};
+
+function getRoundScheduleEntry(manifest, roundIndex) {
+  const sched = Array.isArray(manifest?.schedule) ? manifest.schedule : [];
+  if (sched.length === 0) return null;
+  const idx = Math.max(0, Math.min(sched.length - 1, Math.round(Number(roundIndex || 0))));
+  return sched[idx] || null;
+}
+
+function getTurnDeadlineMs(manifest, roundIndex, role) {
+  const entry = getRoundScheduleEntry(manifest, roundIndex);
+  const half = role === 'answerer' ? entry?.halfTurns?.[1] : entry?.halfTurns?.[0];
+  const writeSec = Math.max(15, Number(half?.writeSec || 45));
+  const speakSec = Math.max(10, Number(half?.speakSec || (role === 'answerer' ? 25 : 20)));
+  return (writeSec + speakSec) * 1000 + FSM_TIMING.TURN_GRACE_MS;
+}
+
+function makeTimeoutTurn(role, nowMs) {
+  return {
+    role,
+    timedOut: true,
+    overallScore: 0,
+    writeScore: 0,
+    speakScore: 0,
+    voiceMatchPct: 0,
+    wpm: 0,
+    note: 'Turn timed out.',
+    updatedAt: nowMs,
+  };
+}
+
+function sanitizeCompactTurn(raw, role, nowMs) {
+  if (!raw || typeof raw !== 'object') return makeTimeoutTurn(role, nowMs);
+  const clamp = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0;
+  };
+  return {
+    role,
+    timedOut: Boolean(raw.timedOut),
+    overallScore: clamp(raw.overallScore),
+    writeScore: clamp(raw.writeScore),
+    speakScore: clamp(raw.speakScore),
+    topicScore: clamp(raw.topicScore),
+    qaMatchScore: clamp(raw.qaMatchScore),
+    voiceMatchPct: clamp(raw.voiceMatchPct),
+    wpm: Math.max(0, Math.min(260, Math.round(Number(raw.wpm || 0)))),
+    qualityLevel: [1, 2, 3, 4].includes(Number(raw.qualityLevel)) ? Number(raw.qualityLevel) : 2,
+    transcript: typeof raw.transcript === 'string' ? raw.transcript.slice(0, 260) : '',
+    suggestedUpgrade: typeof raw.suggestedUpgrade === 'string' ? raw.suggestedUpgrade.slice(0, 260) : '',
+    writtenText: typeof raw.writtenText === 'string' ? raw.writtenText.slice(0, 280) : '',
+    note: typeof raw.note === 'string' ? raw.note.slice(0, 140) : '',
+    auditJson: raw.audit && typeof raw.audit === 'object' ? raw.audit : null,
+    updatedAt: nowMs,
+  };
+}
+
+function buildRoundHistoryEntry(state, nowMs) {
+  const rNum = state.roundIndex + 1;
+  const askerScore = Math.max(0, Math.min(100, Math.round(Number(state.askerTurn?.overallScore || 0))));
+  const answererScore = Math.max(0, Math.min(100, Math.round(Number(state.answererTurn?.overallScore || 0))));
+  const askerAcc = state.askerTurn
+    ? Math.round((Number(state.askerTurn.writeScore || 0) + Number(state.askerTurn.voiceMatchPct || 0)) / 2)
+    : 0;
+  const answererAcc = state.answererTurn
+    ? Math.round((Number(state.answererTurn.writeScore || 0) + Number(state.answererTurn.voiceMatchPct || 0)) / 2)
+    : 0;
+  const aAudit = state.askerTurn?.auditJson || null;
+  const ansAudit = state.answererTurn?.auditJson || null;
+  const chCleared =
+    (aAudit?.challengeOutcome?.cleared ? 1 : 0) +
+    (ansAudit?.challengeOutcome?.cleared ? 1 : 0);
+  const chMult = Math.max(
+    1.0,
+    Number(aAudit?.challengeOutcome?.coinMultiplier || 1.0),
+    Number(ansAudit?.challengeOutcome?.coinMultiplier || 1.0)
+  );
+  return {
+    round: rNum,
+    roundIndex: state.roundIndex,
+    topicId: state.topicId || '',
+    topicTitle: String(state.topicTitle || state.topicId || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    challengeId: state.challengeId || '',
+    challengeTier: Number(state.challengeTier || 1),
+    challengeClearedCount: chCleared,
+    challengeCoinMultiplier: chMult,
+    askerUserId: String(state.askerId || ''),
+    answererUserId: String(state.answererId || ''),
+    askerScore,
+    answererScore,
+    askerAccuracy: askerAcc,
+    answererAccuracy: answererAcc,
+    askerWpm: Number(state.askerTurn?.wpm || 0),
+    answererWpm: Number(state.answererTurn?.wpm || 0),
+    askerSkills: aAudit?.turnSkills || undefined,
+    answererSkills: ansAudit?.turnSkills || undefined,
+    questionText: String(state.lockedQuestion || state.askerTurn?.writtenText || '').slice(0, 260),
+    answerText: String(state.answererTurn?.writtenText || '').slice(0, 280),
+    completedAt: nowMs,
+  };
+}
+
+function upsertRoundHistory(history, entry) {
+  const arr = Array.isArray(history) ? history.filter((r) => Number(r.round) !== Number(entry.round)) : [];
+  arr.push(entry);
+  arr.sort((a, b) => Number(a.round) - Number(b.round));
+  return arr;
+}
+
+export function isValidMatchState(raw) {
+  return Boolean(raw && typeof raw === 'object' && typeof raw.phase === 'string' && Number(raw.seq) >= 1);
+}
+
+/**
+ * Creates the authoritative initial MatchState when Host starts a 1v1 match.
+ * @param {{ manifest: any; seats?: Array<string | number>; totalRounds?: number; nowMs?: number }} opts
+ */
+export function createInitialMatchState({ manifest, seats = [], totalRounds, nowMs = Date.now() }) {
+  const safeTotal = Math.max(
+    1,
+    Math.min(6, Math.round(Number(manifest?.totalRounds || totalRounds || 1)))
+  );
+  const first = getRoundScheduleEntry(manifest, 0);
+  const askerId = String(first?.askerUserId || seats[0] || '');
+  const answererId = String(first?.answererUserId || seats[1] || seats[0] || '');
+  return {
+    seq: 1,
+    roundIndex: 0,
+    totalRounds: safeTotal,
+    phase: 'ROUND_INTRO',
+    phaseStartedAt: nowMs,
+    phaseEndsAt: nowMs + FSM_TIMING.ROUND_INTRO_MS,
+    askerId,
+    answererId,
+    topicId: String(first?.topicId || ''),
+    challengeId: String(first?.challengeId || ''),
+    challengeTier: Number(first?.challengeTier || 1),
+    lockedQuestion: '',
+    askerTurn: null,
+    answererTurn: null,
+    askerSubStep: 'write',
+    answererSubStep: 'write',
+    resultExtended: false,
+    readyUserIds: [],
+    roundHistory: [],
+    updatedAt: nowMs,
+  };
+}
+
+function advanceOneTimedStep(state, manifest, nowMs) {
+  const seq = Number(state.seq || 0) + 1;
+  const totalRounds = Math.max(1, Number(state.totalRounds || manifest?.totalRounds || 1));
+  const isLastRound = state.roundIndex + 1 >= totalRounds;
+
+  switch (state.phase) {
+    case 'ROUND_INTRO':
+      return {
+        ...state,
+        seq,
+        phase: 'ASKER_TURN',
+        askerSubStep: 'write',
+        readyUserIds: [],
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + getTurnDeadlineMs(manifest, state.roundIndex, 'asker'),
+        updatedAt: nowMs,
+      };
+
+    case 'ASKER_TURN': {
+      const fallbackTurn = state.askerTurn || makeTimeoutTurn('asker', nowMs);
+      const lockedQ = state.lockedQuestion || 'What do you think about this topic?';
+      return {
+        ...state,
+        seq,
+        phase: 'ASKER_RESULT',
+        lockedQuestion: lockedQ,
+        askerTurn: fallbackTurn,
+        resultExtended: false,
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + FSM_TIMING.RESULT_HOLD_MS,
+        updatedAt: nowMs,
+      };
+    }
+
+    case 'ASKER_RESULT':
+      return {
+        ...state,
+        seq,
+        phase: 'ANSWERER_TURN',
+        answererSubStep: 'write',
+        readyUserIds: [],
+        resultExtended: false,
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + getTurnDeadlineMs(manifest, state.roundIndex, 'answerer'),
+        updatedAt: nowMs,
+      };
+
+    case 'ANSWERER_TURN': {
+      const fallbackTurn = state.answererTurn || makeTimeoutTurn('answerer', nowMs);
+      const withAns = { ...state, answererTurn: fallbackTurn };
+      const entry = buildRoundHistoryEntry(withAns, nowMs);
+      return {
+        ...withAns,
+        seq,
+        phase: 'ANSWERER_RESULT',
+        roundHistory: upsertRoundHistory(state.roundHistory, entry),
+        resultExtended: false,
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + FSM_TIMING.RESULT_HOLD_MS,
+        updatedAt: nowMs,
+      };
+    }
+
+    case 'ANSWERER_RESULT':
+      return {
+        ...state,
+        seq,
+        phase: 'ROUND_SUMMARY',
+        readyUserIds: [],
+        resultExtended: false,
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + (isLastRound ? FSM_TIMING.FINAL_SUMMARY_MS : FSM_TIMING.ROUND_SUMMARY_MS),
+        updatedAt: nowMs,
+      };
+
+    case 'ROUND_SUMMARY': {
+      if (isLastRound) {
+        return {
+          ...state,
+          seq,
+          phase: 'MATCH_FINISH',
+          readyUserIds: [],
+          resultExtended: false,
+          phaseStartedAt: nowMs,
+          phaseEndsAt: 0,
+          updatedAt: nowMs,
+        };
+      }
+      const nextIdx = state.roundIndex + 1;
+      const nextSched = getRoundScheduleEntry(manifest, nextIdx);
+      const nextAsker = String(nextSched?.askerUserId || state.answererId || state.askerId);
+      const nextAnswerer = String(nextSched?.answererUserId || state.askerId || state.answererId);
+      return {
+        ...state,
+        seq,
+        roundIndex: nextIdx,
+        phase: 'ROUND_INTRO',
+        askerId: nextAsker,
+        answererId: nextAnswerer,
+        topicId: String(nextSched?.topicId || state.topicId || ''),
+        challengeId: String(nextSched?.challengeId || ''),
+        challengeTier: Number(nextSched?.challengeTier || Math.min(5, nextIdx + 1)),
+        lockedQuestion: '',
+        askerTurn: null,
+        answererTurn: null,
+        askerSubStep: 'write',
+        answererSubStep: 'write',
+        readyUserIds: [],
+        resultExtended: false,
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + FSM_TIMING.ROUND_INTRO_MS,
+        updatedAt: nowMs,
+      };
+    }
+
+    case 'MATCH_FINISH':
+    default:
+      return state;
+  }
+}
+
+/**
+ * Server Auto-Advance on Poll:
+ * If current state has a hard phaseEndsAt and nowMs >= phaseEndsAt, advances atomically.
+ * Bounded loop guarantees zero infinite loops and converges even after long disconnects.
+ */
+export function maybeAutoAdvanceMatchState(state, manifest, nowMs = Date.now()) {
+  if (!isValidMatchState(state)) return { state, advanced: false };
+  // Rev 48 Tranche 2: timers freeze completely while a match is paused (e.g. opponent left)
+  if (state.paused === true) {
+    return { state, advanced: false };
+  }
+  if (state.phase === 'LOBBY_READY' || state.phase === 'MATCH_FINISH') {
+    return { state, advanced: false };
+  }
+  let curr = state;
+  let advanced = false;
+  let guard = 0;
+  while (
+    guard < 4 &&
+    curr.phase !== 'MATCH_FINISH' &&
+    curr.phase !== 'LOBBY_READY' &&
+    Number(curr.phaseEndsAt || 0) > 0 &&
+    nowMs >= Number(curr.phaseEndsAt)
+  ) {
+    curr = advanceOneTimedStep(curr, manifest, nowMs);
+    advanced = true;
+    guard += 1;
+  }
+  return { state: curr, advanced };
+}
+
+/**
+ * Applies a deterministic, idempotent client action onto MatchState.
+ * @param {{ state: any; manifest: any; action: string; payload?: Record<string, any>; callerId: string | number; participantIds?: Array<string | number>; nowMs?: number }} opts
+ */
+export function applyMatchAction({
+  state,
+  manifest,
+  action,
+  payload = {},
+  callerId,
+  participantIds = [],
+  nowMs = Date.now(),
+}) {
+  if (!isValidMatchState(state)) {
+    return { ok: false, changed: false, errorCode: 'NO_MATCH_STATE', error: 'Match has not started.' };
+  }
+
+  const caller = String(callerId || '');
+  const allowedSet = new Set(
+    [...participantIds, state.askerId, state.answererId].map((x) => String(x)).filter(Boolean)
+  );
+  if (!allowedSet.has(caller)) {
+    return { ok: false, changed: false, errorCode: 'NOT_IN_ROOM', error: 'Not a room participant.' };
+  }
+
+  // Always auto-advance expired states first so stale timers never block valid taps
+  const auto = maybeAutoAdvanceMatchState(state, manifest, nowMs);
+  const curr = auto.state;
+  const expectedSeq = payload.expectedSeq !== undefined ? Number(payload.expectedSeq) : undefined;
+  const isStaleSeq = Number.isFinite(expectedSeq) && expectedSeq < curr.seq;
+
+  if (curr.phase === 'MATCH_FINISH') {
+    return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+  }
+
+  switch (action) {
+    case 'submit_turn': {
+      const role = payload.role === 'answerer' ? 'answerer' : 'asker';
+      if (role === 'asker') {
+        if (curr.phase !== 'ASKER_TURN') {
+          return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+        }
+        if (caller !== String(curr.askerId)) {
+          return { ok: false, changed: auto.advanced, errorCode: 'NOT_ACTIVE_ACTOR', error: 'Only the Asker can submit this question.', state: curr };
+        }
+        const compactTurn = sanitizeCompactTurn(payload.turn, 'asker', nowMs);
+        const rawQ = String(
+          payload.lockedQuestion || compactTurn.suggestedUpgrade || compactTurn.writtenText || ''
+        )
+          .trim()
+          .slice(0, 260);
+        const next = {
+          ...curr,
+          seq: curr.seq + 1,
+          phase: 'ASKER_RESULT',
+          lockedQuestion: rawQ || 'What do you think about this topic?',
+          askerTurn: compactTurn,
+          resultExtended: false,
+          phaseStartedAt: nowMs,
+          phaseEndsAt: nowMs + FSM_TIMING.RESULT_HOLD_MS,
+          updatedAt: nowMs,
+        };
+        return { ok: true, changed: true, idempotent: false, state: next };
+      }
+
+      // answerer submit
+      if (curr.phase !== 'ANSWERER_TURN') {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      if (caller !== String(curr.answererId)) {
+        return { ok: false, changed: auto.advanced, errorCode: 'NOT_ACTIVE_ACTOR', error: 'Only the Answerer can submit this answer.', state: curr };
+      }
+      const compactTurn = sanitizeCompactTurn(payload.turn, 'answerer', nowMs);
+      const withAns = { ...curr, answererTurn: compactTurn };
+      const entry = buildRoundHistoryEntry(withAns, nowMs);
+      const next = {
+        ...withAns,
+        seq: curr.seq + 1,
+        phase: 'ANSWERER_RESULT',
+        roundHistory: upsertRoundHistory(curr.roundHistory, entry),
+        resultExtended: false,
+        phaseStartedAt: nowMs,
+        phaseEndsAt: nowMs + FSM_TIMING.RESULT_HOLD_MS,
+        updatedAt: nowMs,
+      };
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
+    case 'advance_phase': {
+      // Idempotent guard: stale expectedSeq safely returns current authoritative state
+      if (isStaleSeq) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      // During active writing/speaking turns, only timer expiry can force-advance via advance_phase
+      if (curr.phase === 'ASKER_TURN' || curr.phase === 'ANSWERER_TURN') {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      // During ROUND_INTRO, advance_phase only transitions once deadline passed (use ready_next_round for fast-start)
+      if (curr.phase === 'ROUND_INTRO' && nowMs < Number(curr.phaseEndsAt || 0)) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      // During multi-round ROUND_SUMMARY, require both players ready (or timer expiry)
+      const isLastRound = curr.roundIndex + 1 >= Number(curr.totalRounds || 1);
+      if (curr.phase === 'ROUND_SUMMARY' && !isLastRound && nowMs < Number(curr.phaseEndsAt || 0)) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const next = advanceOneTimedStep(curr, manifest, nowMs);
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
+    case 'ready_next_round': {
+      if (curr.phase !== 'ROUND_SUMMARY' && curr.phase !== 'ROUND_INTRO') {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      if (
+        payload.roundIndex !== undefined &&
+        Number(payload.roundIndex) !== curr.roundIndex
+      ) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const isLastRound = curr.roundIndex + 1 >= Number(curr.totalRounds || 1);
+      const readySet = new Set(Array.isArray(curr.readyUserIds) ? curr.readyUserIds.map(String) : []);
+      readySet.add(caller);
+      const readyUserIds = Array.from(readySet);
+
+      // Final round View Final Results jumps straight to MATCH_FINISH on tap
+      if (curr.phase === 'ROUND_SUMMARY' && isLastRound) {
+        const next = advanceOneTimedStep(curr, manifest, nowMs);
+        return { ok: true, changed: true, idempotent: false, state: next };
+      }
+
+      if (readyUserIds.length >= 2) {
+        const next = advanceOneTimedStep({ ...curr, readyUserIds }, manifest, nowMs);
+        return { ok: true, changed: true, idempotent: false, state: next };
+      }
+
+      const changedReady = readyUserIds.length !== (curr.readyUserIds || []).length;
+      if (!changedReady) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const next = {
+        ...curr,
+        seq: curr.seq + 1,
+        readyUserIds,
+        updatedAt: nowMs,
+      };
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
+    case 'extend_result_hold': {
+      if (curr.phase !== 'ASKER_RESULT' && curr.phase !== 'ANSWERER_RESULT') {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      if (curr.resultExtended) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const maxEndsAt = Number(curr.phaseStartedAt || nowMs) + FSM_TIMING.RESULT_MAX_HOLD_MS;
+      const nextEndsAt = Math.min(maxEndsAt, Number(curr.phaseEndsAt || nowMs) + FSM_TIMING.RESULT_EXTEND_MS);
+      const next = {
+        ...curr,
+        seq: curr.seq + 1,
+        resultExtended: true,
+        phaseEndsAt: Math.max(Number(curr.phaseEndsAt || 0), nextEndsAt),
+        updatedAt: nowMs,
+      };
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
+    case 'set_sub_step': {
+      const sub = payload.subStep === 'speak' || payload.subStep === 'audit' ? payload.subStep : 'write';
+      if (curr.phase === 'ASKER_TURN' && caller === String(curr.askerId)) {
+        if (curr.askerSubStep === sub) return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+        return {
+          ok: true,
+          changed: true,
+          idempotent: false,
+          state: { ...curr, seq: curr.seq + 1, askerSubStep: sub, updatedAt: nowMs },
+        };
+      }
+      if (curr.phase === 'ANSWERER_TURN' && caller === String(curr.answererId)) {
+        if (curr.answererSubStep === sub) return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+        return {
+          ok: true,
+          changed: true,
+          idempotent: false,
+          state: { ...curr, seq: curr.seq + 1, answererSubStep: sub, updatedAt: nowMs },
+        };
+      }
+      return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+    }
+
+    case 'pause_match': {
+      if (curr.paused === true) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      if (curr.phase === 'LOBBY_READY' || curr.phase === 'MATCH_FINISH') {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const remainingMs =
+        Number(curr.phaseEndsAt || 0) > 0
+          ? Math.max(0, Number(curr.phaseEndsAt) - nowMs)
+          : 0;
+      const next = {
+        ...curr,
+        seq: curr.seq + 1,
+        paused: true,
+        pausedByUserId: caller,
+        pausedByName: String(payload.name || 'Opponent').slice(0, 48),
+        pausedAt: nowMs,
+        pauseRemainingMs: remainingMs,
+        phaseEndsAt: 0,
+        updatedAt: nowMs,
+      };
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
+    case 'resume_match': {
+      if (!curr.paused) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const savedMs = Number(curr.pauseRemainingMs || 0);
+      const nextEndsAt =
+        curr.phase === 'MATCH_FINISH'
+          ? 0
+          : savedMs > 0
+          ? nowMs + savedMs
+          : nowMs + FSM_TIMING.RESULT_HOLD_MS;
+      const next = {
+        ...curr,
+        seq: curr.seq + 1,
+        paused: false,
+        pausedByUserId: null,
+        pausedByName: null,
+        pausedAt: 0,
+        pauseRemainingMs: 0,
+        phaseEndsAt: nextEndsAt,
+        updatedAt: nowMs,
+      };
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
+    default:
+      return { ok: false, changed: auto.advanced, errorCode: 'UNKNOWN_ACTION', error: `Unknown match action: ${action}`, state: curr };
+  }
+}

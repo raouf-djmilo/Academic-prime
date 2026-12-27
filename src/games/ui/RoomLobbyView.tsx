@@ -19,22 +19,26 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { formatDurationLabel, formatModeLabel } from '../core/registry';
+import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import { participantToIdentity } from '../core/roomClient';
 import { useVoiceSession } from '../voice/VoiceSessionProvider';
 import {
   ALLOWED_VOX_ROUNDS,
+  TOPIC_CATEGORY_OPTIONS,
   formatScheduleSummary,
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
-import { loadTopics500Lazy } from '../cartridges/vox-duel/topicDeck';
+import { loadTopics150Lazy } from '../cartridges/vox-duel/topicDeck';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar, type PlayerAvatarProps } from './PlayerAvatar';
 import type {
   GameManifest,
   GamePlayerIdentity,
   GameRoomRecord,
+  VoxLadderMode,
   VoxPaceMode,
   VoxRoleMode,
+  VoxTopicCategory,
   VoxTotalRounds,
 } from '../core/types';
 
@@ -44,19 +48,20 @@ function LiveVoiceAvatar(props: Omit<PlayerAvatarProps, 'ringRef' | 'haloRef'>) 
   const { getPeerLevel, subscribeVoiceFrames } = useVoiceSession();
 
   useEffect(() => {
+    const hasSkin = Boolean(props.decorationUrl);
     return subscribeVoiceFrames(() => {
       const level = getPeerLevel(props.userId);
-      const active = level >= 0.08;
+      const active = level >= 0.04;
       if (ringRef.current) {
-        ringRef.current.style.opacity = active ? Math.min(1, 0.35 + level * 0.75).toFixed(2) : '0';
-        ringRef.current.style.transform = `scale(${(1 + level * 0.16).toFixed(3)})`;
+        ringRef.current.style.opacity = active ? Math.min(1, hasSkin ? 0.55 + level * 0.45 : 0.65 + level * 0.35).toFixed(2) : '0';
+        ringRef.current.style.transform = active ? (hasSkin ? 'scale(1.04)' : 'scale(1.08)') : 'scale(1)';
       }
       if (haloRef.current) {
-        haloRef.current.style.opacity = active ? (level * 0.42).toFixed(2) : '0';
-        haloRef.current.style.transform = `scale(${(1.06 + level * 0.24).toFixed(3)})`;
+        haloRef.current.style.opacity = active ? (hasSkin ? 0.12 + level * 0.18 : 0.14 + level * 0.2).toFixed(2) : '0';
+        haloRef.current.style.transform = active ? (hasSkin ? 'scale(1.05)' : 'scale(1.16)') : 'scale(1)';
       }
     });
-  }, [props.userId, getPeerLevel, subscribeVoiceFrames]);
+  }, [props.userId, props.decorationUrl, getPeerLevel, subscribeVoiceFrames]);
 
   return <PlayerAvatar {...props} ringRef={ringRef} haloRef={haloRef} />;
 }
@@ -69,7 +74,7 @@ interface RoomLobbyViewProps {
   shareHint: string | null;
   busyLobbyAction?: boolean;
   configNotice?: string | null;
-  changedConfigFields?: Array<'totalRounds' | 'roleMode' | 'paceMode'>;
+  changedConfigFields?: Array<'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'>;
   guestNeedsReconfirm?: boolean;
   opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
   onInspectPlayer?: (userId: string) => void;
@@ -79,6 +84,9 @@ interface RoomLobbyViewProps {
     totalRounds?: VoxTotalRounds;
     roleMode?: VoxRoleMode;
     paceMode?: VoxPaceMode;
+    ladderMode?: VoxLadderMode;
+    topicCategory?: VoxTopicCategory;
+    customIdea?: string;
   }) => void;
   onInvite: () => void;
   onToggleReady: (nextReady: boolean) => void;
@@ -116,6 +124,13 @@ export function RoomLobbyView({
 
   const hostCard = hostP ? participantToIdentity(hostP) : null;
   const oppCard = oppP ? participantToIdentity(oppP) : null;
+  const hostAssets = hostP
+    ? resolveEffectiveBundleAssets(hostP.profileCardTheme, hostP.cardSlots)
+    : null;
+  const oppAssets = oppP
+    ? resolveEffectiveBundleAssets(oppP.profileCardTheme, oppP.cardSlots)
+    : null;
+  const anyAvatarDeco = Boolean(hostAssets?.avatarDeco || oppAssets?.avatarDeco);
 
   const isHost = currentUser.telegramId === room.hostUserId;
   const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
@@ -123,7 +138,7 @@ export function RoomLobbyView({
 
   useEffect(() => {
     if (isVoxDuel) {
-      loadTopics500Lazy().catch(() => {});
+      loadTopics150Lazy().catch(() => {});
     }
   }, [isVoxDuel]);
   const matchConfig = normalizeVoxMatchConfig(room.config);
@@ -159,9 +174,7 @@ export function RoomLobbyView({
 
   const oppPresenceStatus = oppP?.presenceStatus || (oppCard?.isOnline ? 'online' : 'offline');
   const oppPresenceNotice =
-    snapshot.connectionState === 'reconnecting' && oppCard
-      ? 'Reconnecting...'
-      : oppPresenceStatus === 'away'
+    oppPresenceStatus === 'away'
       ? 'Away · Minimized'
       : oppPresenceStatus === 'offline' && oppCard
       ? 'Disconnected'
@@ -177,11 +190,14 @@ export function RoomLobbyView({
     ? `Waiting for ${oppCard.displayName}`
     : 'Tap Ready When Set';
 
-  const isRowChanged = (field: 'totalRounds' | 'roleMode' | 'paceMode') =>
-    changedConfigFields.includes(field);
+  const isRowChanged = (
+    field: 'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'
+  ) => changedConfigFields.includes(field);
 
   const roundsWord = matchConfig.totalRounds === 1 ? 'Round' : 'Rounds';
-  const rowHighlightClass = (field: 'totalRounds' | 'roleMode' | 'paceMode') =>
+  const rowHighlightClass = (
+    field: 'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'
+  ) =>
     isRowChanged(field)
       ? 'bg-[#F0F9FF] ring-2 ring-[#38BDF8]/70 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
       : '';
@@ -212,18 +228,22 @@ export function RoomLobbyView({
           </section>
         )}
 
-        {/* Compact 2-Seat VS Face-Off Card (~132px for VoxDuel, items-start aligns avatars level) */}
-        <section className={`tactile-25d rounded-3xl bg-white ${isVoxDuel ? 'px-3.5 py-2.5' : 'p-3.5'}`}>
+        {/* Compact 2-Seat VS Face-Off Card (Luminous Slate hairline sheet) */}
+        <section className={`rounded-3xl bg-white border border-[#E2E8F0] ${isVoxDuel ? 'px-4 py-3' : 'p-4'}`}>
           {isVoxDuel && (
-            <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#F1F5F9]">
-              <p className="text-[12px] font-black text-[#0F172A] truncate">{bannerTitle}</p>
-              <span className="text-[10px] font-extrabold text-[#B45309] inline-flex items-center gap-0.5 num-tabular shrink-0">
-                <Trophy className="w-3 h-3 text-[#D97706]" strokeWidth={2.3} />+{estWinTokens} Coins
+            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#F1F5F9]">
+              <p className="text-[12.5px] font-semibold text-[#0F172A] truncate">{bannerTitle}</p>
+              <span className="text-[11px] font-semibold text-[#B45309] inline-flex items-center gap-1 num-tabular shrink-0">
+                <Trophy className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={1.9} />+{estWinTokens} Coins
               </span>
             </div>
           )}
 
-          <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+          <div
+            className={`grid grid-cols-[1fr_auto_1fr] items-start gap-2 ${
+              anyAvatarDeco ? 'pt-1.5 pb-0.5' : ''
+            }`}
+          >
             {/* Host Seat */}
             <div className="flex flex-col items-center text-center gap-1 min-w-0">
               {hostCard ? (
@@ -232,11 +252,16 @@ export function RoomLobbyView({
                     userId={hostCard.userId}
                     displayName={hostCard.displayName}
                     avatarUrl={hostCard.avatarUrl}
+                    decorationUrl={hostAssets?.avatarDeco}
                     isOnline={true}
                     presenceStatus={hostP?.presenceStatus || 'in_room'}
                     size={isVoxDuel ? 'md' : 'lg'}
                   />
-                  <p className="text-xs font-black text-[#0F172A] truncate w-full mt-0.5">
+                  <p
+                    className={`text-xs font-black text-[#0F172A] truncate w-full ${
+                      anyAvatarDeco ? 'mt-2' : 'mt-0.5'
+                    }`}
+                  >
                     {hostCard.displayName}
                     {hostCard.userId === currentUser.telegramId ? ' (You)' : ''}
                   </p>
@@ -280,11 +305,16 @@ export function RoomLobbyView({
                       userId={oppCard.userId}
                       displayName={oppCard.displayName}
                       avatarUrl={oppCard.avatarUrl}
+                      decorationUrl={oppAssets?.avatarDeco}
                       isOnline={oppCard.isOnline}
                       presenceStatus={oppPresenceStatus}
                       size={isVoxDuel ? 'md' : 'lg'}
                     />
-                    <p className="text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full mt-0.5 transition-colors">
+                    <p
+                      className={`text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full transition-colors ${
+                        anyAvatarDeco ? 'mt-2' : 'mt-0.5'
+                      }`}
+                    >
                       {oppCard.displayName}
                       {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
                     </p>
@@ -393,15 +423,15 @@ export function RoomLobbyView({
           </div>
         )}
 
-        {/* Match Setup Controls (VoxDuel: ~176px compact card with 1-line dynamic schedule summary) */}
+        {/* Match Setup Controls (Luminous Slate flat hairline card w/ clean divide-y rows) */}
         {isVoxDuel && (
-          <section className="rounded-3xl bg-white/95 border border-slate-900/10 shadow-[0_6px_20px_rgba(15,23,42,0.05)] p-3 space-y-2">
+          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#0F172A]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2.2} />
+              <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0F172A]">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={1.9} />
                 <span>Match Setup</span>
               </div>
-              <span className="text-[10px] font-bold text-[#64748B] truncate">
+              <span className="text-[11px] font-normal text-[#64748B] truncate">
                 {isHost ? 'Host controls' : `Set by ${hostCard?.displayName || 'Host'}`}
               </span>
             </div>
@@ -552,12 +582,105 @@ export function RoomLobbyView({
               </div>
             </div>
 
+            {/* Ladder Row (5-Tier Progressive Difficulty) */}
+            <div
+              className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                'ladderMode'
+              )}`}
+            >
+              <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Ladder</span>
+              {isHost ? (
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  {(
+                    [
+                      { id: 'relaxed', label: 'Relaxed' },
+                      { id: 'standard', label: 'Standard' },
+                      { id: 'pro', label: 'Pro' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (matchConfig.ladderMode || 'standard') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateConfig?.({ ladderMode: opt.id })}
+                        className={`h-7 px-2 rounded-full text-[10px] font-black border transition-all ${
+                          active
+                            ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                            : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-black text-[#0F172A] inline-flex items-center capitalize">
+                  {matchConfig.ladderMode || 'standard'}
+                </span>
+              )}
+            </div>
+
+            {/* Topics Domain Row (150 Ideas across 6 domains + All) */}
+            <div
+              className={`rounded-2xl px-1.5 py-1 space-y-1 transition-all duration-300 ${rowHighlightClass(
+                'topicCategory'
+              )}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Topics</span>
+                {!isHost && (
+                  <span className="h-6 px-2.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-bold text-[#0F172A] inline-flex items-center">
+                    {TOPIC_CATEGORY_OPTIONS.find((c) => c.id === (matchConfig.topicCategory || 'all'))?.label || 'All'}
+                  </span>
+                )}
+              </div>
+              {isHost && (
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+                  {TOPIC_CATEGORY_OPTIONS.map((opt) => {
+                    const active = (matchConfig.topicCategory || 'all') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateConfig?.({ topicCategory: opt.id })}
+                        className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                          active
+                            ? 'bg-[#EFF6FF] text-[#0369A1] border-[#7DD3FC]'
+                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Optional Custom Idea (0 extra AI tokens) */}
+            {isHost ? (
+              <input
+                type="text"
+                maxLength={80}
+                value={matchConfig.customIdea || ''}
+                onChange={(e) => onUpdateConfig?.({ customIdea: e.target.value })}
+                placeholder="Optional custom debate idea (3-12 words)..."
+                className="w-full h-9 rounded-2xl border border-[#E2E8F0] focus:border-[#0284C7] focus:outline-none bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0F172A] placeholder:text-[#94A3B8]"
+              />
+            ) : matchConfig.customIdea ? (
+              <p className="rounded-2xl bg-[#EFF6FF] px-3 py-1.5 text-[11px] font-medium text-[#0369A1] truncate">
+                Idea: {matchConfig.customIdea}
+              </p>
+            ) : null}
+
             {/* 1-Line Live Schedule Summary */}
-            <div className="pt-1.5 border-t border-[#F1F5F9] flex items-center justify-between gap-2 text-[10.5px]">
-              <span className="font-extrabold text-[#334155] num-tabular truncate">
-                {scheduleSummary}
+            <div className="pt-1.5 border-t border-[#F1F5F9] flex items-center justify-between gap-2 text-[10.5px] min-w-0">
+              <span className="font-extrabold text-[#334155] num-tabular truncate min-w-0 flex-1">
+                {scheduleSummary} · {matchConfig.ladderMode === 'pro' ? 'Pro T2-T5' : matchConfig.ladderMode === 'relaxed' ? 'Relaxed T1-T3' : 'Ladder T1-T5'}
               </span>
-              <span className="font-bold text-[#64748B] shrink-0">{voiceModeLabel}</span>
+              <span className="font-bold text-[#64748B] shrink-0 whitespace-nowrap">{voiceModeLabel}</span>
             </div>
           </section>
         )}
@@ -629,10 +752,10 @@ export function RoomLobbyView({
               <button
                 type="button"
                 onClick={onInvite}
-                className="tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-sm font-black inline-flex items-center justify-center gap-2"
+                className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
                 style={{ ['--lip-color' as string]: '#0284C7' }}
               >
-                <Plus className="w-4 h-4" strokeWidth={2.6} />
+                <Plus className="w-4 h-4" strokeWidth={2.4} />
                 <span>Invite Friend</span>
               </button>
               {onHostCloseRoom && (
@@ -652,12 +775,12 @@ export function RoomLobbyView({
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
                 onClick={() => onStart(false)}
-                className={`tactile-25d w-full h-11 rounded-2xl text-sm font-black inline-flex items-center justify-center gap-2 transition-colors ${
+                className={`w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
                   isGuestReady
-                    ? 'tactile-25d-interactive bg-[#0EA5E9] border-[#0284C7] text-white'
-                    : 'bg-[#E2E8F0] border-[#CBD5E1] text-[#64748B] cursor-not-allowed'
+                    ? 'tactile-25d tactile-25d-interactive bg-[#0EA5E9] border-[#0284C7] text-white'
+                    : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
                 }`}
-                style={{ ['--lip-color' as string]: isGuestReady ? '#0284C7' : '#CBD5E1' }}
+                style={isGuestReady ? { ['--lip-color' as string]: '#0284C7' } : undefined}
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>
@@ -688,12 +811,12 @@ export function RoomLobbyView({
               type="button"
               disabled={busyLobbyAction}
               onClick={() => onToggleReady(!amIReady)}
-              className={`tactile-25d tactile-25d-interactive w-full h-11 rounded-2xl text-sm font-black inline-flex items-center justify-center gap-2 transition-colors ${
+              className={`tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
                 amIReady
-                  ? 'bg-[#10B981] border-[#059669] text-white'
+                  ? 'bg-[#22C55E] border-[#16A34A] text-white'
                   : 'bg-[#0EA5E9] border-[#0284C7] text-white'
               }`}
-              style={{ ['--lip-color' as string]: amIReady ? '#059669' : '#0284C7' }}
+              style={{ ['--lip-color' as string]: amIReady ? '#16A34A' : '#0284C7' }}
             >
               <Check className="w-4 h-4" strokeWidth={2.8} />
               <span>

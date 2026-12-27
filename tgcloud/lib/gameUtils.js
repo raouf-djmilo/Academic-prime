@@ -20,14 +20,31 @@ export function computeRankTier(arcadeXp) {
 }
 
 export const ALLOWED_TOTAL_ROUNDS = [1, 2, 4, 6];
+export const ALLOWED_TOPIC_CATEGORIES = [
+  'all',
+  'Daily Life',
+  'Work & Study',
+  'Tech & AI',
+  'Society & Debate',
+  'Travel & Culture',
+  'Health & Habits',
+];
 
 export function normalizeVoxMatchConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const rNum = Number(src.totalRounds);
-  const totalRounds = ALLOWED_TOTAL_ROUNDS.includes(rNum) ? rNum : 2;
+  const rNum = Math.round(Number(src.totalRounds));
+  const totalRounds = Number.isFinite(rNum) && rNum >= 1 && rNum <= 6 ? rNum : 2;
   const roleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
   const paceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
-  return { totalRounds, roleMode, paceMode };
+  const ladderMode = src.ladderMode === 'relaxed' || src.ladderMode === 'pro' ? src.ladderMode : 'standard';
+  const topicCategory = ALLOWED_TOPIC_CATEGORIES.includes(String(src.topicCategory || ''))
+    ? String(src.topicCategory)
+    : 'all';
+  const customIdea =
+    typeof src.customIdea === 'string'
+      ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 80)
+      : '';
+  return { totalRounds, roleMode, paceMode, ladderMode, topicCategory, customIdea };
 }
 
 export function computeRoundsMultiplier(totalRounds) {
@@ -40,39 +57,50 @@ export function computePaceMultiplier(paceMode) {
   return paceMode === 'blitz' ? 1.15 : 1.0;
 }
 
-export function computeMatchRewards({ outcome, avgRoundScore, totalRounds, paceMode, isSolo = false }) {
+export function computeMatchRewards({
+  outcome,
+  avgRoundScore,
+  totalRounds,
+  paceMode,
+  isSolo = false,
+  challengeCoinMultiplier = 1.0,
+}) {
   const s = Math.max(0, Math.min(100, Number(avgRoundScore || 0)));
   const mRounds = computeRoundsMultiplier(totalRounds);
   const mPace = computePaceMultiplier(paceMode);
+  const mChallenge = Math.max(1.0, Math.min(1.75, Number(challengeCoinMultiplier || 1.0)));
   const scale = mRounds * mPace;
 
   if (isSolo) {
     const xp = Math.max(5, Math.round((40 + 0.35 * s) * scale * 0.25));
-    const tokens = Math.min(5, Math.max(0, Math.round(s / 20)));
-    return { tokens, xp, mRounds, mPace };
+    const tokens = Math.min(8, Math.max(0, Math.round((s / 20) * mChallenge)));
+    return { tokens, xp, mRounds, mPace, mChallenge };
   }
 
   if (outcome === 'win') {
     return {
-      tokens: Math.round((25 + 0.25 * s) * scale),
+      tokens: Math.round((25 + 0.25 * s) * scale * mChallenge),
       xp: Math.round((60 + 0.5 * s) * scale),
       mRounds,
       mPace,
+      mChallenge,
     };
   }
   if (outcome === 'draw') {
     return {
-      tokens: Math.round((15 + 0.15 * s) * scale),
+      tokens: Math.round((15 + 0.15 * s) * scale * mChallenge),
       xp: Math.round((40 + 0.35 * s) * scale),
       mRounds,
       mPace,
+      mChallenge,
     };
   }
   return {
-    tokens: Math.round((8 + 0.1 * s) * scale),
+    tokens: Math.round((8 + 0.1 * s) * scale * mChallenge),
     xp: Math.round((25 + 0.25 * s) * scale),
     mRounds,
     mPace,
+    mChallenge,
   };
 }
 
@@ -94,8 +122,11 @@ export function isRoomIdleExpired(roomRow, nowMs = Date.now()) {
   const expiresAt = Number(roomRow.expiresAt || 0);
   if (expiresAt > 0 && expiresAt <= nowMs) return true;
   if (roomRow.status === 'waiting') {
-    const createdAt = Number(roomRow.createdAt || 0);
-    if (createdAt > 0 && nowMs - createdAt > IDLE_ROOM_TTL_MS) {
+    const lastActiveAt = Math.max(
+      Number(roomRow.updatedAt || 0),
+      Number(roomRow.createdAt || 0)
+    );
+    if (lastActiveAt > 0 && nowMs - lastActiveAt > IDLE_ROOM_TTL_MS) {
       return true;
     }
   }

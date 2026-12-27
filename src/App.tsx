@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
 import {
   ListeningTrapType,
@@ -255,7 +255,8 @@ export default function App() {
     };
 
     poll();
-    const timer = window.setInterval(poll, 6000);
+    const inActiveRoom = Boolean(activeRoomCodeRef.current || pendingRoomCode);
+    const timer = window.setInterval(poll, inActiveRoom ? 30000 : 10000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -426,7 +427,10 @@ export default function App() {
     }).catch(() => {});
   };
 
-  const handleSaveToSrs = (entry: UnitModule['guidebookVocab'][number]) => {
+  const userTimezoneRef = useRef(user.timezone || getBrowserTimeZone());
+  userTimezoneRef.current = user.timezone || getBrowserTimeZone();
+
+  const handleSaveToSrs = useCallback((entry: UnitModule['guidebookVocab'][number]) => {
     const normalized = entry.word.trim().toLowerCase();
     const newCard: SrsCard = {
       id: `srs-${Date.now()}`,
@@ -457,9 +461,9 @@ export default function App() {
     callServerlessEndpoint('saveSrsWord', {
       word: entry.word,
       card: newCard,
-      timezone: user.timezone || getBrowserTimeZone(),
+      timezone: userTimezoneRef.current,
     }).catch(() => {});
-  };
+  }, []);
 
   const handleUpdatePrefs = (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => {
     setUser((prev) => ({
@@ -605,20 +609,22 @@ export default function App() {
       <AppSplash ready={bootstrapReady} onDone={() => setSplashDone(true)} />
       <ConfettiBurst active={confettiBurst} />
 
-      <TopHud
-        user={user}
-        flameState={flameState}
-        justIgnited={justIgnited}
-        coins={gameHudStats.coins}
-        arcadeXp={gameHudStats.arcadeXp}
-        onOpenBandRadar={() => {
-          setAutoExpandRadar(true);
-          setActiveTab('profile');
-        }}
-        onOpenProfile={() => setActiveTab('profile')}
-        onOpenStreak={() => setStreakOpen(true)}
-        onOpenArena={() => setActiveTab('games')}
-      />
+      {!inActiveMatch && (
+        <TopHud
+          user={user}
+          flameState={flameState}
+          justIgnited={justIgnited}
+          coins={gameHudStats.coins}
+          arcadeXp={gameHudStats.arcadeXp}
+          onOpenBandRadar={() => {
+            setAutoExpandRadar(true);
+            setActiveTab('profile');
+          }}
+          onOpenProfile={() => setActiveTab('profile')}
+          onOpenStreak={() => setStreakOpen(true)}
+          onOpenArena={() => setActiveTab('games')}
+        />
+      )}
 
       <main className="flex-1">
         {activeTab === 'learn' && (

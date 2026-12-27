@@ -450,7 +450,13 @@ export async function createGameRoom(params: {
   networkMode: GameNetworkMode;
   currentUser: GamePlayerIdentity;
   config?: Record<string, unknown>;
-}): Promise<{ ok: boolean; source: 'tgcloud' | 'local-preview'; room: GameRoomRecord }> {
+}): Promise<{
+  ok: boolean;
+  source: 'tgcloud' | 'local-preview';
+  room: GameRoomRecord | null;
+  error?: string;
+  errorCode?: string;
+}> {
   const mappedMode: 'async' | 'realtime' =
     params.networkMode === 'realtime-go' ? 'realtime' : 'async';
 
@@ -458,8 +464,18 @@ export async function createGameRoom(params: {
     'createGameRoom',
     { gameId: params.gameId, networkMode: mappedMode, config: params.config || {} }
   );
-  if (res.source === 'tgcloud' && res.data?.ok && res.data.room) {
-    return { ok: true, source: 'tgcloud', room: res.data.room };
+  if (res.source === 'tgcloud') {
+    if (res.data?.ok && res.data.room) {
+      return { ok: true, source: 'tgcloud', room: res.data.room };
+    }
+    // NEVER fabricate a fake local room on server rejection (e.g. ROOM_COOLDOWN / ALREADY_IN_ROOM)!
+    return {
+      ok: false,
+      source: 'tgcloud',
+      room: null,
+      error: res.error || 'Could not create room right now.',
+      errorCode: res.errorCode,
+    };
   }
 
   const now = Date.now();
@@ -766,6 +782,34 @@ export async function leaveGameRoom(
   return { ok: true, source: 'local-preview', purged: true };
 }
 
+export async function kickGamePlayer(params: {
+  roomCode: string;
+  targetUserId: string;
+}): Promise<{
+  ok: boolean;
+  kicked?: boolean;
+  room?: GameRoomRecord | null;
+  error?: string;
+  errorCode?: string;
+}> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    kicked?: boolean;
+    room?: GameRoomRecord;
+  }>('kickGamePlayer', { roomCode: code, targetUserId: params.targetUserId });
+  if (res.source === 'tgcloud') {
+    return {
+      ok: Boolean(res.ok && res.data?.ok),
+      kicked: Boolean(res.data?.kicked),
+      room: res.data?.room || null,
+      error: res.error,
+      errorCode: res.errorCode,
+    };
+  }
+  return { ok: false, error: 'Kick requires live room connection.' };
+}
+
 export async function setRoomReady(params: {
   roomCode: string;
   ready: boolean;
@@ -888,8 +932,9 @@ export async function rematchGameRoom(params: {
 }): Promise<{
   ok: boolean;
   joinedExisting?: boolean;
-  room: GameRoomRecord;
+  room: GameRoomRecord | null;
   deliveryStatus?: string;
+  error?: string;
 }> {
   const mappedMode: 'async' | 'realtime' =
     params.networkMode === 'realtime-go' ? 'realtime' : 'async';
@@ -919,12 +964,53 @@ export async function rematchGameRoom(params: {
     currentUser: params.currentUser,
     config: params.config,
   });
+  if (!fallback.ok || !fallback.room) {
+    return {
+      ok: false,
+      joinedExisting: false,
+      room: null,
+      deliveryStatus: fallback.errorCode || 'create_failed',
+      error: fallback.error,
+    };
+  }
   return {
     ok: true,
     joinedExisting: false,
     room: fallback.room,
-    deliveryStatus: 'local_preview',
+    deliveryStatus: fallback.source === 'tgcloud' ? 'in_app_queued' : 'local_preview',
   };
+}
+
+export async function sendMatchAction(params: {
+  roomCode: string;
+  action: 'submit_turn' | 'advance_phase' | 'ready_next_round' | 'extend_result_hold' | 'set_sub_step' | 'pause_match' | 'resume_match';
+  expectedSeq?: number;
+  role?: 'asker' | 'answerer';
+  roundIndex?: number;
+  lockedQuestion?: string;
+  turn?: Record<string, unknown>;
+  subStep?: 'write' | 'speak' | 'audit';
+}): Promise<{
+  ok: boolean;
+  changed?: boolean;
+  idempotent?: boolean;
+  errorCode?: string;
+  error?: string;
+  matchState?: import('./types').ServerMatchState | null;
+}> {
+  const code = normalizeRoomCode(params.roomCode);
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    changed?: boolean;
+    idempotent?: boolean;
+    errorCode?: string;
+    error?: string;
+    matchState?: import('./types').ServerMatchState | null;
+  }>('matchAction', { ...params, roomCode: code });
+  if (res.source === 'tgcloud' && res.data) {
+    return res.data;
+  }
+  return { ok: false, errorCode: 'LOCAL_PREVIEW' };
 }
 
 export async function syncGameTurnState(params: {
@@ -961,6 +1047,9 @@ export async function updateRoomConfig(params: {
   totalRounds?: VoxTotalRounds;
   roleMode?: VoxRoleMode;
   paceMode?: VoxPaceMode;
+  ladderMode?: 'relaxed' | 'standard' | 'pro';
+  topicCategory?: string;
+  customIdea?: string;
 }): Promise<{
   ok: boolean;
   changed?: boolean;
@@ -986,6 +1075,9 @@ export async function updateRoomConfig(params: {
     totalRounds: params.totalRounds,
     roleMode: params.roleMode,
     paceMode: params.paceMode,
+    ladderMode: params.ladderMode,
+    topicCategory: params.topicCategory,
+    customIdea: params.customIdea,
   });
   if (res.source === 'tgcloud' && res.data) {
     return res.data;
@@ -1416,11 +1508,12 @@ export interface OpenRoomListingItem {
   hostAvatarUrl?: string;
   hostCardTheme?: string;
   hostAvatarFrame?: string;
-  hostCardSlots?: Partial<CardSlotsConfig>;
+  hostCardSlots?: Partial<CardSlotsConfig> & { roomBarSkin?: string };
   totalRounds: number;
   roleMode: 'one_by_one' | 'random';
   paceMode: 'classic' | 'blitz';
   playersCount: number;
+  isFull?: boolean;
   createdAt: number;
   room: GameRoomRecord;
 }

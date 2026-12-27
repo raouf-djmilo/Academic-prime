@@ -1,0 +1,326 @@
+[
+  {
+    "sentenceId": "s01",
+    "level": 1,
+    "text": "I think Thursday works for me.",
+    "hardWords": ["think", "Thursday"],
+    "targetPhonemes": ["θ /th/", "r"],
+    "topic": "Scheduling",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s02",
+    "level": 1,
+    "text": "Please leave three tickets here.",
+    "hardWords": ["leave", "three", "tickets"],
+    "targetPhonemes": ["iː /ee/", "θ /th/", "-s ending"],
+    "topic": "Travel",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s03",
+    "level": 1,
+    "text": "She packed bags before dawn.",
+    "hardWords": ["packed", "bags", "dawn"],
+    "targetPhonemes": ["-ed /t/", "-s /z/", "ɔː"],
+    "topic": "Daily Life",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s04",
+    "level": 1,
+    "text": "Cold water, please, with ice.",
+    "hardWords": ["water", "please", "with"],
+    "targetPhonemes": ["t clarity", "ð /th/", "linking"],
+    "topic": "Dining",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s05",
+    "level": 1,
+    "text": "We watched the ship leave.",
+    "hardWords": ["watched", "ship", "leave"],
+    "targetPhonemes": ["ɪ vs iː", "-ed /t/", "tʃ"],
+    "topic": "Nature",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s06",
+    "level": 1,
+    "text": "My brother checks emails daily.",
+    "hardWords": ["brother", "checks", "emails"],
+    "targetPhonemes": ["ð /th/", "-s endings", "stress"],
+    "topic": "Work",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s07",
+    "level": 2,
+    "text": "I honestly doubt he remembered that.",
+    "hardWords": ["honestly", "doubt", "remembered"],
+    "targetPhonemes": ["silent h/b", "-ed /d/", "ð /th/"],
+    "topic": "Work",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s08",
+    "level": 2,
+    "text": "We climbed the steep, quiet path.",
+    "hardWords": ["climbed", "steep", "path"],
+    "targetPhonemes": ["silent b", "iː", "θ /th/"],
+    "topic": "Travel",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s09",
+    "level": 2,
+    "text": "Fresh sheep wool feels remarkably soft.",
+    "hardWords": ["sheep", "feels", "soft"],
+    "targetPhonemes": ["iː vs ɪ", "ʃ /sh/", "word stress"],
+    "topic": "Shopping",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s10",
+    "level": 2,
+    "text": "They postponed Wednesday's team meeting.",
+    "hardWords": ["postponed", "Wednesday's", "meeting"],
+    "targetPhonemes": ["-ed /d/", "silent d", "t clarity"],
+    "topic": "Work",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s11",
+    "level": 2,
+    "text": "After dinner, she washed every dish.",
+    "hardWords": ["after", "washed", "dish"],
+    "targetPhonemes": ["-ed /t/", "ʃ /sh/", "r"],
+    "topic": "Daily Life",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s12",
+    "level": 2,
+    "text": "Write three clear goals every week.",
+    "hardWords": ["Write", "three", "goals"],
+    "targetPhonemes": ["silent w", "θ /th/", "-s endings"],
+    "topic": "Habits",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s13",
+    "level": 3,
+    "text": "Although the weather turned windy, everyone stayed cheerful.",
+    "hardWords": ["Although", "weather", "cheerful"],
+    "targetPhonemes": ["ð /th/", "rising-falling tone", "r"],
+    "topic": "Lifestyle",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s14",
+    "level": 3,
+    "text": "Have you noticed how comfortable these shoes feel?",
+    "hardWords": ["noticed", "comfortable", "shoes"],
+    "targetPhonemes": ["schwa reduction", "ʃ /sh/", "question rise"],
+    "topic": "Shopping",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s15",
+    "level": 3,
+    "text": "Actually, I prefer recording short notes over typing.",
+    "hardWords": ["Actually", "prefer", "recording"],
+    "targetPhonemes": ["word stress", "rhythm", "linking"],
+    "topic": "Tech",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s16",
+    "level": 3,
+    "text": "That narrow street leads straight to the library.",
+    "hardWords": ["narrow", "straight", "library"],
+    "targetPhonemes": ["r cluster", "silent gh", "stress"],
+    "topic": "City",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s17",
+    "level": 3,
+    "text": "The chef measured spices carefully before adding garlic.",
+    "hardWords": ["measured", "spices", "carefully"],
+    "targetPhonemes": ["ʒ /s/", "-ed /d/", "stress"],
+    "topic": "Food",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s18",
+    "level": 3,
+    "text": "Instead of rushing through traffic, let's walk together.",
+    "hardWords": ["Instead", "through", "together"],
+    "targetPhonemes": ["θ /th/", "ð /th/", "linking"],
+    "topic": "City",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s19",
+    "level": 4,
+    "text": "Speaking clearly matters more than memorizing rare vocabulary.",
+    "hardWords": ["clearly", "memorizing", "vocabulary"],
+    "targetPhonemes": ["syllable stress", "v / b", "rhythm"],
+    "topic": "Learning",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s20",
+    "level": 4,
+    "text": "Surprisingly, the new schedule saved us three hours.",
+    "hardWords": ["Surprisingly", "schedule", "hours"],
+    "targetPhonemes": ["US/UK schedule", "θ /th/", "silent h"],
+    "topic": "Work",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s21",
+    "level": 4,
+    "text": "If you practice rhythm daily, confidence grows quickly.",
+    "hardWords": ["practice", "rhythm", "confidence"],
+    "targetPhonemes": ["ð / θ", "stress timing", "vowels"],
+    "topic": "Habits",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s22",
+    "level": 4,
+    "text": "Modern architecture blends natural sunlight with recycled materials.",
+    "hardWords": ["architecture", "natural", "recycled"],
+    "targetPhonemes": ["k / tʃ", "stress", "-ed ending"],
+    "topic": "Design",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s23",
+    "level": 4,
+    "text": "We ought to verify receipts before requesting refunds.",
+    "hardWords": ["ought", "verify", "receipts"],
+    "targetPhonemes": ["silent p/gh", "v / f", "-s endings"],
+    "topic": "Shopping",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s24",
+    "level": 4,
+    "text": "Short breaks between study blocks strengthen long-term memory.",
+    "hardWords": ["breaks", "strengthen", "long-term"],
+    "targetPhonemes": ["ŋθ cluster", "stress", "rhythm"],
+    "topic": "Learning",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s25",
+    "level": 5,
+    "text": "What impressed everyone most was her calm, steady pacing.",
+    "hardWords": ["impressed", "everyone", "pacing"],
+    "targetPhonemes": ["-ed /t/", "schwa", "pitch drop"],
+    "topic": "Speaking",
+    "ambient": true
+  },
+  {
+    "sentenceId": "s26",
+    "level": 5,
+    "text": "Remote teams thrive whenever members share concise updates.",
+    "hardWords": ["thrive", "whenever", "concise"],
+    "targetPhonemes": ["θr cluster", "v / z", "stress"],
+    "topic": "Work",
+    "ambient": true
+  },
+  {
+    "sentenceId": "s27",
+    "level": 5,
+    "text": "Please double-check your boarding gate before the final call.",
+    "hardWords": ["double-check", "boarding", "before"],
+    "targetPhonemes": ["tʃ / dʒ", "r coloring", "linking"],
+    "topic": "Airport",
+    "ambient": true
+  },
+  {
+    "sentenceId": "s28",
+    "level": 5,
+    "text": "Throughout the exhibition, visitors debated technology and privacy.",
+    "hardWords": ["Throughout", "exhibition", "privacy"],
+    "targetPhonemes": ["θr / ð", "silent h", "US/UK vowel"],
+    "topic": "Tech",
+    "ambient": true
+  },
+  {
+    "sentenceId": "s29",
+    "level": 5,
+    "text": "Rather than ignoring subtle feedback, athletes study details.",
+    "hardWords": ["subtle", "athletes", "details"],
+    "targetPhonemes": ["silent b", "θ / l", "-s endings"],
+    "topic": "Sports",
+    "ambient": true
+  },
+  {
+    "sentenceId": "s30",
+    "level": 5,
+    "text": "Our morning flight leaves earlier due to coastal fog.",
+    "hardWords": ["flight", "earlier", "coastal"],
+    "targetPhonemes": ["silent gh", "r / l", "intonation"],
+    "topic": "Travel",
+    "ambient": true
+  },
+  {
+    "sentenceId": "s31",
+    "level": 6,
+    "text": "Remarkable fluency emerges when accuracy, breath, and rhythm align effortlessly.",
+    "hardWords": ["Remarkable", "emerges", "effortlessly"],
+    "targetPhonemes": ["r / l", "stress timing", "linking"],
+    "topic": "Mastery",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s32",
+    "level": 6,
+    "text": "Without thorough preparation, even brilliant arguments can sound slightly unconvincing.",
+    "hardWords": ["thorough", "brilliant", "unconvincing"],
+    "targetPhonemes": ["θ / r", "schwa", "intonation"],
+    "topic": "Debate",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s33",
+    "level": 6,
+    "text": "Listening carefully to native intonation sharpens comprehension and spoken clarity.",
+    "hardWords": ["carefully", "intonation", "comprehension"],
+    "targetPhonemes": ["secondary stress", "θ / ð", "fast pace"],
+    "topic": "Learning",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s34",
+    "level": 6,
+    "text": "Urban planners prioritize walkable neighborhoods that strengthen everyday community resilience.",
+    "hardWords": ["prioritize", "neighborhoods", "resilience"],
+    "targetPhonemes": ["stress shift", "z / s", "linking"],
+    "topic": "Society",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s35",
+    "level": 6,
+    "text": "Every hesitation fades faster once you trust your ear and keep moving.",
+    "hardWords": ["hesitation", "fades", "moving"],
+    "targetPhonemes": ["z / s", "rhythm flow", "pitch"],
+    "topic": "Mastery",
+    "ambient": false
+  },
+  {
+    "sentenceId": "s36",
+    "level": 6,
+    "text": "Consistent daily shadowing transforms hesitant speakers into articulate, confident storytellers.",
+    "hardWords": ["Consistent", "articulate", "storytellers"],
+    "targetPhonemes": ["cluster clarity", "stress", "pace"],
+    "topic": "Speaking",
+    "ambient": false
+  }
+]

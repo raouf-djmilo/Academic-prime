@@ -864,27 +864,41 @@ export async function startGameRoom(params: {
   const store = readLocalStore();
   const room = store.rooms[code];
   if (!room) return { ok: false, error: 'Room not found.' };
+  const isEcho = room.gameId === 'echo-arena';
   const expectedVer = Math.max(1, Number(room.config?.configVersion || 1));
-  const guest = room.participants.find((p) => p.userId !== room.hostUserId);
-  if (guest && guest.status !== 'submitted' && !params.soloMode) {
-    if (guest.status !== 'ready' || Number(guest.readyConfigVersion || 0) !== expectedVer) {
-      const configChanged =
-        guest.status === 'ready' && Number(guest.readyConfigVersion || 0) !== expectedVer;
-      if (configChanged) {
-        guest.status = 'joined';
-        guest.readyConfigVersion = 0;
-        store.rooms[code] = room;
-        writeLocalStore(store);
+  const guests = room.participants.filter((p) => p.userId !== room.hostUserId);
+  const notReadyGuests =
+    guests.length > 0 && !params.soloMode
+      ? guests.filter(
+          (g) =>
+            g.status !== 'submitted' &&
+            (g.status !== 'ready' || Number(g.readyConfigVersion || 0) !== expectedVer)
+        )
+      : [];
+  if (notReadyGuests.length > 0) {
+    const anyChanged = notReadyGuests.some(
+      (g) => g.status === 'ready' && Number(g.readyConfigVersion || 0) !== expectedVer
+    );
+    if (anyChanged) {
+      for (const g of notReadyGuests) {
+        if (g.status === 'ready' && Number(g.readyConfigVersion || 0) !== expectedVer) {
+          g.status = 'joined';
+          g.readyConfigVersion = 0;
+        }
       }
-      return {
-        ok: false,
-        errorCode: 'CONFIG_CHANGED_WAIT_READY',
-        error: configChanged
-          ? 'Match rules changed — waiting for your opponent to confirm Ready.'
-          : 'Wait for your opponent to tap Ready first.',
-        room,
-      };
+      store.rooms[code] = room;
+      writeLocalStore(store);
     }
+    return {
+      ok: false,
+      errorCode: 'CONFIG_CHANGED_WAIT_READY',
+      error: anyChanged
+        ? 'Match rules changed — waiting for players to confirm Ready.'
+        : isEcho
+        ? `Waiting for ${notReadyGuests.length} player${notReadyGuests.length === 1 ? '' : 's'} to tap Ready.`
+        : 'Wait for your opponent to tap Ready first.',
+      room,
+    };
   }
   room.status = 'active';
   room.config = {
@@ -1044,18 +1058,20 @@ export async function syncGameTurnState(params: {
 export async function updateRoomConfig(params: {
   roomCode: string;
   currentUserId: string;
-  totalRounds?: VoxTotalRounds;
+  totalRounds?: VoxTotalRounds | number;
   roleMode?: VoxRoleMode;
   paceMode?: VoxPaceMode;
   ladderMode?: 'relaxed' | 'standard' | 'pro';
   topicCategory?: string;
   customIdea?: string;
+  displayMode?: 'progressive' | 'scripted' | 'blind';
+  accentFilter?: 'mixed' | 'US' | 'UK';
 }): Promise<{
   ok: boolean;
   changed?: boolean;
   guestUnreadied?: boolean;
   configVersion?: number;
-  config?: VoxDuelMatchConfig;
+  config?: VoxDuelMatchConfig | Record<string, unknown>;
   room?: GameRoomRecord | null;
   error?: string;
   errorCode?: string;
@@ -1066,7 +1082,7 @@ export async function updateRoomConfig(params: {
     changed?: boolean;
     guestUnreadied?: boolean;
     configVersion?: number;
-    config?: VoxDuelMatchConfig;
+    config?: VoxDuelMatchConfig | Record<string, unknown>;
     room?: GameRoomRecord;
     error?: string;
     errorCode?: string;
@@ -1078,6 +1094,8 @@ export async function updateRoomConfig(params: {
     ladderMode: params.ladderMode,
     topicCategory: params.topicCategory,
     customIdea: params.customIdea,
+    displayMode: params.displayMode,
+    accentFilter: params.accentFilter,
   });
   if (res.source === 'tgcloud' && res.data) {
     return res.data;
@@ -1095,25 +1113,42 @@ export async function updateRoomConfig(params: {
     };
   }
   const existing = room.config || {};
-  const rNum = Number(params.totalRounds ?? existing.totalRounds);
-  const totalRounds: VoxTotalRounds =
-    rNum === 1 || rNum === 2 || rNum === 4 || rNum === 6 ? rNum : 2;
-  const roleMode: VoxRoleMode =
-    (params.roleMode ?? existing.roleMode) === 'random' ? 'random' : 'one_by_one';
-  const paceMode: VoxPaceMode =
-    (params.paceMode ?? existing.paceMode) === 'blitz' ? 'blitz' : 'classic';
-  const changed =
-    Number(existing.totalRounds || 2) !== totalRounds ||
-    String(existing.roleMode || 'one_by_one') !== roleMode ||
-    String(existing.paceMode || 'classic') !== paceMode;
+  const isEcho = room.gameId === 'echo-arena';
+  const rRaw = Math.round(Number(params.totalRounds ?? existing.totalRounds));
   const now = Date.now();
   const baseVersion = Math.max(1, Number(existing.configVersion || 1));
+
+  let changed = false;
+  let nextFields: Record<string, unknown> = {};
+  if (isEcho) {
+    const totalRounds = Math.max(1, Math.min(6, Number.isFinite(rRaw) && rRaw > 0 ? rRaw : 4));
+    const dmRaw = params.displayMode ?? existing.displayMode;
+    const displayMode = dmRaw === 'scripted' || dmRaw === 'blind' ? dmRaw : 'progressive';
+    const afRaw = params.accentFilter ?? existing.accentFilter;
+    const accentFilter = afRaw === 'US' || afRaw === 'UK' ? afRaw : 'mixed';
+    changed =
+      Number(existing.totalRounds || 4) !== totalRounds ||
+      String(existing.displayMode || 'progressive') !== displayMode ||
+      String(existing.accentFilter || 'mixed') !== accentFilter;
+    nextFields = { totalRounds, displayMode, accentFilter };
+  } else {
+    const totalRounds: VoxTotalRounds =
+      rRaw === 1 || rRaw === 2 || rRaw === 4 || rRaw === 6 ? rRaw : 2;
+    const roleMode: VoxRoleMode =
+      (params.roleMode ?? existing.roleMode) === 'random' ? 'random' : 'one_by_one';
+    const paceMode: VoxPaceMode =
+      (params.paceMode ?? existing.paceMode) === 'blitz' ? 'blitz' : 'classic';
+    changed =
+      Number(existing.totalRounds || 2) !== totalRounds ||
+      String(existing.roleMode || 'one_by_one') !== roleMode ||
+      String(existing.paceMode || 'classic') !== paceMode;
+    nextFields = { totalRounds, roleMode, paceMode };
+  }
+
   const nextVersion = changed ? baseVersion + 1 : baseVersion;
   room.config = {
     ...existing,
-    totalRounds,
-    roleMode,
-    paceMode,
+    ...nextFields,
     configVersion: nextVersion,
     updatedAt: changed ? now : Number(existing.updatedAt || existing.configUpdatedAt || now),
     configUpdatedAt: changed ? now : Number(existing.configUpdatedAt || existing.updatedAt || now),
@@ -1138,7 +1173,7 @@ export async function updateRoomConfig(params: {
     changed,
     guestUnreadied,
     configVersion: nextVersion,
-    config: { totalRounds, roleMode, paceMode, configVersion: nextVersion, updatedAt: room.config.updatedAt as number },
+    config: { ...nextFields, configVersion: nextVersion, updatedAt: room.config.updatedAt as number },
     room,
   };
 }

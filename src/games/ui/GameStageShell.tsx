@@ -102,7 +102,16 @@ export function GameStageShell({
   const [sentFriendRequestIds, setSentFriendRequestIds] = useState<Record<string, boolean>>({});
   const [configNotice, setConfigNotice] = useState<string | null>(null);
   const [changedConfigFields, setChangedConfigFields] = useState<
-    Array<'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'>
+    Array<
+      | 'totalRounds'
+      | 'roleMode'
+      | 'paceMode'
+      | 'ladderMode'
+      | 'topicCategory'
+      | 'customIdea'
+      | 'displayMode'
+      | 'accentFilter'
+    >
   >([]);
   const [guestNeedsReconfirm, setGuestNeedsReconfirm] = useState(false);
   const [soloPracticeActive, setSoloPracticeActive] = useState(false);
@@ -112,12 +121,14 @@ export function GameStageShell({
   const lastConfirmedRoomConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
   const configDebounceRef = useRef<number | null>(null);
   const pendingConfigPatchRef = useRef<{
-    totalRounds?: VoxTotalRounds;
+    totalRounds?: VoxTotalRounds | number;
     roleMode?: VoxRoleMode;
     paceMode?: VoxPaceMode;
     ladderMode?: 'relaxed' | 'standard' | 'pro';
     topicCategory?: string;
     customIdea?: string;
+    displayMode?: 'progressive' | 'scripted' | 'blind';
+    accentFilter?: 'mixed' | 'US' | 'UK';
   }>({});
   const highlightClearTimerRef = useRef<number | null>(null);
   const noticeClearTimerRef = useRef<number | null>(null);
@@ -231,31 +242,58 @@ export function GameStageShell({
           const isHostUser = res.room.hostUserId === currentUser.telegramId;
           const prevCfg = lastSeenConfigRef.current;
           if (!isHostUser && nextVer > lastConfigVersionRef.current) {
-            const changed: Array<'totalRounds' | 'roleMode' | 'paceMode' | 'topicCategory'> = [];
-            if (Number(prevCfg.totalRounds || 2) !== Number(nextCfg.totalRounds || 2)) {
+            const isEcho = res.room.gameId === 'echo-arena';
+            const changed: Array<
+              | 'totalRounds'
+              | 'roleMode'
+              | 'paceMode'
+              | 'topicCategory'
+              | 'displayMode'
+              | 'accentFilter'
+            > = [];
+            const defaultRounds = isEcho ? 4 : 2;
+            if (Number(prevCfg.totalRounds || defaultRounds) !== Number(nextCfg.totalRounds || defaultRounds)) {
               changed.push('totalRounds');
             }
-            if (String(prevCfg.roleMode || 'one_by_one') !== String(nextCfg.roleMode || 'one_by_one')) {
-              changed.push('roleMode');
-            }
-            if (String(prevCfg.paceMode || 'classic') !== String(nextCfg.paceMode || 'classic')) {
-              changed.push('paceMode');
-            }
-            if (String(prevCfg.topicCategory || 'all') !== String(nextCfg.topicCategory || 'all')) {
-              changed.push('topicCategory');
+            if (isEcho) {
+              if (String(prevCfg.displayMode || 'progressive') !== String(nextCfg.displayMode || 'progressive')) {
+                changed.push('displayMode');
+              }
+              if (String(prevCfg.accentFilter || 'mixed') !== String(nextCfg.accentFilter || 'mixed')) {
+                changed.push('accentFilter');
+              }
+            } else {
+              if (String(prevCfg.roleMode || 'one_by_one') !== String(nextCfg.roleMode || 'one_by_one')) {
+                changed.push('roleMode');
+              }
+              if (String(prevCfg.paceMode || 'classic') !== String(nextCfg.paceMode || 'classic')) {
+                changed.push('paceMode');
+              }
+              if (String(prevCfg.topicCategory || 'all') !== String(nextCfg.topicCategory || 'all')) {
+                changed.push('topicCategory');
+              }
             }
             lastConfigVersionRef.current = nextVer;
             lastSeenConfigRef.current = { ...nextCfg };
             const hostRow = res.room.participants.find((p) => p.userId === res.room!.hostUserId);
             const hostName = hostRow?.displayName || 'Host';
-            const roundsNum = Number(nextCfg.totalRounds || 2);
-            const roleLabel =
-              String(nextCfg.roleMode || 'one_by_one') === 'random' ? 'Random' : '1-by-1 Swap';
-            const paceLabel =
-              String(nextCfg.paceMode || 'classic') === 'blitz' ? 'Blitz' : 'Classic';
-            const summaryParts = [`${roundsNum} ${roundsNum === 1 ? 'Round' : 'Rounds'}`, roleLabel];
-            if (changed.includes('paceMode')) summaryParts.push(paceLabel);
-            setConfigNotice(`${hostName} changed setup to ${summaryParts.join(' · ')}`);
+            const roundsNum = Number(nextCfg.totalRounds || defaultRounds);
+            if (isEcho) {
+              const modeRaw = String(nextCfg.displayMode || 'progressive');
+              const modeLabel =
+                modeRaw === 'blind' ? 'Blind' : modeRaw === 'scripted' ? 'Scripted' : 'Progressive';
+              const accentRaw = String(nextCfg.accentFilter || 'mixed');
+              const accentLabel = accentRaw === 'US' ? 'US' : accentRaw === 'UK' ? 'UK' : 'Mixed';
+              setConfigNotice(`${hostName} changed setup to ${roundsNum} ${roundsNum === 1 ? 'Round' : 'Rounds'} · ${modeLabel} · ${accentLabel}`);
+            } else {
+              const roleLabel =
+                String(nextCfg.roleMode || 'one_by_one') === 'random' ? 'Random' : '1-by-1 Swap';
+              const paceLabel =
+                String(nextCfg.paceMode || 'classic') === 'blitz' ? 'Blitz' : 'Classic';
+              const summaryParts = [`${roundsNum} ${roundsNum === 1 ? 'Round' : 'Rounds'}`, roleLabel];
+              if (changed.includes('paceMode')) summaryParts.push(paceLabel);
+              setConfigNotice(`${hostName} changed setup to ${summaryParts.join(' · ')}`);
+            }
             setChangedConfigFields(changed.length > 0 ? changed : ['totalRounds']);
             const myRowBefore = room.participants.find((p) => p.userId === currentUser.telegramId);
             const myRowNow = res.room.participants.find((p) => p.userId === currentUser.telegramId);
@@ -337,11 +375,18 @@ export function GameStageShell({
         },
         onProfileUpdated: (nextProfile) => onProfileUpdatedRef.current(nextProfile),
         onRematchSameRules: () => {
-          const preserved = {
-            totalRounds: room.config?.totalRounds,
-            roleMode: room.config?.roleMode,
-            paceMode: room.config?.paceMode,
-          };
+          const preserved =
+            room.gameId === 'echo-arena'
+              ? {
+                  totalRounds: room.config?.totalRounds,
+                  displayMode: room.config?.displayMode,
+                  accentFilter: room.config?.accentFilter,
+                }
+              : {
+                  totalRounds: room.config?.totalRounds,
+                  roleMode: room.config?.roleMode,
+                  paceMode: room.config?.paceMode,
+                };
           onRematchRef.current(room.gameId, preserved);
         },
         onExit: () => onCloseRef.current(),
@@ -350,10 +395,13 @@ export function GameStageShell({
       currentUser.telegramId,
       room.roomCode,
       room.seed,
+      room.gameId,
       room.config?.configVersion,
       room.config?.totalRounds,
       room.config?.roleMode,
       room.config?.paceMode,
+      room.config?.displayMode,
+      room.config?.accentFilter,
       manifest?.networkMode,
       units,
       stableSaveToSrs,
@@ -764,7 +812,9 @@ export function GameStageShell({
                   <ArenaTrophyEmblem className="w-9 h-9" />
                 </div>
                 <h2 className="text-xl font-black text-[#0F172A]">
-                  {matchSettled
+                  {isSoloPractice && room.gameId === 'echo-arena'
+                    ? 'Practice Complete'
+                    : matchSettled
                     ? effectiveWinner === currentUser.telegramId
                       ? 'Victory'
                       : effectiveWinner === null
@@ -773,13 +823,19 @@ export function GameStageShell({
                     : 'Round Submitted'}
                 </h2>
                 <p className="text-xs font-bold text-[#64748B]">
-                  {matchSettled
-                    ? 'Both players finished. Your Coins and Arena XP have been updated.'
+                  {isSoloPractice && room.gameId === 'echo-arena'
+                    ? 'Your shadowing session is complete. Check your pronunciation stats below.'
+                    : matchSettled
+                    ? room.gameId === 'echo-arena'
+                      ? 'All players finished. Your Coins and Arena XP have been updated.'
+                      : 'Both players finished. Your Coins and Arena XP have been updated.'
                     : opponent
-                    ? `Waiting for ${opponent.displayName} to finish their turn.`
+                    ? room.gameId === 'echo-arena' && room.participants.length > 2
+                      ? 'Waiting for remaining players to finish.'
+                      : `Waiting for ${opponent.displayName} to finish their turn.`
                     : 'Share the room link or wait for your friend to finish their turn.'}
                 </p>
-                {matchSettled && opponent && myResult && (
+                {matchSettled && opponent && myResult && room.participants.length === 2 && (
                   <p className="text-[11px] font-black text-[#0284C7] num-tabular pt-0.5">
                     You: {myResult.score} pts · {opponent.displayName}: {opponent.score} pts
                   </p>
@@ -856,8 +912,8 @@ export function GameStageShell({
         </div>
       </div>
 
-      {/* Persistent Continuous Minimal Liquid Glass Voice Pill (hidden completely in Solo Training) */}
-      {!isSoloPractice && (
+      {/* Persistent Continuous Minimal Liquid Glass Voice Pill (hidden in Solo & EchoArena to prevent 4-way WebRTC heat/echo) */}
+      {!isSoloPractice && room.gameId !== 'echo-arena' && (
         <VoiceGlassDock
           peerNames={peerNames}
           currentUserId={currentUser.telegramId}
@@ -1055,8 +1111,12 @@ export function GameStageShell({
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#64748B] truncate">
                       {manifest?.title || 'VoxDuel'}
                     </span>
-                    <span className="text-[10.5px] font-bold text-[#0284C7] shrink-0">
-                      {opponent ? '2 / 2 Seated' : '1 Seat Open'}
+                    <span className="text-[10.5px] font-bold text-[#0284C7] shrink-0 num-tabular">
+                      {room.gameId === 'echo-arena'
+                        ? `${room.participants.length} / ${manifest?.maxPlayers || 4} Seated`
+                        : opponent
+                        ? '2 / 2 Seated'
+                        : '1 Seat Open'}
                     </span>
                   </div>
                   <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 pt-1">

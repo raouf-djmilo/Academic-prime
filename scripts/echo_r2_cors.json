@@ -1,0 +1,15 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://t.me",
+      "https://web.telegram.org",
+      "https://*.tgcloud.ai",
+      "https://*.run.app",
+      "http://localhost:3000"
+    ],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["Range", "If-None-Match", "Cache-Control"],
+    "ExposeHeaders": ["Content-Length", "Content-Range", "ETag"],
+    "MaxAgeSeconds": 86400
+  }
+]

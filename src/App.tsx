@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_USER_STATE, DEMO_USER_STATE, UNIT_MODULES } from './data/ieltsCurriculum';
 import {
   ListeningTrapType,
@@ -590,6 +590,44 @@ export default function App() {
     });
   };
 
+  const gamesCurrentUser = useMemo(
+    () => ({
+      telegramId: user.telegramUserId || 'local-learner',
+      displayName: user.displayName || 'Learner',
+      username: user.username,
+      photoUrl: user.photoUrl,
+    }),
+    [user.telegramUserId, user.displayName, user.username, user.photoUrl]
+  );
+  const handlePendingRoomHandled = useCallback(() => setPendingRoomCode(null), []);
+  const handlePendingAcceptedRoomHandled = useCallback(() => setPendingAcceptedRoom(null), []);
+  const handleConsumeDeepLink = useCallback((key: string) => {
+    consumedDeepLinksRef.current.add(key);
+    setPendingDeepLink((cur) => (cur?.key === key ? null : cur));
+  }, []);
+  const handlePendingRequestsCountChange = useCallback(
+    (count: number) => setPendingGamesCount((prev) => (prev === count ? prev : count)),
+    []
+  );
+  const handleGameProfileChange = useCallback(
+    (gp: { tokens: number; arcadeXp: number }) =>
+      setGameHudStats((prev) =>
+        prev.coins === gp.tokens && prev.arcadeXp === gp.arcadeXp
+          ? prev
+          : { coins: gp.tokens, arcadeXp: gp.arcadeXp }
+      ),
+    []
+  );
+  const handleActiveRoomChange = useCallback((code: string | null) => {
+    activeRoomCodeRef.current = code;
+    if (code) {
+      const upper = code.toUpperCase();
+      setIncomingInvite((cur) =>
+        cur && cur.roomCode.toUpperCase() === upper ? null : cur
+      );
+    }
+  }, []);
+
   const dueVocabCount = user.srsCards.filter((c) => c.dueAt <= Date.now()).length;
   const flameState = computeStreakFlameState(user);
 
@@ -645,12 +683,7 @@ export default function App() {
               <Suspense fallback={<LazyLoadingFallback />}>
                 <GamesHub
                   isVisible={activeTab === 'games'}
-                  currentUser={{
-                    telegramId: user.telegramUserId || 'local-learner',
-                    displayName: user.displayName || 'Learner',
-                    username: user.username,
-                    photoUrl: user.photoUrl,
-                  }}
+                  currentUser={gamesCurrentUser}
                   units={UNIT_MODULES}
                   pendingRoomCode={pendingRoomCode}
                   pendingAcceptedRoom={pendingAcceptedRoom}
@@ -660,25 +693,12 @@ export default function App() {
                   consumedDeepLinks={consumedDeepLinksRef.current}
                   openFriendsTab={openFriendsTab}
                   friendsRefreshNonce={friendsRefreshNonce}
-                  onPendingRoomHandled={() => setPendingRoomCode(null)}
-                  onPendingAcceptedRoomHandled={() => setPendingAcceptedRoom(null)}
-                  onConsumeDeepLink={(key) => {
-                    consumedDeepLinksRef.current.add(key);
-                    setPendingDeepLink((cur) => (cur?.key === key ? null : cur));
-                  }}
-                  onPendingRequestsCountChange={(count) => setPendingGamesCount(count)}
-                  onGameProfileChange={(gp) =>
-                    setGameHudStats({ coins: gp.tokens, arcadeXp: gp.arcadeXp })
-                  }
-                  onActiveRoomChange={(code) => {
-                    activeRoomCodeRef.current = code;
-                    if (code) {
-                      const upper = code.toUpperCase();
-                      setIncomingInvite((cur) =>
-                        cur && cur.roomCode.toUpperCase() === upper ? null : cur
-                      );
-                    }
-                  }}
+                  onPendingRoomHandled={handlePendingRoomHandled}
+                  onPendingAcceptedRoomHandled={handlePendingAcceptedRoomHandled}
+                  onConsumeDeepLink={handleConsumeDeepLink}
+                  onPendingRequestsCountChange={handlePendingRequestsCountChange}
+                  onGameProfileChange={handleGameProfileChange}
+                  onActiveRoomChange={handleActiveRoomChange}
                   onMatchActiveChange={setInActiveMatch}
                   onSaveToSrs={handleSaveToSrs}
                 />

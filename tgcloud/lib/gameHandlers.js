@@ -17,8 +17,10 @@ import {
 import {
   computeRankTier,
   evaluateMatchOutcome,
+  getMaxSeatsForGame,
   IDLE_ROOM_TTL_MS,
   isRoomIdleExpired,
+  normalizeEchoMatchConfig,
   normalizeRoomCode,
   normalizeVoxMatchConfig,
 } from './gameUtils.js';
@@ -546,6 +548,14 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
           updatedAt: now,
           configUpdatedAt: now,
         }
+      : gameId === 'echo-arena'
+      ? {
+          ...rawConfig,
+          ...normalizeEchoMatchConfig(rawConfig),
+          configVersion: 1,
+          updatedAt: now,
+          configUpdatedAt: now,
+        }
       : {
           ...rawConfig,
           configVersion: 1,
@@ -720,8 +730,8 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   }
   const firstJoinTransition = !existingP || existingP.status === 'invited';
 
-  // Atomic 2-Seat Concurrency Guard (Rev 47 Tranche 1):
-  // Prevents 3 players clicking Join in the same millisecond from overbooking a 1v1 room.
+  // Atomic per-game seat concurrency guard (2 for VoxDuel, 4 for EchoArena)
+  const roomMaxSeats = getMaxSeatsForGame(roomRow.gameId);
   const currentMembers = await db
     .select()
     .from(gameParticipants)
@@ -730,10 +740,10 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   const capCheck = evaluateRoomCapacity({
     participantUserIds: (currentMembers || []).map((m) => m.userId),
     joiningUserId: auth.telegramId,
-    maxSeats: MAX_ROOM_SEATS,
+    maxSeats: roomMaxSeats,
   });
   if (!capCheck.allow) {
-    throw new EndpointError('This room is full (2/2 players).', { code: 'ROOM_FULL' });
+    throw new EndpointError(`This room is full (${roomMaxSeats}/${roomMaxSeats} players).`, { code: 'ROOM_FULL' });
   }
 
   let acquiredSeatLock = false;
@@ -778,17 +788,18 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     const afterUnique = Array.from(
       new Set((afterMembers || []).map((m) => String(m.userId)))
     );
-    if (afterUnique.length > MAX_ROOM_SEATS && !isHost) {
+    if (afterUnique.length > roomMaxSeats && !isHost) {
       const hostStr = String(roomRow.hostUserId);
       const nonHosts = afterUnique.filter((id) => id !== hostStr).sort();
-      // Keep the earliest/lowest deterministic non-host survivor; roll back extras cleanly
-      if (nonHosts[0] !== String(auth.telegramId)) {
+      // Keep the earliest deterministic non-host survivors up to roomMaxSeats - 1
+      const allowedNonHosts = nonHosts.slice(0, Math.max(0, roomMaxSeats - 1));
+      if (!allowedNonHosts.includes(String(auth.telegramId))) {
         await db
           .delete(gameParticipants)
           .where(eq(gameParticipants.participantKey, pKey))
           .run()
           .catch(() => {});
-        throw new EndpointError('This room is full (2/2 players).', { code: 'ROOM_FULL' });
+        throw new EndpointError(`This room is full (${roomMaxSeats}/${roomMaxSeats} players).`, { code: 'ROOM_FULL' });
       }
     }
   } else if (existingP.status === 'invited') {
@@ -1515,28 +1526,38 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .all();
   const cfg = safeParseJson(roomRow.configJson, {});
   const expectedConfigVersion = Math.max(1, Number(cfg.configVersion || 1));
-  const guest = (participants || []).find((p) => Number(p.userId) !== auth.telegramId);
-  if (guest && guest.status !== 'submitted' && !payload.soloMode) {
-    const isStaleReady =
-      guest.status !== 'ready' ||
-      Number(guest.readyConfigVersion || 0) !== expectedConfigVersion;
-    if (isStaleReady) {
-      const configChanged =
-        guest.status === 'ready' &&
-        Number(guest.readyConfigVersion || 0) !== expectedConfigVersion;
-      if (configChanged) {
-        await db
-          .update(gameParticipants)
-          .set({ status: 'joined', readyConfigVersion: 0 })
-          .where(eq(gameParticipants.participantKey, guest.participantKey))
-          .run()
-          .catch(() => {});
+  const isEchoArena = roomRow.gameId === 'echo-arena';
+  const guests = (participants || []).filter((p) => Number(p.userId) !== auth.telegramId);
+  const guest = guests[0] || null;
+  if (guests.length > 0 && !payload.soloMode) {
+    const checkList = isEchoArena ? guests : guest ? [guest] : [];
+    const staleGuests = checkList.filter(
+      (g) =>
+        g.status !== 'submitted' &&
+        (g.status !== 'ready' || Number(g.readyConfigVersion || 0) !== expectedConfigVersion)
+    );
+    if (staleGuests.length > 0) {
+      let configChanged = false;
+      for (const g of staleGuests) {
+        if (g.status === 'ready' && Number(g.readyConfigVersion || 0) !== expectedConfigVersion) {
+          configChanged = true;
+          await db
+            .update(gameParticipants)
+            .set({ status: 'joined', readyConfigVersion: 0 })
+            .where(eq(gameParticipants.participantKey, g.participantKey))
+            .run()
+            .catch(() => {});
+        }
       }
       return {
         ok: false,
         errorCode: 'CONFIG_CHANGED_WAIT_READY',
         error: configChanged
-          ? 'Match rules changed — waiting for your opponent to confirm Ready.'
+          ? isEchoArena
+            ? 'Match rules changed — waiting for players to confirm Ready.'
+            : 'Match rules changed — waiting for your opponent to confirm Ready.'
+          : isEchoArena
+          ? `Waiting for ${staleGuests.length} player${staleGuests.length === 1 ? '' : 's'} to tap Ready.`
           : 'Wait for your opponent to tap Ready first.',
         room: await hydrateRoom(roomRow, now),
       };
@@ -1626,9 +1647,10 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .run();
 
-  if (guest) {
+  const notifyTargets = isEchoArena ? guests : guest ? [guest] : [];
+  for (const target of notifyTargets) {
     await notifyTelegramUser(
-      guest.userId,
+      target.userId,
       `<b>${escapeHtml(auth.firstName)}</b> started your match in room <code>${code}</code>. Tap below to play.`,
       code
     );
@@ -1688,22 +1710,32 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
     };
   }
 
-  const mergedRaw = {
-    totalRounds: payload.totalRounds ?? existingCfg.totalRounds,
-    roleMode: payload.roleMode ?? existingCfg.roleMode,
-    paceMode: payload.paceMode ?? existingCfg.paceMode,
-    ladderMode: payload.ladderMode ?? existingCfg.ladderMode,
-    topicCategory: payload.topicCategory ?? existingCfg.topicCategory,
-    customIdea: payload.customIdea ?? existingCfg.customIdea,
-  };
-  const normalized = normalizeVoxMatchConfig(mergedRaw);
-  const changed =
-    Number(existingCfg.totalRounds || 2) !== normalized.totalRounds ||
-    String(existingCfg.roleMode || 'one_by_one') !== normalized.roleMode ||
-    String(existingCfg.paceMode || 'classic') !== normalized.paceMode ||
-    String(existingCfg.ladderMode || 'standard') !== normalized.ladderMode ||
-    String(existingCfg.topicCategory || 'all') !== normalized.topicCategory ||
-    String(existingCfg.customIdea || '') !== normalized.customIdea;
+  const isEcho = roomRow.gameId === 'echo-arena';
+  const mergedRaw = isEcho
+    ? {
+        totalRounds: payload.totalRounds ?? existingCfg.totalRounds,
+        displayMode: payload.displayMode ?? existingCfg.displayMode,
+        accentFilter: payload.accentFilter ?? existingCfg.accentFilter,
+      }
+    : {
+        totalRounds: payload.totalRounds ?? existingCfg.totalRounds,
+        roleMode: payload.roleMode ?? existingCfg.roleMode,
+        paceMode: payload.paceMode ?? existingCfg.paceMode,
+        ladderMode: payload.ladderMode ?? existingCfg.ladderMode,
+        topicCategory: payload.topicCategory ?? existingCfg.topicCategory,
+        customIdea: payload.customIdea ?? existingCfg.customIdea,
+      };
+  const normalized = isEcho ? normalizeEchoMatchConfig(mergedRaw) : normalizeVoxMatchConfig(mergedRaw);
+  const changed = isEcho
+    ? Number(existingCfg.totalRounds || 4) !== normalized.totalRounds ||
+      String(existingCfg.displayMode || 'progressive') !== normalized.displayMode ||
+      String(existingCfg.accentFilter || 'mixed') !== normalized.accentFilter
+    : Number(existingCfg.totalRounds || 2) !== normalized.totalRounds ||
+      String(existingCfg.roleMode || 'one_by_one') !== normalized.roleMode ||
+      String(existingCfg.paceMode || 'classic') !== normalized.paceMode ||
+      String(existingCfg.ladderMode || 'standard') !== normalized.ladderMode ||
+      String(existingCfg.topicCategory || 'all') !== normalized.topicCategory ||
+      String(existingCfg.customIdea || '') !== normalized.customIdea;
 
   const baseVersion = Math.max(1, Number(existingCfg.configVersion || 1));
   const nextVersion = changed ? baseVersion + 1 : baseVersion;
@@ -2194,7 +2226,7 @@ export async function handleListOpenRooms(ctx) {
       myOpenRoom = hydrated;
     } else if (isFriendRoom) {
       const playersCount = hydrated.participants.length;
-      const isFull = playersCount >= MAX_ROOM_SEATS;
+      const isFull = playersCount >= getMaxSeatsForGame(hydrated.gameId);
       const hostP =
         hydrated.participants.find((p) => Number(p.userId) === hostId) ||
         hydrated.participants[0];

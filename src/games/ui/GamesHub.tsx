@@ -131,6 +131,20 @@ export function GamesHub({
   const [terminatedMessage, setTerminatedMessage] = useState<string | null>(null);
   const isMountedRef = useRef(true);
   const noticeTimerRef = useRef<number | null>(null);
+  const onGameProfileChangeRef = useRef(onGameProfileChange);
+  onGameProfileChangeRef.current = onGameProfileChange;
+  const onActiveRoomChangeRef = useRef(onActiveRoomChange);
+  onActiveRoomChangeRef.current = onActiveRoomChange;
+  const onMatchActiveChangeRef = useRef(onMatchActiveChange);
+  onMatchActiveChangeRef.current = onMatchActiveChange;
+  const onPendingRequestsCountChangeRef = useRef(onPendingRequestsCountChange);
+  onPendingRequestsCountChangeRef.current = onPendingRequestsCountChange;
+  const onPendingRoomHandledRef = useRef(onPendingRoomHandled);
+  onPendingRoomHandledRef.current = onPendingRoomHandled;
+  const onPendingAcceptedRoomHandledRef = useRef(onPendingAcceptedRoomHandled);
+  onPendingAcceptedRoomHandledRef.current = onPendingAcceptedRoomHandled;
+  const onConsumeDeepLinkRef = useRef(onConsumeDeepLink);
+  onConsumeDeepLinkRef.current = onConsumeDeepLink;
 
   const refreshOpenRooms = useCallback(async () => {
     setLoadingOpenRooms(true);
@@ -147,8 +161,8 @@ export function GamesHub({
   }, []);
 
   useEffect(() => {
-    onGameProfileChange?.(profile);
-  }, [profile, onGameProfileChange]);
+    onGameProfileChangeRef.current?.(profile);
+  }, [profile]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -198,15 +212,16 @@ export function GamesHub({
   }, []);
 
   useEffect(() => {
-    onActiveRoomChange?.(activeRoom?.roomCode || null);
-  }, [activeRoom?.roomCode, onActiveRoomChange]);
+    onActiveRoomChangeRef.current?.(activeRoom?.roomCode || null);
+  }, [activeRoom?.roomCode]);
 
+  const isMatchActive = Boolean(activeRoom || activeGhost);
   useEffect(() => {
-    onMatchActiveChange?.(Boolean(activeRoom || activeGhost));
+    onMatchActiveChangeRef.current?.(isMatchActive);
     return () => {
-      onMatchActiveChange?.(false);
+      onMatchActiveChangeRef.current?.(false);
     };
-  }, [activeRoom, activeGhost, onMatchActiveChange]);
+  }, [isMatchActive]);
 
   const loadHub = useCallback(async () => {
     const res = await getGameFriendsAndRooms();
@@ -216,8 +231,8 @@ export function GamesHub({
     const nextIncoming = res.incomingFriendRequests || [];
     setIncomingRequests(nextIncoming);
     setOutgoingRequests(res.outgoingFriendRequests || []);
-    onPendingRequestsCountChange?.(nextIncoming.length);
-  }, [onPendingRequestsCountChange]);
+    onPendingRequestsCountChangeRef.current?.(nextIncoming.length);
+  }, []);
 
   useEffect(() => {
     loadHub();
@@ -246,7 +261,7 @@ export function GamesHub({
       return;
     }
 
-    onConsumeDeepLink?.(pendingDeepLink.key);
+    onConsumeDeepLinkRef.current?.(pendingDeepLink.key);
 
     if (pendingDeepLink.kind === 'friend') {
       setSection('friends');
@@ -285,7 +300,6 @@ export function GamesHub({
     authReady,
     splashDone,
     consumedDeepLinks,
-    onConsumeDeepLink,
     currentUser,
     loadHub,
     showNotice,
@@ -294,16 +308,16 @@ export function GamesHub({
   useEffect(() => {
     if (!pendingAcceptedRoom) return;
     setActiveRoom(pendingAcceptedRoom);
-    onPendingAcceptedRoomHandled?.();
+    onPendingAcceptedRoomHandledRef.current?.();
     loadHub();
-  }, [pendingAcceptedRoom, onPendingAcceptedRoomHandled, loadHub]);
+  }, [pendingAcceptedRoom, loadHub]);
 
   useEffect(() => {
     if (!pendingRoomCode) return;
     let cancelled = false;
     joinGameRoom({ roomCode: pendingRoomCode, currentUser }).then((res) => {
       if (cancelled) return;
-      onPendingRoomHandled?.();
+      onPendingRoomHandledRef.current?.();
       if (res.room) {
         setActiveRoom(res.room);
         loadHub();
@@ -314,7 +328,7 @@ export function GamesHub({
     return () => {
       cancelled = true;
     };
-  }, [pendingRoomCode, currentUser, onPendingRoomHandled, loadHub, showNotice]);
+  }, [pendingRoomCode, currentUser, loadHub, showNotice]);
 
   const launchGame = async (
     game: GameManifest,
@@ -440,7 +454,7 @@ export function GamesHub({
   };
 
   const peerUserIds = useMemo(() => {
-    if (!activeRoom) return [];
+    if (!activeRoom || activeRoom.gameId === 'echo-arena') return [];
     return activeRoom.participants
       .map((p) => p.userId)
       .filter((id) => id !== currentUser.telegramId);

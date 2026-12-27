@@ -1,11 +1,13 @@
 // Lightweight Game Registry (Revision 20A — player-facing copy, zero dev jargon)
 // Strictly metadata + dynamic import() loaders ONLY — 0 B of game logic on boot!
 import { ARCH_PING_MANIFEST } from '../cartridges/arch-ping/manifest';
+import { ECHO_ARENA_MANIFEST } from '../cartridges/echo-arena/manifest';
 import { VOX_DUEL_MANIFEST } from '../cartridges/vox-duel/manifest';
 import type { GameManifest, GameSkillTag } from './types';
 
 export const GAME_REGISTRY: GameManifest[] = [
   VOX_DUEL_MANIFEST,
+  ECHO_ARENA_MANIFEST,
   ARCH_PING_MANIFEST,
   {
     id: 'speaking-duel',
@@ -23,23 +25,6 @@ export const GAME_REGISTRY: GameManifest[] = [
     accentColor: '#FF5C8D',
     accentLip: '#D9386A',
     accentBg: '#FFF4F7',
-  },
-  {
-    id: 'echo-relay',
-    title: 'Echo Relay',
-    tagline: 'Fast Listening & Speaking voice clash',
-    purpose: 'Listen closely and reply faster than your opponent in live voice rounds.',
-    skills: ['L', 'S'],
-    engine: 'rust-wasm',
-    networkMode: 'realtime-go',
-    status: 'coming_soon',
-    minPlayers: 2,
-    maxPlayers: 2,
-    estimatedSec: 75,
-    assetBudgetMb: 0.9,
-    accentColor: '#1CB0F6',
-    accentLip: '#1899D6',
-    accentBg: '#F0FAFF',
   },
   {
     id: 'paraphrase-clash',

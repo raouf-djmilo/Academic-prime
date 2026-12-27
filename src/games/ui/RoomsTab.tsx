@@ -53,7 +53,9 @@ export function RoomsTab({
   };
 
   const hasAny = Boolean(myOpenRoom) || friendOpenRooms.length > 0;
-  const openFriendsCount = friendOpenRooms.filter((f) => !(f.isFull || f.playersCount >= 2)).length;
+  const openFriendsCount = friendOpenRooms.filter(
+    (f) => !(f.isFull || f.playersCount >= (f.gameId === 'echo-arena' ? 4 : 2))
+  ).length;
 
   return (
     <div className="space-y-3.5 pb-4">
@@ -118,16 +120,20 @@ export function RoomsTab({
           : myOpenRoom.status === 'waiting'
           ? 'Waiting'
           : 'In Match';
+        const isEcho = myOpenRoom.gameId === 'echo-arena';
+        const maxSeats = isEcho ? 4 : 2;
         return (
           <section className="space-y-1.5">
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0284C7] px-1">
+            <p className={`text-[10px] font-extrabold uppercase tracking-wider px-1 ${isEcho ? 'text-[#0F766E]' : 'text-[#0284C7]'}`}>
               Your Active Room
             </p>
-            <div className="rounded-[20px] bg-white border border-[#7DD3FC] shadow-[0_6px_18px_rgba(14,165,233,0.12)] p-3 flex items-center justify-between gap-2.5">
+            <div className={`rounded-[20px] bg-white p-3 flex items-center justify-between gap-2.5 ${isEcho ? 'border border-[#5EEAD4] shadow-[0_6px_18px_rgba(13,148,136,0.12)]' : 'border border-[#7DD3FC] shadow-[0_6px_18px_rgba(14,165,233,0.12)]'}`}>
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[13px] font-black text-[#0F172A] leading-none">VoxDuel</span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[10px] font-black text-[#0284C7] tracking-wider num-tabular leading-none">
+                  <span className="text-[13px] font-black text-[#0F172A] leading-none">
+                    {isEcho ? 'EchoArena' : 'VoxDuel'}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black tracking-wider num-tabular leading-none ${isEcho ? 'bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E]' : 'bg-[#F0F9FF] border border-[#BAE6FD] text-[#0284C7]'}`}>
                     {myOpenRoom.roomCode}
                   </span>
                   <span className="px-1.5 py-0.5 rounded-full bg-[#F1F5F9] text-[9.5px] font-extrabold text-[#475569] leading-none">
@@ -149,7 +155,7 @@ export function RoomsTab({
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Users className="w-3 h-3" />
-                    {count}/2
+                    {count}/{maxSeats}
                   </span>
                 </div>
               </div>
@@ -191,7 +197,9 @@ export function RoomsTab({
             // Plug-in future Theme Shop Room Bar Skin (falls back seamlessly to equipped nameplate)
             const roomBarSkinUrl = item.hostCardSlots?.roomBarSkin || rAssets?.nameplate;
             const hasSkin = Boolean(roomBarSkinUrl);
-            const isRoomFull = Boolean(item.isFull || item.playersCount >= 2);
+            const isEcho = item.gameId === 'echo-arena';
+            const maxSeats = isEcho ? 4 : 2;
+            const isRoomFull = Boolean(item.isFull || item.playersCount >= maxSeats);
             const isPaused = Boolean(item.room?.matchState?.paused);
             return (
               <div
@@ -270,8 +278,9 @@ export function RoomsTab({
                         {isPaused ? 'Paused' : isRoomFull ? 'In Match' : 'Open'}
                       </span>
                       <span className="truncate">
-                        {item.totalRounds}R · {item.roleMode === 'random' ? 'Random' : '1-by-1'} ·{' '}
-                        {item.paceMode === 'blitz' ? 'Blitz' : 'Classic'} · {item.playersCount}/2
+                        {isEcho
+                          ? `EchoArena · ${item.room?.config?.totalRounds || 4}R · ${item.playersCount}/${maxSeats}`
+                          : `${item.totalRounds}R · ${item.roleMode === 'random' ? 'Random' : '1-by-1'} · ${item.paceMode === 'blitz' ? 'Blitz' : 'Classic'} · ${item.playersCount}/${maxSeats}`}
                       </span>
                     </div>
                   </div>

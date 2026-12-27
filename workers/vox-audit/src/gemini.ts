@@ -1133,3 +1133,137 @@ export async function runGeminiShadowCheck(params: {
   }
   return { ok: true, status: 200, result: normalizeShadowPayload(res.data) };
 }
+
+// ── EchoArena 4-Axis Pronunciation Engine (maxOutputTokens: 110, thinkingLevel: minimal) ──
+// Weights: Word Accuracy 35% + Phoneme Clarity 30% + Stress & Intonation 20% + Rhythm & Pace 15%
+export interface GeminiEchoPayload {
+  tr: string;
+  wa: number; // Word Accuracy 0..100
+  pc: number; // Phoneme Clarity 0..100
+  si: number; // Stress & Intonation 0..100
+  rp: number; // Rhythm & Pace 0..100
+  pw: string[]; // 0..3 mispronounced words
+  nt: string; // concise <=12 word coaching note
+  nonEnglish: boolean;
+}
+
+const ECHO_SYSTEM_INSTRUCTION =
+  'Strict English pronunciation coach scoring a shadowing clip. Return JSON only, zero emojis. ' +
+  'Listen to the attached audio FIRST and transcribe literally into tr in standard English spelling. ' +
+  'If silence/clapping/noise set tr="[noise]", wa=0, pc=0, si=0, rp=0, pw=[], nt="No clear English speech detected.". ' +
+  'If non-English (e.g. Arabic) set tr="[non-english]", wa=0, pc=0, si=0, rp=0, pw=[], nt="Please speak the English prompt aloud.". ' +
+  'Otherwise compare tr and acoustics to targetText (accent + targetPhonemes + refDurationSec): ' +
+  'wa (0..100 word accuracy incl. -ed/-s endings), pc (0..100 phoneme clarity on th/r/minimal pairs/silent letters), ' +
+  'si (0..100 word stress & sentence intonation), rp (0..100 rhythm & pace closeness to refDurationSec), ' +
+  'pw (0..3 targetText words mispronounced/dropped, empty [] if clean), nt (<=12 words, specific phonetic tip).';
+
+const ECHO_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    tr: { type: 'STRING' },
+    wa: { type: 'INTEGER' },
+    pc: { type: 'INTEGER' },
+    si: { type: 'INTEGER' },
+    rp: { type: 'INTEGER' },
+    pw: { type: 'ARRAY', items: { type: 'STRING' } },
+    nt: { type: 'STRING' },
+  },
+  required: ['tr', 'wa', 'pc', 'si', 'rp', 'pw', 'nt'],
+} as const;
+
+export function normalizeEchoPayload(raw: Record<string, unknown>): GeminiEchoPayload {
+  const tr = stripEmoji(String(raw.tr || '')).slice(0, 240);
+  const lower = tr.toLowerCase();
+  const nonEnglish = lower.includes('[non-english]');
+  if (nonEnglish || isNonSpeechTranscript(tr)) {
+    return {
+      tr,
+      wa: 0,
+      pc: 0,
+      si: 0,
+      rp: 0,
+      pw: [],
+      nt: nonEnglish
+        ? 'Please speak the English prompt aloud.'
+        : 'No clear English speech detected.',
+      nonEnglish,
+    };
+  }
+  const pw = Array.isArray(raw.pw)
+    ? raw.pw
+        .map((w) => stripEmoji(String(w || '')).toLowerCase().replace(/[^a-z'-]/g, '').trim())
+        .filter(Boolean)
+        .slice(0, 3)
+    : [];
+  return {
+    tr,
+    wa: clampInt(raw.wa),
+    pc: clampInt(raw.pc),
+    si: clampInt(raw.si),
+    rp: clampInt(raw.rp),
+    pw,
+    nt: stripEmoji(String(raw.nt || '')).slice(0, 110) || 'Good shadowing rhythm.',
+    nonEnglish: false,
+  };
+}
+
+export async function runGeminiEchoAudit(params: {
+  apiKey: string;
+  model?: string;
+  targetText: string;
+  refDurationSec: number;
+  spokenDurationSec: number;
+  accent?: string;
+  targetPhonemes?: string;
+  audioBytes: Uint8Array;
+  audioMime: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  code?: AuditErrorCode;
+  result?: GeminiEchoPayload;
+  error?: string;
+  rawDetail?: string;
+}> {
+  const meta = [
+    `targetText:${params.targetText}`,
+    params.accent ? `accent:${params.accent}` : '',
+    params.targetPhonemes ? `phonemes:${params.targetPhonemes}` : '',
+    `refDurationSec:${params.refDurationSec.toFixed(2)}`,
+    `spokenDurationSec:${params.spokenDurationSec.toFixed(2)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const body = {
+    system_instruction: { parts: [{ text: ECHO_SYSTEM_INSTRUCTION }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inline_data: {
+              mime_type: params.audioMime || 'audio/webm',
+              data: bytesToBase64(params.audioBytes),
+            },
+          },
+          { text: meta },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 110,
+      thinkingConfig: { thinkingLevel: 'minimal' },
+      responseMimeType: 'application/json',
+      responseSchema: ECHO_RESPONSE_SCHEMA,
+    },
+  };
+
+  const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+  if (!res.ok || !res.data) {
+    return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail };
+  }
+  return { ok: true, status: 200, result: normalizeEchoPayload(res.data) };
+}
+

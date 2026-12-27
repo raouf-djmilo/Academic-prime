@@ -4,6 +4,7 @@
 // - Zero SQLite polling or writes for ICE/SDP signaling
 // - Optional Cloudflare Realtime TURN ephemeral credential minting (keeps secrets server-side)
 import { DurableObject } from 'cloudflare:workers';
+import { EchoRoomDO } from './echoRoom';
 import {
   buildCorsHeaders,
   buildStunServers,
@@ -15,8 +16,11 @@ import {
   type IceServerEntry,
 } from './security';
 
+export { EchoRoomDO };
+
 export interface Env {
   VOICE_ROOM: DurableObjectNamespace<VoiceRoomDO>;
+  ECHO_ROOM: DurableObjectNamespace<EchoRoomDO>;
   ALLOWED_ORIGINS?: string;
   STUN_URLS?: string;
   MAX_ROOM_SOCKETS?: string;
@@ -504,6 +508,37 @@ export default {
       doUrl.searchParams.set('room', roomCode);
       doUrl.searchParams.set('uid', uid);
       const stub = env.VOICE_ROOM.getByName(roomCode);
+      return stub.fetch(new Request(doUrl.toString(), request));
+    }
+
+    if (url.pathname === '/echo-ws') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return Response.json({ ok: false, error: 'Expected WebSocket upgrade' }, { status: 426, headers: cors });
+      }
+      const roomCode = normalizeRoomCode(url.searchParams.get('room'));
+      let uid = normalizeUserId(url.searchParams.get('uid'));
+      if (!roomCode || roomCode.length < 3 || !uid) {
+        return Response.json({ ok: false, error: 'Invalid room or uid' }, { status: 400, headers: cors });
+      }
+      if (originHeader && !allowedOrigin) {
+        return Response.json({ ok: false, error: 'Origin not allowed' }, { status: 403, headers: cors });
+      }
+      if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_BOT_TOKEN.length >= 10) {
+        const initData =
+          request.headers.get('X-Telegram-Init-Data') || url.searchParams.get('initData') || '';
+        const verified = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+        if (!verified.ok || !verified.userId) {
+          return Response.json(
+            { ok: false, error: 'Unauthorized', reason: verified.reason },
+            { status: 401, headers: cors }
+          );
+        }
+        uid = normalizeUserId(verified.userId);
+      }
+      const doUrl = new URL(request.url);
+      doUrl.searchParams.set('room', roomCode);
+      doUrl.searchParams.set('uid', uid);
+      const stub = env.ECHO_ROOM.getByName(roomCode);
       return stub.fetch(new Request(doUrl.toString(), request));
     }
 

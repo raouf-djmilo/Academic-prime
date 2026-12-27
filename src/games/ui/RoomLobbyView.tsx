@@ -29,6 +29,9 @@ import {
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
 import { loadTopics150Lazy } from '../cartridges/vox-duel/topicDeck';
+import { normalizeEchoMatchConfig } from '../cartridges/echo-arena/clipBank';
+import { ECHO_ALLOWED_ROUNDS } from '../cartridges/echo-arena/types';
+import type { EchoDisplayMode, EchoTotalRounds } from '../cartridges/echo-arena/types';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar, type PlayerAvatarProps } from './PlayerAvatar';
 import type {
@@ -66,6 +69,16 @@ function LiveVoiceAvatar(props: Omit<PlayerAvatarProps, 'ringRef' | 'haloRef'>) 
   return <PlayerAvatar {...props} ringRef={ringRef} haloRef={haloRef} />;
 }
 
+type LobbyConfigField =
+  | 'totalRounds'
+  | 'roleMode'
+  | 'paceMode'
+  | 'ladderMode'
+  | 'topicCategory'
+  | 'customIdea'
+  | 'displayMode'
+  | 'accentFilter';
+
 interface RoomLobbyViewProps {
   room: GameRoomRecord;
   manifest?: GameManifest;
@@ -74,19 +87,21 @@ interface RoomLobbyViewProps {
   shareHint: string | null;
   busyLobbyAction?: boolean;
   configNotice?: string | null;
-  changedConfigFields?: Array<'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'>;
+  changedConfigFields?: LobbyConfigField[];
   guestNeedsReconfirm?: boolean;
   opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
   onInspectPlayer?: (userId: string) => void;
   onAddFriend?: (userId: string) => void;
   onAcceptIncomingFriend?: (userId: string) => void;
   onUpdateConfig?: (patch: {
-    totalRounds?: VoxTotalRounds;
+    totalRounds?: VoxTotalRounds | EchoTotalRounds;
     roleMode?: VoxRoleMode;
     paceMode?: VoxPaceMode;
     ladderMode?: VoxLadderMode;
     topicCategory?: VoxTopicCategory;
     customIdea?: string;
+    displayMode?: EchoDisplayMode;
+    accentFilter?: 'mixed' | 'US' | 'UK';
   }) => void;
   onInvite: () => void;
   onToggleReady: (nextReady: boolean) => void;
@@ -135,6 +150,7 @@ export function RoomLobbyView({
   const isHost = currentUser.telegramId === room.hostUserId;
   const myParticipant = room.participants.find((p) => p.userId === currentUser.telegramId);
   const isVoxDuel = room.gameId === 'vox-duel';
+  const isEchoArena = room.gameId === 'echo-arena';
 
   useEffect(() => {
     if (isVoxDuel) {
@@ -142,13 +158,22 @@ export function RoomLobbyView({
     }
   }, [isVoxDuel]);
   const matchConfig = normalizeVoxMatchConfig(room.config);
-  const currentConfigVersion = Math.max(1, Number(matchConfig.configVersion || 1));
-  const isGuestReady =
-    oppP?.status === 'submitted' ||
-    (oppP?.status === 'ready' &&
-      (!isVoxDuel ||
-        !oppP.readyConfigVersion ||
-        Number(oppP.readyConfigVersion) === currentConfigVersion));
+  const echoConfig = normalizeEchoMatchConfig(room.config);
+  const currentConfigVersion = Math.max(1, Number(room.config?.configVersion || matchConfig.configVersion || 1));
+  const echoGuests = room.participants.filter((p) => !hostP || p.userId !== hostP.userId).slice(0, 3);
+  const isPlayerReady = (p: (typeof room.participants)[number] | null) =>
+    Boolean(
+      p &&
+        (p.status === 'submitted' ||
+          (p.status === 'ready' &&
+            ((!isVoxDuel && !isEchoArena) ||
+              !p.readyConfigVersion ||
+              Number(p.readyConfigVersion) === currentConfigVersion)))
+    );
+  const isGuestReady = isEchoArena
+    ? echoGuests.length > 0 && echoGuests.every((g) => isPlayerReady(g))
+    : isPlayerReady(oppP);
+  const echoNotReadyCount = echoGuests.filter((g) => !isPlayerReady(g)).length;
   const amIReady = myParticipant?.status === 'ready';
 
   const mRoundsPreview =
@@ -180,7 +205,15 @@ export function RoomLobbyView({
       ? 'Disconnected'
       : null;
 
-  const bannerTitle = !oppCard
+  const bannerTitle = isEchoArena
+    ? echoGuests.length === 0
+      ? 'Ready for Solo or Squad'
+      : isGuestReady
+      ? `All ${echoGuests.length + 1} Players Ready`
+      : isHost
+      ? `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}`
+      : 'Tap Ready When Set'
+    : !oppCard
     ? 'Waiting for Opponent'
     : room.hostDisconnected && !isHost
     ? 'Host Disconnected'
@@ -190,23 +223,21 @@ export function RoomLobbyView({
     ? `Waiting for ${oppCard.displayName}`
     : 'Tap Ready When Set';
 
-  const isRowChanged = (
-    field: 'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'
-  ) => changedConfigFields.includes(field);
+  const isRowChanged = (field: LobbyConfigField) => changedConfigFields.includes(field);
 
-  const roundsWord = matchConfig.totalRounds === 1 ? 'Round' : 'Rounds';
-  const rowHighlightClass = (
-    field: 'totalRounds' | 'roleMode' | 'paceMode' | 'ladderMode' | 'topicCategory' | 'customIdea'
-  ) =>
+  const roundsWord = (isEchoArena ? echoConfig.totalRounds : matchConfig.totalRounds) === 1 ? 'Round' : 'Rounds';
+  const rowHighlightClass = (field: LobbyConfigField) =>
     isRowChanged(field)
-      ? 'bg-[#F0F9FF] ring-2 ring-[#38BDF8]/70 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+      ? isEchoArena
+        ? 'bg-[#F0FDFA] ring-2 ring-[#2DD4BF]/70 shadow-[0_0_16px_rgba(13,148,136,0.22)]'
+        : 'bg-[#F0F9FF] ring-2 ring-[#38BDF8]/70 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
       : '';
 
   return (
     <div className="flex-1 flex flex-col justify-between gap-2 pb-20">
       <div className="space-y-2.5">
-        {/* Non-VoxDuel Match Banner (hidden inside VoxDuel for tight 390x844 viewport budget) */}
-        {!isVoxDuel && (
+        {/* Non-VoxDuel / Non-EchoArena Match Banner */}
+        {!isVoxDuel && !isEchoArena && (
           <section
             className="tactile-25d rounded-3xl px-4 py-2.5 text-center space-y-0.5"
             style={{
@@ -228,7 +259,99 @@ export function RoomLobbyView({
           </section>
         )}
 
-        {/* Compact 2-Seat VS Face-Off Card (Luminous Slate hairline sheet) */}
+        {/* EchoArena 2×2 4-Seat Sync Lobby Card (zero WebRTC call) */}
+        {isEchoArena && (
+          <section className="rounded-3xl bg-white border border-[#E2E8F0] px-4 py-3 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F1F5F9]">
+              <p className="text-[12.5px] font-semibold text-[#0F172A] truncate">{bannerTitle}</p>
+              <span className="text-[11px] font-semibold text-[#0F766E] num-tabular shrink-0">
+                {room.participants.length}/4 Seated
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {[0, 1, 2, 3].map((seatIdx) => {
+                const seatP = seatIdx === 0 ? hostP : echoGuests[seatIdx - 1] || null;
+                if (!seatP) {
+                  return (
+                    <button
+                      key={`empty-${seatIdx}`}
+                      type="button"
+                      onClick={onInvite}
+                      className="min-h-[82px] rounded-2xl border border-dashed border-[#5EEAD4] bg-[#F0FDFA]/60 hover:bg-[#F0FDFA] p-2.5 flex flex-col items-center justify-center gap-1 transition-colors"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-white border border-[#99F6E4] flex items-center justify-center text-[#0D9488]">
+                        <Plus className="w-4 h-4" strokeWidth={2.4} />
+                      </div>
+                      <span className="text-[11px] font-bold text-[#0F766E]">Invite Player</span>
+                    </button>
+                  );
+                }
+                const card = participantToIdentity(seatP);
+                const assets = resolveEffectiveBundleAssets(seatP.profileCardTheme, seatP.cardSlots);
+                const seatIsHost = seatIdx === 0;
+                const seatReady = isPlayerReady(seatP);
+                const seatPresence = seatP.presenceStatus || (card.isOnline ? 'online' : 'offline');
+                return (
+                  <button
+                    key={seatP.userId}
+                    type="button"
+                    onClick={() => onInspectPlayer?.(seatP.userId)}
+                    className={`min-h-[82px] rounded-2xl border p-2.5 flex items-center gap-2.5 text-left transition-colors ${
+                      seatIsHost
+                        ? 'bg-[#F0FDFA] border-[#99F6E4]'
+                        : seatReady
+                        ? 'bg-[#F0FDF4] border-[#BBF7D0]'
+                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                    }`}
+                  >
+                    <PlayerAvatar
+                      userId={card.userId}
+                      displayName={card.displayName}
+                      avatarUrl={card.avatarUrl}
+                      decorationUrl={assets?.avatarDeco}
+                      isOnline={seatIsHost ? true : card.isOnline}
+                      presenceStatus={seatPresence}
+                      size="sm"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-[11.5px] font-black text-[#0F172A] truncate leading-tight">
+                        {card.displayName}
+                        {card.userId === currentUser.telegramId ? ' (You)' : ''}
+                      </p>
+                      <p
+                        className={`text-[10px] font-bold leading-tight ${
+                          seatIsHost
+                            ? 'text-[#0F766E]'
+                            : seatReady
+                            ? 'text-[#15803D]'
+                            : 'text-[#B45309]'
+                        }`}
+                      >
+                        {seatIsHost
+                          ? 'Host'
+                          : seatReady
+                          ? 'Ready'
+                          : seatPresence === 'away'
+                          ? 'Away'
+                          : 'Not Ready'}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {shareHint && (
+              <p className="text-[10.5px] font-extrabold text-[#0F766E] text-center pt-1.5 border-t border-[#F1F5F9]">
+                {shareHint}
+              </p>
+            )}
+          </section>
+        )}
+
+        {/* Compact 2-Seat VS Face-Off Card (non-EchoArena) */}
+        {!isEchoArena && (
         <section className={`rounded-3xl bg-white border border-[#E2E8F0] ${isVoxDuel ? 'px-4 py-3' : 'p-4'}`}>
           {isVoxDuel && (
             <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#F1F5F9]">
@@ -415,12 +538,161 @@ export function RoomLobbyView({
             </p>
           )}
         </section>
+        )}
 
         {/* Guest Soft Toast above Setup Card when host updates rules */}
-        {isVoxDuel && configNotice && !isHost && (
-          <div className="rounded-2xl bg-[#F0F9FF] border border-[#7DD3FC] px-3 py-1.5 text-[10.5px] font-extrabold text-[#0369A1] text-center shadow-[0_4px_14px_rgba(14,165,233,0.14)]">
+        {(isVoxDuel || isEchoArena) && configNotice && !isHost && (
+          <div
+            className={`rounded-2xl px-3 py-1.5 text-[10.5px] font-extrabold text-center border ${
+              isEchoArena
+                ? 'bg-[#F0FDFA] border-[#5EEAD4] text-[#0F766E]'
+                : 'bg-[#F0F9FF] border-[#7DD3FC] text-[#0369A1] shadow-[0_4px_14px_rgba(14,165,233,0.14)]'
+            }`}
+          >
             {configNotice}
           </div>
+        )}
+
+        {/* EchoArena Match Setup Controls */}
+        {isEchoArena && (
+          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0F172A]">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0D9488]" strokeWidth={1.9} />
+                <span>Match Setup</span>
+              </div>
+              <span className="text-[11px] font-normal text-[#64748B] truncate">
+                {isHost ? 'Host controls' : `Set by ${hostCard?.displayName || 'Host'}`}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {/* Rounds Row (1–6) */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                  'totalRounds'
+                )}`}
+              >
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Rounds</span>
+                {isHost ? (
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                    {ECHO_ALLOWED_ROUNDS.map((r) => {
+                      const active = echoConfig.totalRounds === r;
+                      return (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => onUpdateConfig?.({ totalRounds: r })}
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-black num-tabular border transition-all ${
+                            active
+                              ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
+                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="h-7 px-3 rounded-full bg-[#F0FDFA] border border-[#99F6E4] text-[11px] font-black text-[#0F766E] inline-flex items-center num-tabular">
+                    {echoConfig.totalRounds} {roundsWord}
+                  </span>
+                )}
+              </div>
+
+              {/* Display Mode Row (Progressive / Scripted / Blind) */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                  'displayMode'
+                )}`}
+              >
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Mode</span>
+                {isHost ? (
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                    {(
+                      [
+                        { id: 'progressive', label: 'Progressive' },
+                        { id: 'scripted', label: 'Scripted' },
+                        { id: 'blind', label: 'Blind' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = echoConfig.displayMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateConfig?.({ displayMode: opt.id })}
+                          className={`h-7 px-2 rounded-full text-[10px] font-black border transition-all ${
+                            active
+                              ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
+                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center capitalize">
+                    {echoConfig.displayMode}
+                  </span>
+                )}
+              </div>
+
+              {/* Accent Row (Mixed / US / UK) */}
+              <div
+                className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
+                  'accentFilter'
+                )}`}
+              >
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Accent</span>
+                {isHost ? (
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                    {(
+                      [
+                        { id: 'mixed', label: 'Mixed' },
+                        { id: 'US', label: 'US' },
+                        { id: 'UK', label: 'UK' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = echoConfig.accentFilter === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateConfig?.({ accentFilter: opt.id })}
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black border transition-all ${
+                            active
+                              ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
+                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center">
+                    {echoConfig.accentFilter === 'mixed' ? 'Mixed US & UK' : echoConfig.accentFilter}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-1.5 border-t border-[#F1F5F9] flex items-center justify-between gap-2 text-[10.5px] min-w-0">
+              <span className="font-semibold text-[#475569] truncate">
+                {echoConfig.displayMode === 'progressive'
+                  ? 'R1–3 Scripted · R4–6 Blind'
+                  : echoConfig.displayMode === 'blind'
+                  ? 'Audio Only Shadowing'
+                  : 'Text & Highlighted Words'}
+              </span>
+              <span className="font-bold text-[#0F766E] shrink-0">36 Clips</span>
+            </div>
+          </section>
         )}
 
         {/* Match Setup Controls (Luminous Slate flat hairline card w/ clean divide-y rows) */}
@@ -685,8 +957,8 @@ export function RoomLobbyView({
           </section>
         )}
 
-        {/* Non-VoxDuel Compact Match Info Strip (hidden inside VoxDuel lobby) */}
-        {!isVoxDuel && (
+        {/* Non-VoxDuel / Non-EchoArena Compact Match Info Strip */}
+        {!isVoxDuel && !isEchoArena && (
           <section className="grid grid-cols-3 gap-2">
             <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
               <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
@@ -725,8 +997,8 @@ export function RoomLobbyView({
           </div>
         )}
 
-        {/* Compact Voice Check Tip when mic is off */}
-        {isMicOff && (
+        {/* Compact Voice Check Tip when mic is off (hidden in EchoArena — zero live call) */}
+        {isMicOff && !isEchoArena && (
           <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-1.5 flex items-center gap-2">
             <div className="w-5 h-5 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
               <Mic className="w-3 h-3" strokeWidth={2.3} />
@@ -746,6 +1018,85 @@ export function RoomLobbyView({
           <div className="tactile-25d rounded-2xl bg-white p-4 text-center text-xs font-bold text-[#64748B]">
             This game is coming soon.
           </div>
+        ) : isEchoArena && isHost ? (
+          echoGuests.length === 0 ? (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={busyLobbyAction}
+                onClick={() => onStart(true)}
+                className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0D9488] border-[#0F766E] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
+                style={{ ['--lip-color' as string]: '#0F766E' }}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>{busyLobbyAction ? 'Starting...' : `Play Solo · ${echoConfig.totalRounds} ${roundsWord}`}</span>
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onInvite}
+                  className="h-10 rounded-2xl bg-white border border-[#5EEAD4] text-[#0F766E] text-[12px] font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2.4} />
+                  <span>Invite (2–4)</span>
+                </button>
+                {onHostCloseRoom ? (
+                  <button
+                    type="button"
+                    disabled={busyLobbyAction}
+                    onClick={onHostCloseRoom}
+                    className="h-10 rounded-2xl text-[12px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  >
+                    Close Room
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <button
+                type="button"
+                disabled={!isGuestReady || busyLobbyAction}
+                onClick={() => onStart(false)}
+                className={`w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
+                  isGuestReady
+                    ? 'tactile-25d tactile-25d-interactive bg-[#0D9488] border-[#0F766E] text-white'
+                    : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                }`}
+                style={isGuestReady ? { ['--lip-color' as string]: '#0F766E' } : undefined}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>
+                  {busyLobbyAction
+                    ? 'Starting...'
+                    : isGuestReady
+                    ? `Start Match · ${echoConfig.totalRounds} ${roundsWord}`
+                    : `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}...`}
+                </span>
+              </button>
+              <div className="flex items-center justify-center gap-4">
+                {room.participants.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={onInvite}
+                    className="h-7 px-2 text-[11px] font-bold text-[#0F766E]"
+                  >
+                    + Invite More
+                  </button>
+                )}
+                {onHostCloseRoom && (
+                  <button
+                    type="button"
+                    disabled={busyLobbyAction}
+                    onClick={onHostCloseRoom}
+                    className="h-7 px-2 text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  >
+                    Close Room
+                  </button>
+                )}
+              </div>
+            </div>
+          )
         ) : isHost ? (
           !oppCard ? (
             <>
@@ -814,9 +1165,11 @@ export function RoomLobbyView({
               className={`tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
                 amIReady
                   ? 'bg-[#22C55E] border-[#16A34A] text-white'
+                  : isEchoArena
+                  ? 'bg-[#0D9488] border-[#0F766E] text-white'
                   : 'bg-[#0EA5E9] border-[#0284C7] text-white'
               }`}
-              style={{ ['--lip-color' as string]: amIReady ? '#16A34A' : '#0284C7' }}
+              style={{ ['--lip-color' as string]: amIReady ? '#16A34A' : isEchoArena ? '#0F766E' : '#0284C7' }}
             >
               <Check className="w-4 h-4" strokeWidth={2.8} />
               <span>

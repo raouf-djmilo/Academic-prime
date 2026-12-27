@@ -5,7 +5,7 @@
 // - SHA-256 Edge Cache deduplication (identical retries cost 0 Gemini tokens)
 // - Supports mode="audit" (<= 360 out tokens, audio-first + tr-first + ql/pw + density caps) and mode="shadow" (<= 80 out tokens)
 import type { VoxAuditEnv } from './env';
-import { DEFAULT_GEMINI_MODEL, runGeminiShadowCheck, runGeminiTurnAudit } from './gemini';
+import { DEFAULT_GEMINI_MODEL, runGeminiEchoAudit, runGeminiShadowCheck, runGeminiTurnAudit } from './gemini';
 import {
   DEFAULT_MAX_AUDIO_BYTES,
   DEFAULT_MAX_AUDIO_SEC,
@@ -105,7 +105,8 @@ export default {
     const maxBytes = Number(env.MAX_AUDIO_BYTES || DEFAULT_MAX_AUDIO_BYTES) || DEFAULT_MAX_AUDIO_BYTES;
     const maxSec = Number(env.MAX_AUDIO_SEC || DEFAULT_MAX_AUDIO_SEC) || DEFAULT_MAX_AUDIO_SEC;
 
-    const mode = String(form.get('mode') || 'audit').trim().toLowerCase() === 'shadow' ? 'shadow' : 'audit';
+    const rawMode = String(form.get('mode') || 'audit').trim().toLowerCase();
+    const mode = rawMode === 'shadow' ? 'shadow' : rawMode === 'echo' ? 'echo' : 'audit';
     const durationSec = Math.max(0, Number(form.get('durationSec') || 0));
 
     let audioBytes: Uint8Array | null = null;
@@ -134,6 +135,69 @@ export default {
     const roomCode = String(form.get('roomCode') || '').trim().slice(0, 32);
     const round = String(form.get('round') || '1').trim().slice(0, 8);
     const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+
+    // EchoArena 4-axis pronunciation micro-mode (<= 110 output tokens, audio-first)
+    if (mode === 'echo') {
+      const targetText = String(form.get('targetText') || '').trim().slice(0, 280);
+      const refDurationSec = Math.max(0.8, Math.min(12, Number(form.get('refDurationSec') || 3.5)));
+      const voicedMs = Math.max(0, Number(form.get('voicedMs') || 0));
+      const accent = String(form.get('accent') || 'US').trim().slice(0, 8);
+      const targetPhonemes = String(form.get('targetPhonemes') || '').trim().slice(0, 120);
+
+      // 0-token anti-cheat: reject silence or short noise (< 400ms voiced)
+      if (!targetText || !audioBytes || audioBytes.byteLength < 1024 || (voicedMs > 0 && voicedMs < 400)) {
+        return jsonWithCors(
+          { ok: true, mode: 'echo', tr: '[noise]', wa: 0, pc: 0, si: 0, rp: 0, pw: [], nt: 'Too quiet — speak clearly after the tone.', nonEnglish: false },
+          200,
+          corsHeaders
+        );
+      }
+
+      const digest = await sha256Hex(['echo', targetText.toLowerCase(), accent, audioBytes]);
+      const cache = caches.default;
+      const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v37/echo/${digest}`, { method: 'GET' });
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const body = await cached.text();
+        return new Response(body, {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'HIT', 'X-Audit-Ms': String(Date.now() - startedAt) },
+        });
+      }
+
+      const echoRes = await runGeminiEchoAudit({
+        apiKey: env.GEMINI_API_KEY,
+        model,
+        targetText,
+        refDurationSec,
+        spokenDurationSec: durationSec,
+        accent,
+        targetPhonemes,
+        audioBytes,
+        audioMime,
+      });
+
+      if (!echoRes.ok || !echoRes.result) {
+        console.log(JSON.stringify({ event: 'echo_error', status: echoRes.status, code: echoRes.code, detail: echoRes.rawDetail }));
+        return jsonWithCors(
+          { ok: false, code: echoRes.code || 'ERR_NET', error: echoRes.error || 'Grading service temporarily unavailable.' },
+          echoRes.status,
+          corsHeaders
+        );
+      }
+
+      const payload = JSON.stringify({ ok: true, mode: 'echo', ...echoRes.result });
+      const cacheResp = new Response(payload, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SEC}` },
+      });
+      ctx.waitUntil(cache.put(cacheKey, cacheResp.clone()));
+
+      return new Response(payload, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'MISS', 'X-Audit-Ms': String(Date.now() - startedAt) },
+      });
+    }
 
     // Shadow Recovery micro-mode (<= 80 output tokens, audio-first)
     if (mode === 'shadow') {

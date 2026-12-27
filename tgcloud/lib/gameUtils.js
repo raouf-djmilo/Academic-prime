@@ -47,6 +47,23 @@ export function normalizeVoxMatchConfig(raw = {}) {
   return { totalRounds, roleMode, paceMode, ladderMode, topicCategory, customIdea };
 }
 
+export function getMaxSeatsForGame(gameId) {
+  return String(gameId || '').trim() === 'echo-arena' ? 4 : 2;
+}
+
+export function normalizeEchoMatchConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rNum = Math.round(Number(src.totalRounds));
+  const totalRounds = Number.isFinite(rNum) && rNum >= 1 && rNum <= 6 ? rNum : 4;
+  const displayMode =
+    src.displayMode === 'scripted' || src.displayMode === 'blind'
+      ? src.displayMode
+      : 'progressive';
+  const accentFilter =
+    src.accentFilter === 'US' || src.accentFilter === 'UK' ? src.accentFilter : 'mixed';
+  return { totalRounds, displayMode, accentFilter };
+}
+
 export function computeRoundsMultiplier(totalRounds) {
   const n = Math.max(1, Number(totalRounds || 2));
   if (n <= 1) return 0.8;

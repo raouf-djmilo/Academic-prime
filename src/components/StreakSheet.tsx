@@ -3,8 +3,13 @@ import { Bell, BellOff, Check, Snowflake, X } from 'lucide-react';
 import { StreakFlameState, UserProgressState } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 import { useTelegramBackButton } from '../lib/telegramNative';
-import { buildWeekStrip, getTodayXpForUser, sanitizeTimeZone } from '../lib/streakClient';
-import { StreakFlame3D } from './StreakFlame3D';
+import {
+  buildWeekStrip,
+  getTodayXpForUser,
+  isStreakProtectedByFreeze,
+  sanitizeTimeZone,
+} from '../lib/streakClient';
+import { STREAK_FRONT_ASSETS, getStreakTier } from './icons/StreakFlameIcon';
 
 interface StreakSheetProps {
   open: boolean;
@@ -37,6 +42,8 @@ export function StreakSheet({
 
   const streakDays = Math.max(0, Number(user.streakDays || 0));
   const longestStreak = Math.max(streakDays, Number(user.longestStreak || 0));
+  const isFrozenActive = isStreakProtectedByFreeze(user);
+  const streakTier = getStreakTier(streakDays, isFrozenActive);
   const freezes = Math.max(0, Math.min(2, user.streakFreezes ?? 1));
   const dailyGoal = Math.max(10, Number(user.dailyXpGoal || 20));
   const todayXp = getTodayXpForUser(user);
@@ -65,14 +72,7 @@ export function StreakSheet({
       ? 'text-[#92400E]'
       : 'text-[#64748B]';
 
-  const heroBackdrop =
-    flameState === 'lit'
-      ? 'linear-gradient(180deg, #FFF7E6 0%, #FFFFFF 100%)'
-      : flameState === 'at_risk'
-      ? 'linear-gradient(180deg, #FFF1E6 0%, #FFFFFF 100%)'
-      : flameState === 'pending'
-      ? 'linear-gradient(180deg, #FAF5EC 0%, #FFFFFF 100%)'
-      : 'linear-gradient(180deg, #F1F5F9 0%, #FFFFFF 100%)';
+  const heroBackdrop = '#FFFFFF';
 
   return (
     <div
@@ -88,10 +88,10 @@ export function StreakSheet({
       >
         {/* Hero Header */}
         <div
-          className="relative px-5 pt-3 pb-4 border-b border-[#E5E9F0] flex flex-col items-center text-center"
+          className="relative px-5 pt-2.5 pb-4 border-b border-[#E5E9F0] flex flex-col items-center text-center"
           style={{ background: heroBackdrop }}
         >
-          <div className="w-10 h-1 rounded-full bg-slate-300/80 mb-3" aria-hidden="true" />
+          <div className="w-10 h-1 rounded-full bg-slate-300/80 mb-1.5" aria-hidden="true" />
 
           <div className="absolute top-[14px] right-[16px] z-20">
             <button
@@ -107,18 +107,39 @@ export function StreakSheet({
             </button>
           </div>
 
-          <div className="pt-2 pb-1 flex items-center justify-center">
-            <StreakFlame3D state={flameState} size={68} justIgnited={justIgnited} />
+          <div className="flex items-center justify-center">
+            <img
+              src={STREAK_FRONT_ASSETS[streakTier.id]}
+              alt={`${streakTier.label} streak medallion`}
+              width={138}
+              height={138}
+              decoding="async"
+              draggable={false}
+              data-streak-tier={streakTier.id}
+              className={`object-contain select-none pointer-events-none ${
+                justIgnited ? 'scale-105 transition-transform' : ''
+              }`}
+              style={{
+                width: 138,
+                height: 138,
+                filter: 'drop-shadow(0 6px 12px rgba(15, 23, 42, 0.12))',
+              }}
+            />
           </div>
 
-          <h2 className="mt-1.5 text-2xl font-black text-[#0F172A] num-tabular leading-tight">
+          <h2 className="mt-1 text-2xl font-black text-[#0F172A] num-tabular leading-tight">
             {streakDays} day streak
           </h2>
-          <p className={`mt-0.5 text-xs font-extrabold ${statusTone}`}>
+          <span
+            className={`mt-1 px-2.5 py-0.5 rounded-full border text-[10.5px] font-extrabold ${streakTier.badgeBgClass} ${streakTier.badgeBorderClass} ${streakTier.textColorClass}`}
+          >
+            {streakTier.label}
+          </span>
+          <p className={`mt-1 text-xs font-extrabold ${statusTone}`}>
             {statusHeadline}
           </p>
           {longestStreak > 0 && (
-            <p className="mt-1 text-[11px] font-bold text-[#64748B] num-tabular">
+            <p className="mt-0.5 text-[11px] font-bold text-[#64748B] num-tabular">
               Best: {longestStreak} day{longestStreak === 1 ? '' : 's'}
             </p>
           )}
@@ -229,11 +250,22 @@ export function StreakSheet({
           </div>
 
           {/* Streak Freeze Status */}
-          <div className="card-3d rounded-2xl bg-white px-3.5 py-3 flex items-center justify-between gap-3">
+          <div className="card-3d rounded-2xl bg-white px-3.5 py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-[#E0F2FE] border border-[#7DD3FC] text-[#0284C7] flex items-center justify-center shrink-0">
-                <Snowflake className="w-4 h-4 stroke-[2.2]" />
-              </div>
+              <img
+                src={STREAK_FRONT_ASSETS.frozen}
+                alt="Streak Freeze"
+                width={44}
+                height={44}
+                decoding="async"
+                draggable={false}
+                className="shrink-0 object-contain select-none pointer-events-none"
+                style={{
+                  width: 44,
+                  height: 44,
+                  filter: 'drop-shadow(0 2px 5px rgba(15, 23, 42, 0.12))',
+                }}
+              />
               <div className="min-w-0">
                 <p className="text-xs font-black text-[#0F172A]">Streak Freeze</p>
                 <p className="text-[11px] font-semibold text-[#64748B]">
@@ -241,7 +273,7 @@ export function StreakSheet({
                 </p>
               </div>
             </div>
-            <span className="text-xs font-black text-[#0284C7] bg-[#F0F9FF] border border-[#BAE6FD] px-2.5 py-1 rounded-full num-tabular shrink-0">
+            <span className="text-xs font-extrabold text-[#334155] bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1 rounded-full num-tabular shrink-0">
               {freezes} / 2
             </span>
           </div>

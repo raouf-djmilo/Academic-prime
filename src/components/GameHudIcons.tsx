@@ -10,64 +10,19 @@ interface HudIconProps {
   className?: string;
 }
 
-export function Coin3DIcon({ size = 18, className = '' }: HudIconProps) {
-  const uid = useId().replace(/:/g, '');
-  const rimId = `coin-rim-${uid}`;
-  const faceId = `coin-face-${uid}`;
-  const innerId = `coin-in-${uid}`;
-  const specId = `coin-sp-${uid}`;
-
+export function Coin3DIcon({ size = 22, className = '' }: HudIconProps) {
   return (
-    <svg
+    <img
+      src="./icons/a7_coin_3d.webp?v=418"
+      alt=""
+      aria-hidden="true"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      className={`shrink-0 ${className}`}
-      style={{ filter: 'drop-shadow(0 1.5px 2px rgba(180,83,9,0.28))' }}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={rimId} x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FDE68A" />
-          <stop offset="45%" stopColor="#F59E0B" />
-          <stop offset="100%" stopColor="#B45309" />
-        </linearGradient>
-        <radialGradient id={faceId} cx="35%" cy="30%" r="72%">
-          <stop offset="0%" stopColor="#FEF08A" />
-          <stop offset="52%" stopColor="#FBBF24" />
-          <stop offset="100%" stopColor="#D97706" />
-        </radialGradient>
-        <linearGradient id={innerId} x1="7" y1="6" x2="17" y2="18" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#B45309" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#FEF3C7" stopOpacity="0.7" />
-        </linearGradient>
-        <linearGradient id={specId} x1="5" y1="3" x2="14" y2="11" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.92" />
-          <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {/* 3D Base Thickness */}
-      <ellipse cx="12" cy="13.2" rx="9.3" ry="8.8" fill="#92400E" opacity="0.48" />
-      {/* Outer Beveled Rim */}
-      <circle cx="12" cy="11.6" r="9.4" fill={`url(#${rimId})`} stroke="#92400E" strokeWidth="0.6" strokeOpacity="0.35" />
-      {/* Glossy Coin Face */}
-      <circle cx="12" cy="11.4" r="7.2" fill={`url(#${faceId})`} stroke={`url(#${innerId})`} strokeWidth="0.9" />
-      {/* Subtle Star Stamp */}
-      <path
-        d="M12 7.4L13.15 9.8L15.8 10.15L13.85 11.95L14.35 14.55L12 13.25L9.65 14.55L10.15 11.95L8.2 10.15L10.85 9.8L12 7.4Z"
-        fill="#FFFBEB"
-        fillOpacity="0.92"
-        stroke="#B45309"
-        strokeWidth="0.35"
-        strokeOpacity="0.4"
-      />
-      {/* Top Specular Gloss Arc */}
-      <path
-        d="M6.3 8.9C7.3 5.9 10.4 4.3 13.6 4.7C11.1 5.4 8.5 7.1 6.3 8.9Z"
-        fill={`url(#${specId})`}
-      />
-    </svg>
+      decoding="async"
+      draggable={false}
+      className={`shrink-0 object-contain select-none pointer-events-none ${className}`}
+      style={{ width: size, height: size }}
+    />
   );
 }
 

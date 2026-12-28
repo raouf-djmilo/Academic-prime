@@ -24,7 +24,9 @@ import { getWeakestTrap } from '../lib/trapAnalytics';
 import { getWeakestReadingTrap } from '../lib/readingAnalytics';
 import { getWeakestWritingTrap } from '../lib/writingGrader';
 import { getWeakestSpeakingTrap } from '../lib/speakingAcousticEngine';
+import { isStreakProtectedByFreeze } from '../lib/streakClient';
 import { BandRadar } from './BandRadar';
+import { StreakFlameIcon, getStreakTier } from './icons/StreakFlameIcon';
 import { ProfileSettingsStudio } from './ProfileSettingsStudio';
 
 interface ProfileHubProps {
@@ -107,6 +109,11 @@ export function ProfileHub({
   const prefs = useMemo(() => readUserPrefs(user.meta), [user.meta]);
   const bandStatus = useMemo(() => getBandCalibrationStatus(user), [user]);
   const daysUntilExam = useMemo(() => computeDaysUntilExam(prefs.examDate), [prefs.examDate]);
+  const isStreakFrozen = useMemo(() => isStreakProtectedByFreeze(user), [user]);
+  const streakTier = useMemo(
+    () => getStreakTier(user.streakDays, isStreakFrozen),
+    [user.streakDays, isStreakFrozen]
+  );
 
   const isCloudSynced = user.syncSource === 'tgcloud' || isTelegramServerlessLive();
   const showPhoto = Boolean(user.photoUrl && !avatarBroken);
@@ -382,7 +389,7 @@ export function ProfileHub({
             { label: 'Est. Band', value: bandStatus.label },
             { label: 'Units Passed', value: `${unitsPassed}/${units.length}` },
             { label: 'Total XP', value: String(user.xp) },
-            { label: 'Streak', value: `${user.streakDays}/${Math.max(user.streakDays, user.longestStreak || 0)}` },
+            { label: 'Streak', value: `${user.streakDays}/${Math.max(user.streakDays, user.longestStreak || 0)}`, isStreak: true },
             { label: 'Vocab', value: `${user.srsCards.length} (${dueVocabCount})` },
             { label: 'Mocks', value: `${checkpointsDone}/${units.length}` },
           ].map((stat) => (
@@ -390,9 +397,25 @@ export function ProfileHub({
               <p className="text-[9.5px] font-medium uppercase tracking-[0.03em] text-[#64748B]">
                 {stat.label}
               </p>
-              <p className="text-[13px] font-semibold text-[#0F172A] num-tabular mt-0.5 truncate">
-                {stat.value}
-              </p>
+              {'isStreak' in stat && stat.isStreak ? (
+                <div className="mt-0.5 flex flex-col items-center gap-0.5">
+                  <p className="inline-flex items-center justify-center gap-1 text-[13px] font-semibold text-[#0F172A] num-tabular leading-none">
+                    <StreakFlameIcon
+                      streak={user.streakDays}
+                      frozen={isStreakFrozen}
+                      size={user.streakDays <= 0 && !isStreakFrozen ? 22 : 16}
+                    />
+                    <span>{stat.value}</span>
+                  </p>
+                  <span className={`text-[9.5px] font-bold leading-none ${streakTier.textColorClass}`}>
+                    {streakTier.label}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-[13px] font-semibold text-[#0F172A] num-tabular mt-0.5 truncate">
+                  {stat.value}
+                </p>
+              )}
             </div>
           ))}
         </div>

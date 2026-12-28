@@ -34,6 +34,7 @@ import {
   applyClientStreakXp,
   computeStreakFlameState,
   getBrowserTimeZone,
+  isStreakProtectedByFreeze,
 } from './lib/streakClient';
 import { recordTrapAttemptInMeta } from './lib/trapAnalytics';
 import { recordReadingTrapInMeta } from './lib/readingAnalytics';
@@ -922,6 +923,8 @@ export default function App() {
       <TicketShopSheet
         isOpen={ticketShopOpen}
         userId={user.telegramUserId || 'local-learner'}
+        streakDays={user.streakDays}
+        streakFrozen={isStreakProtectedByFreeze(user)}
         walletState={ticketWalletState}
         onWalletUpdated={setTicketWalletState}
         onClose={() => setTicketShopOpen(false)}

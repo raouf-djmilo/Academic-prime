@@ -3,32 +3,21 @@
 import React, { useId } from 'react';
 import type { StreakFlameState } from '../../types/ielts';
 
-export function HudCoinIcon({ size = 20, className = '' }: { size?: number; className?: string }) {
-  const uid = useId().replace(/:/g, '');
-  const gradId = `hud-coin-${uid}`;
+export const A7_COIN_ASSET_URL = './icons/a7_coin_3d.webp?v=418';
 
+export function HudCoinIcon({ size = 24, className = '' }: { size?: number; className?: string }) {
   return (
-    <svg
+    <img
+      src={A7_COIN_ASSET_URL}
+      alt=""
+      aria-hidden="true"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      className={`shrink-0 ${className}`}
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id={gradId} x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FDE047" />
-          <stop offset="100%" stopColor="#F59E0B" />
-        </linearGradient>
-      </defs>
-      <circle cx="12" cy="12" r="9.25" fill={`url(#${gradId})`} stroke="#B45309" strokeWidth="1.35" />
-      <circle cx="12" cy="12" r="6.35" fill="#F59E0B" fillOpacity="0.22" stroke="#FEF3C7" strokeWidth="1" />
-      <path
-        d="M12 8.2L13.1 10.9L15.8 12L13.1 13.1L12 15.8L10.9 13.1L8.2 12L10.9 10.9L12 8.2Z"
-        fill="#FFFBEB"
-      />
-    </svg>
+      decoding="async"
+      draggable={false}
+      className={`shrink-0 object-contain select-none pointer-events-none ${className}`}
+      style={{ width: size, height: size }}
+    />
   );
 }
 

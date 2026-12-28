@@ -100,6 +100,18 @@ export function computeStreakFlameState(
   return hour >= 20 ? 'at_risk' : 'pending';
 }
 
+export function isStreakProtectedByFreeze(
+  user: Pick<UserProgressState, 'streakDays' | 'lastCompletedDate' | 'frozenDates' | 'timezone'>,
+  now: Date = new Date()
+): boolean {
+  const streak = Math.max(0, Number(user.streakDays || 0));
+  if (streak <= 0) return false;
+  const { dateStr: today } = getLocalDateParts(now, user.timezone);
+  if (user.lastCompletedDate === today) return false;
+  const yesterday = shiftDateStr(today, -1);
+  return Boolean((user.frozenDates || []).includes(yesterday));
+}
+
 export interface WeekDayStatus {
   label: string;
   dateStr: string;

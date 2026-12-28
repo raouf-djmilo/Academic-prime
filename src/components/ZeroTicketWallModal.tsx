@@ -113,14 +113,8 @@ export function ZeroTicketWallModal({
             </button>
           </div>
 
-          <div
-            className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border ${
-              isGoldWall
-                ? 'bg-[#FEFCE8]/60 border-[#EAB308]/35'
-                : 'bg-slate-50 border-slate-200'
-            }`}
-          >
-            <TicketIcon variant={isGoldWall ? 'gold' : 'silver'} size={26} />
+          <div className="w-14 h-14 mx-auto flex items-center justify-center">
+            <TicketIcon variant={isGoldWall ? 'gold' : 'silver'} size={50} />
           </div>
 
           <div className="space-y-1">
@@ -147,11 +141,21 @@ export function ZeroTicketWallModal({
                 type="button"
                 disabled={!canWatchAd || busy !== null}
                 onClick={handleWatchAd}
-                className={`w-full h-11 rounded-2xl border text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-transform active:scale-[0.98] ${
+                className={`w-full h-11 rounded-2xl text-[13px] font-extrabold inline-flex items-center justify-center gap-2 ${
                   canWatchAd
-                    ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
-                    : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                    ? 'tactile-25d tactile-25d-interactive'
+                    : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
+                style={
+                  canWatchAd
+                    ? {
+                        backgroundColor: '#0F8B7D',
+                        borderColor: '#0B6B60',
+                        color: '#FFFFFF',
+                        ['--lip-color' as string]: '#09554C',
+                      }
+                    : undefined
+                }
               >
                 {wallet.adCooldownSecLeft > 0 ? (
                   <Clock className="w-4 h-4" strokeWidth={1.75} />
@@ -185,7 +189,7 @@ export function ZeroTicketWallModal({
                 }}
                 className="w-full h-11 rounded-2xl bg-[#FEFCE8]/60 border border-[#EAB308]/40 text-[#854D0E] text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
               >
-                <TicketIcon variant="gold" size={18} />
+                <TicketIcon variant="gold" size={22} />
                 <span>Open with Golden Ticket ({wallet.goldenTickets} left)</span>
               </button>
             )}
@@ -196,7 +200,7 @@ export function ZeroTicketWallModal({
               onClick={handleQuickGoldPack}
               className="w-full h-11 rounded-2xl bg-slate-900 border border-slate-900 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
             >
-              <TelegramStarIcon size={15} />
+              <TelegramStarIcon size={18} />
               <span>{busy === 'stars' ? 'Opening Stars...' : '5 Golden Tickets · 49'}</span>
             </button>
 

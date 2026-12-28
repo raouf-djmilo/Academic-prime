@@ -6,10 +6,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Clock,
-  Flame,
   Headphones,
   PlayCircle,
-  Shield,
   Users,
   X,
 } from 'lucide-react';
@@ -25,12 +23,15 @@ import {
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
 import { AcademicProIcon } from './icons/AcademicProIcon';
+import { StreakFlameIcon } from './icons/StreakFlameIcon';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
-import { TicketIcon } from './icons/TicketIcon';
+import { TicketIcon, TicketPackIcon } from './icons/TicketIcon';
 
 interface TicketShopSheetProps {
   isOpen: boolean;
   userId: string;
+  streakDays?: number;
+  streakFrozen?: boolean;
   walletState: TicketWalletState;
   onWalletUpdated: (next: TicketWalletState) => void;
   onClose: () => void;
@@ -81,6 +82,8 @@ interface SilverTaskItem {
 export function TicketShopSheet({
   isOpen,
   userId,
+  streakDays,
+  streakFrozen = false,
   walletState,
   onWalletUpdated,
   onClose,
@@ -197,6 +200,7 @@ export function TicketShopSheet({
     ];
   }, [tasksProgress, adsReady, cooldownSec, wallet.adsRemainingToday, wallet.adsDailyMax, canWatchAd]);
 
+  const effectiveStreak = Math.max(0, Number(streakDays ?? freeTaste.streak5.current ?? 0));
   const claimableSilverCount = useMemo(
     () => silverTasks.filter((t) => t.state === 'claimable').length,
     [silverTasks]
@@ -316,20 +320,20 @@ export function TicketShopSheet({
             <div className="flex items-center gap-2 shrink-0">
               {/* Compact Inline SVG Balance Pill */}
               <div className="h-8 px-2.5 rounded-full bg-slate-50 border border-slate-200 inline-flex items-center gap-2 num-tabular">
-                <span className="inline-flex items-center gap-1 text-[12px] font-extrabold text-slate-800">
-                  <TicketIcon variant="silver" size={16} />
+                <span className="inline-flex items-center gap-0.5 text-[12px] font-extrabold text-slate-800">
+                  <TicketIcon variant="silver" size={22} />
                   <span>{wallet.isPro ? '∞' : wallet.silverTotal}</span>
                 </span>
                 <span className="w-px h-3 bg-slate-200" aria-hidden="true" />
-                <span className="inline-flex items-center gap-1 text-[12px] font-extrabold text-[#B45309]">
+                <span className="inline-flex items-center gap-0.5 text-[12px] font-extrabold text-[#B45309]">
                   {wallet.isPro ? (
                     <>
-                      <AcademicProIcon size={15} />
+                      <AcademicProIcon size={20} />
                       <span className="text-[#0F766E]">{wallet.proDaysLeft}d</span>
                     </>
                   ) : (
                     <>
-                      <TicketIcon variant="gold" size={16} />
+                      <TicketIcon variant="gold" size={22} />
                       <span>{wallet.goldenTickets}</span>
                     </>
                   )}
@@ -420,13 +424,13 @@ export function TicketShopSheet({
               <section className="space-y-2">
                 <div className="flex items-center justify-between px-0.5">
                   <div className="inline-flex items-center gap-1.5">
-                    <TicketIcon variant="gold" size={16} />
+                    <TicketIcon variant="gold" size={20} />
                     <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
                       Golden Packs &amp; PRO
                     </h3>
                   </div>
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                    <TelegramStarIcon size={14} />
+                    <TelegramStarIcon size={17} />
                     <span>Telegram Stars</span>
                   </span>
                 </div>
@@ -442,26 +446,29 @@ export function TicketShopSheet({
                     return (
                       <div
                         key={item.sku}
-                        className={`rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2.5 ${
+                        className="tactile-25d rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2.5"
+                        style={
                           isProSku
-                            ? 'bg-teal-50/45 border-teal-200/90'
-                            : 'bg-white border-slate-200/90'
-                        }`}
+                            ? {
+                                backgroundColor: '#F0FDFA',
+                                borderColor: '#5EEAD4',
+                                ['--lip-color' as string]: '#2DD4BF',
+                              }
+                            : {
+                                backgroundColor: '#FFFFFF',
+                                borderColor: '#E2E8F0',
+                                ['--lip-color' as string]: '#CBD5E1',
+                              }
+                        }
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div
-                            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                              isProSku
-                                ? 'bg-white border-teal-200/80'
-                                : 'bg-slate-50 border-slate-200/80'
-                            }`}
-                          >
+                          <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
                             {isProSku ? (
-                              <AcademicProIcon size={22} />
+                              <AcademicProIcon size={48} />
                             ) : isFreeze ? (
-                              <Shield className="w-4.5 h-4.5 text-slate-500" strokeWidth={1.75} />
+                              <StreakFlameIcon streak={Math.max(14, effectiveStreak)} frozen size={36} />
                             ) : (
-                              <TicketIcon variant="gold" size={20} />
+                              <TicketPackIcon variant="gold" count={item.goldenTickets} size={48} />
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
@@ -491,13 +498,24 @@ export function TicketShopSheet({
                           type="button"
                           disabled={busyKey !== null}
                           onClick={() => handleBuySku(item)}
-                          className={`h-9 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center gap-1.5 shrink-0 border transition-transform active:scale-[0.98] disabled:opacity-50 ${
+                          className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                          style={
                             isProSku
-                              ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
-                              : 'bg-slate-900 border-slate-900 text-white'
-                          }`}
+                              ? {
+                                  backgroundColor: '#0F8B7D',
+                                  borderColor: '#0B6B60',
+                                  color: '#FFFFFF',
+                                  ['--lip-color' as string]: '#09554C',
+                                }
+                              : {
+                                  backgroundColor: '#0F172A',
+                                  borderColor: '#1E293B',
+                                  color: '#FFFFFF',
+                                  ['--lip-color' as string]: '#020617',
+                                }
+                          }
                         >
-                          <TelegramStarIcon size={14} />
+                          <TelegramStarIcon size={18} />
                           <span className="num-tabular">
                             {busyKey === `sku_${item.sku}` ? '...' : item.starsPrice}
                           </span>
@@ -511,7 +529,7 @@ export function TicketShopSheet({
               {/* Compact Free Golden Milestones below Store SKUs */}
               <section className="space-y-2 pt-1 border-t border-slate-200/70">
                 <div className="flex items-center gap-1.5 px-0.5">
-                  <TicketIcon variant="gold" size={16} />
+                  <TicketIcon variant="gold" size={20} />
                   <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
                     Free Golden Milestones
                   </h3>
@@ -522,22 +540,28 @@ export function TicketShopSheet({
                     [
                       {
                         id: 'streak_5' as const,
-                        Icon: Flame,
                         label: `${freeTaste.streak5.target}-Day Streak`,
                         current: freeTaste.streak5.current,
                         target: freeTaste.streak5.target,
                         claimable: freeTaste.streak5.claimable,
+                        icon: (
+                          <StreakFlameIcon
+                            streak={effectiveStreak}
+                            frozen={streakFrozen}
+                            size={18}
+                          />
+                        ),
                       },
                       {
                         id: 'friends_2' as const,
-                        Icon: Users,
                         label: `${freeTaste.friends2.target} Active Friends`,
                         current: freeTaste.friends2.current,
                         target: freeTaste.friends2.target,
                         claimable: freeTaste.friends2.claimable,
+                        icon: <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />,
                       },
                     ] as const
-                  ).map(({ id, Icon, label, current, target, claimable }) => {
+                  ).map(({ id, icon, label, current, target, claimable }) => {
                     const pct = Math.min(100, Math.round((current / Math.max(1, target)) * 100));
                     return (
                       <div
@@ -547,7 +571,7 @@ export function TicketShopSheet({
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[12px] font-semibold text-slate-800 inline-flex items-center gap-1.5 truncate">
-                              <Icon className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />
+                              {icon}
                               {label}
                             </span>
                             <span className="text-[10.5px] font-semibold text-slate-500 num-tabular shrink-0">
@@ -567,11 +591,21 @@ export function TicketShopSheet({
                           type="button"
                           disabled={!claimable || busyKey !== null}
                           onClick={() => handleClaimTaste(id)}
-                          className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
+                          className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 ${
                             claimable
-                              ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
-                              : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                              ? 'tactile-25d tactile-25d-interactive'
+                              : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
                           }`}
+                          style={
+                            claimable
+                              ? {
+                                  backgroundColor: '#0F8B7D',
+                                  borderColor: '#0B6B60',
+                                  color: '#FFFFFF',
+                                  ['--lip-color' as string]: '#09554C',
+                                }
+                              : undefined
+                          }
                         >
                           {busyKey === `taste_${id}` ? '...' : claimable ? 'Claim +1' : '+1 Gold'}
                         </button>
@@ -587,7 +621,7 @@ export function TicketShopSheet({
               {/* Compact Daily Refill Status Row */}
               <div className="rounded-2xl bg-white border border-slate-200/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <TicketIcon variant="silver" size={20} />
+                  <TicketIcon variant="silver" size={26} />
                   <div className="min-w-0">
                     <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
                       Daily Refill
@@ -635,13 +669,11 @@ export function TicketShopSheet({
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
-                            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                              isClaimable
-                                ? 'bg-teal-50/70 border-teal-200/80 text-[#0F8B7D]'
-                                : 'bg-slate-50 border-slate-200/80 text-slate-500'
+                            className={`w-10 h-10 flex items-center justify-center shrink-0 ${
+                              isClaimable ? 'text-[#0F8B7D]' : 'text-slate-500'
                             }`}
                           >
-                            <Icon className="w-4 h-4" strokeWidth={1.75} />
+                            <Icon className="w-5 h-5" strokeWidth={2} />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
@@ -663,13 +695,23 @@ export function TicketShopSheet({
                               handleClaimTask(task.taskId);
                             }
                           }}
-                          className={`h-8 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
+                          className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 ${
                             isDone
-                              ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
+                              ? 'bg-teal-50/80 border border-teal-200 text-[#0F766E]'
                               : isClaimable
-                              ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
-                              : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                              ? 'tactile-25d tactile-25d-interactive'
+                              : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
                           }`}
+                          style={
+                            isClaimable
+                              ? {
+                                  backgroundColor: '#0F8B7D',
+                                  borderColor: '#0B6B60',
+                                  color: '#FFFFFF',
+                                  ['--lip-color' as string]: '#09554C',
+                                }
+                              : undefined
+                          }
                         >
                           {isDone ? (
                             <span className="inline-flex items-center gap-1">

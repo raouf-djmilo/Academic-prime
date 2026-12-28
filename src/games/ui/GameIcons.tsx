@@ -38,14 +38,14 @@ export function ArenaTrophyEmblem({ className = 'w-6 h-6' }: IconProps) {
 
 export function TokenCoinEmblem({ className = 'w-5 h-5' }: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-      <circle cx="12" cy="12" r="9.2" fill="#FEF3C7" stroke="#D97706" strokeWidth="2" />
-      <circle cx="12" cy="12" r="6" fill="#FDE68A" fillOpacity="0.55" />
-      <path
-        d="M12 7.8L13.3 10.5L16.2 10.9L14.1 13L14.6 15.9L12 14.5L9.4 15.9L9.9 13L7.8 10.9L10.7 10.5L12 7.8Z"
-        fill="#D97706"
-      />
-    </svg>
+    <img
+      src="./icons/a7_coin_3d.webp?v=418"
+      alt=""
+      aria-hidden="true"
+      decoding="async"
+      draggable={false}
+      className={`shrink-0 object-contain select-none pointer-events-none ${className}`}
+    />
   );
 }
 

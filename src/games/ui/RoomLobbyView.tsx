@@ -671,7 +671,7 @@ export function RoomLobbyView({
                       : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  <TicketIcon variant="silver" size={16} />
+                  <TicketIcon variant="silver" size={20} />
                   <span>Silver</span>
                   <span className="text-[10.5px] font-medium text-slate-500 num-tabular">
                     ({ticketWallet?.isPro ? '∞' : ticketWallet?.silverTotal ?? 5})
@@ -694,7 +694,7 @@ export function RoomLobbyView({
                       : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  <TicketIcon variant="gold" size={16} />
+                  <TicketIcon variant="gold" size={20} />
                   <span>Golden</span>
                   <span
                     className={`text-[10.5px] font-medium num-tabular ${
@@ -710,12 +710,12 @@ export function RoomLobbyView({
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                   {isGoldRoom ? (
                     <>
-                      <TicketIcon variant="gold" size={16} />
+                      <TicketIcon variant="gold" size={20} />
                       <span className="text-amber-800">Golden Room</span>
                     </>
                   ) : (
                     <>
-                      <TicketIcon variant="silver" size={16} />
+                      <TicketIcon variant="silver" size={20} />
                       <span>Silver Room</span>
                     </>
                   )}
@@ -1476,7 +1476,7 @@ export function RoomLobbyView({
         )}
         {(isEchoArena || isVoxDuel) && (
           <p className="text-[10px] font-semibold text-slate-400 text-center tracking-wide pt-0.5">
-            v41.4
+            v41.5
           </p>
         )}
       </div>

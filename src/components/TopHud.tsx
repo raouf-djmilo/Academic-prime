@@ -6,8 +6,10 @@ import React from 'react';
 import { StreakFlameState, UserProgressState } from '../types/ielts';
 import { PlayerAvatar } from '../games/ui/PlayerAvatar';
 import { AcademicProIcon } from './icons/AcademicProIcon';
-import { HudCoinIcon, HudStreakIcon } from './icons/HudMetricIcons';
+import { HudCoinIcon } from './icons/HudMetricIcons';
+import { StreakFlameIcon, getStreakTier } from './icons/StreakFlameIcon';
 import { TicketIcon } from './icons/TicketIcon';
+import { isStreakProtectedByFreeze } from '../lib/streakClient';
 import { haptics } from '../services/tgServerless';
 import type { TicketWalletSnapshot } from '../services/ticketClient';
 
@@ -40,19 +42,16 @@ export function TopHud({
 }: TopHudProps) {
   const visualFlameState: StreakFlameState =
     flameState === 'extinguished' && user.streakDays >= 1 ? 'pending' : flameState;
-
+  const isFrozenActive = isStreakProtectedByFreeze(user);
+  const streakTier = getStreakTier(user.streakDays, isFrozenActive);
   const streakTextClass =
-    visualFlameState === 'lit'
-      ? 'text-[#EA580C]'
-      : visualFlameState === 'at_risk'
-      ? 'text-[#B45309]'
-      : visualFlameState === 'pending'
-      ? 'text-[#92400E]'
-      : 'text-slate-500';
+    visualFlameState === 'extinguished' && user.streakDays <= 0 && !isFrozenActive
+      ? 'text-slate-500'
+      : streakTier.textColorClass;
 
   return (
     <header className="sticky top-0 z-30 pt-safe pb-1 top-hud-fade pointer-events-none overflow-visible">
-      <div className="max-w-5xl mx-auto px-4 py-2 min-h-[54px] flex items-center justify-between gap-3 w-full overflow-visible">
+      <div className="max-w-5xl mx-auto px-4 pt-3 pb-2 min-h-[58px] flex items-center justify-between gap-3 w-full overflow-visible">
         {/* 1. Left: Real Avatar + Live Equipped Avatar Frame Skin (overflow-visible prevents clipping) */}
         <button
           type="button"
@@ -60,7 +59,7 @@ export function TopHud({
             haptics.tap('light');
             onOpenProfile();
           }}
-          className="pointer-events-auto relative shrink-0 flex items-center justify-center overflow-visible pl-0.5 active:scale-95 transition-transform"
+          className="pointer-events-auto relative shrink-0 flex items-center justify-center overflow-visible pl-1.5 active:scale-95 transition-transform"
           aria-label="Open learner profile"
         >
           <PlayerAvatar
@@ -89,7 +88,7 @@ export function TopHud({
             title="Coins"
             aria-label={`${coins} Coins`}
           >
-            <HudCoinIcon size={20} />
+            <HudCoinIcon size={24} />
             <span className="text-[13.5px] font-extrabold text-[#0F172A] num-tabular leading-none">
               {coins}
             </span>
@@ -104,10 +103,14 @@ export function TopHud({
             className={`flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-transform ${
               justIgnited ? 'scale-105' : ''
             } ${streakTextClass}`}
-            title="Daily study streak & reminders"
-            aria-label={`Daily streak ${user.streakDays} days`}
+            title={`Daily streak: ${streakTier.label}`}
+            aria-label={`Daily streak ${user.streakDays} days, ${streakTier.label}`}
           >
-            <HudStreakIcon state={visualFlameState} size={20} />
+            <StreakFlameIcon
+              streak={user.streakDays}
+              frozen={isFrozenActive}
+              size={user.streakDays <= 0 && !isFrozenActive ? 26 : 22}
+            />
             <span className="text-[13.5px] font-extrabold num-tabular leading-none">
               {user.streakDays}
             </span>
@@ -128,18 +131,18 @@ export function TopHud({
           >
             {ticketWallet.isPro ? (
               <span className="relative z-10 inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-[#0F766E]">
-                <AcademicProIcon size={17} />
+                <AcademicProIcon size={22} />
                 <span>PRO</span>
               </span>
             ) : (
               <span className="relative z-10 inline-flex items-center gap-2 num-tabular">
-                <span className="inline-flex items-center gap-1 text-[12.5px] font-extrabold text-slate-700 leading-none">
-                  <TicketIcon variant="silver" size={18} />
+                <span className="inline-flex items-center gap-0.5 text-[12.5px] font-extrabold text-slate-700 leading-none">
+                  <TicketIcon variant="silver" size={26} />
                   <span>{ticketWallet.silverTotal}</span>
                 </span>
                 <span className="w-px h-3.5 bg-slate-200/90" aria-hidden="true" />
-                <span className="inline-flex items-center gap-1 text-[12.5px] font-extrabold text-[#B45309] leading-none">
-                  <TicketIcon variant="gold" size={18} />
+                <span className="inline-flex items-center gap-0.5 text-[12.5px] font-extrabold text-[#B45309] leading-none">
+                  <TicketIcon variant="gold" size={26} />
                   <span>{ticketWallet.goldenTickets}</span>
                 </span>
               </span>

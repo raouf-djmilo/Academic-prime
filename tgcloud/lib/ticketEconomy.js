@@ -1,0 +1,472 @@
+// Pure Ticket Economy, Room Tier Enforcement, Stars Catalog & HMAC Audit Pass Module
+// Zero SDK / DOM / Node imports — runs identically in tgcloud V8 isolate, Workers, and Node tests.
+import { hmacSha256Hex } from './inviteCards.js';
+import { utcDayKey } from './echoEconomy.js';
+
+export const TICKET_ECONOMY = {
+  DAILY_SILVER_REFILL: 5,
+  MAX_SILVER_BONUS: 50,
+  DAILY_GUEST_FREE_CAP: 10,
+  DAILY_AD_REWARD_CAP: 5,
+  AD_COOLDOWN_MS: 3 * 60 * 1000, // 3 minutes between rewarded ads (anti-IVT protection)
+  AUDIT_PASS_TTL_MS: 25 * 60 * 1000, // 25 minutes per match
+  PRO_DURATION_MS: 30 * 24 * 60 * 60 * 1000, // 30 days
+  PRO_COINS_MULTIPLIER: 1.5,
+  FREE_TASTE_STREAK_STEP: 5, // 5-day streak -> +1 Free Golden Ticket
+  FREE_TASTE_FRIENDS_STEP: 2, // 2 invited friends -> +1 Free Golden Ticket
+};
+
+export const ROOM_TIERS = {
+  SILVER: 'silver',
+  GOLD: 'gold',
+};
+
+export const ROOM_TIER_LIMITS = {
+  silver: {
+    'echo-arena': {
+      maxPlayers: 2,
+      maxRounds: 3,
+      defaultRounds: 3,
+      allowedRounds: [1, 2, 3],
+      allowedDifficulties: ['normal'],
+      allowedAccents: ['mixed'],
+    },
+    'vox-duel': {
+      maxPlayers: 2,
+      maxRounds: 3,
+      defaultRounds: 2,
+      allowedRounds: [1, 2, 3],
+      allowedPaceModes: ['classic'],
+      allowedLadderModes: ['relaxed', 'standard'],
+      allowCustomIdea: false,
+    },
+  },
+  gold: {
+    'echo-arena': {
+      maxPlayers: 4,
+      maxRounds: 6,
+      defaultRounds: 4,
+      allowedRounds: [1, 2, 3, 4, 5, 6],
+      allowedDifficulties: ['normal', 'pro'],
+      allowedAccents: ['mixed', 'US', 'UK'],
+    },
+    'vox-duel': {
+      maxPlayers: 2,
+      maxRounds: 6,
+      defaultRounds: 4,
+      allowedRounds: [1, 2, 3, 4, 6],
+      allowedPaceModes: ['classic', 'blitz'],
+      allowedLadderModes: ['relaxed', 'standard', 'pro'],
+      allowCustomIdea: true,
+    },
+  },
+};
+
+export const STARS_CATALOG = {
+  gold_pack_3: {
+    sku: 'gold_pack_3',
+    title: '3 Golden Tickets',
+    description: 'Open 3 full-access Golden Rooms (up to 4 players, 6 rounds, Pro mode & all accents). Guests join free.',
+    starsPrice: 35,
+    goldenTickets: 3,
+    proDays: 0,
+    streakFreezes: 0,
+    badge: 'Popular',
+  },
+  gold_pack_10: {
+    sku: 'gold_pack_10',
+    title: '10 Golden Tickets',
+    description: 'Best value pack: 10 full-access Golden Rooms for squad tournaments & custom matches. Guests join free.',
+    starsPrice: 99,
+    goldenTickets: 10,
+    proDays: 0,
+    streakFreezes: 0,
+    badge: 'Best Value',
+  },
+  academic_pro_30d: {
+    sku: 'academic_pro_30d',
+    title: 'Academic PRO · 30 Days',
+    description: 'Unlimited Golden Rooms, 1.5x Coins & XP across matches, zero ads, and full IELTS speaking coaching.',
+    starsPrice: 199,
+    goldenTickets: 0,
+    proDays: 30,
+    streakFreezes: 0,
+    badge: 'Unlimited',
+  },
+  streak_freeze_1: {
+    sku: 'streak_freeze_1',
+    title: 'Streak Freeze',
+    description: 'Protect your daily study streak automatically if you miss a day.',
+    starsPrice: 50,
+    goldenTickets: 0,
+    proDays: 0,
+    streakFreezes: 1,
+    badge: 'Shield',
+  },
+};
+
+export const STARS_CATALOG_LIST = Object.values(STARS_CATALOG);
+
+export function normalizeRoomTier(raw) {
+  return String(raw || '').trim().toLowerCase() === 'gold' ? 'gold' : 'silver';
+}
+
+export function getRoomTierLimits(gameId, roomTier = 'silver') {
+  const tier = normalizeRoomTier(roomTier);
+  const gid = String(gameId || '').trim() === 'echo-arena' ? 'echo-arena' : 'vox-duel';
+  return ROOM_TIER_LIMITS[tier][gid];
+}
+
+export function getMaxSeatsForGameAndTier(gameId, roomTier = 'silver') {
+  const gid = String(gameId || '').trim();
+  if (gid !== 'echo-arena') return 2;
+  return normalizeRoomTier(roomTier) === 'gold' ? 4 : 2;
+}
+
+/**
+ * Strictly clamps any EchoArena or VoxDuel room config to its paid roomTier limits.
+ * Guarantees a Silver room can NEVER exceed 2P / 3R / Normal / Mixed (Echo) or 3R / Classic / Standard (Vox).
+ */
+export function enforceConfigForRoomTier(gameId, rawConfig = {}, roomTier = 'silver') {
+  const tier = normalizeRoomTier(roomTier);
+  const src = rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  const gid = String(gameId || '').trim();
+
+  if (gid === 'echo-arena') {
+    const limits = ROOM_TIER_LIMITS[tier]['echo-arena'];
+    const rawR = Math.round(Number(src.totalRounds));
+    const totalRounds = Number.isFinite(rawR)
+      ? Math.max(1, Math.min(limits.maxRounds, rawR))
+      : limits.defaultRounds;
+    const difficulty =
+      tier === 'gold' && src.difficulty === 'pro' ? 'pro' : 'normal';
+    const accentFilter =
+      tier === 'gold' && (src.accentFilter === 'US' || src.accentFilter === 'UK')
+        ? src.accentFilter
+        : 'mixed';
+    const displayMode =
+      src.displayMode === 'scripted' || src.displayMode === 'blind'
+        ? src.displayMode
+        : 'progressive';
+    return {
+      totalRounds,
+      difficulty,
+      displayMode,
+      accentFilter,
+      roomTier: tier,
+      maxSeats: limits.maxPlayers,
+    };
+  }
+
+  if (gid === 'vox-duel') {
+    const limits = ROOM_TIER_LIMITS[tier]['vox-duel'];
+    const rawR = Math.round(Number(src.totalRounds));
+    const totalRounds = Number.isFinite(rawR)
+      ? Math.max(1, Math.min(limits.maxRounds, rawR))
+      : limits.defaultRounds;
+    const roleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
+    const paceMode = tier === 'gold' && src.paceMode === 'blitz' ? 'blitz' : 'classic';
+    const ladderMode =
+      tier === 'gold' && src.ladderMode === 'pro'
+        ? 'pro'
+        : src.ladderMode === 'relaxed'
+        ? 'relaxed'
+        : 'standard';
+    const customIdea =
+      tier === 'gold' && typeof src.customIdea === 'string'
+        ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 80)
+        : '';
+    return {
+      totalRounds,
+      roleMode,
+      paceMode,
+      ladderMode,
+      topicCategory: typeof src.topicCategory === 'string' ? src.topicCategory : 'all',
+      customIdea,
+      roomTier: tier,
+      maxSeats: limits.maxPlayers,
+    };
+  }
+
+  return {
+    ...src,
+    roomTier: tier,
+    maxSeats: 2,
+  };
+}
+
+/**
+ * Pure daily-refill & rolling-counter normalization (no side effects).
+ */
+export function normalizeWalletSnapshot(row, nowMs = Date.now()) {
+  const today = utcDayKey(nowMs);
+  const src = row && typeof row === 'object' ? row : {};
+
+  const needsSilverRefill = String(src.silverRefillDate || '') !== today;
+  const silverFreeDaily = needsSilverRefill
+    ? TICKET_ECONOMY.DAILY_SILVER_REFILL
+    : Math.max(0, Math.min(TICKET_ECONOMY.DAILY_SILVER_REFILL, Number(src.silverFreeDaily ?? 0)));
+  const silverBonus = Math.max(0, Math.min(TICKET_ECONOMY.MAX_SILVER_BONUS, Number(src.silverBonus || 0)));
+  const goldenTickets = Math.max(0, Number(src.goldenTickets || 0));
+  const proExpiresAt = Math.max(0, Number(src.proExpiresAt || 0));
+  const isPro = proExpiresAt > nowMs;
+  const proDaysLeft = isPro ? Math.max(1, Math.ceil((proExpiresAt - nowMs) / (24 * 60 * 60 * 1000))) : 0;
+
+  const guestJoinsCount =
+    String(src.guestJoinsDate || '') === today ? Math.max(0, Number(src.guestJoinsCount || 0)) : 0;
+  const adsWatchedCount =
+    String(src.adsWatchedDate || '') === today ? Math.max(0, Number(src.adsWatchedCount || 0)) : 0;
+  const lastAdRewardAt = Math.max(0, Number(src.lastAdRewardAt || 0));
+  const adCooldownMsLeft =
+    lastAdRewardAt > 0 ? Math.max(0, TICKET_ECONOMY.AD_COOLDOWN_MS - (nowMs - lastAdRewardAt)) : 0;
+
+  let dailyTasks = {};
+  if (String(src.dailyTasksDate || '') === today) {
+    try {
+      const parsed = typeof src.dailyTasksJson === 'string' ? JSON.parse(src.dailyTasksJson) : src.dailyTasksJson;
+      if (parsed && typeof parsed === 'object') dailyTasks = parsed;
+    } catch {
+      dailyTasks = {};
+    }
+  }
+
+  let tasteMilestones = { streakClaimedCycle: 0, friendsClaimedCycle: 0 };
+  try {
+    const parsed =
+      typeof src.tasteMilestonesJson === 'string'
+        ? JSON.parse(src.tasteMilestonesJson)
+        : src.tasteMilestonesJson;
+    if (parsed && typeof parsed === 'object') {
+      tasteMilestones = {
+        streakClaimedCycle: Math.max(0, Number(parsed.streakClaimedCycle || 0)),
+        friendsClaimedCycle: Math.max(0, Number(parsed.friendsClaimedCycle || 0)),
+      };
+    }
+  } catch {
+    // default
+  }
+
+  const silverTotal = silverFreeDaily + silverBonus;
+  const adsRemainingToday = Math.max(0, TICKET_ECONOMY.DAILY_AD_REWARD_CAP - adsWatchedCount);
+
+  return {
+    today,
+    needsWrite:
+      needsSilverRefill ||
+      String(src.guestJoinsDate || '') !== today ||
+      String(src.adsWatchedDate || '') !== today ||
+      String(src.dailyTasksDate || '') !== today,
+    silverFreeDaily,
+    silverBonus,
+    silverTotal,
+    dailySilverMax: TICKET_ECONOMY.DAILY_SILVER_REFILL,
+    goldenTickets,
+    proExpiresAt,
+    isPro,
+    proDaysLeft,
+    guestJoinsCount,
+    guestJoinsMax: TICKET_ECONOMY.DAILY_GUEST_FREE_CAP,
+    guestJoinsRemaining: Math.max(0, TICKET_ECONOMY.DAILY_GUEST_FREE_CAP - guestJoinsCount),
+    adsWatchedCount,
+    adsDailyMax: TICKET_ECONOMY.DAILY_AD_REWARD_CAP,
+    adsRemainingToday,
+    lastAdRewardAt,
+    adCooldownSecLeft: Math.ceil(adCooldownMsLeft / 1000),
+    canWatchRewardedAd: !isPro && adsRemainingToday > 0 && adCooldownMsLeft === 0,
+    dailyTasks: {
+      solo_round: Boolean(dailyTasks.solo_round),
+      invite_friend: Boolean(dailyTasks.invite_friend),
+    },
+    tasteMilestones,
+  };
+}
+
+/**
+ * Pure debit decision for spending 1 ticket (spends free daily Silver before bonus Silver).
+ */
+export function evaluateHostTicketDebit(walletSnap, requestedTier = 'silver') {
+  const tier = normalizeRoomTier(requestedTier);
+  if (walletSnap.isPro) {
+    return {
+      ok: true,
+      effectiveTier: 'gold', // PRO always unlocks full Golden room + engine at 0 ticket cost
+      silverFreeDelta: 0,
+      silverBonusDelta: 0,
+      goldenDelta: 0,
+      usedPro: true,
+    };
+  }
+  if (tier === 'gold') {
+    if (walletSnap.goldenTickets < 1) {
+      return {
+        ok: false,
+        errorCode: 'NO_GOLDEN_TICKETS',
+        error: 'You need a Golden Ticket to start a Golden room.',
+      };
+    }
+    return {
+      ok: true,
+      effectiveTier: 'gold',
+      silverFreeDelta: 0,
+      silverBonusDelta: 0,
+      goldenDelta: -1,
+      usedPro: false,
+    };
+  }
+  // Silver tier
+  if (walletSnap.silverFreeDaily >= 1) {
+    return {
+      ok: true,
+      effectiveTier: 'silver',
+      silverFreeDelta: -1,
+      silverBonusDelta: 0,
+      goldenDelta: 0,
+      usedPro: false,
+    };
+  }
+  if (walletSnap.silverBonus >= 1) {
+    return {
+      ok: true,
+      effectiveTier: 'silver',
+      silverFreeDelta: 0,
+      silverBonusDelta: -1,
+      goldenDelta: 0,
+      usedPro: false,
+    };
+  }
+  return {
+    ok: false,
+    errorCode: 'NO_SILVER_TICKETS',
+    error: 'Out of Silver Tickets — watch a quick ad or switch to a Golden Ticket.',
+  };
+}
+
+export function evaluateAdEligibility(walletSnap, nowMs = Date.now()) {
+  if (walletSnap.adsWatchedCount >= TICKET_ECONOMY.DAILY_AD_REWARD_CAP) {
+    return {
+      ok: false,
+      errorCode: 'AD_DAILY_CAP',
+      error: `Daily ad reward limit reached (${TICKET_ECONOMY.DAILY_AD_REWARD_CAP}/${TICKET_ECONOMY.DAILY_AD_REWARD_CAP}). Come back tomorrow!`,
+      cooldownSecLeft: 0,
+    };
+  }
+  const elapsed = walletSnap.lastAdRewardAt > 0 ? nowMs - walletSnap.lastAdRewardAt : TICKET_ECONOMY.AD_COOLDOWN_MS;
+  if (elapsed < TICKET_ECONOMY.AD_COOLDOWN_MS) {
+    const cooldownSecLeft = Math.ceil((TICKET_ECONOMY.AD_COOLDOWN_MS - elapsed) / 1000);
+    return {
+      ok: false,
+      errorCode: 'AD_COOLDOWN',
+      error: `Please wait ${cooldownSecLeft}s before watching another rewarded ad.`,
+      cooldownSecLeft,
+    };
+  }
+  return { ok: true, cooldownSecLeft: 0 };
+}
+
+export function computeFreeTasteProgress({ streakDays = 0, friendsCount = 0, tasteMilestones = {} } = {}) {
+  const streakClaimed = Math.max(0, Number(tasteMilestones.streakClaimedCycle || 0));
+  const friendsClaimed = Math.max(0, Number(tasteMilestones.friendsClaimedCycle || 0));
+  const streakTarget = (streakClaimed + 1) * TICKET_ECONOMY.FREE_TASTE_STREAK_STEP;
+  const friendsTarget = (friendsClaimed + 1) * TICKET_ECONOMY.FREE_TASTE_FRIENDS_STEP;
+  const sDays = Math.max(0, Number(streakDays || 0));
+  const fCount = Math.max(0, Number(friendsCount || 0));
+
+  return {
+    streak5: {
+      current: sDays,
+      target: streakTarget,
+      claimedCount: streakClaimed,
+      claimable: sDays >= streakTarget,
+      nextCycle: streakClaimed + 1,
+    },
+    friends2: {
+      current: fCount,
+      target: friendsTarget,
+      claimedCount: friendsClaimed,
+      claimable: fCount >= friendsTarget,
+      nextCycle: friendsClaimed + 1,
+    },
+  };
+}
+
+// ============================================================================
+// CRYPTOGRAPHIC HMAC-SHA256 AUDIT PASS (tgcloud <-> workers/vox-audit & voice-hub)
+// Prevents clients from ever forging roomTier='gold', maxRounds=6, or maxPlayers=4!
+// ============================================================================
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function canonicalAuditPassMessage(p) {
+  const allowed = Array.isArray(p.allowedUsers)
+    ? Array.from(new Set(p.allowedUsers.map((u) => String(u || '').trim()).filter(Boolean))).sort().join(',')
+    : '';
+  return [
+    'ap1',
+    String(p.roomCode || '').toUpperCase(),
+    String(p.gameId || ''),
+    normalizeRoomTier(p.tier),
+    Math.max(1, Math.min(6, Math.round(Number(p.maxRounds || 3)))),
+    String(p.hostUserId || ''),
+    allowed,
+    Math.round(Number(p.exp || 0)),
+  ].join('|');
+}
+
+export function signAuditPass(payload, secret) {
+  if (!secret || String(secret).trim().length < 16) return null;
+  const allowedUsers = Array.from(
+    new Set((payload.allowedUsers || []).map((u) => String(u || '').trim()).filter(Boolean))
+  ).sort();
+  const body = {
+    v: 1,
+    roomCode: String(payload.roomCode || '').toUpperCase(),
+    gameId: String(payload.gameId || ''),
+    tier: normalizeRoomTier(payload.tier),
+    maxRounds: Math.max(1, Math.min(6, Math.round(Number(payload.maxRounds || 3)))),
+    hostUserId: String(payload.hostUserId || ''),
+    allowedUsers,
+    exp: Math.round(Number(payload.exp || Date.now() + TICKET_ECONOMY.AUDIT_PASS_TTL_MS)),
+  };
+  const sig = hmacSha256Hex(canonicalAuditPassMessage(body), String(secret).trim());
+  return { ...body, sig };
+}
+
+export function verifyAuditPassLocal(pass, secret, expectedUserId, expectedRoomCode, expectedRound = 1, nowMs = Date.now()) {
+  if (!pass || typeof pass !== 'object' || !secret) {
+    return { ok: false, tier: 'silver', reason: 'missing_pass_or_secret' };
+  }
+  const exp = Number(pass.exp || 0);
+  if (!Number.isFinite(exp) || exp <= nowMs || exp > nowMs + TICKET_ECONOMY.AUDIT_PASS_TTL_MS + 120_000) {
+    return { ok: false, tier: 'silver', reason: 'expired' };
+  }
+  if (expectedRoomCode && String(pass.roomCode || '').toUpperCase() !== String(expectedRoomCode).toUpperCase()) {
+    return { ok: false, tier: 'silver', reason: 'room_mismatch' };
+  }
+  const uidStr = String(expectedUserId || '').trim();
+  const allowed = Array.isArray(pass.allowedUsers) ? pass.allowedUsers.map(String) : [];
+  if (uidStr && allowed.length > 0 && !allowed.includes(uidStr)) {
+    return { ok: false, tier: 'silver', reason: 'user_not_allowed' };
+  }
+  const maxRounds = Math.max(1, Math.min(6, Math.round(Number(pass.maxRounds || 3))));
+  if (Number(expectedRound || 1) > maxRounds) {
+    return { ok: false, tier: 'silver', reason: 'round_exceeds_pass' };
+  }
+  const expectedSig = hmacSha256Hex(canonicalAuditPassMessage(pass), String(secret).trim());
+  const providedSig = String(pass.sig || '').trim().toLowerCase();
+  if (!timingSafeEqualStr(providedSig, expectedSig)) {
+    return { ok: false, tier: 'silver', reason: 'sig_mismatch' };
+  }
+  return {
+    ok: true,
+    tier: normalizeRoomTier(pass.tier),
+    maxRounds,
+    gameId: String(pass.gameId || ''),
+  };
+}

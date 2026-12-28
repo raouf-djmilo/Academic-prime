@@ -1,0 +1,1803 @@
+{
+  "version": "v1",
+  "basePath": "/echo/v1",
+  "count": 72,
+  "clips": [
+    {
+      "clipId": "s01-us",
+      "sentenceId": "s01",
+      "audioPath": "echo/v1/s01-us.m4a",
+      "accent": "US",
+      "level": 1,
+      "durationSec": 1.79,
+      "sizeBytes": 10298,
+      "ambient": false,
+      "r2Key": "echo/v1/s01-us.m4a",
+      "text": "I think Thursday works for me.",
+      "hardWords": [
+        "think",
+        "Thursday"
+      ],
+      "targetPhonemes": [
+        "θ /th/",
+        "r"
+      ],
+      "topic": "Scheduling",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s01-uk",
+      "sentenceId": "s01",
+      "audioPath": "echo/v1/s01-uk.m4a",
+      "accent": "UK",
+      "level": 1,
+      "durationSec": 2,
+      "sizeBytes": 11576,
+      "ambient": false,
+      "r2Key": "echo/v1/s01-uk.m4a",
+      "text": "I think Thursday works for me.",
+      "hardWords": [
+        "think",
+        "Thursday"
+      ],
+      "targetPhonemes": [
+        "θ /th/",
+        "r"
+      ],
+      "topic": "Scheduling",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s02-us",
+      "sentenceId": "s02",
+      "audioPath": "echo/v1/s02-us.m4a",
+      "accent": "US",
+      "level": 1,
+      "durationSec": 2.09,
+      "sizeBytes": 11948,
+      "ambient": false,
+      "r2Key": "echo/v1/s02-us.m4a",
+      "text": "Please leave three tickets here.",
+      "hardWords": [
+        "leave",
+        "three",
+        "tickets"
+      ],
+      "targetPhonemes": [
+        "iː /ee/",
+        "θ /th/",
+        "-s ending"
+      ],
+      "topic": "Travel",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s02-uk",
+      "sentenceId": "s02",
+      "audioPath": "echo/v1/s02-uk.m4a",
+      "accent": "UK",
+      "level": 1,
+      "durationSec": 2.23,
+      "sizeBytes": 12735,
+      "ambient": false,
+      "r2Key": "echo/v1/s02-uk.m4a",
+      "text": "Please leave three tickets here.",
+      "hardWords": [
+        "leave",
+        "three",
+        "tickets"
+      ],
+      "targetPhonemes": [
+        "iː /ee/",
+        "θ /th/",
+        "-s ending"
+      ],
+      "topic": "Travel",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s03-us",
+      "sentenceId": "s03",
+      "audioPath": "echo/v1/s03-us.m4a",
+      "accent": "US",
+      "level": 1,
+      "durationSec": 2.11,
+      "sizeBytes": 12435,
+      "ambient": false,
+      "r2Key": "echo/v1/s03-us.m4a",
+      "text": "She packed bags before dawn.",
+      "hardWords": [
+        "packed",
+        "bags",
+        "dawn"
+      ],
+      "targetPhonemes": [
+        "-ed /t/",
+        "-s /z/",
+        "ɔː"
+      ],
+      "topic": "Daily Life",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s03-uk",
+      "sentenceId": "s03",
+      "audioPath": "echo/v1/s03-uk.m4a",
+      "accent": "UK",
+      "level": 1,
+      "durationSec": 2.07,
+      "sizeBytes": 12236,
+      "ambient": false,
+      "r2Key": "echo/v1/s03-uk.m4a",
+      "text": "She packed bags before dawn.",
+      "hardWords": [
+        "packed",
+        "bags",
+        "dawn"
+      ],
+      "targetPhonemes": [
+        "-ed /t/",
+        "-s /z/",
+        "ɔː"
+      ],
+      "topic": "Daily Life",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s04-us",
+      "sentenceId": "s04",
+      "audioPath": "echo/v1/s04-us.m4a",
+      "accent": "US",
+      "level": 1,
+      "durationSec": 2.6,
+      "sizeBytes": 14908,
+      "ambient": false,
+      "r2Key": "echo/v1/s04-us.m4a",
+      "text": "Cold water, please, with ice.",
+      "hardWords": [
+        "water",
+        "please",
+        "with"
+      ],
+      "targetPhonemes": [
+        "t clarity",
+        "ð /th/",
+        "linking"
+      ],
+      "topic": "Dining",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s04-uk",
+      "sentenceId": "s04",
+      "audioPath": "echo/v1/s04-uk.m4a",
+      "accent": "UK",
+      "level": 1,
+      "durationSec": 2.9,
+      "sizeBytes": 15839,
+      "ambient": false,
+      "r2Key": "echo/v1/s04-uk.m4a",
+      "text": "Cold water, please, with ice.",
+      "hardWords": [
+        "water",
+        "please",
+        "with"
+      ],
+      "targetPhonemes": [
+        "t clarity",
+        "ð /th/",
+        "linking"
+      ],
+      "topic": "Dining",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s05-us",
+      "sentenceId": "s05",
+      "audioPath": "echo/v1/s05-us.m4a",
+      "accent": "US",
+      "level": 1,
+      "durationSec": 1.62,
+      "sizeBytes": 9092,
+      "ambient": false,
+      "r2Key": "echo/v1/s05-us.m4a",
+      "text": "We watched the ship leave.",
+      "hardWords": [
+        "watched",
+        "ship",
+        "leave"
+      ],
+      "targetPhonemes": [
+        "ɪ vs iː",
+        "-ed /t/",
+        "tʃ"
+      ],
+      "topic": "Nature",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s05-uk",
+      "sentenceId": "s05",
+      "audioPath": "echo/v1/s05-uk.m4a",
+      "accent": "UK",
+      "level": 1,
+      "durationSec": 1.69,
+      "sizeBytes": 9486,
+      "ambient": false,
+      "r2Key": "echo/v1/s05-uk.m4a",
+      "text": "We watched the ship leave.",
+      "hardWords": [
+        "watched",
+        "ship",
+        "leave"
+      ],
+      "targetPhonemes": [
+        "ɪ vs iː",
+        "-ed /t/",
+        "tʃ"
+      ],
+      "topic": "Nature",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s06-us",
+      "sentenceId": "s06",
+      "audioPath": "echo/v1/s06-us.m4a",
+      "accent": "US",
+      "level": 1,
+      "durationSec": 2.21,
+      "sizeBytes": 12503,
+      "ambient": false,
+      "r2Key": "echo/v1/s06-us.m4a",
+      "text": "My brother checks emails daily.",
+      "hardWords": [
+        "brother",
+        "checks",
+        "emails"
+      ],
+      "targetPhonemes": [
+        "ð /th/",
+        "-s endings",
+        "stress"
+      ],
+      "topic": "Work",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s06-uk",
+      "sentenceId": "s06",
+      "audioPath": "echo/v1/s06-uk.m4a",
+      "accent": "UK",
+      "level": 1,
+      "durationSec": 2.31,
+      "sizeBytes": 13816,
+      "ambient": false,
+      "r2Key": "echo/v1/s06-uk.m4a",
+      "text": "My brother checks emails daily.",
+      "hardWords": [
+        "brother",
+        "checks",
+        "emails"
+      ],
+      "targetPhonemes": [
+        "ð /th/",
+        "-s endings",
+        "stress"
+      ],
+      "topic": "Work",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s07-us",
+      "sentenceId": "s07",
+      "audioPath": "echo/v1/s07-us.m4a",
+      "accent": "US",
+      "level": 2,
+      "durationSec": 2.39,
+      "sizeBytes": 14406,
+      "ambient": false,
+      "r2Key": "echo/v1/s07-us.m4a",
+      "text": "I honestly doubt he remembered that.",
+      "hardWords": [
+        "honestly",
+        "doubt",
+        "remembered"
+      ],
+      "targetPhonemes": [
+        "silent h/b",
+        "-ed /d/",
+        "ð /th/"
+      ],
+      "topic": "Work",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s07-uk",
+      "sentenceId": "s07",
+      "audioPath": "echo/v1/s07-uk.m4a",
+      "accent": "UK",
+      "level": 2,
+      "durationSec": 2.14,
+      "sizeBytes": 12407,
+      "ambient": false,
+      "r2Key": "echo/v1/s07-uk.m4a",
+      "text": "I honestly doubt he remembered that.",
+      "hardWords": [
+        "honestly",
+        "doubt",
+        "remembered"
+      ],
+      "targetPhonemes": [
+        "silent h/b",
+        "-ed /d/",
+        "ð /th/"
+      ],
+      "topic": "Work",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s08-us",
+      "sentenceId": "s08",
+      "audioPath": "echo/v1/s08-us.m4a",
+      "accent": "US",
+      "level": 2,
+      "durationSec": 2.34,
+      "sizeBytes": 13820,
+      "ambient": false,
+      "r2Key": "echo/v1/s08-us.m4a",
+      "text": "We climbed the steep, quiet path.",
+      "hardWords": [
+        "climbed",
+        "steep",
+        "path"
+      ],
+      "targetPhonemes": [
+        "silent b",
+        "iː",
+        "θ /th/"
+      ],
+      "topic": "Travel",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s08-uk",
+      "sentenceId": "s08",
+      "audioPath": "echo/v1/s08-uk.m4a",
+      "accent": "UK",
+      "level": 2,
+      "durationSec": 2.73,
+      "sizeBytes": 16096,
+      "ambient": false,
+      "r2Key": "echo/v1/s08-uk.m4a",
+      "text": "We climbed the steep, quiet path.",
+      "hardWords": [
+        "climbed",
+        "steep",
+        "path"
+      ],
+      "targetPhonemes": [
+        "silent b",
+        "iː",
+        "θ /th/"
+      ],
+      "topic": "Travel",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s09-us",
+      "sentenceId": "s09",
+      "audioPath": "echo/v1/s09-us.m4a",
+      "accent": "US",
+      "level": 2,
+      "durationSec": 2.41,
+      "sizeBytes": 14399,
+      "ambient": false,
+      "r2Key": "echo/v1/s09-us.m4a",
+      "text": "Fresh sheep wool feels remarkably soft.",
+      "hardWords": [
+        "sheep",
+        "feels",
+        "soft"
+      ],
+      "targetPhonemes": [
+        "iː vs ɪ",
+        "ʃ /sh/",
+        "word stress"
+      ],
+      "topic": "Shopping",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s09-uk",
+      "sentenceId": "s09",
+      "audioPath": "echo/v1/s09-uk.m4a",
+      "accent": "UK",
+      "level": 2,
+      "durationSec": 2.61,
+      "sizeBytes": 15668,
+      "ambient": false,
+      "r2Key": "echo/v1/s09-uk.m4a",
+      "text": "Fresh sheep wool feels remarkably soft.",
+      "hardWords": [
+        "sheep",
+        "feels",
+        "soft"
+      ],
+      "targetPhonemes": [
+        "iː vs ɪ",
+        "ʃ /sh/",
+        "word stress"
+      ],
+      "topic": "Shopping",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s10-us",
+      "sentenceId": "s10",
+      "audioPath": "echo/v1/s10-us.m4a",
+      "accent": "US",
+      "level": 2,
+      "durationSec": 2.51,
+      "sizeBytes": 14547,
+      "ambient": false,
+      "r2Key": "echo/v1/s10-us.m4a",
+      "text": "They postponed Wednesday's team meeting.",
+      "hardWords": [
+        "postponed",
+        "Wednesday's",
+        "meeting"
+      ],
+      "targetPhonemes": [
+        "-ed /d/",
+        "silent d",
+        "t clarity"
+      ],
+      "topic": "Work",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s10-uk",
+      "sentenceId": "s10",
+      "audioPath": "echo/v1/s10-uk.m4a",
+      "accent": "UK",
+      "level": 2,
+      "durationSec": 2.69,
+      "sizeBytes": 16153,
+      "ambient": false,
+      "r2Key": "echo/v1/s10-uk.m4a",
+      "text": "They postponed Wednesday's team meeting.",
+      "hardWords": [
+        "postponed",
+        "Wednesday's",
+        "meeting"
+      ],
+      "targetPhonemes": [
+        "-ed /d/",
+        "silent d",
+        "t clarity"
+      ],
+      "topic": "Work",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s11-us",
+      "sentenceId": "s11",
+      "audioPath": "echo/v1/s11-us.m4a",
+      "accent": "US",
+      "level": 2,
+      "durationSec": 2.53,
+      "sizeBytes": 14716,
+      "ambient": false,
+      "r2Key": "echo/v1/s11-us.m4a",
+      "text": "After dinner, she washed every dish.",
+      "hardWords": [
+        "after",
+        "washed",
+        "dish"
+      ],
+      "targetPhonemes": [
+        "-ed /t/",
+        "ʃ /sh/",
+        "r"
+      ],
+      "topic": "Daily Life",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s11-uk",
+      "sentenceId": "s11",
+      "audioPath": "echo/v1/s11-uk.m4a",
+      "accent": "UK",
+      "level": 2,
+      "durationSec": 2.42,
+      "sizeBytes": 14063,
+      "ambient": false,
+      "r2Key": "echo/v1/s11-uk.m4a",
+      "text": "After dinner, she washed every dish.",
+      "hardWords": [
+        "after",
+        "washed",
+        "dish"
+      ],
+      "targetPhonemes": [
+        "-ed /t/",
+        "ʃ /sh/",
+        "r"
+      ],
+      "topic": "Daily Life",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s12-us",
+      "sentenceId": "s12",
+      "audioPath": "echo/v1/s12-us.m4a",
+      "accent": "US",
+      "level": 2,
+      "durationSec": 2.31,
+      "sizeBytes": 13703,
+      "ambient": false,
+      "r2Key": "echo/v1/s12-us.m4a",
+      "text": "Write three clear goals every week.",
+      "hardWords": [
+        "Write",
+        "three",
+        "goals"
+      ],
+      "targetPhonemes": [
+        "silent w",
+        "θ /th/",
+        "-s endings"
+      ],
+      "topic": "Habits",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s12-uk",
+      "sentenceId": "s12",
+      "audioPath": "echo/v1/s12-uk.m4a",
+      "accent": "UK",
+      "level": 2,
+      "durationSec": 2.59,
+      "sizeBytes": 15215,
+      "ambient": false,
+      "r2Key": "echo/v1/s12-uk.m4a",
+      "text": "Write three clear goals every week.",
+      "hardWords": [
+        "Write",
+        "three",
+        "goals"
+      ],
+      "targetPhonemes": [
+        "silent w",
+        "θ /th/",
+        "-s endings"
+      ],
+      "topic": "Habits",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s13-us",
+      "sentenceId": "s13",
+      "audioPath": "echo/v1/s13-us.m4a",
+      "accent": "US",
+      "level": 3,
+      "durationSec": 3.09,
+      "sizeBytes": 17945,
+      "ambient": false,
+      "r2Key": "echo/v1/s13-us.m4a",
+      "text": "Although the weather turned windy, everyone stayed cheerful.",
+      "hardWords": [
+        "Although",
+        "weather",
+        "cheerful"
+      ],
+      "targetPhonemes": [
+        "ð /th/",
+        "rising-falling tone",
+        "r"
+      ],
+      "topic": "Lifestyle",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s13-uk",
+      "sentenceId": "s13",
+      "audioPath": "echo/v1/s13-uk.m4a",
+      "accent": "UK",
+      "level": 3,
+      "durationSec": 3.32,
+      "sizeBytes": 19435,
+      "ambient": false,
+      "r2Key": "echo/v1/s13-uk.m4a",
+      "text": "Although the weather turned windy, everyone stayed cheerful.",
+      "hardWords": [
+        "Although",
+        "weather",
+        "cheerful"
+      ],
+      "targetPhonemes": [
+        "ð /th/",
+        "rising-falling tone",
+        "r"
+      ],
+      "topic": "Lifestyle",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s14-us",
+      "sentenceId": "s14",
+      "audioPath": "echo/v1/s14-us.m4a",
+      "accent": "US",
+      "level": 3,
+      "durationSec": 2.55,
+      "sizeBytes": 14677,
+      "ambient": false,
+      "r2Key": "echo/v1/s14-us.m4a",
+      "text": "Have you noticed how comfortable these shoes feel?",
+      "hardWords": [
+        "noticed",
+        "comfortable",
+        "shoes"
+      ],
+      "targetPhonemes": [
+        "schwa reduction",
+        "ʃ /sh/",
+        "question rise"
+      ],
+      "topic": "Shopping",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s14-uk",
+      "sentenceId": "s14",
+      "audioPath": "echo/v1/s14-uk.m4a",
+      "accent": "UK",
+      "level": 3,
+      "durationSec": 3.04,
+      "sizeBytes": 17956,
+      "ambient": false,
+      "r2Key": "echo/v1/s14-uk.m4a",
+      "text": "Have you noticed how comfortable these shoes feel?",
+      "hardWords": [
+        "noticed",
+        "comfortable",
+        "shoes"
+      ],
+      "targetPhonemes": [
+        "schwa reduction",
+        "ʃ /sh/",
+        "question rise"
+      ],
+      "topic": "Shopping",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s15-us",
+      "sentenceId": "s15",
+      "audioPath": "echo/v1/s15-us.m4a",
+      "accent": "US",
+      "level": 3,
+      "durationSec": 3.39,
+      "sizeBytes": 19920,
+      "ambient": false,
+      "r2Key": "echo/v1/s15-us.m4a",
+      "text": "Actually, I prefer recording short notes over typing.",
+      "hardWords": [
+        "Actually",
+        "prefer",
+        "recording"
+      ],
+      "targetPhonemes": [
+        "word stress",
+        "rhythm",
+        "linking"
+      ],
+      "topic": "Tech",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s15-uk",
+      "sentenceId": "s15",
+      "audioPath": "echo/v1/s15-uk.m4a",
+      "accent": "UK",
+      "level": 3,
+      "durationSec": 3.27,
+      "sizeBytes": 19099,
+      "ambient": false,
+      "r2Key": "echo/v1/s15-uk.m4a",
+      "text": "Actually, I prefer recording short notes over typing.",
+      "hardWords": [
+        "Actually",
+        "prefer",
+        "recording"
+      ],
+      "targetPhonemes": [
+        "word stress",
+        "rhythm",
+        "linking"
+      ],
+      "topic": "Tech",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s16-us",
+      "sentenceId": "s16",
+      "audioPath": "echo/v1/s16-us.m4a",
+      "accent": "US",
+      "level": 3,
+      "durationSec": 2.94,
+      "sizeBytes": 17308,
+      "ambient": false,
+      "r2Key": "echo/v1/s16-us.m4a",
+      "text": "That narrow street leads straight to the library.",
+      "hardWords": [
+        "narrow",
+        "straight",
+        "library"
+      ],
+      "targetPhonemes": [
+        "r cluster",
+        "silent gh",
+        "stress"
+      ],
+      "topic": "City",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s16-uk",
+      "sentenceId": "s16",
+      "audioPath": "echo/v1/s16-uk.m4a",
+      "accent": "UK",
+      "level": 3,
+      "durationSec": 3.19,
+      "sizeBytes": 18712,
+      "ambient": false,
+      "r2Key": "echo/v1/s16-uk.m4a",
+      "text": "That narrow street leads straight to the library.",
+      "hardWords": [
+        "narrow",
+        "straight",
+        "library"
+      ],
+      "targetPhonemes": [
+        "r cluster",
+        "silent gh",
+        "stress"
+      ],
+      "topic": "City",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s17-us",
+      "sentenceId": "s17",
+      "audioPath": "echo/v1/s17-us.m4a",
+      "accent": "US",
+      "level": 3,
+      "durationSec": 3.42,
+      "sizeBytes": 20347,
+      "ambient": false,
+      "r2Key": "echo/v1/s17-us.m4a",
+      "text": "The chef measured spices carefully before adding garlic.",
+      "hardWords": [
+        "measured",
+        "spices",
+        "carefully"
+      ],
+      "targetPhonemes": [
+        "ʒ /s/",
+        "-ed /d/",
+        "stress"
+      ],
+      "topic": "Food",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s17-uk",
+      "sentenceId": "s17",
+      "audioPath": "echo/v1/s17-uk.m4a",
+      "accent": "UK",
+      "level": 3,
+      "durationSec": 3.38,
+      "sizeBytes": 20259,
+      "ambient": false,
+      "r2Key": "echo/v1/s17-uk.m4a",
+      "text": "The chef measured spices carefully before adding garlic.",
+      "hardWords": [
+        "measured",
+        "spices",
+        "carefully"
+      ],
+      "targetPhonemes": [
+        "ʒ /s/",
+        "-ed /d/",
+        "stress"
+      ],
+      "topic": "Food",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s18-us",
+      "sentenceId": "s18",
+      "audioPath": "echo/v1/s18-us.m4a",
+      "accent": "US",
+      "level": 3,
+      "durationSec": 3.37,
+      "sizeBytes": 19698,
+      "ambient": false,
+      "r2Key": "echo/v1/s18-us.m4a",
+      "text": "Instead of rushing through traffic, let's walk together.",
+      "hardWords": [
+        "Instead",
+        "through",
+        "together"
+      ],
+      "targetPhonemes": [
+        "θ /th/",
+        "ð /th/",
+        "linking"
+      ],
+      "topic": "City",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s18-uk",
+      "sentenceId": "s18",
+      "audioPath": "echo/v1/s18-uk.m4a",
+      "accent": "UK",
+      "level": 3,
+      "durationSec": 3.54,
+      "sizeBytes": 21640,
+      "ambient": false,
+      "r2Key": "echo/v1/s18-uk.m4a",
+      "text": "Instead of rushing through traffic, let's walk together.",
+      "hardWords": [
+        "Instead",
+        "through",
+        "together"
+      ],
+      "targetPhonemes": [
+        "θ /th/",
+        "ð /th/",
+        "linking"
+      ],
+      "topic": "City",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s19-us",
+      "sentenceId": "s19",
+      "audioPath": "echo/v1/s19-us.m4a",
+      "accent": "US",
+      "level": 4,
+      "durationSec": 3.64,
+      "sizeBytes": 22293,
+      "ambient": false,
+      "r2Key": "echo/v1/s19-us.m4a",
+      "text": "Speaking clearly matters more than memorizing rare vocabulary.",
+      "hardWords": [
+        "clearly",
+        "memorizing",
+        "vocabulary"
+      ],
+      "targetPhonemes": [
+        "syllable stress",
+        "v / b",
+        "rhythm"
+      ],
+      "topic": "Learning",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s19-uk",
+      "sentenceId": "s19",
+      "audioPath": "echo/v1/s19-uk.m4a",
+      "accent": "UK",
+      "level": 4,
+      "durationSec": 3.27,
+      "sizeBytes": 19554,
+      "ambient": false,
+      "r2Key": "echo/v1/s19-uk.m4a",
+      "text": "Speaking clearly matters more than memorizing rare vocabulary.",
+      "hardWords": [
+        "clearly",
+        "memorizing",
+        "vocabulary"
+      ],
+      "targetPhonemes": [
+        "syllable stress",
+        "v / b",
+        "rhythm"
+      ],
+      "topic": "Learning",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s20-us",
+      "sentenceId": "s20",
+      "audioPath": "echo/v1/s20-us.m4a",
+      "accent": "US",
+      "level": 4,
+      "durationSec": 3.42,
+      "sizeBytes": 20054,
+      "ambient": false,
+      "r2Key": "echo/v1/s20-us.m4a",
+      "text": "Surprisingly, the new schedule saved us three hours.",
+      "hardWords": [
+        "Surprisingly",
+        "schedule",
+        "hours"
+      ],
+      "targetPhonemes": [
+        "US/UK schedule",
+        "θ /th/",
+        "silent h"
+      ],
+      "topic": "Work",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s20-uk",
+      "sentenceId": "s20",
+      "audioPath": "echo/v1/s20-uk.m4a",
+      "accent": "UK",
+      "level": 4,
+      "durationSec": 3.6,
+      "sizeBytes": 21110,
+      "ambient": false,
+      "r2Key": "echo/v1/s20-uk.m4a",
+      "text": "Surprisingly, the new schedule saved us three hours.",
+      "hardWords": [
+        "Surprisingly",
+        "schedule",
+        "hours"
+      ],
+      "targetPhonemes": [
+        "US/UK schedule",
+        "θ /th/",
+        "silent h"
+      ],
+      "topic": "Work",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s21-us",
+      "sentenceId": "s21",
+      "audioPath": "echo/v1/s21-us.m4a",
+      "accent": "US",
+      "level": 4,
+      "durationSec": 3.56,
+      "sizeBytes": 20830,
+      "ambient": false,
+      "r2Key": "echo/v1/s21-us.m4a",
+      "text": "If you practice rhythm daily, confidence grows quickly.",
+      "hardWords": [
+        "practice",
+        "rhythm",
+        "confidence"
+      ],
+      "targetPhonemes": [
+        "ð / θ",
+        "stress timing",
+        "vowels"
+      ],
+      "topic": "Habits",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s21-uk",
+      "sentenceId": "s21",
+      "audioPath": "echo/v1/s21-uk.m4a",
+      "accent": "UK",
+      "level": 4,
+      "durationSec": 3.11,
+      "sizeBytes": 17742,
+      "ambient": false,
+      "r2Key": "echo/v1/s21-uk.m4a",
+      "text": "If you practice rhythm daily, confidence grows quickly.",
+      "hardWords": [
+        "practice",
+        "rhythm",
+        "confidence"
+      ],
+      "targetPhonemes": [
+        "ð / θ",
+        "stress timing",
+        "vowels"
+      ],
+      "topic": "Habits",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s22-us",
+      "sentenceId": "s22",
+      "audioPath": "echo/v1/s22-us.m4a",
+      "accent": "US",
+      "level": 4,
+      "durationSec": 4.2,
+      "sizeBytes": 24779,
+      "ambient": false,
+      "r2Key": "echo/v1/s22-us.m4a",
+      "text": "Modern architecture blends natural sunlight with recycled materials.",
+      "hardWords": [
+        "architecture",
+        "natural",
+        "recycled"
+      ],
+      "targetPhonemes": [
+        "k / tʃ",
+        "stress",
+        "-ed ending"
+      ],
+      "topic": "Design",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s22-uk",
+      "sentenceId": "s22",
+      "audioPath": "echo/v1/s22-uk.m4a",
+      "accent": "UK",
+      "level": 4,
+      "durationSec": 4.36,
+      "sizeBytes": 26038,
+      "ambient": false,
+      "r2Key": "echo/v1/s22-uk.m4a",
+      "text": "Modern architecture blends natural sunlight with recycled materials.",
+      "hardWords": [
+        "architecture",
+        "natural",
+        "recycled"
+      ],
+      "targetPhonemes": [
+        "k / tʃ",
+        "stress",
+        "-ed ending"
+      ],
+      "topic": "Design",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s23-us",
+      "sentenceId": "s23",
+      "audioPath": "echo/v1/s23-us.m4a",
+      "accent": "US",
+      "level": 4,
+      "durationSec": 3.25,
+      "sizeBytes": 19493,
+      "ambient": false,
+      "r2Key": "echo/v1/s23-us.m4a",
+      "text": "We ought to verify receipts before requesting refunds.",
+      "hardWords": [
+        "ought",
+        "verify",
+        "receipts"
+      ],
+      "targetPhonemes": [
+        "silent p/gh",
+        "v / f",
+        "-s endings"
+      ],
+      "topic": "Shopping",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s23-uk",
+      "sentenceId": "s23",
+      "audioPath": "echo/v1/s23-uk.m4a",
+      "accent": "UK",
+      "level": 4,
+      "durationSec": 3.28,
+      "sizeBytes": 19493,
+      "ambient": false,
+      "r2Key": "echo/v1/s23-uk.m4a",
+      "text": "We ought to verify receipts before requesting refunds.",
+      "hardWords": [
+        "ought",
+        "verify",
+        "receipts"
+      ],
+      "targetPhonemes": [
+        "silent p/gh",
+        "v / f",
+        "-s endings"
+      ],
+      "topic": "Shopping",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s24-us",
+      "sentenceId": "s24",
+      "audioPath": "echo/v1/s24-us.m4a",
+      "accent": "US",
+      "level": 4,
+      "durationSec": 3.67,
+      "sizeBytes": 22040,
+      "ambient": false,
+      "r2Key": "echo/v1/s24-us.m4a",
+      "text": "Short breaks between study blocks strengthen long-term memory.",
+      "hardWords": [
+        "breaks",
+        "strengthen",
+        "long-term"
+      ],
+      "targetPhonemes": [
+        "ŋθ cluster",
+        "stress",
+        "rhythm"
+      ],
+      "topic": "Learning",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s24-uk",
+      "sentenceId": "s24",
+      "audioPath": "echo/v1/s24-uk.m4a",
+      "accent": "UK",
+      "level": 4,
+      "durationSec": 3.77,
+      "sizeBytes": 23258,
+      "ambient": false,
+      "r2Key": "echo/v1/s24-uk.m4a",
+      "text": "Short breaks between study blocks strengthen long-term memory.",
+      "hardWords": [
+        "breaks",
+        "strengthen",
+        "long-term"
+      ],
+      "targetPhonemes": [
+        "ŋθ cluster",
+        "stress",
+        "rhythm"
+      ],
+      "topic": "Learning",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s25-us",
+      "sentenceId": "s25",
+      "audioPath": "echo/v1/s25-us.m4a",
+      "accent": "US",
+      "level": 5,
+      "durationSec": 3.27,
+      "sizeBytes": 19927,
+      "ambient": false,
+      "r2Key": "echo/v1/s25-us.m4a",
+      "text": "What impressed everyone most was her calm, steady pacing.",
+      "hardWords": [
+        "impressed",
+        "everyone",
+        "pacing"
+      ],
+      "targetPhonemes": [
+        "-ed /t/",
+        "schwa",
+        "pitch drop"
+      ],
+      "topic": "Speaking",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s25-uk",
+      "sentenceId": "s25",
+      "audioPath": "echo/v1/s25-uk.m4a",
+      "accent": "UK",
+      "level": 5,
+      "durationSec": 3.22,
+      "sizeBytes": 18719,
+      "ambient": false,
+      "r2Key": "echo/v1/s25-uk.m4a",
+      "text": "What impressed everyone most was her calm, steady pacing.",
+      "hardWords": [
+        "impressed",
+        "everyone",
+        "pacing"
+      ],
+      "targetPhonemes": [
+        "-ed /t/",
+        "schwa",
+        "pitch drop"
+      ],
+      "topic": "Speaking",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s26-us",
+      "sentenceId": "s26",
+      "audioPath": "echo/v1/s26-us.m4a",
+      "accent": "US",
+      "level": 5,
+      "durationSec": 3.5,
+      "sizeBytes": 20420,
+      "ambient": false,
+      "r2Key": "echo/v1/s26-us.m4a",
+      "text": "Remote teams thrive whenever members share concise updates.",
+      "hardWords": [
+        "thrive",
+        "whenever",
+        "concise"
+      ],
+      "targetPhonemes": [
+        "θr cluster",
+        "v / z",
+        "stress"
+      ],
+      "topic": "Work",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s26-uk",
+      "sentenceId": "s26",
+      "audioPath": "echo/v1/s26-uk.m4a",
+      "accent": "UK",
+      "level": 5,
+      "durationSec": 3.82,
+      "sizeBytes": 22639,
+      "ambient": false,
+      "r2Key": "echo/v1/s26-uk.m4a",
+      "text": "Remote teams thrive whenever members share concise updates.",
+      "hardWords": [
+        "thrive",
+        "whenever",
+        "concise"
+      ],
+      "targetPhonemes": [
+        "θr cluster",
+        "v / z",
+        "stress"
+      ],
+      "topic": "Work",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s27-us",
+      "sentenceId": "s27",
+      "audioPath": "echo/v1/s27-us.m4a",
+      "accent": "US",
+      "level": 5,
+      "durationSec": 2.98,
+      "sizeBytes": 18243,
+      "ambient": false,
+      "r2Key": "echo/v1/s27-us.m4a",
+      "text": "Please double-check your boarding gate before the final call.",
+      "hardWords": [
+        "double-check",
+        "boarding",
+        "before"
+      ],
+      "targetPhonemes": [
+        "tʃ / dʒ",
+        "r coloring",
+        "linking"
+      ],
+      "topic": "Airport",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s27-uk",
+      "sentenceId": "s27",
+      "audioPath": "echo/v1/s27-uk.m4a",
+      "accent": "UK",
+      "level": 5,
+      "durationSec": 3.13,
+      "sizeBytes": 18586,
+      "ambient": false,
+      "r2Key": "echo/v1/s27-uk.m4a",
+      "text": "Please double-check your boarding gate before the final call.",
+      "hardWords": [
+        "double-check",
+        "boarding",
+        "before"
+      ],
+      "targetPhonemes": [
+        "tʃ / dʒ",
+        "r coloring",
+        "linking"
+      ],
+      "topic": "Airport",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s28-us",
+      "sentenceId": "s28",
+      "audioPath": "echo/v1/s28-us.m4a",
+      "accent": "US",
+      "level": 5,
+      "durationSec": 4.12,
+      "sizeBytes": 24252,
+      "ambient": false,
+      "r2Key": "echo/v1/s28-us.m4a",
+      "text": "Throughout the exhibition, visitors debated technology and privacy.",
+      "hardWords": [
+        "Throughout",
+        "exhibition",
+        "privacy"
+      ],
+      "targetPhonemes": [
+        "θr / ð",
+        "silent h",
+        "US/UK vowel"
+      ],
+      "topic": "Tech",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s28-uk",
+      "sentenceId": "s28",
+      "audioPath": "echo/v1/s28-uk.m4a",
+      "accent": "UK",
+      "level": 5,
+      "durationSec": 4.22,
+      "sizeBytes": 26077,
+      "ambient": false,
+      "r2Key": "echo/v1/s28-uk.m4a",
+      "text": "Throughout the exhibition, visitors debated technology and privacy.",
+      "hardWords": [
+        "Throughout",
+        "exhibition",
+        "privacy"
+      ],
+      "targetPhonemes": [
+        "θr / ð",
+        "silent h",
+        "US/UK vowel"
+      ],
+      "topic": "Tech",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s29-us",
+      "sentenceId": "s29",
+      "audioPath": "echo/v1/s29-us.m4a",
+      "accent": "US",
+      "level": 5,
+      "durationSec": 4.04,
+      "sizeBytes": 23775,
+      "ambient": false,
+      "r2Key": "echo/v1/s29-us.m4a",
+      "text": "Rather than ignoring subtle feedback, athletes study details.",
+      "hardWords": [
+        "subtle",
+        "athletes",
+        "details"
+      ],
+      "targetPhonemes": [
+        "silent b",
+        "θ / l",
+        "-s endings"
+      ],
+      "topic": "Sports",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s29-uk",
+      "sentenceId": "s29",
+      "audioPath": "echo/v1/s29-uk.m4a",
+      "accent": "UK",
+      "level": 5,
+      "durationSec": 3.86,
+      "sizeBytes": 22695,
+      "ambient": false,
+      "r2Key": "echo/v1/s29-uk.m4a",
+      "text": "Rather than ignoring subtle feedback, athletes study details.",
+      "hardWords": [
+        "subtle",
+        "athletes",
+        "details"
+      ],
+      "targetPhonemes": [
+        "silent b",
+        "θ / l",
+        "-s endings"
+      ],
+      "topic": "Sports",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s30-us",
+      "sentenceId": "s30",
+      "audioPath": "echo/v1/s30-us.m4a",
+      "accent": "US",
+      "level": 5,
+      "durationSec": 3.18,
+      "sizeBytes": 18579,
+      "ambient": false,
+      "r2Key": "echo/v1/s30-us.m4a",
+      "text": "Our morning flight leaves earlier due to coastal fog.",
+      "hardWords": [
+        "flight",
+        "earlier",
+        "coastal"
+      ],
+      "targetPhonemes": [
+        "silent gh",
+        "r / l",
+        "intonation"
+      ],
+      "topic": "Travel",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s30-uk",
+      "sentenceId": "s30",
+      "audioPath": "echo/v1/s30-uk.m4a",
+      "accent": "UK",
+      "level": 5,
+      "durationSec": 3.26,
+      "sizeBytes": 19069,
+      "ambient": false,
+      "r2Key": "echo/v1/s30-uk.m4a",
+      "text": "Our morning flight leaves earlier due to coastal fog.",
+      "hardWords": [
+        "flight",
+        "earlier",
+        "coastal"
+      ],
+      "targetPhonemes": [
+        "silent gh",
+        "r / l",
+        "intonation"
+      ],
+      "topic": "Travel",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s31-us",
+      "sentenceId": "s31",
+      "audioPath": "echo/v1/s31-us.m4a",
+      "accent": "US",
+      "level": 6,
+      "durationSec": 4.71,
+      "sizeBytes": 27956,
+      "ambient": false,
+      "r2Key": "echo/v1/s31-us.m4a",
+      "text": "Remarkable fluency emerges when accuracy, breath, and rhythm align effortlessly.",
+      "hardWords": [
+        "Remarkable",
+        "emerges",
+        "effortlessly"
+      ],
+      "targetPhonemes": [
+        "r / l",
+        "stress timing",
+        "linking"
+      ],
+      "topic": "Mastery",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s31-uk",
+      "sentenceId": "s31",
+      "audioPath": "echo/v1/s31-uk.m4a",
+      "accent": "UK",
+      "level": 6,
+      "durationSec": 4.63,
+      "sizeBytes": 27139,
+      "ambient": false,
+      "r2Key": "echo/v1/s31-uk.m4a",
+      "text": "Remarkable fluency emerges when accuracy, breath, and rhythm align effortlessly.",
+      "hardWords": [
+        "Remarkable",
+        "emerges",
+        "effortlessly"
+      ],
+      "targetPhonemes": [
+        "r / l",
+        "stress timing",
+        "linking"
+      ],
+      "topic": "Mastery",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s32-us",
+      "sentenceId": "s32",
+      "audioPath": "echo/v1/s32-us.m4a",
+      "accent": "US",
+      "level": 6,
+      "durationSec": 4.94,
+      "sizeBytes": 29792,
+      "ambient": false,
+      "r2Key": "echo/v1/s32-us.m4a",
+      "text": "Without thorough preparation, even brilliant arguments can sound slightly unconvincing.",
+      "hardWords": [
+        "thorough",
+        "brilliant",
+        "unconvincing"
+      ],
+      "targetPhonemes": [
+        "θ / r",
+        "schwa",
+        "intonation"
+      ],
+      "topic": "Debate",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s32-uk",
+      "sentenceId": "s32",
+      "audioPath": "echo/v1/s32-uk.m4a",
+      "accent": "UK",
+      "level": 6,
+      "durationSec": 5.4,
+      "sizeBytes": 31875,
+      "ambient": false,
+      "r2Key": "echo/v1/s32-uk.m4a",
+      "text": "Without thorough preparation, even brilliant arguments can sound slightly unconvincing.",
+      "hardWords": [
+        "thorough",
+        "brilliant",
+        "unconvincing"
+      ],
+      "targetPhonemes": [
+        "θ / r",
+        "schwa",
+        "intonation"
+      ],
+      "topic": "Debate",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s33-us",
+      "sentenceId": "s33",
+      "audioPath": "echo/v1/s33-us.m4a",
+      "accent": "US",
+      "level": 6,
+      "durationSec": 4.64,
+      "sizeBytes": 28136,
+      "ambient": false,
+      "r2Key": "echo/v1/s33-us.m4a",
+      "text": "Listening carefully to native intonation sharpens comprehension and spoken clarity.",
+      "hardWords": [
+        "carefully",
+        "intonation",
+        "comprehension"
+      ],
+      "targetPhonemes": [
+        "secondary stress",
+        "θ / ð",
+        "fast pace"
+      ],
+      "topic": "Learning",
+      "voice": "en-US-AndrewNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s33-uk",
+      "sentenceId": "s33",
+      "audioPath": "echo/v1/s33-uk.m4a",
+      "accent": "UK",
+      "level": 6,
+      "durationSec": 4.48,
+      "sizeBytes": 26792,
+      "ambient": false,
+      "r2Key": "echo/v1/s33-uk.m4a",
+      "text": "Listening carefully to native intonation sharpens comprehension and spoken clarity.",
+      "hardWords": [
+        "carefully",
+        "intonation",
+        "comprehension"
+      ],
+      "targetPhonemes": [
+        "secondary stress",
+        "θ / ð",
+        "fast pace"
+      ],
+      "topic": "Learning",
+      "voice": "en-GB-RyanNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s34-us",
+      "sentenceId": "s34",
+      "audioPath": "echo/v1/s34-us.m4a",
+      "accent": "US",
+      "level": 6,
+      "durationSec": 5.87,
+      "sizeBytes": 35035,
+      "ambient": false,
+      "r2Key": "echo/v1/s34-us.m4a",
+      "text": "Urban planners prioritize walkable neighborhoods that strengthen everyday community resilience.",
+      "hardWords": [
+        "prioritize",
+        "neighborhoods",
+        "resilience"
+      ],
+      "targetPhonemes": [
+        "stress shift",
+        "z / s",
+        "linking"
+      ],
+      "topic": "Society",
+      "voice": "en-US-AvaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s34-uk",
+      "sentenceId": "s34",
+      "audioPath": "echo/v1/s34-uk.m4a",
+      "accent": "UK",
+      "level": 6,
+      "durationSec": 5.36,
+      "sizeBytes": 32016,
+      "ambient": false,
+      "r2Key": "echo/v1/s34-uk.m4a",
+      "text": "Urban planners prioritize walkable neighborhoods that strengthen everyday community resilience.",
+      "hardWords": [
+        "prioritize",
+        "neighborhoods",
+        "resilience"
+      ],
+      "targetPhonemes": [
+        "stress shift",
+        "z / s",
+        "linking"
+      ],
+      "topic": "Society",
+      "voice": "en-GB-SoniaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s35-us",
+      "sentenceId": "s35",
+      "audioPath": "echo/v1/s35-us.m4a",
+      "accent": "US",
+      "level": 6,
+      "durationSec": 3.91,
+      "sizeBytes": 23321,
+      "ambient": false,
+      "r2Key": "echo/v1/s35-us.m4a",
+      "text": "Every hesitation fades faster once you trust your ear and keep moving.",
+      "hardWords": [
+        "hesitation",
+        "fades",
+        "moving"
+      ],
+      "targetPhonemes": [
+        "z / s",
+        "rhythm flow",
+        "pitch"
+      ],
+      "topic": "Mastery",
+      "voice": "en-US-GuyNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s35-uk",
+      "sentenceId": "s35",
+      "audioPath": "echo/v1/s35-uk.m4a",
+      "accent": "UK",
+      "level": 6,
+      "durationSec": 3.93,
+      "sizeBytes": 23569,
+      "ambient": false,
+      "r2Key": "echo/v1/s35-uk.m4a",
+      "text": "Every hesitation fades faster once you trust your ear and keep moving.",
+      "hardWords": [
+        "hesitation",
+        "fades",
+        "moving"
+      ],
+      "targetPhonemes": [
+        "z / s",
+        "rhythm flow",
+        "pitch"
+      ],
+      "topic": "Mastery",
+      "voice": "en-GB-ThomasNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s36-us",
+      "sentenceId": "s36",
+      "audioPath": "echo/v1/s36-us.m4a",
+      "accent": "US",
+      "level": 6,
+      "durationSec": 5.97,
+      "sizeBytes": 36099,
+      "ambient": false,
+      "r2Key": "echo/v1/s36-us.m4a",
+      "text": "Consistent daily shadowing transforms hesitant speakers into articulate, confident storytellers.",
+      "hardWords": [
+        "Consistent",
+        "articulate",
+        "storytellers"
+      ],
+      "targetPhonemes": [
+        "cluster clarity",
+        "stress",
+        "pace"
+      ],
+      "topic": "Speaking",
+      "voice": "en-US-AriaNeural",
+      "engine": "edge-tts"
+    },
+    {
+      "clipId": "s36-uk",
+      "sentenceId": "s36",
+      "audioPath": "echo/v1/s36-uk.m4a",
+      "accent": "UK",
+      "level": 6,
+      "durationSec": 5.92,
+      "sizeBytes": 35021,
+      "ambient": false,
+      "r2Key": "echo/v1/s36-uk.m4a",
+      "text": "Consistent daily shadowing transforms hesitant speakers into articulate, confident storytellers.",
+      "hardWords": [
+        "Consistent",
+        "articulate",
+        "storytellers"
+      ],
+      "targetPhonemes": [
+        "cluster clarity",
+        "stress",
+        "pace"
+      ],
+      "topic": "Speaking",
+      "voice": "en-GB-LibbyNeural",
+      "engine": "edge-tts"
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { Crown, Ticket } from 'lucide-react';
 import { StreakFlameState, UserProgressState } from '../types/ielts';
 import { Coin3DIcon, StreakFlame3DIcon, XpBolt3DIcon } from './GameHudIcons';
 import { haptics } from '../services/tgServerless';
 import { getBandCalibrationStatus } from '../lib/userPrefs';
+import type { TicketWalletSnapshot } from '../services/ticketClient';
 
 interface TopHudProps {
   user: UserProgressState;
@@ -10,10 +12,12 @@ interface TopHudProps {
   justIgnited: boolean;
   coins?: number;
   arcadeXp?: number;
+  ticketWallet?: TicketWalletSnapshot;
   onOpenBandRadar: () => void;
   onOpenProfile: () => void;
   onOpenStreak: () => void;
   onOpenArena?: () => void;
+  onOpenTicketShop?: () => void;
 }
 
 export function TopHud({
@@ -22,10 +26,12 @@ export function TopHud({
   justIgnited,
   coins = 0,
   arcadeXp = 0,
+  ticketWallet,
   onOpenBandRadar,
   onOpenProfile,
   onOpenStreak,
   onOpenArena,
+  onOpenTicketShop,
 }: TopHudProps) {
   const [avatarBroken, setAvatarBroken] = useState(false);
 
@@ -84,7 +90,7 @@ export function TopHud({
               haptics.tap('light');
               onOpenBandRadar();
             }}
-            className="liquid-glass-bar liquid-glass-press h-[36px] px-2.5 flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="liquid-glass-bar liquid-glass-press h-[36px] px-2 flex items-center gap-1 whitespace-nowrap shrink-0"
             title={`Target Band: ${user.targetBand.toFixed(1)}`}
           >
             <span className="relative z-10 flex items-center gap-1">
@@ -93,13 +99,45 @@ export function TopHud({
               </span>
               <span
                 className={`font-black num-tabular leading-none ${
-                  bandStatus.calibrated ? 'text-[12px] text-[#0284C7]' : 'text-[10.5px] text-[#475569]'
+                  bandStatus.calibrated ? 'text-[11.5px] text-[#0284C7]' : 'text-[10px] text-[#475569]'
                 }`}
               >
                 {bandStatus.label}
               </span>
             </span>
           </button>
+
+          {ticketWallet && onOpenTicketShop && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap('light');
+                onOpenTicketShop();
+              }}
+              className="liquid-glass-bar liquid-glass-press h-[36px] px-2 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="Arena Tickets & Shop"
+              aria-label="Open Arena Tickets"
+            >
+              {ticketWallet.isPro ? (
+                <span className="relative z-10 inline-flex items-center gap-1 text-[11px] font-black text-[#B45309]">
+                  <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.3} />
+                  <span>PRO</span>
+                </span>
+              ) : (
+                <span className="relative z-10 inline-flex items-center gap-1.5 num-tabular">
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-black text-[#334155]">
+                    <Ticket className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2.2} />
+                    <span>{ticketWallet.silverTotal}</span>
+                  </span>
+                  <span className="w-px h-3 bg-slate-900/10" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-black text-[#B45309]">
+                    <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.2} />
+                    <span>{ticketWallet.goldenTickets}</span>
+                  </span>
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Right: Unified 3D Glass Stats Pill [ Coin3D | XpBolt3D | Streak3D ] */}

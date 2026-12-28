@@ -147,6 +147,7 @@ export interface TurnAuditRequest {
   audioMimeType?: string;
   roomCode?: string;
   round?: number;
+  auditPass?: unknown;
   acoustics: AcousticMetricsInput;
   writeRemainingSec: number;
   writeTotalSec: number;
@@ -973,6 +974,9 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   }
   if (req.roomCode) form.set('roomCode', req.roomCode);
   if (req.round) form.set('round', String(req.round));
+  if (req.auditPass && typeof req.auditPass === 'object') {
+    form.set('auditPass', JSON.stringify(req.auditPass));
+  }
 
   if (req.challenge) {
     const localEval = evaluateLocalChallenge({

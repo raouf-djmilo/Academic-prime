@@ -3,13 +3,16 @@
 // - Updates stale "500 Topics" badge to "150 Ideas · 20 Challenges"
 // - Keeps strictly 2 balanced CTAs: Create 1v1 Room | Ghost Duel
 import React, { useMemo } from 'react';
-import { BookOpen, EyeOff, Flame, Ghost, Headphones, Mic, PenLine, Play, Users, Volume2 } from 'lucide-react';
+import { BookOpen, Crown, EyeOff, Flame, Ghost, Headphones, Mic, PenLine, Play, Plus, Ticket, Users, Volume2 } from 'lucide-react';
 import { GAME_REGISTRY, getGameManifest } from '../core/registry';
 import { VoxDuelEmblem } from './VoxDuelEmblem';
 import type { GameManifest } from '../core/types';
+import type { TicketWalletSnapshot } from '../../services/ticketClient';
 
 interface ArenaTabProps {
   busyAction: boolean;
+  ticketWallet?: TicketWalletSnapshot;
+  onOpenTicketShop?: () => void;
   onLaunchGame: (game: GameManifest) => void;
   onOpenGhostPicker: () => void;
 }
@@ -24,12 +27,14 @@ const FEATURES = [
 const ECHO_FEATURES = [
   { label: '2–4 Sync Players', Icon: Users, color: 'text-[#0D9488]' },
   { label: 'US & UK Accents', Icon: Headphones, color: 'text-[#0284C7]' },
-  { label: 'Blind Rounds', Icon: EyeOff, color: 'text-[#475569]' },
+  { label: '100% Audio-Only', Icon: EyeOff, color: 'text-[#475569]' },
   { label: '4-Axis Scoring', Icon: Volume2, color: 'text-[#0F766E]' },
 ] as const;
 
 export function ArenaTab({
   busyAction,
+  ticketWallet,
+  onOpenTicketShop,
   onLaunchGame,
   onOpenGhostPicker,
 }: ArenaTabProps) {
@@ -41,6 +46,38 @@ export function ArenaTab({
 
   return (
     <div className="space-y-3 pb-4">
+      {/* Compact Arena Tickets Strip (Silver | Golden | Shop) */}
+      {ticketWallet && onOpenTicketShop && (
+        <button
+          type="button"
+          onClick={onOpenTicketShop}
+          className="w-full rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="inline-flex items-center gap-1.5">
+              <Ticket className="w-4 h-4 text-[#64748B] shrink-0" strokeWidth={2.2} />
+              <span className="text-[12px] font-black text-[#0F172A] num-tabular">
+                {ticketWallet.isPro ? '∞' : `${ticketWallet.silverTotal}`}
+              </span>
+              <span className="text-[11px] font-semibold text-[#64748B]">Silver</span>
+            </div>
+            <span className="w-px h-4 bg-[#E2E8F0]" aria-hidden="true" />
+            <div className="inline-flex items-center gap-1.5">
+              <Crown className="w-4 h-4 text-[#D97706] shrink-0" strokeWidth={2.2} />
+              <span className="text-[12px] font-black text-[#92400E] num-tabular">
+                {ticketWallet.isPro ? `PRO · ${ticketWallet.proDaysLeft}d` : ticketWallet.goldenTickets}
+              </span>
+              {!ticketWallet.isPro && (
+                <span className="text-[11px] font-semibold text-[#B45309]">Golden</span>
+              )}
+            </div>
+          </div>
+          <span className="h-7 px-2.5 rounded-full bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-black text-[#B45309] inline-flex items-center gap-1 shrink-0">
+            <Plus className="w-3 h-3" strokeWidth={2.6} />
+            <span>Tickets</span>
+          </span>
+        </button>
+      )}
       <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-4">
         {/* Identity Header */}
         <div className="flex items-start gap-3.5">
@@ -116,8 +153,8 @@ export function ArenaTab({
                 <h2 className="text-[22px] font-semibold text-[#0F172A] tracking-[-0.02em] leading-none">
                   {echoArenaGame.title}
                 </h2>
-                <span className="text-[11px] font-medium text-[#0F766E] num-tabular whitespace-nowrap shrink-0">
-                  36 Clips · 1–6 Rounds
+                <span className="px-2 py-0.5 rounded-full bg-[#F0FDFA] border border-[#99F6E4] text-[10.5px] font-semibold text-[#0F766E] num-tabular whitespace-nowrap shrink-0">
+                  100% Audio-Only · 72 Clips
                 </span>
               </div>
               <p className="text-[12px] font-medium text-[#0D9488] leading-tight">

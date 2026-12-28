@@ -1,15 +1,21 @@
-[
-  {
-    "AllowedOrigins": [
-      "https://t.me",
-      "https://web.telegram.org",
-      "https://*.tgcloud.ai",
-      "https://*.run.app",
-      "http://localhost:3000"
-    ],
-    "AllowedMethods": ["GET", "HEAD"],
-    "AllowedHeaders": ["Range", "If-None-Match", "Cache-Control"],
-    "ExposeHeaders": ["Content-Length", "Content-Range", "ETag"],
-    "MaxAgeSeconds": 86400
-  }
-]
+{
+  "rules": [
+    {
+      "allowed": {
+        "origins": [
+          "https://app9027137524.tgcloud.ai",
+          "https://t.me",
+          "https://web.telegram.org",
+          "https://*.tgcloud.ai",
+          "https://*.run.app",
+          "http://localhost:3000",
+          "http://localhost:5173"
+        ],
+        "methods": ["GET", "HEAD"],
+        "headers": ["Range", "If-None-Match", "Cache-Control"]
+      },
+      "exposeHeaders": ["Content-Length", "Content-Range", "Accept-Ranges", "ETag"],
+      "maxAgeSeconds": 86400
+    }
+  ]
+}

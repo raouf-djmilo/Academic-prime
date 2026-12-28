@@ -961,6 +961,36 @@ export function extractJsonTextFromGeminiResponse(json: unknown): string {
   return String(picked?.text || '').trim();
 }
 
+export function extractSafeJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!cleaned) return null;
+  try {
+    const direct = JSON.parse(cleaned);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return direct as Record<string, unknown>;
+    }
+  } catch {
+    // try extracting first balanced JSON object below
+  }
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const sliced = JSON.parse(cleaned.slice(start, end + 1));
+      if (sliced && typeof sliced === 'object' && !Array.isArray(sliced)) {
+        return sliced as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 async function callGeminiRest(
   apiKey: string,
   model: string,
@@ -975,9 +1005,10 @@ async function callGeminiRest(
 }> {
   const safeModel = String(model || DEFAULT_GEMINI_MODEL).replace(/[^a-z0-9._-]/gi, '') || DEFAULT_GEMINI_MODEL;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent`;
+  let parseRetried = false;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const reqBody = attempt === 0 ? body : stripThinkingConfig(body);
+    const reqBody = attempt === 0 ? body : parseRetried ? body : stripThinkingConfig(body);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
     try {
@@ -1010,6 +1041,10 @@ async function callGeminiRest(
       const json = (await resp.json()) as Record<string, unknown>;
       const text = extractJsonTextFromGeminiResponse(json);
       if (!text) {
+        if (attempt === 0) {
+          parseRetried = true;
+          continue;
+        }
         return {
           ok: false,
           status: 502,
@@ -1018,10 +1053,12 @@ async function callGeminiRest(
           rawDetail: JSON.stringify(json).slice(0, 200),
         };
       }
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(text) as Record<string, unknown>;
-      } catch {
+      const parsed = extractSafeJsonObject(text);
+      if (!parsed) {
+        if (attempt === 0) {
+          parseRetried = true;
+          continue;
+        }
         return {
           ok: false,
           status: 502,
@@ -1061,7 +1098,68 @@ async function callGeminiRest(
   };
 }
 
+const AUDIT_TEXT_ONLY_SYSTEM_INSTRUCTION =
+  'Strict academic IELTS-aligned English speaking game grader evaluating a written sentence and its verbatim spoken transcript (heard_transcript). Return JSON only, zero emojis. ' +
+  'Step 1 — keep tr equal to heard_transcript (never invent words; if heard_transcript is "[noise]" or "[non-english]", set sp=0, vm=0, pw=[], nt="Please speak the English sentence aloud.", nc="pronunciation"). ' +
+  'Step 2 — evaluate spelling/grammar strictly on text vs up. Score vm (0..100 written-vs-spoken match) and sp (0..100 clarity/accuracy from heard_transcript vs up) honestly without penalizing spelling typos that were spoken right in heard_transcript. Set pw to 0..2 target English words from up that were dropped or misspoken in heard_transcript (empty [] if spoken cleanly; NEVER put wrong words from fx in pw!). ' +
+  'Step 3 — fx (max 6 "wrong->fix" pairs, supports "word->(remove)") lists all significant text errors. Set ql (1..4), nc (grammar|spelling|pronunciation|task|pace|praise), er (max 2 enum keys), nt (<=14 specific words naming the mistake), ch (1 if challenge satisfied else 0), cn (<=10 actionable words if ch=0 else ""). ' +
+  'Penalize echo (qa<=25), incomplete answerer (<6 words: wr<=50, ql=1, incomplete_sentence), and enforce tense match. Keep up natural, capitalized, challenge-compliant (end asker with "?").';
+
+export function buildTextOnlyAuditRequestBody(params: {
+  role: 'asker' | 'answerer';
+  topicTitle: string;
+  writtenText: string;
+  heardTranscript: string;
+  questionContext?: string;
+  challengeRule?: string;
+  challengeTier?: number;
+  durationSec: number;
+  wpm: number;
+  activeSec?: number;
+  longPauses?: number;
+  pauseRatio?: number;
+  avgDbfs?: number;
+}) {
+  const telemetry: string[] = [];
+  if (params.durationSec > 0) {
+    telemetry.push(`audio_sec:${params.durationSec.toFixed(1)}`);
+    if (params.activeSec !== undefined && params.activeSec > 0) {
+      telemetry.push(`active_sec:${params.activeSec.toFixed(1)}`);
+    }
+    telemetry.push(`wpm_est:${params.wpm}`);
+    if (params.longPauses !== undefined) {
+      telemetry.push(`long_pauses:${Math.max(0, Math.round(params.longPauses))}`);
+    }
+  }
+  const lines = [
+    `role:${params.role}`,
+    `topic:${params.topicTitle}`,
+    params.role === 'answerer' && params.questionContext ? `question:${params.questionContext}` : '',
+    params.challengeTier ? `tier:${Math.max(1, Math.min(5, Math.round(params.challengeTier)))}` : '',
+    params.challengeRule ? `challenge:${params.challengeRule}` : '',
+    `text:${params.writtenText}`,
+    `heard_transcript:${params.heardTranscript || '[noise]'}`,
+    telemetry.length > 0 ? telemetry.join(' ') : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    system_instruction: { parts: [{ text: AUDIT_TEXT_ONLY_SYSTEM_INSTRUCTION }] },
+    contents: [{ role: 'user', parts: [{ text: lines }] }],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 320,
+      thinkingConfig: { thinkingLevel: 'minimal' },
+      responseMimeType: 'application/json',
+      responseSchema: AUDIT_RESPONSE_SCHEMA,
+    },
+  };
+}
+
 export async function runGeminiTurnAudit(params: {
+  ai?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
+  engineTier?: 'silver' | 'gold';
   apiKey: string;
   model?: string;
   role: 'asker' | 'answerer';
@@ -1084,6 +1182,7 @@ export async function runGeminiTurnAudit(params: {
   result?: GeminiAuditPayload;
   error?: string;
   rawDetail?: string;
+  usedAudioModel?: boolean;
 }> {
   // Always send the active challenge tier + rule to Gemini so `up` and coaching depth match Tier 1..5
   const challengeTier = params.challenge?.tier
@@ -1093,15 +1192,69 @@ export async function runGeminiTurnAudit(params: {
     params.challenge && params.challenge.verifier !== 'score'
       ? params.challenge.rule
       : '';
+  const hasAudio = Boolean(params.audioBytes && params.audioBytes.byteLength > 0);
+  const tier = params.engineTier === 'gold' ? 'gold' : 'silver';
+
+  // Silent Silver Path for VoxDuel: Whisper ASR (~$0.000034) + Text-Only Gemini (0 audio bytes to Gemini -> ~85% cheaper!)
+  if (tier === 'silver' && hasAudio && params.ai && params.audioBytes) {
+    let blind = await runWhisperBlindAsr(params.ai, params.audioBytes, WHISPER_TIMEOUT_MS);
+    if (!blind || !blind.ok) {
+      blind = await runWhisperBlindAsr(params.ai, params.audioBytes, 3500);
+    }
+    if (blind && blind.ok) {
+      let heardTranscript = stripEmoji(String(blind.heardText || '')).trim();
+      const lcs = computeShadowArenaLcsStats(params.writtenText, heardTranscript);
+      if (!heardTranscript || isWhisperHallucination(heardTranscript, lcs.lcsMatches, blind.maxNoSpeechProb)) {
+        heardTranscript = '[noise]';
+      } else if (hasNonLatinLetters(heardTranscript) || (blind.detectedLang && blind.detectedLang !== 'en' && lcs.f1 < 0.3)) {
+        heardTranscript = '[non-english]';
+      }
+
+      const body = buildTextOnlyAuditRequestBody({
+        role: params.role,
+        topicTitle: params.topicTitle,
+        writtenText: params.writtenText,
+        heardTranscript,
+        questionContext: params.questionContext,
+        challengeRule,
+        challengeTier,
+        durationSec: params.durationSec,
+        wpm: params.wpm,
+        activeSec: params.activeSec,
+        longPauses: params.longPauses,
+        pauseRatio: params.pauseRatio,
+        avgDbfs: params.avgDbfs,
+      });
+      const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+      if (!res.ok || !res.data) {
+        return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail };
+      }
+      const patchedRaw = { ...res.data, tr: heardTranscript };
+      return {
+        ok: true,
+        status: 200,
+        usedAudioModel: false,
+        result: normalizeAuditPayload(patchedRaw, true, {
+          role: params.role,
+          wpm: params.wpm,
+          longPauses: params.longPauses,
+          writtenText: params.writtenText,
+          challenge: params.challenge,
+        }),
+      };
+    }
+  }
+
+  // Gold Path (or text-only turn / local dev fallback without Workers AI binding)
   const body = buildAuditRequestBody({ ...params, challengeRule, challengeTier });
   const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
   if (!res.ok || !res.data) {
     return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail };
   }
-  const hasAudio = Boolean(params.audioBytes && params.audioBytes.byteLength > 0);
   return {
     ok: true,
     status: 200,
+    usedAudioModel: hasAudio,
     result: normalizeAuditPayload(res.data, hasAudio, {
       role: params.role,
       wpm: params.wpm,
@@ -1143,8 +1296,1252 @@ export interface GeminiEchoPayload {
   si: number; // Stress & Intonation 0..100
   rp: number; // Rhythm & Pace 0..100
   pw: string[]; // 0..3 mispronounced words
+  wordTips?: Array<{ word: string; tip: string }>; // <= 5-word tip per amber pw word
   nt: string; // concise <=12 word coaching note
   nonEnglish: boolean;
+}
+
+export type EchoErrorCategory = 'ending' | 'consonant' | 'vowel' | 'stress' | 'listening';
+export type EchoBand = 'native_like' | 'clear' | 'understandable' | 'needs_clarity' | 'missed';
+
+export interface EchoAlignedWord {
+  target: string;
+  spoken: string;
+  status: 'exact' | 'near_miss' | 'missed' | 'extra';
+  errorType?: EchoErrorCategory;
+  tip?: string;
+}
+
+export interface ShadowArenaResult {
+  tr: string;
+  heardText: string;
+  detectedLang: string;
+  asrEngine: 'whisper' | 'gemini-blind';
+  rejectReason?: 'no_speech' | 'non_english' | 'off_topic';
+  wa: number; // Content-aware WordScore (35%) with exact=1.0, near_miss=0.45, extra penalty <=12
+  pc: number; // ContentGated phoneme clarity (30%)
+  si: number; // ContentGated stress & intonation (20%)
+  rp: number; // ContentGated rhythm vs refDurationSec (15%)
+  contentGate: number; // 0.25..1.0 (1.0 when wa >= 88)
+  overall: number; // 0.35*wa + 0.30*pc + 0.20*si + 0.15*rp
+  band: EchoBand;
+  bandLabel: string;
+  alignment: EchoAlignedWord[];
+  topErrorCategory: EchoErrorCategory | null;
+  coachSummary: string;
+  pw: string[]; // <= 3 mispronounced/missed target words
+  wordTips: Array<{ word: string; tip: string }>; // <= 6 words per tip
+  nt: string;
+  nonEnglish: boolean;
+  axesGraded: boolean;
+}
+
+export const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
+export const WHISPER_TIMEOUT_MS = 5500;
+export const SHADOW_ARENA_MAX_OUTPUT_TOKENS = 320;
+
+const CONTRACTION_MAP: Record<string, string[]> = {
+  "don't": ['do', 'not'],
+  "doesn't": ['does', 'not'],
+  "didn't": ['did', 'not'],
+  "can't": ['can', 'not'],
+  cannot: ['can', 'not'],
+  "won't": ['will', 'not'],
+  "wouldn't": ['would', 'not'],
+  "couldn't": ['could', 'not'],
+  "shouldn't": ['should', 'not'],
+  "isn't": ['is', 'not'],
+  "aren't": ['are', 'not'],
+  "wasn't": ['was', 'not'],
+  "weren't": ['were', 'not'],
+  "haven't": ['have', 'not'],
+  "hasn't": ['has', 'not'],
+  "hadn't": ['had', 'not'],
+  "it's": ['it', 'is'],
+  "that's": ['that', 'is'],
+  "there's": ['there', 'is'],
+  "he's": ['he', 'is'],
+  "she's": ['she', 'is'],
+  "what's": ['what', 'is'],
+  "let's": ['let', 'us'],
+  "i'm": ['i', 'am'],
+  "you're": ['you', 'are'],
+  "we're": ['we', 'are'],
+  "they're": ['they', 'are'],
+  "i've": ['i', 'have'],
+  "you've": ['you', 'have'],
+  "we've": ['we', 'have'],
+  "they've": ['they', 'have'],
+  "i'll": ['i', 'will'],
+  "you'll": ['you', 'will'],
+  "he'll": ['he', 'will'],
+  "she'll": ['she', 'will'],
+  "we'll": ['we', 'will'],
+  "they'll": ['they', 'will'],
+  "i'd": ['i', 'would'],
+  "you'd": ['you', 'would'],
+  "he'd": ['he', 'would'],
+  "she'd": ['she', 'would'],
+  "we'd": ['we', 'would'],
+  "they'd": ['they', 'would'],
+};
+
+const VALID_ERROR_CATEGORIES = new Set<EchoErrorCategory>([
+  'ending',
+  'consonant',
+  'vowel',
+  'stress',
+  'listening',
+]);
+
+/** Normalizes punctuation and expands common contractions for fair phonetic comparison. */
+export function normalizeTokensForAlignment(raw: string): Array<{ raw: string; norm: string }> {
+  const parts = String(raw || '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const out: Array<{ raw: string; norm: string }> = [];
+  for (const part of parts) {
+    const cleanLower = part.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '');
+    if (!cleanLower) continue;
+    const expanded = CONTRACTION_MAP[cleanLower];
+    if (expanded) {
+      out.push({ raw: part, norm: expanded[0] });
+      for (let i = 1; i < expanded.length; i += 1) {
+        out.push({ raw: expanded[i], norm: expanded[i] });
+      }
+    } else {
+      const stripped = cleanLower.replace(/'/g, '').replace(/[^a-z0-9]/g, '');
+      if (stripped) out.push({ raw: part, norm: stripped });
+    }
+  }
+  return out;
+}
+
+/** Keeps display target words intact while canonicalizing contractions for matching. */
+function tokenizeTargetDisplay(raw: string): Array<{ raw: string; norm: string }> {
+  return normalizeTokensForAlignment(raw);
+}
+
+function charLevenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const dp = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j += 1) dp[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const tmp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = tmp;
+    }
+  }
+  return dp[n];
+}
+
+function toPhoneticSkeleton(word: string, accent?: string): string {
+  let s = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!s) return '';
+  const isUk = String(accent || '').toUpperCase() === 'UK';
+  s = s
+    .replace(/ph/g, 'f')
+    .replace(/tch/g, 'ch')
+    .replace(/dg/g, 'j')
+    .replace(/qu/g, 'kw')
+    .replace(/ck/g, 'k')
+    .replace(/x/g, 'ks')
+    .replace(/gh$/g, '')
+    .replace(/ee|ea|ie|ei/g, 'i')
+    .replace(/ai|ay|ey/g, 'a')
+    .replace(/igh/g, 'i')
+    .replace(/aw|au|oo|ou|ow|or/g, isUk ? 'o' : 'or');
+  if (isUk && /[aeiou]r$/.test(s)) {
+    s = s.slice(0, -1); // UK non-rhotic coda r ("door" -> "do", closer to "dawn" -> "don")
+  }
+  // Soften voiced/unvoiced terminal pairs for learner near-miss detection ("bags" -> "bak", "packed" -> "pakd")
+  s = s
+    .replace(/gs$/g, 'k')
+    .replace(/z$/g, 's')
+    .replace(/g$/g, 'k')
+    .replace(/d$/g, 't')
+    .replace(/b$/g, 'p')
+    .replace(/v$/g, 'f');
+  return s;
+}
+
+export function computeWordPhoneticSimilarity(targetNorm: string, spokenNorm: string, accent?: string): number {
+  const t = targetNorm.toLowerCase();
+  const s = spokenNorm.toLowerCase();
+  if (!t || !s) return 0;
+  if (t === s) return 1.0;
+
+  const maxLen = Math.max(t.length, s.length);
+  const rawSim = 1 - charLevenshtein(t, s) / maxLen;
+
+  const pt = toPhoneticSkeleton(t, accent);
+  const ps = toPhoneticSkeleton(s, accent);
+  const pMax = Math.max(pt.length, ps.length, 1);
+  const phSim = 1 - charLevenshtein(pt, ps) / pMax;
+
+  let bonus = 0;
+  if (t.length >= 3 && s.length >= 3 && t.slice(0, 3) === s.slice(0, 3)) {
+    bonus = 0.08;
+  }
+  // Clean inflection safeguard: "leave" <-> "leaves", "pack" <-> "packed", "watch" <-> "watching"
+  const isInflectionPair =
+    (s.startsWith(t) && /^(s|es|d|ed|ing)$/.test(s.slice(t.length))) ||
+    (t.startsWith(s) && /^(s|es|d|ed|ing)$/.test(t.slice(s.length)));
+  if (isInflectionPair) {
+    return 0.88;
+  }
+  return Math.min(0.96, Math.max(rawSim, phSim) + bonus);
+}
+
+export function computeEchoBand(overall: number): { band: EchoBand; bandLabel: string } {
+  const n = clampInt(overall);
+  if (n >= 90) return { band: 'native_like', bandLabel: 'Native-Like' };
+  if (n >= 75) return { band: 'clear', bandLabel: 'Clear' };
+  if (n >= 60) return { band: 'understandable', bandLabel: 'Understandable' };
+  if (n >= 40) return { band: 'needs_clarity', bandLabel: 'Needs Clarity' };
+  return { band: 'missed', bandLabel: 'Missed' };
+}
+
+function commonPrefixLen(a: string, b: string): number {
+  const lim = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < lim && a[i] === b[i]) i += 1;
+  return i;
+}
+
+export function classifyWordErrorDeterministic(
+  target: string,
+  spoken: string,
+  status: EchoAlignedWord['status'],
+  accent?: string
+): EchoErrorCategory {
+  if (status === 'missed') return 'listening';
+  const t = target.toLowerCase().replace(/[^a-z]/g, '');
+  const s = spoken.toLowerCase().replace(/[^a-z]/g, '');
+  const prefix = commonPrefixLen(t, s);
+  const isUk = String(accent || '').toUpperCase() === 'UK';
+  if (isUk && t.endsWith('n') && (s.endsWith('r') || s.endsWith('re'))) return 'ending';
+  if (prefix >= 3 && (/(?:ed|s|es|ing|d|t|n)$/.test(t) || /(?:ed|s|es|ing|d|t|n)$/.test(s))) {
+    return 'ending';
+  }
+  const tc = t.replace(/[aeiou]/g, '');
+  const sc = s.replace(/[aeiou]/g, '');
+  if (tc && tc === sc) return 'vowel';
+  return 'consonant';
+}
+
+function buildDeterministicWordTip(target: string, spoken: string, category: EchoErrorCategory, accent?: string): string {
+  const t = target.toLowerCase().replace(/[^a-z]/g, '');
+  const s = spoken.toLowerCase().replace(/[^a-z]/g, '');
+  if (category === 'ending') {
+    if (t.endsWith('ed') && s.endsWith('s')) return 'Pronounce final -ed, not -s.';
+    if (t.endsWith('ed')) return 'Close with the final -ed sound.';
+    if (!t.endsWith('s') && s.endsWith('s')) return 'Drop the extra final -s.';
+    if (t.endsWith('s') && !s.endsWith('s')) return 'Keep the final -s ending.';
+    if (String(accent || '').toUpperCase() === 'UK' && t.endsWith('n') && s.endsWith('r')) {
+      return 'Close with final /n/ sound.';
+    }
+    return 'Close the word ending clearly.';
+  }
+  if (category === 'vowel') return 'Match the vowel length clearly.';
+  if (category === 'stress') return 'Keep clear stress on this word.';
+  if (category === 'listening') return 'Listen closely for this word.';
+  if (t.startsWith('th') || t.includes('th')) return 'Put tongue gently between teeth.';
+  return 'Sharpen the final consonant sound.';
+}
+
+const DEFAULT_COACH_BY_CATEGORY: Record<EchoErrorCategory, string> = {
+  ending: 'Watch final word endings (-ed, -s, -n) before speeding up.',
+  consonant: 'Slow down slightly to sharpen consonant endings.',
+  vowel: 'Match vowel length closely to the native clip.',
+  stress: 'Keep stronger stress on the main content words.',
+  listening: 'Listen closely for unstressed words between pauses.',
+};
+
+export interface PhoneticAlignmentResult {
+  alignment: EchoAlignedWord[];
+  exactCount: number;
+  nearMissCount: number;
+  missedCount: number;
+  extraCount: number;
+  extraPenalty: number;
+  wordScore: number;
+  contentGate: number;
+  topErrorCategory: EchoErrorCategory | null;
+}
+
+/**
+ * Dynamic Needleman-Wunsch Phonetic Alignment with contraction normalization,
+ * adjacent-missed collapsing (prevents double-penalizing "before -> of your"),
+ * and bounded extra penalty (3 pts/word, capped at 12 pts).
+ */
+export function computePhoneticAlignment(
+  targetText: string,
+  heardText: string,
+  accent?: string
+): PhoneticAlignmentResult {
+  const ref = tokenizeTargetDisplay(targetText);
+  const hyp = normalizeTokensForAlignment(heardText);
+  const n = ref.length;
+  const m = hyp.length;
+
+  if (n === 0) {
+    return {
+      alignment: [],
+      exactCount: 0,
+      nearMissCount: 0,
+      missedCount: 0,
+      extraCount: m,
+      extraPenalty: 0,
+      wordScore: 0,
+      contentGate: 0.25,
+      topErrorCategory: null,
+    };
+  }
+
+  // DP matrix with Needleman-Wunsch scores
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  const bt: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0)); // 1=diag, 2=up(gap hyp), 3=left(gap ref)
+  const GAP_TARGET = -0.9;
+  const GAP_SPOKEN = -0.5;
+
+  for (let i = 1; i <= n; i += 1) {
+    dp[i][0] = i * GAP_TARGET;
+    bt[i][0] = 2;
+  }
+  for (let j = 1; j <= m; j += 1) {
+    dp[0][j] = j * GAP_SPOKEN;
+    bt[0][j] = 3;
+  }
+
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      const sim = computeWordPhoneticSimilarity(ref[i - 1].norm, hyp[j - 1].norm, accent);
+      const diagScore = sim >= 0.99 ? 3.0 : sim >= 0.45 ? 0.6 + sim * 1.4 : -1.2;
+      const candDiag = dp[i - 1][j - 1] + diagScore;
+      const candUp = dp[i - 1][j] + GAP_TARGET;
+      const candLeft = dp[i][j - 1] + GAP_SPOKEN;
+      if (candDiag >= candUp && candDiag >= candLeft) {
+        dp[i][j] = candDiag;
+        bt[i][j] = 1;
+      } else if (candUp >= candLeft) {
+        dp[i][j] = candUp;
+        bt[i][j] = 2;
+      } else {
+        dp[i][j] = candLeft;
+        bt[i][j] = 3;
+      }
+    }
+  }
+
+  // Backtrack raw alignment
+  const rawSteps: Array<{
+    kind: 'exact' | 'near_miss' | 'missed' | 'extra';
+    target?: string;
+    targetNorm?: string;
+    spoken?: string;
+  }> = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    const dir = bt[i][j];
+    if (i > 0 && j > 0 && dir === 1) {
+      const sim = computeWordPhoneticSimilarity(ref[i - 1].norm, hyp[j - 1].norm, accent);
+      rawSteps.push({
+        kind: sim >= 0.99 ? 'exact' : sim >= 0.45 ? 'near_miss' : 'missed',
+        target: ref[i - 1].raw.replace(/[.,!?;:]+$/g, ''),
+        targetNorm: ref[i - 1].norm,
+        spoken: hyp[j - 1].raw.replace(/[.,!?;:]+$/g, ''),
+      });
+      i -= 1;
+      j -= 1;
+    } else if (i > 0 && (j === 0 || dir === 2)) {
+      rawSteps.push({
+        kind: 'missed',
+        target: ref[i - 1].raw.replace(/[.,!?;:]+$/g, ''),
+        targetNorm: ref[i - 1].norm,
+        spoken: '',
+      });
+      i -= 1;
+    } else {
+      rawSteps.push({
+        kind: 'extra',
+        spoken: hyp[j - 1].raw.replace(/[.,!?;:]+$/g, ''),
+      });
+      j -= 1;
+    }
+  }
+  rawSteps.reverse();
+
+  // Merge adjacent extra spoken word(s) onto neighboring `missed` slots (prevents double-penalizing "before -> of your")
+  const alignment: EchoAlignedWord[] = [];
+  let isolatedExtras = 0;
+  let pendingExtras: string[] = [];
+
+  for (const step of rawSteps) {
+    if (step.kind === 'extra') {
+      if (step.spoken) pendingExtras.push(step.spoken);
+      continue;
+    }
+    if (step.kind === 'missed') {
+      const mergedSpoken = [...pendingExtras, step.spoken || ''].filter(Boolean).join(' ');
+      pendingExtras = [];
+      const cat = classifyWordErrorDeterministic(step.target || '', mergedSpoken, 'missed', accent);
+      alignment.push({
+        target: step.target || '',
+        spoken: mergedSpoken,
+        status: 'missed',
+        errorType: cat,
+        tip: buildDeterministicWordTip(step.target || '', mergedSpoken, cat, accent),
+      });
+      continue;
+    }
+    // Flush extras left before a valid word: attach backward if previous item was `missed`, else count as isolated extra
+    if (pendingExtras.length > 0) {
+      const prev = alignment[alignment.length - 1];
+      if (prev && prev.status === 'missed') {
+        prev.spoken = [prev.spoken, ...pendingExtras].filter(Boolean).join(' ');
+      } else {
+        isolatedExtras += pendingExtras.length;
+      }
+      pendingExtras = [];
+    }
+    if (step.kind === 'exact') {
+      alignment.push({
+        target: step.target || '',
+        spoken: step.spoken || step.target || '',
+        status: 'exact',
+      });
+    } else {
+      const cat = classifyWordErrorDeterministic(step.target || '', step.spoken || '', 'near_miss', accent);
+      alignment.push({
+        target: step.target || '',
+        spoken: step.spoken || '',
+        status: 'near_miss',
+        errorType: cat,
+        tip: buildDeterministicWordTip(step.target || '', step.spoken || '', cat, accent),
+      });
+    }
+  }
+  if (pendingExtras.length > 0) {
+    const prev = alignment[alignment.length - 1];
+    if (prev && prev.status === 'missed') {
+      prev.spoken = [prev.spoken, ...pendingExtras].filter(Boolean).join(' ');
+    } else {
+      isolatedExtras += pendingExtras.length;
+    }
+  }
+
+  let exactCount = 0;
+  let nearMissCount = 0;
+  let missedCount = 0;
+  const catCounts = new Map<EchoErrorCategory, number>();
+  for (const w of alignment) {
+    if (w.status === 'exact') exactCount += 1;
+    else if (w.status === 'near_miss') {
+      nearMissCount += 1;
+      if (w.errorType) catCounts.set(w.errorType, (catCounts.get(w.errorType) || 0) + 1);
+    } else if (w.status === 'missed') {
+      missedCount += 1;
+      if (w.errorType) catCounts.set(w.errorType, (catCounts.get(w.errorType) || 0) + 1);
+    }
+  }
+
+  let topErrorCategory: EchoErrorCategory | null = null;
+  let bestCount = 0;
+  for (const [cat, cnt] of catCounts.entries()) {
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      topErrorCategory = cat;
+    }
+  }
+
+  const rawWordPct = ((exactCount * 1.0 + nearMissCount * 0.45) / n) * 100;
+  const extraPenalty = Math.min(12, isolatedExtras * 3);
+  const wordScore = clampInt(rawWordPct - extraPenalty);
+  const contentGate =
+    wordScore >= 88 ? 1.0 : Number(Math.min(1.0, 0.25 + 0.85 * (wordScore / 100)).toFixed(3));
+
+  return {
+    alignment,
+    exactCount,
+    nearMissCount,
+    missedCount,
+    extraCount: isolatedExtras,
+    extraPenalty,
+    wordScore,
+    contentGate,
+    topErrorCategory,
+  };
+}
+
+const NON_LATIN_SCRIPT_RE =
+  /[\p{Script=Arabic}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Hebrew}\p{Script=Greek}\p{Script=Devanagari}\p{Script=Thai}]/u;
+
+const WHISPER_HALLUCINATION_RE =
+  /^(?:thank you(?: very much| so much)?|thanks(?: for watching| so much)?|you|bye(?:-bye)?|good ?bye|okay|ok|mm+|uh+|um+|hmm+|subtitles?(?: by)?.*|amara\.org.*|mbc.*|\.+)$/i;
+
+export function hasNonLatinLetters(raw: string): boolean {
+  return NON_LATIN_SCRIPT_RE.test(String(raw || ''));
+}
+
+export function isWhisperHallucination(raw: string, lcsMatches: number, maxNoSpeechProb = 0): boolean {
+  const clean = String(raw || '').trim().replace(/[.!?,]+$/g, '').trim();
+  if (!clean) return true;
+  if (lcsMatches === 0 && WHISPER_HALLUCINATION_RE.test(clean)) return true;
+  if (lcsMatches === 0 && maxNoSpeechProb >= 0.72) return true;
+  return false;
+}
+
+export function computeShadowArenaLcsStats(targetText: string, transcript: string): {
+  lcsMatches: number;
+  recall: number;
+  precision: number;
+  f1: number;
+} {
+  const refTokens = tokenizeSimple(targetText);
+  const trTokens = tokenizeSimple(transcript);
+  if (refTokens.length === 0 || trTokens.length === 0) {
+    return { lcsMatches: 0, recall: 0, precision: 0, f1: 0 };
+  }
+  const stats = computeLcsEditStats(transcript, targetText);
+  const recall = stats.lcsMatches / refTokens.length;
+  const precision = stats.lcsMatches / trTokens.length;
+  const f1 = recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0;
+  return { lcsMatches: stats.lcsMatches, recall, precision, f1 };
+}
+
+export function computeShadowArenaWordAccuracy(targetText: string, transcript: string): number {
+  return clampInt(computeShadowArenaLcsStats(targetText, transcript).f1 * 100);
+}
+
+export function computeShadowArenaRhythmScore(spokenSec: number, refDurationSec: number): number {
+  if (!Number.isFinite(spokenSec) || spokenSec <= 0.3 || !Number.isFinite(refDurationSec) || refDurationSec <= 0.5) {
+    return 0;
+  }
+  const ratio = spokenSec / refDurationSec;
+  if (ratio >= 0.85 && ratio <= 1.25) return 96;
+  if (ratio >= 0.75 && ratio <= 1.45) return 88;
+  if (ratio >= 0.6 && ratio <= 1.65) return 72;
+  if (ratio >= 0.45 && ratio <= 1.9) return 54;
+  return 34;
+}
+
+export interface BlindAsrGateDecision {
+  pass: boolean;
+  rejectReason?: 'no_speech' | 'non_english' | 'off_topic';
+  note?: string;
+}
+
+/**
+ * Pure deterministic gate over BLIND ASR output (Whisper or Blind Gemini).
+ * Protects accented learners (Latin script + LCS >= 35% passes even if lang guess drifts).
+ */
+export function evaluateBlindAsrGate(params: {
+  targetText: string;
+  heardText: string;
+  detectedLang?: string;
+  maxNoSpeechProb?: number;
+}): BlindAsrGateDecision {
+  const cleanHeard = stripEmoji(String(params.heardText || '')).trim();
+  const lang = String(params.detectedLang || '').trim().toLowerCase().slice(0, 8);
+  const maxNoSpeechProb = Number(params.maxNoSpeechProb || 0);
+
+  if (!cleanHeard || isNonSpeechTranscript(cleanHeard)) {
+    return { pass: false, rejectReason: 'no_speech', note: 'No clear speech detected.' };
+  }
+
+  const lcs = computeShadowArenaLcsStats(params.targetText, cleanHeard);
+  const nonLatin = hasNonLatinLetters(cleanHeard);
+
+  if (nonLatin) {
+    return {
+      pass: false,
+      rejectReason: 'non_english',
+      note: lang ? `Non-English (${lang}) — speak the English prompt.` : 'Non-English speech detected.',
+    };
+  }
+
+  if (isWhisperHallucination(cleanHeard, lcs.lcsMatches, maxNoSpeechProb)) {
+    return { pass: false, rejectReason: 'no_speech', note: 'No clear speech detected.' };
+  }
+
+  // Accent safety: Latin text with >= 35% LCS match passes even if Whisper guessed fr/ar on a short clip
+  if (lcs.f1 >= 0.35 || lcs.recall >= 0.35) {
+    return { pass: true };
+  }
+
+  if (lang && lang !== 'en' && lcs.f1 < 0.3 && lcs.recall < 0.3) {
+    return {
+      pass: false,
+      rejectReason: 'non_english',
+      note: `Non-English (${lang}) — speak the English prompt.`,
+    };
+  }
+
+  if (lcs.f1 < 0.2 && lcs.recall < 0.2) {
+    return {
+      pass: false,
+      rejectReason: 'off_topic',
+      note: 'Off-topic — repeat the English prompt you heard.',
+    };
+  }
+
+  return { pass: true };
+}
+
+export interface BlindAsrOutcome {
+  ok: boolean;
+  asrEngine: 'whisper' | 'gemini-blind';
+  heardText: string;
+  detectedLang: string;
+  maxNoSpeechProb: number;
+  error?: string;
+  rawDetail?: string;
+}
+
+export async function runWhisperBlindAsr(
+  ai: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> } | undefined,
+  audioBytes: Uint8Array,
+  timeoutMs = WHISPER_TIMEOUT_MS
+): Promise<BlindAsrOutcome | null> {
+  if (!ai || typeof ai.run !== 'function') return null;
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const base64Audio = bytesToBase64(audioBytes);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timerId = setTimeout(() => reject(new Error('whisper_timeout')), timeoutMs);
+    });
+    // Strictly BLIND: ZERO language hint, ZERO initial_prompt, ZERO targetText!
+    const rawOut = (await Promise.race([
+      ai.run(WHISPER_MODEL, {
+        audio: base64Audio,
+        task: 'transcribe',
+        vad_filter: true,
+      }),
+      timeoutPromise,
+    ])) as {
+      text?: unknown;
+      language?: unknown;
+      transcription_info?: { language?: unknown };
+      segments?: Array<{ no_speech_prob?: unknown }>;
+    };
+    const heardText = stripEmoji(String(rawOut?.text || '')).trim().slice(0, 240);
+    const langRaw = String(rawOut?.transcription_info?.language || rawOut?.language || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z-]/g, '')
+      .slice(0, 8);
+    let maxNoSpeechProb = 0;
+    if (Array.isArray(rawOut?.segments) && rawOut.segments.length > 0) {
+      for (const seg of rawOut.segments) {
+        const n = Number(seg?.no_speech_prob || 0);
+        if (Number.isFinite(n) && n > maxNoSpeechProb) maxNoSpeechProb = n;
+      }
+    }
+    return {
+      ok: true,
+      asrEngine: 'whisper',
+      heardText,
+      detectedLang: langRaw,
+      maxNoSpeechProb,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      asrEngine: 'whisper',
+      heardText: '',
+      detectedLang: '',
+      maxNoSpeechProb: 0,
+      error: err instanceof Error ? err.message : 'whisper_error',
+    };
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+}
+
+const BLIND_ASR_GEMINI_SYSTEM =
+  'Strict verbatim speech-to-text transcriber. Return JSON only. ' +
+  'Transcribe ONLY what is actually spoken in the attached audio in its ORIGINAL language and script ' +
+  '(use Arabic script for Arabic, Latin for English/French). Never guess or invent words. ' +
+  'If silence, breath, music, or noise only, set tr="" and lang="". Otherwise set lang to ISO 639-1 code (en, ar, fr, es, etc.).';
+
+const BLIND_ASR_GEMINI_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    tr: { type: 'STRING' },
+    lang: { type: 'STRING' },
+  },
+  required: ['tr', 'lang'],
+} as const;
+
+/** Strictly blind Gemini ASR fallback (ZERO targetText passed!). */
+export async function runGeminiBlindAsr(params: {
+  apiKey: string;
+  model?: string;
+  audioBytes: Uint8Array;
+  audioMime: string;
+}): Promise<BlindAsrOutcome> {
+  const body = {
+    system_instruction: { parts: [{ text: BLIND_ASR_GEMINI_SYSTEM }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inline_data: {
+              mime_type: params.audioMime || 'audio/mp4',
+              data: bytesToBase64(params.audioBytes),
+            },
+          },
+          { text: 'Transcribe verbatim with original language code.' },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 120,
+      thinkingConfig: { thinkingLevel: 'minimal' },
+      responseMimeType: 'application/json',
+      responseSchema: BLIND_ASR_GEMINI_SCHEMA,
+    },
+  };
+  const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+  if (!res.ok || !res.data) {
+    return {
+      ok: false,
+      asrEngine: 'gemini-blind',
+      heardText: '',
+      detectedLang: '',
+      maxNoSpeechProb: 0,
+      error: res.error,
+      rawDetail: res.rawDetail,
+    };
+  }
+  return {
+    ok: true,
+    asrEngine: 'gemini-blind',
+    heardText: stripEmoji(String(res.data.tr || '')).trim().slice(0, 240),
+    detectedLang: String(res.data.lang || '').trim().toLowerCase().replace(/[^a-z-]/g, '').slice(0, 8),
+    maxNoSpeechProb: 0,
+  };
+}
+
+const SHADOW_ARENA_SYSTEM_INSTRUCTION =
+  'Strict academic English pronunciation coach judging a verified English shadowing clip. Return JSON only, zero emojis. ' +
+  'Compare the attached audio acoustics against targetText, heardText, accent, and alignedErrors. ' +
+  'Score raw pc (0..100 phoneme clarity on th/r/endings/silent letters) and si (0..100 stress & intonation). ' +
+  'pw: 0..3 targetText words needing clarity (empty [] if clean). ' +
+  'tips: 0..3 items matching alignedErrors or pw with {w: target word, c: one of ending|consonant|vowel|stress|listening, t: simple <=6-word coaching tip without IPA symbols}. ' +
+  'cs: concise <=14-word coachSummary without IPA symbols explaining the #1 fix.';
+
+const SHADOW_ARENA_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    pc: { type: 'INTEGER' },
+    si: { type: 'INTEGER' },
+    pw: { type: 'ARRAY', items: { type: 'STRING' } },
+    tips: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          w: { type: 'STRING' },
+          c: { type: 'STRING' },
+          t: { type: 'STRING' },
+        },
+        required: ['w', 'c', 't'],
+      },
+    },
+    cs: { type: 'STRING' },
+  },
+  required: ['pc', 'si', 'pw', 'tips', 'cs'],
+} as const;
+
+function clampWords(raw: string, maxWords: number): string {
+  const clean = stripEmoji(raw).replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean.split(' ').slice(0, maxWords).join(' ');
+}
+
+export function buildDeterministicShadowArenaResult(params: {
+  targetText: string;
+  heardText: string;
+  detectedLang: string;
+  asrEngine: 'whisper' | 'gemini-blind';
+  alignRes: PhoneticAlignmentResult;
+  spokenDurationSec: number;
+  refDurationSec: number;
+  perfectBypass?: boolean;
+}): ShadowArenaResult {
+  const { alignRes } = params;
+  const wa = alignRes.wordScore;
+  const gateMul = alignRes.contentGate;
+  const rpRaw = computeShadowArenaRhythmScore(params.spokenDurationSec, params.refDurationSec);
+
+  let pcRaw: number;
+  let siRaw: number;
+  if (params.perfectBypass) {
+    // Smart Bypass: perfect match + strong rhythm -> Native-Like (95..98) with 0 Gemini tokens
+    pcRaw = 96;
+    siRaw = clampInt(Math.max(93, Math.min(97, rpRaw)));
+  } else {
+    pcRaw = clampInt(
+      Math.max(
+        25,
+        Math.min(
+          95,
+          94 - alignRes.nearMissCount * 11 - alignRes.missedCount * 16 - alignRes.extraCount * 3
+        )
+      )
+    );
+    siRaw = clampInt(
+      Math.max(
+        25,
+        Math.min(95, Math.round(rpRaw * 0.55 + wa * 0.45 - (alignRes.missedCount > 0 ? 6 : 0)))
+      )
+    );
+  }
+
+  const pc = clampInt(pcRaw * gateMul);
+  const si = clampInt(siRaw * gateMul);
+  const rp = clampInt(rpRaw * gateMul);
+  const overall = clampInt(wa * 0.35 + pc * 0.3 + si * 0.2 + rp * 0.15);
+  const { band, bandLabel } = computeEchoBand(overall);
+
+  const alignedErrRows = alignRes.alignment.filter(
+    (w) => w.status === 'near_miss' || w.status === 'missed'
+  );
+  const pw = Array.from(
+    new Set(
+      alignedErrRows
+        .map((w) => w.target.toLowerCase().replace(/[^a-z'-]/g, '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 3);
+
+  const wordTips = pw.map((word) => ({
+    word,
+    tip:
+      alignedErrRows.find((w) => w.target.toLowerCase().replace(/[^a-z'-]/g, '').trim() === word)
+        ?.tip || 'Say this word clearly.',
+  }));
+
+  const coachSummary = params.perfectBypass
+    ? 'All words matched clearly with natural rhythm.'
+    : alignedErrRows.length === 0
+    ? 'Great match — clear words and steady pacing.'
+    : alignRes.topErrorCategory
+    ? DEFAULT_COACH_BY_CATEGORY[alignRes.topErrorCategory]
+    : 'Listen once more and match the endings cleanly.';
+
+  return {
+    tr: params.heardText,
+    heardText: params.heardText,
+    detectedLang: params.detectedLang || 'en',
+    asrEngine: params.asrEngine,
+    wa,
+    pc,
+    si,
+    rp,
+    contentGate: gateMul,
+    overall,
+    band,
+    bandLabel,
+    alignment: alignRes.alignment,
+    topErrorCategory: alignRes.topErrorCategory,
+    coachSummary,
+    pw,
+    wordTips,
+    nt: coachSummary,
+    nonEnglish: false,
+    axesGraded: true,
+  };
+}
+
+export async function runGeminiShadowArenaAudit(params: {
+  ai?: { run: (model: string, input: Record<string, unknown>) => Promise<unknown> };
+  engineTier?: 'silver' | 'gold';
+  apiKey: string;
+  model?: string;
+  targetText: string;
+  refDurationSec: number;
+  spokenDurationSec: number;
+  accent?: string;
+  targetPhonemes?: string;
+  audioBytes: Uint8Array;
+  audioMime: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  code?: AuditErrorCode;
+  result?: ShadowArenaResult;
+  error?: string;
+  rawDetail?: string;
+  enginePath?: 'silver_whisper' | 'gold_smart_bypass' | 'gold_gemini_audio' | 'gate_reject';
+}> {
+  const tier = params.engineTier === 'gold' ? 'gold' : 'silver';
+
+  // Layer 2: Strictly BLIND ASR (Whisper primary; Silver retries Whisper instead of burning Gemini Audio!)
+  let blind = await runWhisperBlindAsr(params.ai, params.audioBytes, WHISPER_TIMEOUT_MS);
+  if ((!blind || !blind.ok) && params.ai) {
+    blind = await runWhisperBlindAsr(params.ai, params.audioBytes, 3500);
+  }
+  if (!blind || !blind.ok) {
+    if (tier === 'silver' && params.ai) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'ERR_NET',
+        error: 'Speech check busy — please continue to the next round.',
+        rawDetail: blind?.error || 'whisper_unavailable',
+      };
+    }
+    if (blind && !blind.ok) {
+      console.log(JSON.stringify({ event: 'whisper_fallback_blind_gemini', err: blind.error }));
+    }
+    blind = await runGeminiBlindAsr({
+      apiKey: params.apiKey,
+      model: params.model,
+      audioBytes: params.audioBytes,
+      audioMime: params.audioMime,
+    });
+    if (!blind.ok) {
+      return {
+        ok: false,
+        status: 502,
+        code: 'ERR_PARSE',
+        error: blind.error || 'Could not transcribe audio.',
+        rawDetail: blind.rawDetail,
+      };
+    }
+  }
+
+  const gate = evaluateBlindAsrGate({
+    targetText: params.targetText,
+    heardText: blind.heardText,
+    detectedLang: blind.detectedLang,
+    maxNoSpeechProb: blind.maxNoSpeechProb,
+  });
+
+  if (!gate.pass) {
+    return {
+      ok: true,
+      status: 200,
+      enginePath: 'gate_reject',
+      result: {
+        tr: blind.heardText,
+        heardText: blind.heardText,
+        detectedLang: blind.detectedLang,
+        asrEngine: blind.asrEngine,
+        rejectReason: gate.rejectReason,
+        wa: 0,
+        pc: 0,
+        si: 0,
+        rp: 0,
+        contentGate: 0,
+        overall: 0,
+        band: 'missed',
+        bandLabel: 'Missed',
+        alignment: [],
+        topErrorCategory: null,
+        coachSummary: '',
+        pw: [],
+        wordTips: [],
+        nt: gate.note || 'No clear English speech detected.',
+        nonEnglish: gate.rejectReason === 'non_english',
+        axesGraded: false,
+      },
+    };
+  }
+
+  // Deterministic Phonetic Sequence Alignment + ContentGate (<1ms, contraction-safe, accent-aware)
+  const alignRes = computePhoneticAlignment(params.targetText, blind.heardText, params.accent);
+  const rpRaw = computeShadowArenaRhythmScore(params.spokenDurationSec, params.refDurationSec);
+  const isPerfectBypass =
+    alignRes.wordScore === 100 &&
+    alignRes.exactCount === alignRes.alignment.length &&
+    alignRes.extraCount === 0 &&
+    rpRaw >= 88;
+
+  // Silent Tiered Engine:
+  // - Silver rooms: 0 Gemini Audio calls! Whisper + Needleman-Wunsch + deterministic tips (<$0.000034/round)
+  // - Gold rooms on perfect match (Words == 100% && Rhythm >= 88): Smart Bypass (0 Gemini Audio tokens!)
+  if (tier === 'silver' || isPerfectBypass) {
+    return {
+      ok: true,
+      status: 200,
+      enginePath: tier === 'silver' ? 'silver_whisper' : 'gold_smart_bypass',
+      result: buildDeterministicShadowArenaResult({
+        targetText: params.targetText,
+        heardText: blind.heardText,
+        detectedLang: blind.detectedLang,
+        asrEngine: blind.asrEngine,
+        alignRes,
+        spokenDurationSec: params.spokenDurationSec,
+        refDurationSec: params.refDurationSec,
+        perfectBypass: isPerfectBypass,
+      }),
+    };
+  }
+
+  const errorPairsForJudge = alignRes.alignment
+    .filter((w) => w.status === 'near_miss' || w.status === 'missed')
+    .slice(0, 5)
+    .map((w) => `${w.target}->${w.spoken || '(missing)'}:${w.status}`)
+    .join(', ');
+
+  // Layer 3 (Gold Rooms Only): Deep Gemini Multimodal Audio Judge
+  const meta = [
+    `targetText:${params.targetText}`,
+    `heardText:${blind.heardText}`,
+    params.accent ? `accent:${params.accent}` : '',
+    params.targetPhonemes ? `phonemes:${params.targetPhonemes}` : '',
+    errorPairsForJudge ? `alignedErrors:${errorPairsForJudge}` : 'alignedErrors:none',
+    `refDurationSec:${params.refDurationSec.toFixed(2)}`,
+    `spokenDurationSec:${params.spokenDurationSec.toFixed(2)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const body = {
+    system_instruction: { parts: [{ text: SHADOW_ARENA_SYSTEM_INSTRUCTION }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            inline_data: {
+              mime_type: params.audioMime || 'audio/mp4',
+              data: bytesToBase64(params.audioBytes),
+            },
+          },
+          { text: meta },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: SHADOW_ARENA_MAX_OUTPUT_TOKENS,
+      thinkingConfig: { thinkingLevel: 'minimal' },
+      responseMimeType: 'application/json',
+      responseSchema: SHADOW_ARENA_RESPONSE_SCHEMA,
+    },
+  };
+
+  const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+  if (!res.ok || !res.data) {
+    // Graceful resilience: never ruin a round if Gemini transiently glitches
+    return {
+      ok: true,
+      status: 200,
+      enginePath: 'silver_whisper',
+      result: buildDeterministicShadowArenaResult({
+        targetText: params.targetText,
+        heardText: blind.heardText,
+        detectedLang: blind.detectedLang,
+        asrEngine: blind.asrEngine,
+        alignRes,
+        spokenDurationSec: params.spokenDurationSec,
+        refDurationSec: params.refDurationSec,
+        perfectBypass: false,
+      }),
+    };
+  }
+
+  const raw = res.data;
+  // Content-Gated Scoring: ends score inflation (e.g. Words 17 vs Rhythm 88!)
+  const wa = alignRes.wordScore;
+  const gateMul = alignRes.contentGate;
+  const pcRaw = clampInt(raw.pc);
+  const siRaw = clampInt(raw.si);
+  const pc = clampInt(pcRaw * gateMul);
+  const si = clampInt(siRaw * gateMul);
+  const rp = clampInt(rpRaw * gateMul);
+  const overall = clampInt(wa * 0.35 + pc * 0.3 + si * 0.2 + rp * 0.15);
+  const { band, bandLabel } = computeEchoBand(overall);
+
+  const rawTips = Array.isArray(raw.tips) ? raw.tips : [];
+  const tipByWord = new Map<string, { tip: string; cat?: EchoErrorCategory }>();
+  for (const item of rawTips) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as { w?: unknown; c?: unknown; t?: unknown };
+    const word = stripEmoji(String(obj.w || '')).toLowerCase().replace(/[^a-z'-]/g, '').trim();
+    const tip = clampWords(String(obj.t || ''), 6);
+    const catCandidate = String(obj.c || '').toLowerCase().trim() as EchoErrorCategory;
+    const cat = VALID_ERROR_CATEGORIES.has(catCandidate) ? catCandidate : undefined;
+    if (word && tip && !tipByWord.has(word)) tipByWord.set(word, { tip, cat });
+  }
+
+  // Enrich deterministic alignment rows with Gemini's concise acoustic coaching tips & error categories
+  const enrichedAlignment: EchoAlignedWord[] = alignRes.alignment.map((w) => {
+    if (w.status === 'exact') return w;
+    const key = w.target.toLowerCase().replace(/[^a-z'-]/g, '').trim();
+    const hit = tipByWord.get(key);
+    return {
+      ...w,
+      errorType: hit?.cat || w.errorType || classifyWordErrorDeterministic(w.target, w.spoken, w.status, params.accent),
+      tip: hit?.tip || w.tip || buildDeterministicWordTip(w.target, w.spoken, w.errorType || 'consonant', params.accent),
+    };
+  });
+
+  // Recompute topErrorCategory from enriched alignment
+  const catCounts = new Map<EchoErrorCategory, number>();
+  for (const w of enrichedAlignment) {
+    if ((w.status === 'near_miss' || w.status === 'missed') && w.errorType) {
+      catCounts.set(w.errorType, (catCounts.get(w.errorType) || 0) + 1);
+    }
+  }
+  let topErrorCategory: EchoErrorCategory | null = alignRes.topErrorCategory;
+  let bestCount = 0;
+  for (const [cat, cnt] of catCounts.entries()) {
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      topErrorCategory = cat;
+    }
+  }
+
+  const targetTokens = new Set(tokenizeSimple(params.targetText));
+  const alignedErrWords = enrichedAlignment
+    .filter((w) => w.status === 'near_miss' || w.status === 'missed')
+    .map((w) => w.target.toLowerCase().replace(/[^a-z'-]/g, '').trim())
+    .filter(Boolean);
+  const geminiPw = Array.isArray(raw.pw)
+    ? raw.pw
+        .map((w) => stripEmoji(String(w || '')).toLowerCase().replace(/[^a-z'-]/g, '').trim())
+        .filter((w) => w.length >= 2 && targetTokens.has(w.replace(/'/g, '')))
+    : [];
+  const pw = Array.from(new Set([...alignedErrWords, ...geminiPw])).slice(0, 3);
+
+  const wordTips = pw.map((word) => ({
+    word,
+    tip:
+      enrichedAlignment.find((w) => w.target.toLowerCase().replace(/[^a-z'-]/g, '').trim() === word)?.tip ||
+      tipByWord.get(word)?.tip ||
+      'Say this word clearly.',
+  }));
+
+  const defaultSummary =
+    alignedErrWords.length === 0
+      ? 'Great match — clear words and natural rhythm.'
+      : topErrorCategory
+      ? DEFAULT_COACH_BY_CATEGORY[topErrorCategory]
+      : 'Listen once more and match the endings cleanly.';
+  const coachSummary = clampWords(String(raw.cs || ''), 14) || defaultSummary;
+
+  return {
+    ok: true,
+    status: 200,
+    enginePath: 'gold_gemini_audio',
+    result: {
+      tr: blind.heardText,
+      heardText: blind.heardText,
+      detectedLang: blind.detectedLang || 'en',
+      asrEngine: blind.asrEngine,
+      wa,
+      pc,
+      si,
+      rp,
+      contentGate: gateMul,
+      overall,
+      band,
+      bandLabel,
+      alignment: enrichedAlignment,
+      topErrorCategory,
+      coachSummary,
+      pw,
+      wordTips,
+      nt: coachSummary,
+      nonEnglish: false,
+      axesGraded: true,
+    },
+  };
+}
+
+// ============================================================================
+// MATCH-END TINY TEXT-ONLY COACH SUMMARY (~150 tokens, ZERO audio -> 10x cheaper)
+// Runs once at Match Complete to give every Silver & Gold player a crisp coach wrap-up.
+// ============================================================================
+
+const MATCH_SUMMARY_SYSTEM =
+  'Concise English speaking coach writing a 1-sentence match wrap-up from compact round stats. Return JSON only, zero emojis, zero IPA symbols. ' +
+  'summary: <=20 words naming what went well and the #1 pattern to fix. ' +
+  'drillTip: <=12 words actionable next-match practice cue.';
+
+const MATCH_SUMMARY_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    summary: { type: 'STRING' },
+    drillTip: { type: 'STRING' },
+  },
+  required: ['summary', 'drillTip'],
+} as const;
+
+export async function runGeminiMatchSummary(params: {
+  apiKey: string;
+  model?: string;
+  gameId: string;
+  avgScore: number;
+  weakestAxis?: string;
+  missedWords: string[];
+  topErrorCategory?: string;
+  roundsCount: number;
+}): Promise<{ ok: true; summary: string; drillTip: string }> {
+  const missed = params.missedWords
+    .map((w) => stripEmoji(String(w || '')).replace(/[^a-z'-]/gi, '').slice(0, 24))
+    .filter(Boolean)
+    .slice(0, 6);
+  const fallbackSummary =
+    params.avgScore >= 85
+      ? 'Strong clarity and steady rhythm across the match — keep pushing speed without losing endings.'
+      : missed.length > 0
+      ? `Focus on crisp pronunciation for ${missed.slice(0, 3).join(', ')} while keeping a relaxed pace.`
+      : 'Good effort — listen closely to word endings and main word stress on your next match.';
+  const fallbackTip = params.weakestAxis
+    ? `Next match: focus on ${params.weakestAxis} before increasing pace.`
+    : 'Next match: hold final consonants cleanly on every phrase.';
+
+  const lines = [
+    `game:${params.gameId === 'vox-duel' ? 'vox-duel' : 'echo-arena'}`,
+    `rounds:${Math.max(1, Math.min(6, Math.round(params.roundsCount || 1)))}`,
+    `avgScore:${clampInt(params.avgScore)}`,
+    params.weakestAxis ? `weakest:${String(params.weakestAxis).slice(0, 24)}` : '',
+    params.topErrorCategory ? `topPattern:${String(params.topErrorCategory).slice(0, 24)}` : '',
+    missed.length > 0 ? `missedWords:${missed.join(', ')}` : 'missedWords:none',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const body = {
+    system_instruction: { parts: [{ text: MATCH_SUMMARY_SYSTEM }] },
+    contents: [{ role: 'user', parts: [{ text: lines }] }],
+    generationConfig: {
+      temperature: 0.1,
+      maxOutputTokens: 90,
+      thinkingConfig: { thinkingLevel: 'minimal' },
+      responseMimeType: 'application/json',
+      responseSchema: MATCH_SUMMARY_SCHEMA,
+    },
+  };
+
+  const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+  if (!res.ok || !res.data) {
+    return { ok: true, summary: fallbackSummary, drillTip: fallbackTip };
+  }
+  return {
+    ok: true,
+    summary: clampWords(String(res.data.summary || ''), 22) || fallbackSummary,
+    drillTip: clampWords(String(res.data.drillTip || ''), 14) || fallbackTip,
+  };
 }
 
 const ECHO_SYSTEM_INSTRUCTION =

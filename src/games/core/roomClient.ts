@@ -1,6 +1,11 @@
 // Clean Room & Friends Client Adapter (Revision 19B) — Pure TypeScript, zero React JSX.
 // Talks to tgcloud endpoints inside Telegram WebView and mirrors flows locally in web preview.
 import { callServerlessEndpoint, getTelegramWebApp, isTelegramServerlessLive } from '../../services/tgServerless';
+import {
+  mergeWalletPatchIntoCache,
+  type RoomTier,
+  type TicketWalletSnapshot,
+} from '../../services/ticketClient';
 import type { UnitModule } from '../../types/ielts';
 import type {
   FriendPresence,
@@ -449,32 +454,48 @@ export async function createGameRoom(params: {
   gameId: string;
   networkMode: GameNetworkMode;
   currentUser: GamePlayerIdentity;
+  roomTier?: RoomTier;
+  allowGoldFallback?: boolean;
+  soloOnly?: boolean;
   config?: Record<string, unknown>;
 }): Promise<{
   ok: boolean;
   source: 'tgcloud' | 'local-preview';
   room: GameRoomRecord | null;
+  wallet?: TicketWalletSnapshot;
   error?: string;
   errorCode?: string;
 }> {
   const mappedMode: 'async' | 'realtime' =
     params.networkMode === 'realtime-go' ? 'realtime' : 'async';
 
-  const res = await callServerlessEndpoint<{ ok: boolean; room?: GameRoomRecord }>(
-    'createGameRoom',
-    { gameId: params.gameId, networkMode: mappedMode, config: params.config || {} }
-  );
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    room?: GameRoomRecord;
+    wallet?: TicketWalletSnapshot;
+    error?: string;
+    errorCode?: string;
+  }>('createGameRoom', {
+    gameId: params.gameId,
+    networkMode: mappedMode,
+    roomTier: params.roomTier,
+    allowGoldFallback: Boolean(params.allowGoldFallback),
+    soloOnly: Boolean(params.soloOnly),
+    config: params.config || {},
+  });
   if (res.source === 'tgcloud') {
+    if (res.data?.wallet) mergeWalletPatchIntoCache(res.data.wallet);
     if (res.data?.ok && res.data.room) {
-      return { ok: true, source: 'tgcloud', room: res.data.room };
+      return { ok: true, source: 'tgcloud', room: res.data.room, wallet: res.data.wallet };
     }
-    // NEVER fabricate a fake local room on server rejection (e.g. ROOM_COOLDOWN / ALREADY_IN_ROOM)!
+    // NEVER fabricate a fake local room on server rejection (e.g. NO_SILVER_TICKETS / ROOM_COOLDOWN / ALREADY_IN_ROOM)!
     return {
       ok: false,
       source: 'tgcloud',
       room: null,
-      error: res.error || 'Could not create room right now.',
-      errorCode: res.errorCode,
+      wallet: res.data?.wallet,
+      error: res.data?.error || res.error || 'Could not create room right now.',
+      errorCode: res.data?.errorCode || res.errorCode,
     };
   }
 
@@ -850,15 +871,23 @@ export async function setRoomReady(params: {
 export async function startGameRoom(params: {
   roomCode: string;
   soloMode?: boolean;
-}): Promise<{ ok: boolean; room?: GameRoomRecord | null; error?: string; errorCode?: string }> {
+}): Promise<{
+  ok: boolean;
+  room?: GameRoomRecord | null;
+  wallet?: TicketWalletSnapshot;
+  error?: string;
+  errorCode?: string;
+}> {
   const code = normalizeRoomCode(params.roomCode);
   const res = await callServerlessEndpoint<{
     ok: boolean;
     room?: GameRoomRecord;
+    wallet?: TicketWalletSnapshot;
     error?: string;
     errorCode?: string;
   }>('startGameRoom', { roomCode: code, soloMode: Boolean(params.soloMode) });
   if (res.source === 'tgcloud' && res.data) {
+    if (res.data.wallet) mergeWalletPatchIntoCache(res.data.wallet);
     return res.data;
   }
   const store = readLocalStore();
@@ -1058,6 +1087,7 @@ export async function syncGameTurnState(params: {
 export async function updateRoomConfig(params: {
   roomCode: string;
   currentUserId: string;
+  roomTier?: RoomTier;
   totalRounds?: VoxTotalRounds | number;
   roleMode?: VoxRoleMode;
   paceMode?: VoxPaceMode;
@@ -1065,6 +1095,7 @@ export async function updateRoomConfig(params: {
   topicCategory?: string;
   customIdea?: string;
   displayMode?: 'progressive' | 'scripted' | 'blind';
+  difficulty?: 'normal' | 'pro';
   accentFilter?: 'mixed' | 'US' | 'UK';
 }): Promise<{
   ok: boolean;
@@ -1073,6 +1104,7 @@ export async function updateRoomConfig(params: {
   configVersion?: number;
   config?: VoxDuelMatchConfig | Record<string, unknown>;
   room?: GameRoomRecord | null;
+  wallet?: TicketWalletSnapshot;
   error?: string;
   errorCode?: string;
 }> {
@@ -1084,10 +1116,12 @@ export async function updateRoomConfig(params: {
     configVersion?: number;
     config?: VoxDuelMatchConfig | Record<string, unknown>;
     room?: GameRoomRecord;
+    wallet?: TicketWalletSnapshot;
     error?: string;
     errorCode?: string;
   }>('updateRoomConfig', {
     roomCode: code,
+    roomTier: params.roomTier,
     totalRounds: params.totalRounds,
     roleMode: params.roleMode,
     paceMode: params.paceMode,
@@ -1095,9 +1129,11 @@ export async function updateRoomConfig(params: {
     topicCategory: params.topicCategory,
     customIdea: params.customIdea,
     displayMode: params.displayMode,
+    difficulty: params.difficulty,
     accentFilter: params.accentFilter,
   });
   if (res.source === 'tgcloud' && res.data) {
+    if (res.data.wallet) mergeWalletPatchIntoCache(res.data.wallet);
     return res.data;
   }
 
@@ -1120,29 +1156,42 @@ export async function updateRoomConfig(params: {
 
   let changed = false;
   let nextFields: Record<string, unknown> = {};
+  const nextTier = params.roomTier ?? (existing.roomTier === 'gold' ? 'gold' : 'silver');
   if (isEcho) {
-    const totalRounds = Math.max(1, Math.min(6, Number.isFinite(rRaw) && rRaw > 0 ? rRaw : 4));
+    const maxR = nextTier === 'gold' ? 6 : 3;
+    const totalRounds = Math.max(1, Math.min(maxR, Number.isFinite(rRaw) && rRaw > 0 ? rRaw : nextTier === 'gold' ? 4 : 3));
+    const difficulty = nextTier === 'gold' && (params.difficulty ?? existing.difficulty) === 'pro' ? 'pro' : 'normal';
     const dmRaw = params.displayMode ?? existing.displayMode;
     const displayMode = dmRaw === 'scripted' || dmRaw === 'blind' ? dmRaw : 'progressive';
     const afRaw = params.accentFilter ?? existing.accentFilter;
-    const accentFilter = afRaw === 'US' || afRaw === 'UK' ? afRaw : 'mixed';
+    const accentFilter = nextTier === 'gold' && (afRaw === 'US' || afRaw === 'UK') ? afRaw : 'mixed';
     changed =
-      Number(existing.totalRounds || 4) !== totalRounds ||
+      String(existing.roomTier || 'silver') !== nextTier ||
+      Number(existing.totalRounds || 3) !== totalRounds ||
+      String(existing.difficulty || 'normal') !== difficulty ||
       String(existing.displayMode || 'progressive') !== displayMode ||
       String(existing.accentFilter || 'mixed') !== accentFilter;
-    nextFields = { totalRounds, displayMode, accentFilter };
+    nextFields = { roomTier: nextTier, maxSeats: nextTier === 'gold' ? 4 : 2, totalRounds, difficulty, displayMode, accentFilter };
   } else {
+    const maxR = nextTier === 'gold' ? 6 : 3;
+    const clampedR = Math.min(maxR, Number.isFinite(rRaw) && rRaw > 0 ? rRaw : 2);
     const totalRounds: VoxTotalRounds =
-      rRaw === 1 || rRaw === 2 || rRaw === 4 || rRaw === 6 ? rRaw : 2;
+      clampedR === 1 || clampedR === 2 || clampedR === 3 || clampedR === 4 || clampedR === 6 ? clampedR : 2;
     const roleMode: VoxRoleMode =
       (params.roleMode ?? existing.roleMode) === 'random' ? 'random' : 'one_by_one';
     const paceMode: VoxPaceMode =
-      (params.paceMode ?? existing.paceMode) === 'blitz' ? 'blitz' : 'classic';
+      nextTier === 'gold' && (params.paceMode ?? existing.paceMode) === 'blitz' ? 'blitz' : 'classic';
+    const ladderRaw = params.ladderMode ?? existing.ladderMode;
+    const ladderMode = nextTier === 'gold' && ladderRaw === 'pro' ? 'pro' : ladderRaw === 'relaxed' ? 'relaxed' : 'standard';
+    const customIdea = nextTier === 'gold' ? String(params.customIdea ?? existing.customIdea ?? '').slice(0, 80) : '';
     changed =
+      String(existing.roomTier || 'silver') !== nextTier ||
       Number(existing.totalRounds || 2) !== totalRounds ||
       String(existing.roleMode || 'one_by_one') !== roleMode ||
-      String(existing.paceMode || 'classic') !== paceMode;
-    nextFields = { totalRounds, roleMode, paceMode };
+      String(existing.paceMode || 'classic') !== paceMode ||
+      String(existing.ladderMode || 'standard') !== ladderMode ||
+      String(existing.customIdea || '') !== customIdea;
+    nextFields = { roomTier: nextTier, maxSeats: 2, totalRounds, roleMode, paceMode, ladderMode, customIdea };
   }
 
   const nextVersion = changed ? baseVersion + 1 : baseVersion;
@@ -1175,6 +1224,92 @@ export async function updateRoomConfig(params: {
     configVersion: nextVersion,
     config: { ...nextFields, configVersion: nextVersion, updatedAt: room.config.updatedAt as number },
     room,
+  };
+}
+
+export async function settleEchoMatch(params: {
+  soloMode: boolean;
+  matchId?: string;
+  ticket?: {
+    matchId: string;
+    userId: string;
+    rank: number;
+    playerCount: number;
+    roundsCompleted: number;
+    totalRounds: number;
+    difficulty: 'normal' | 'pro';
+    avgScore: number;
+    avgWordAcc: number;
+    avgStress: number;
+    avgRhythm: number;
+    exp: number;
+    sig: string;
+  };
+  roundsCompleted?: number;
+  totalRounds?: number;
+  difficulty?: 'normal' | 'pro';
+  avgScore?: number;
+  avgWordAcc?: number;
+  avgStress?: number;
+  avgRhythm?: number;
+}): Promise<{
+  ok: boolean;
+  alreadySettled?: boolean;
+  tokensAwarded: number;
+  xpAwarded: number;
+  bonusLabel: string;
+  guidanceMessage?: string;
+  blockedReason?: string | null;
+  errorCode?: string | null;
+  gameProfile?: GameProfile;
+}> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    errorCode?: string;
+    error?: string;
+    alreadySettled?: boolean;
+    tokensAwarded?: number;
+    xpAwarded?: number;
+    bonusLabel?: string;
+    guidanceMessage?: string;
+    blockedReason?: string | null;
+    gameProfile?: GameProfile;
+  }>('settleEchoMatch', params);
+
+  if (res.source === 'tgcloud' && res.data?.ok) {
+    return {
+      ok: true,
+      alreadySettled: Boolean(res.data.alreadySettled),
+      tokensAwarded: Number(res.data.tokensAwarded || 0),
+      xpAwarded: Number(res.data.xpAwarded || 0),
+      bonusLabel: String(res.data.bonusLabel || 'Standard'),
+      guidanceMessage: res.data.guidanceMessage,
+      blockedReason: res.data.blockedReason || null,
+      errorCode: null,
+      gameProfile: res.data.gameProfile,
+    };
+  }
+
+  if (res.source === 'local-preview') {
+    return {
+      ok: false,
+      tokensAwarded: 0,
+      xpAwarded: 0,
+      bonusLabel: 'Preview',
+      blockedReason: 'local_preview',
+      errorCode: 'PREVIEW',
+    };
+  }
+
+  const rawCode = String(res.errorCode || res.data?.errorCode || '').trim().toUpperCase();
+  const shortCode = rawCode ? rawCode.slice(0, 14) : 'ERR';
+  return {
+    ok: false,
+    tokensAwarded: 0,
+    xpAwarded: 0,
+    bonusLabel: `Sync ${shortCode}`,
+    blockedReason: shortCode.toLowerCase(),
+    errorCode: shortCode,
   };
 }
 

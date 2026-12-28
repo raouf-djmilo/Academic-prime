@@ -14,6 +14,10 @@
       {
         "name": "ECHO_ROOM",
         "class_name": "EchoRoomDO"
+      },
+      {
+        "name": "AD_LEDGER",
+        "class_name": "AdLedgerDO"
       }
     ]
   },
@@ -25,6 +29,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["EchoRoomDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["AdLedgerDO"]
     }
   ],
   "vars": {

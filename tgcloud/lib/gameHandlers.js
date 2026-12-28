@@ -47,6 +47,17 @@ import {
   shouldKillRoomOnExit,
 } from './zombieGuard.js';
 import {
+  enforceConfigForRoomTier,
+  getMaxSeatsForGameAndTier,
+  normalizeRoomTier,
+} from './ticketEconomy.js';
+import {
+  checkAndRecordGuestFreeJoin,
+  debitHostTicketForMatchStart,
+  ensureTicketWalletRow,
+  mintSoloAuditPass,
+} from './ticketWallet.js';
+import {
   gameInvites,
   gameParticipants,
   gameProfiles,
@@ -539,11 +550,55 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
   const gameId = String(payload.gameId || 'sandbox-ping').trim().slice(0, 64);
   const networkMode = payload.networkMode === 'realtime' ? 'realtime' : 'async';
   const rawConfig = payload.config && typeof payload.config === 'object' ? payload.config : {};
+  const isSoloOnly = Boolean(
+    payload.soloOnly || rawConfig.soloOnly || payload.soloPractice || rawConfig.soloPractice
+  );
+
+  // Silver / Golden Ticket Balance Pre-Check:
+  // - Solo practice (soloOnly) is ALWAYS FREE (0 tickets) so 0-ticket players can complete daily Solo tasks!
+  // - Multiplayer rooms check balance upfront and debit atomically on startGameRoom (unused lobbies never burn tickets).
+  const { snap: hostWallet } = await ensureTicketWalletRow(db, auth.telegramId, now);
+  const explicitTier = payload.roomTier || rawConfig.roomTier;
+  let roomTier = isSoloOnly
+    ? hostWallet.isPro
+      ? 'gold'
+      : 'silver'
+    : explicitTier
+    ? normalizeRoomTier(explicitTier)
+    : hostWallet.isPro
+    ? 'gold'
+    : 'silver';
+
+  if (!isSoloOnly) {
+    if (roomTier === 'gold' && !hostWallet.isPro && hostWallet.goldenTickets < 1) {
+      return {
+        ok: false,
+        errorCode: 'NO_GOLDEN_TICKETS',
+        error: 'You need a Golden Ticket to open a Golden room.',
+        wallet: hostWallet,
+      };
+    }
+    if (roomTier === 'silver' && !hostWallet.isPro && hostWallet.silverTotal < 1) {
+      if (payload.allowGoldFallback && hostWallet.goldenTickets >= 1) {
+        roomTier = 'gold';
+      } else {
+        return {
+          ok: false,
+          errorCode: 'NO_SILVER_TICKETS',
+          error: 'Out of Silver Tickets — watch a short ad, practice Solo free, or use a Golden Ticket.',
+          wallet: hostWallet,
+        };
+      }
+    }
+  }
+
+  const soloFields = isSoloOnly ? { soloOnly: true, soloPractice: true, maxSeats: 1 } : {};
   const config =
     gameId === 'vox-duel'
       ? {
           ...rawConfig,
-          ...normalizeVoxMatchConfig(rawConfig),
+          ...enforceConfigForRoomTier(gameId, normalizeVoxMatchConfig(rawConfig), roomTier),
+          ...soloFields,
           configVersion: 1,
           updatedAt: now,
           configUpdatedAt: now,
@@ -551,13 +606,17 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
       : gameId === 'echo-arena'
       ? {
           ...rawConfig,
-          ...normalizeEchoMatchConfig(rawConfig),
+          ...enforceConfigForRoomTier(gameId, normalizeEchoMatchConfig(rawConfig), roomTier),
+          ...soloFields,
           configVersion: 1,
           updatedAt: now,
           configUpdatedAt: now,
         }
       : {
           ...rawConfig,
+          roomTier,
+          maxSeats: isSoloOnly ? 1 : 2,
+          ...soloFields,
           configVersion: 1,
           updatedAt: now,
         };
@@ -626,7 +685,7 @@ export async function handleCreateGameRoom(ctx, payload = {}) {
     .get();
   const room = await hydrateRoom(roomRow, now);
 
-  return { ok: true, room };
+  return { ok: true, room, wallet: hostWallet };
 }
 
 export async function handleGetGameRoom(ctx, payload = {}) {
@@ -730,8 +789,13 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   }
   const firstJoinTransition = !existingP || existingP.status === 'invited';
 
-  // Atomic per-game seat concurrency guard (2 for VoxDuel, 4 for EchoArena)
-  const roomMaxSeats = getMaxSeatsForGame(roomRow.gameId);
+  // Atomic per-game + roomTier seat concurrency guard (EchoArena Silver = 2P, EchoArena Gold = 4P, VoxDuel = 2P)
+  const roomCfg = safeParseJson(roomRow.configJson, {});
+  if (!isHost && roomCfg.soloOnly) {
+    throw new EndpointError('This is a Solo practice room.', { code: 'SOLO_ROOM_ONLY' });
+  }
+  const roomTier = normalizeRoomTier(roomCfg.roomTier);
+  const roomMaxSeats = getMaxSeatsForGameAndTier(roomRow.gameId, roomTier);
   const currentMembers = await db
     .select()
     .from(gameParticipants)
@@ -743,7 +807,20 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     maxSeats: roomMaxSeats,
   });
   if (!capCheck.allow) {
-    throw new EndpointError(`This room is full (${roomMaxSeats}/${roomMaxSeats} players).`, { code: 'ROOM_FULL' });
+    throw new EndpointError(
+      roomRow.gameId === 'echo-arena' && roomTier === 'silver'
+        ? 'This Silver room is full (2/2 players). Host can upgrade to a Golden Ticket for 4 players.'
+        : `This room is full (${roomMaxSeats}/${roomMaxSeats} players).`,
+      { code: 'ROOM_FULL' }
+    );
+  }
+
+  // Viral Guest-Free Rule w/ Anti-Bot Cap: Guests join ANY Silver or Golden room FREE (up to 10/day)
+  if (!isHost && !existingP) {
+    const guestGate = await checkAndRecordGuestFreeJoin(db, auth.telegramId, code, now);
+    if (!guestGate.ok) {
+      throw new EndpointError(guestGate.error, { code: guestGate.errorCode });
+    }
   }
 
   let acquiredSeatLock = false;
@@ -1564,7 +1641,62 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     }
   }
   const matchSeed = generateCryptoSeed();
-  const normalizedVox = normalizeVoxMatchConfig(cfg);
+  const isSoloRun = guests.length === 0 || Boolean(payload.soloMode) || Boolean(cfg.soloOnly);
+  const requestedRoomTier = normalizeRoomTier(cfg.roomTier);
+  const enforcedCfg = enforceConfigForRoomTier(roomRow.gameId, cfg, requestedRoomTier);
+
+  let effectiveRoomTier = requestedRoomTier;
+  let auditPass = null;
+  let updatedWallet = null;
+
+  if (!isSoloRun) {
+    // Host-Pays Atomic Ticket Debit + Signed HMAC auditPass for all seated players (Guests ride FREE!)
+    const debitRes = await debitHostTicketForMatchStart(
+      db,
+      {
+        hostUserId: auth.telegramId,
+        roomCode: code,
+        gameId: roomRow.gameId,
+        roomTier: requestedRoomTier,
+        matchSeq: expectedConfigVersion,
+        participantUserIds: (participants || []).map((p) => p.userId),
+        maxRounds: enforcedCfg.totalRounds || (isEchoArena ? 3 : 2),
+      },
+      ctx,
+      now
+    );
+    if (!debitRes.ok) {
+      return {
+        ok: false,
+        errorCode: debitRes.errorCode,
+        error: debitRes.error,
+        wallet: debitRes.wallet,
+        room: await hydrateRoom(roomRow, now),
+      };
+    }
+    effectiveRoomTier = debitRes.effectiveTier;
+    auditPass = debitRes.auditPass;
+    updatedWallet = debitRes.wallet;
+  } else {
+    // Solo practice: 0 tickets spent, receives signed Silver pass (or Gold if PRO) so Solo never drains Gemini Audio
+    const soloPass = await mintSoloAuditPass(
+      db,
+      {
+        userId: auth.telegramId,
+        roomCode: code,
+        gameId: roomRow.gameId,
+        maxRounds: enforcedCfg.totalRounds || (isEchoArena ? 3 : 2),
+      },
+      ctx,
+      now
+    );
+    effectiveRoomTier = soloPass.effectiveTier;
+    auditPass = soloPass.auditPass;
+    updatedWallet = soloPass.wallet;
+  }
+
+  const finalEnforced = enforceConfigForRoomTier(roomRow.gameId, cfg, effectiveRoomTier);
+  const normalizedVox = normalizeVoxMatchConfig(finalEnforced);
   let avgTheta = null;
   if (roomRow.gameId === 'vox-duel' && guest && !payload.soloMode) {
     const hostGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(roomRow.hostUserId))).get();
@@ -1615,9 +1747,14 @@ export async function handleStartGameRoom(ctx, payload = {}) {
 
   const nextConfig = {
     ...cfg,
+    ...finalEnforced,
+    roomTier: effectiveRoomTier,
+    auditPass: auditPass || undefined,
     phase: 'playing',
     matchStartedAt: now,
+    updatedAt: now,
     soloPractice: !guest && Boolean(payload.soloMode),
+    ...(isEchoArena ? { configVersion: expectedConfigVersion + 1 } : {}),
     ...(manifest
       ? {
           manifest,
@@ -1647,7 +1784,12 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .run();
 
-  const notifyTargets = isEchoArena ? guests : guest ? [guest] : [];
+  const notifyTargets = (isEchoArena ? guests : guest ? [guest] : []).filter(
+    (target) =>
+      target &&
+      String(target.userId) !== String(roomRow.hostUserId) &&
+      String(target.userId) !== String(auth.telegramId)
+  );
   for (const target of notifyTargets) {
     await notifyTelegramUser(
       target.userId,
@@ -1661,7 +1803,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .from(gameRooms)
     .where(eq(gameRooms.roomCode, code))
     .get();
-  return { ok: true, room: await hydrateRoom(updatedRow, now) };
+  return { ok: true, room: await hydrateRoom(updatedRow, now), wallet: updatedWallet };
 }
 
 export async function handleUpdateRoomConfig(ctx, payload = {}) {
@@ -1711,9 +1853,63 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
   }
 
   const isEcho = roomRow.gameId === 'echo-arena';
+  const currentTier = normalizeRoomTier(existingCfg.roomTier);
+  const targetTier = payload.roomTier !== undefined ? normalizeRoomTier(payload.roomTier) : currentTier;
+  const { snap: hostWallet } = await ensureTicketWalletRow(db, auth.telegramId, now);
+
+  if (targetTier === 'gold' && !hostWallet.isPro && hostWallet.goldenTickets < 1) {
+    return {
+      ok: false,
+      error: 'Unlock a Golden Ticket to enable Full Squad, 6 Rounds, Pro & Accents.',
+      errorCode: 'NO_GOLDEN_TICKETS',
+      wallet: hostWallet,
+      room: await hydrateRoom(roomRow, now),
+    };
+  }
+
+  if (targetTier === 'silver' && currentTier === 'gold') {
+    const seatedNow = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, code))
+      .all();
+    if ((seatedNow || []).length > 2) {
+      return {
+        ok: false,
+        error: 'Silver rooms allow up to 2 players. Remove extra players or keep Golden.',
+        errorCode: 'TOO_MANY_PLAYERS_FOR_SILVER',
+        wallet: hostWallet,
+        room: await hydrateRoom(roomRow, now),
+      };
+    }
+  }
+
+  // Reject Gold-only customizations explicitly when host is still on Silver tier
+  if (targetTier === 'silver' && !hostWallet.isPro) {
+    const wantsGoldOnly = isEcho
+      ? (payload.totalRounds !== undefined && Number(payload.totalRounds) > 3) ||
+        payload.difficulty === 'pro' ||
+        payload.accentFilter === 'US' ||
+        payload.accentFilter === 'UK'
+      : (payload.totalRounds !== undefined && Number(payload.totalRounds) > 3) ||
+        payload.paceMode === 'blitz' ||
+        payload.ladderMode === 'pro' ||
+        Boolean(typeof payload.customIdea === 'string' && payload.customIdea.trim().length > 0);
+    if (wantsGoldOnly) {
+      return {
+        ok: false,
+        error: 'Switch to a Golden Ticket to unlock this setting.',
+        errorCode: 'GOLD_REQUIRED_FOR_OPTION',
+        wallet: hostWallet,
+        room: await hydrateRoom(roomRow, now),
+      };
+    }
+  }
+
   const mergedRaw = isEcho
     ? {
         totalRounds: payload.totalRounds ?? existingCfg.totalRounds,
+        difficulty: payload.difficulty ?? existingCfg.difficulty,
         displayMode: payload.displayMode ?? existingCfg.displayMode,
         accentFilter: payload.accentFilter ?? existingCfg.accentFilter,
       }
@@ -1725,12 +1921,16 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
         topicCategory: payload.topicCategory ?? existingCfg.topicCategory,
         customIdea: payload.customIdea ?? existingCfg.customIdea,
       };
-  const normalized = isEcho ? normalizeEchoMatchConfig(mergedRaw) : normalizeVoxMatchConfig(mergedRaw);
+  const baseNormalized = isEcho ? normalizeEchoMatchConfig(mergedRaw) : normalizeVoxMatchConfig(mergedRaw);
+  const normalized = enforceConfigForRoomTier(roomRow.gameId, baseNormalized, targetTier);
   const changed = isEcho
-    ? Number(existingCfg.totalRounds || 4) !== normalized.totalRounds ||
+    ? currentTier !== targetTier ||
+      Number(existingCfg.totalRounds || 3) !== normalized.totalRounds ||
+      String(existingCfg.difficulty || 'normal') !== normalized.difficulty ||
       String(existingCfg.displayMode || 'progressive') !== normalized.displayMode ||
       String(existingCfg.accentFilter || 'mixed') !== normalized.accentFilter
-    : Number(existingCfg.totalRounds || 2) !== normalized.totalRounds ||
+    : currentTier !== targetTier ||
+      Number(existingCfg.totalRounds || 2) !== normalized.totalRounds ||
       String(existingCfg.roleMode || 'one_by_one') !== normalized.roleMode ||
       String(existingCfg.paceMode || 'classic') !== normalized.paceMode ||
       String(existingCfg.ladderMode || 'standard') !== normalized.ladderMode ||
@@ -2226,7 +2426,7 @@ export async function handleListOpenRooms(ctx) {
       myOpenRoom = hydrated;
     } else if (isFriendRoom) {
       const playersCount = hydrated.participants.length;
-      const isFull = playersCount >= getMaxSeatsForGame(hydrated.gameId);
+      const isFull = playersCount >= getMaxSeatsForGameAndTier(hydrated.gameId, cfg.roomTier);
       const hostP =
         hydrated.participants.find((p) => Number(p.userId) === hostId) ||
         hydrated.participants[0];

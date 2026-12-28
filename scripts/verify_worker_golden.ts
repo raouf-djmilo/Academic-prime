@@ -21,6 +21,24 @@ import {
   type TurnAuditRequest,
 } from '../src/games/cartridges/vox-duel/auditContract';
 import { VERDICT_HOLD_MS } from '../src/games/cartridges/vox-duel/lockstepFsm';
+import {
+  SHADOW_ARENA_MAX_OUTPUT_TOKENS,
+  WHISPER_MODEL,
+  computeEchoBand,
+  computePhoneticAlignment,
+  computeShadowArenaRhythmScore,
+  evaluateBlindAsrGate,
+  extractSafeJsonObject,
+} from '../workers/vox-audit/src/gemini';
+import { ECHO_PHASE_DURATIONS_MS } from '../src/games/cartridges/echo-arena/types';
+import {
+  LISTEN_BREATH_GAP_MS,
+  computeFocusCountdownMs,
+  computeListenMsFromDuration,
+  computeSpeakMsFromDuration,
+} from '../workers/voice-hub/src/echoTiming';
+import { canonicalEchoTicketMessage } from '../tgcloud/lib/echoEconomy.js';
+import { computeAdaptiveSpeechBounds } from '../src/games/cartridges/vox-duel/voiceCapture';
 import { extractTurnSkillSignals } from '../src/games/cartridges/vox-duel/shadowClient';
 import { VOX_TOPIC_DECK } from '../src/games/cartridges/vox-duel/topicDeck';
 import {
@@ -70,16 +88,28 @@ import {
 import { validateSettlementSanityBounds } from '../tgcloud/lib/gameUtils.js';
 // @ts-ignore JS shared pure learning brain module
 import {
+  ECHO_HLR_SKILL_KEYS,
   HLR_SKILL_KEYS,
+  applyTurnSkillsToHlr,
+  computeEchoHlrSignals,
   computeHalfLifeHours,
   computeRoundDifficultyBeta,
   computeShadowRecoveryMatch,
   computeSkillRecall,
   estimateIeltsBand,
+  normalizeHlrMemory,
   pickWeakestSkill,
   recordHlrOutcome,
   updateBirdbrain,
 } from '../tgcloud/lib/learningBrain.js';
+// @ts-ignore JS shared pure echo economy module
+import {
+  buildEchoGuidance,
+  computeEchoMatchReward,
+  deriveEchoSettleSecret,
+  signEchoTicketForTest,
+  verifyEchoSettlementTicket,
+} from '../tgcloud/lib/echoEconomy.js';
 // @ts-ignore JS shared pure ghost duel module
 import {
   ACADEMY_SPARRING_GHOST,
@@ -1888,8 +1918,241 @@ async function main(): Promise<void> {
     }
   }
 
+  // ============================================================================
+  // Batch 3 EchoArena Verification (HLR Isolation, Economy, HMAC Ticket, UI Hygiene)
+  // ============================================================================
+  assert.equal(HLR_SKILL_KEYS.length, 10, 'VoxDuel HLR_SKILL_KEYS must remain strictly 10 keys');
+  assert.deepEqual([...ECHO_HLR_SKILL_KEYS], ['pron_words', 'pron_stress', 'pron_rhythm']);
+
+  // Isolation: Echo keys accepted by normalizeHlrMemory & picked ONLY with allowedKeys=ECHO_HLR_SKILL_KEYS
+  const echoSig = computeEchoHlrSignals({ pron_words: 82, pron_stress: 58, pron_rhythm: 70 });
+  assert.deepEqual(echoSig.passedSkills, ['pron_words']);
+  assert.deepEqual(echoSig.failedSkills, ['pron_stress']);
+  const isoMem = applyTurnSkillsToHlr({}, echoSig, Date.now());
+  const normIso = normalizeHlrMemory(isoMem) as Record<string, unknown>;
+  assert.ok(normIso.pron_words && normIso.pron_stress && !normIso.pron_rhythm, '65..74 must stay neutral');
+  assert.equal(pickWeakestSkill(normIso, Date.now(), { includeHealthy: true }), null, 'VoxDuel must never see Echo HLR keys');
+  const echoPick = pickWeakestSkill(normIso, Date.now(), { allowedKeys: ECHO_HLR_SKILL_KEYS, includeHealthy: true });
+  assert.equal(echoPick?.skillKey, 'pron_stress');
+
+  // Economy: 4P / 3P / 2P / Solo / Pro x1.25 / 6R +2 Bonus / Math.floor / avgScore < 25 / caps
+  const r4p1 = computeEchoMatchReward({ rank: 1, playerCount: 4, roundsCompleted: 6, totalRounds: 6, difficulty: 'normal', avgScore: 85 });
+  assert.equal(r4p1.xp, 30);
+  assert.equal(r4p1.tokens, 18); // 16 base + 2 6R bonus
+  const r2p1 = computeEchoMatchReward({ rank: 1, playerCount: 2, roundsCompleted: 6, totalRounds: 6, difficulty: 'normal', avgScore: 85 });
+  assert.equal(r2p1.xp, 24);
+  assert.equal(r2p1.tokens, 15); // 13 base (~80% of 4P) + 2 6R bonus
+  const r2p2 = computeEchoMatchReward({ rank: 2, playerCount: 2, roundsCompleted: 6, totalRounds: 6, difficulty: 'normal', avgScore: 70 });
+  assert.equal(r2p2.xp, 12);
+  assert.equal(r2p2.tokens, 8); // 6 last-place + 2 6R bonus
+  const r3p3 = computeEchoMatchReward({ rank: 3, playerCount: 3, roundsCompleted: 6, totalRounds: 6, difficulty: 'normal', avgScore: 70 });
+  assert.equal(r3p3.xp, 12);
+  assert.equal(r3p3.tokens, 8);
+  const rPro = computeEchoMatchReward({ rank: 1, playerCount: 4, roundsCompleted: 6, totalRounds: 6, difficulty: 'pro', avgScore: 90 });
+  assert.equal(rPro.xp, 38); // round(30*1.25)
+  assert.equal(rPro.tokens, 23); // round(18*1.25)
+  const r1Round = computeEchoMatchReward({ rank: 1, playerCount: 4, roundsCompleted: 1, totalRounds: 1, difficulty: 'normal', avgScore: 80 });
+  assert.equal(r1Round.xp, 5); // floor(30/6)
+  assert.equal(r1Round.tokens, 2); // floor(16/6)
+  const rWeak = computeEchoMatchReward({ rank: 1, playerCount: 2, roundsCompleted: 2, totalRounds: 2, difficulty: 'normal', avgScore: 24 });
+  assert.equal(rWeak.xp, 0);
+  assert.equal(rWeak.tokens, 0);
+  const rSoloCap = computeEchoMatchReward({ soloMode: true, roundsCompleted: 4, totalRounds: 4, difficulty: 'normal', avgScore: 80, dailySoloUsed: 5 });
+  assert.equal(rSoloCap.blockedReason, 'solo_daily_cap');
+  assert.equal(rSoloCap.tokens, 0);
+  const rCoinCap = computeEchoMatchReward({ rank: 1, playerCount: 4, roundsCompleted: 6, totalRounds: 6, difficulty: 'pro', avgScore: 90, dailyCoinsUsed: 145 });
+  assert.equal(rCoinCap.tokens, 5);
+  assert.equal(rCoinCap.xp, 38); // XP remains uncapped!
+
+  // Guidance >= 80% positive message
+  assert.equal(buildEchoGuidance({ pron_words: 84, pron_stress: 80, pron_rhythm: 91 }).guidanceMessage, 'Strong pronunciation — ready for Pro!');
+  assert.equal(buildEchoGuidance({ pron_words: 84, pron_stress: 62, pron_rhythm: 75 }).guidanceMessage, 'Focus next: Stress');
+
+  // HMAC settlement ticket sign/verify + tamper + expiry checks
+  const testSecret = deriveEchoSettleSecret({ TELEGRAM_BOT_TOKEN: '123456:ABCDEF_TEST_TOKEN' });
+  const ticketNow = Date.now();
+  const signedTicket = signEchoTicketForTest(
+    {
+      matchId: 'ABC123-m1',
+      userId: '999',
+      rank: 1,
+      playerCount: 2,
+      roundsCompleted: 6,
+      totalRounds: 6,
+      difficulty: 'pro',
+      avgScore: 88,
+      avgWordAcc: 90,
+      avgStress: 85,
+      avgRhythm: 89,
+      exp: ticketNow + 300_000,
+    },
+    testSecret
+  );
+  assert.equal(verifyEchoSettlementTicket(signedTicket, testSecret, '999', ticketNow).ok, true);
+  assert.equal(verifyEchoSettlementTicket(signedTicket, testSecret, '888', ticketNow).ok, false);
+  assert.equal(verifyEchoSettlementTicket({ ...signedTicket, rank: 2 }, testSecret, '999', ticketNow).ok, false);
+  assert.equal(verifyEchoSettlementTicket(signedTicket, testSecret, '999', ticketNow + 400_000).ok, false);
+
+  // EchoArena UI Hygiene: ZERO emojis & ZERO backdrop-blur
+  for (const rel of [
+    'src/games/cartridges/echo-arena/EchoStageView.tsx',
+    'src/games/cartridges/echo-arena/EchoFinishView.tsx',
+    'src/games/cartridges/echo-arena/PlayerStrip.tsx',
+    'src/games/cartridges/echo-arena/index.tsx',
+  ]) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const hits = content.match(emojiRe) || [];
+    assert.equal(hits.length, 0, `Emoji found in ${rel}: ${hits.join(',')}`);
+    assert.ok(!stripComments(content).includes('backdrop-blur'), `backdrop-blur forbidden in ${rel}`);
+  }
+
+  // Tranche 1 (v40.3): Smart Grader, Blind Whisper AI binding, Accent Safety, Rhythm & JSON Rescue
+  const voxWrangler = fs.readFileSync(path.join(ROOT, 'workers/vox-audit/wrangler.jsonc'), 'utf8');
+  assert.ok(/"binding"\s*:\s*"AI"/.test(voxWrangler), 'workers/vox-audit must bind Workers AI as AI');
+  assert.ok(SHADOW_ARENA_MAX_OUTPUT_TOKENS >= 256, 'shadow-arena maxOutputTokens must be >= 256');
+  assert.equal(WHISPER_MODEL, '@cf/openai/whisper-large-v3-turbo');
+
+  // Verify Whisper call is strictly BLIND (zero targetText / language hint passed)
+  const geminiSrc = fs.readFileSync(path.join(ROOT, 'workers/vox-audit/src/gemini.ts'), 'utf8');
+  const whisperBlock = stripComments(
+    geminiSrc.slice(
+      geminiSrc.indexOf('export async function runWhisperBlindAsr'),
+      geminiSrc.indexOf('const BLIND_ASR_GEMINI_SYSTEM')
+    )
+  );
+  assert.ok(!whisperBlock.includes('targetText') && !whisperBlock.includes('initial_prompt') && !/\blanguage\s*:/.test(whisperBlock), 'Whisper ASR must stay strictly blind');
+
+  // Gate decisions: Arabic rejected, Whisper silence hallucination rejected, off-topic rejected, accented English passes
+  const gArabic = evaluateBlindAsrGate({ targetText: 'Please leave three tickets here.', heardText: 'سلام عليكم كيفاش راكم', detectedLang: 'ar' });
+  assert.equal(gArabic.pass, false);
+  assert.equal(gArabic.rejectReason, 'non_english');
+  const gHalluc = evaluateBlindAsrGate({ targetText: 'Please leave three tickets here.', heardText: 'Thank you.', detectedLang: 'en', maxNoSpeechProb: 0.2 });
+  assert.equal(gHalluc.pass, false);
+  assert.equal(gHalluc.rejectReason, 'no_speech');
+  const gOffTopic = evaluateBlindAsrGate({ targetText: 'Please leave three tickets here.', heardText: 'Hello my name is Raouf', detectedLang: 'en' });
+  assert.equal(gOffTopic.pass, false);
+  assert.equal(gOffTopic.rejectReason, 'off_topic');
+  const gAccent = evaluateBlindAsrGate({ targetText: 'Please leave three tickets here.', heardText: 'Please live three ticket', detectedLang: 'fr' });
+  assert.equal(gAccent.pass, true, 'Accented Latin match >= 35% must pass even if lang guess drifts');
+
+  // Fair softened Rhythm curve (0.75x - 1.45x => 85..100)
+  assert.ok(computeShadowArenaRhythmScore(2.0, 2.5) >= 85 && computeShadowArenaRhythmScore(2.0, 2.5) <= 100);
+  assert.ok(computeShadowArenaRhythmScore(2.5, 2.5) >= 95);
+  assert.ok(computeShadowArenaRhythmScore(3.5, 2.5) >= 85);
+  assert.ok(computeShadowArenaRhythmScore(6.0, 2.5) < 50);
+
+  // Adaptive SNR trims leading/trailing room noise cleanly
+  const noisySamples = [
+    { t: 0, rms: 0.008, dtMs: 100 },
+    { t: 100, rms: 0.009, dtMs: 100 },
+    { t: 1000, rms: 0.12, dtMs: 400 },
+    { t: 1400, rms: 0.11, dtMs: 400 },
+    { t: 2500, rms: 0.008, dtMs: 100 },
+  ];
+  const adapt = computeAdaptiveSpeechBounds(noisySamples, 3.0);
+  assert.ok(adapt.snrDb >= 15 && adapt.speechSpanSec <= 0.6 && adapt.voicedMs >= 750);
+
+  // Tranche 1 (v40.4): Academic Result Engine — Phonetic Alignment, Contractions, Extra Cap & ContentGate
+  assert.ok(SHADOW_ARENA_MAX_OUTPUT_TOKENS >= 320, 'shadow-arena maxOutputTokens must be >= 320');
+  const alignDemo = computePhoneticAlignment('She packed bags before dawn.', 'She packs the back of your door.', 'UK');
+  assert.equal(alignDemo.exactCount, 1, 'She must align exact');
+  assert.ok(alignDemo.nearMissCount >= 2, `Expected >=2 near_miss (packed/bags/dawn), got ${alignDemo.nearMissCount}`);
+  assert.ok(alignDemo.wordScore >= 30 && alignDemo.wordScore <= 60, `Expected fair WordScore 30..60, got ${alignDemo.wordScore}`);
+  assert.ok(alignDemo.contentGate < 0.75, `ContentGate must curb Rhythm inflation, got ${alignDemo.contentGate}`);
+  assert.ok(Math.round(88 * alignDemo.contentGate) <= 65, 'Raw Rhythm 88 must be gated down when most words miss');
+  assert.ok(alignDemo.alignment.filter((w) => w.status !== 'exact').every((w) => Boolean(w.errorType && w.tip)), 'Every non-exact word needs deterministic errorType & tip');
+  assert.equal(alignDemo.extraPenalty <= 12, true, 'ExtraPenalty must be capped at 12');
+
+  // Contraction normalization ("don't" <-> "do not", "it's" <-> "it is")
+  const alignContract = computePhoneticAlignment("Don't rush it's fine.", 'Do not rush it is fine.', 'US');
+  assert.equal(alignContract.missedCount, 0);
+  assert.equal(alignContract.nearMissCount, 0);
+  assert.equal(alignContract.wordScore, 100);
+  assert.equal(alignContract.contentGate, 1.0);
+  assert.equal(computeEchoBand(92).bandLabel, 'Native-Like');
+  assert.equal(computeEchoBand(46).bandLabel, 'Needs Clarity');
+
+  // Isolated extra penalty cap (max 12 pts)
+  const alignExtras = computePhoneticAlignment('Good morning.', 'uh um ah oh hey er good morning', 'US');
+  assert.ok(alignExtras.extraPenalty <= 12, `ExtraPenalty exceeded 12: ${alignExtras.extraPenalty}`);
+
+  // JSON fence rescue
+  const rescued = extractSafeJsonObject('```json\n{"pc":82,"si":78}\n```');
+  assert.deepEqual(rescued, { pc: 82, si: 78 });
+
+  // Tranche 2 (v40.5): AUDIT_MAX=15s, leave->leaves inflection near_miss (Ending), EchoRoomDO <-> tgcloud HMAC parity
+  assert.equal(ECHO_PHASE_DURATIONS_MS.AUDIT_MAX, 15000, 'AUDIT_MAX must be 15s for 2-4P Whisper cold-start safety');
+  const alignLeave = computePhoneticAlignment('We watched the ship leave.', 'We want to set leaves.', 'UK');
+  const leaveRow = alignLeave.alignment.find((w) => w.target.toLowerCase() === 'leave');
+  assert.ok(leaveRow && leaveRow.status === 'near_miss' && leaveRow.errorType === 'ending', `Expected leave->leaves near_miss/ending, got ${JSON.stringify(leaveRow)}`);
+
+  const doCanonicalSample = canonicalEchoTicketMessage({
+    matchId: 'CNLV5K-m2',
+    userId: '777',
+    rank: 1,
+    playerCount: 2,
+    roundsCompleted: 1,
+    totalRounds: 3,
+    difficulty: 'pro',
+    avgScore: 53,
+    avgWordAcc: 60,
+    exp: ticketNow + 300_000,
+  });
+  const doStyleHex = crypto.createHmac('sha256', testSecret).update(doCanonicalSample).digest('hex');
+  const tgSigned = signEchoTicketForTest(
+    {
+      matchId: 'CNLV5K-m2',
+      userId: '777',
+      rank: 1,
+      playerCount: 2,
+      roundsCompleted: 1,
+      totalRounds: 3,
+      difficulty: 'pro',
+      avgScore: 53,
+      avgWordAcc: 60,
+      avgStress: 50,
+      avgRhythm: 55,
+      exp: ticketNow + 300_000,
+    },
+    testSecret
+  );
+  assert.equal(tgSigned.sig, doStyleHex, 'EchoRoomDO WebCrypto HMAC must match tgcloud pure-JS hmacSha256Hex bit-for-bit');
+  assert.equal(verifyEchoSettlementTicket(tgSigned, testSecret, '777', ticketNow).ok, true);
+
+  // Tranche 3 (v40.6): 180 KB RAM winner clip cap, Lazy Binary Pull routes, token guard, and immediate PRELOAD wipe
+  const echoRoomSrc = fs.readFileSync(path.join(ROOT, 'workers/voice-hub/src/echoRoom.ts'), 'utf8');
+  assert.ok(/TOP_CLIP_MAX_BYTES\s*=\s*180\s*\*\s*1024/.test(echoRoomSrc), 'TOP_CLIP_MAX_BYTES must be 180 KB');
+  assert.ok(/TOP_CLIP_TTL_MS\s*=\s*45_000/.test(echoRoomSrc), 'TOP_CLIP_TTL_MS must be 45s');
+  assert.ok(echoRoomSrc.includes("'/echo-clip-upload'") && echoRoomSrc.includes("'/echo-clip'"), 'EchoRoomDO must serve binary upload and Lazy Pull routes');
+  assert.ok(echoRoomSrc.includes('isValidWinnerClipToken'), 'GET /echo-clip must validate winnerClipToken');
+  const preloadBlock = echoRoomSrc.slice(echoRoomSrc.indexOf("if (nextPhase === 'PRELOAD')"), echoRoomSrc.indexOf("} else if (nextPhase === 'LISTEN')"));
+  assert.ok(preloadBlock.includes('this.clearTopClip()') && preloadBlock.includes('winnerClipToken = undefined'), 'PRELOAD must wipe winner clip & token immediately');
+
+  // v40.7 Studio UX: PRELOAD=5.0s, PODIUM=22s, echo_activity, CORS preflight, Host self-notify exclusion
+  assert.equal(ECHO_PHASE_DURATIONS_MS.PRELOAD, 5000, 'PRELOAD sync barrier must be 5.0s');
+  assert.equal(ECHO_PHASE_DURATIONS_MS.PODIUM, 22000, 'PODIUM review timer must be 22s');
+  assert.ok(echoRoomSrc.includes("pkt.t === 'echo_activity'"), 'EchoRoomDO must handle echo_activity');
+  const voiceSecSrc = fs.readFileSync(path.join(ROOT, 'workers/voice-hub/src/security.ts'), 'utf8');
+  assert.ok(voiceSecSrc.includes('X-Telegram-Init-Data') && voiceSecSrc.includes('Range'), 'Voice Hub CORS must allow X-Telegram-Init-Data & Range');
+  const gameHandlersSrc = fs.readFileSync(path.join(ROOT, 'tgcloud/lib/gameHandlers.js'), 'utf8');
+  assert.ok(gameHandlersSrc.includes('String(target.userId) !== String(roomRow.hostUserId)'), 'handleStartGameRoom must exclude host from start notification');
+
+  // v40.8 Breathing Pacing: Focus Countdown (5s Normal / 3s Pro), 1.2s breath pause, & Normal >= 20s SPEAK window
+  assert.equal(computeFocusCountdownMs('normal'), 5000, 'Normal focus countdown must be 5s');
+  assert.equal(computeFocusCountdownMs('pro'), 3000, 'Pro focus countdown must be 3s');
+  assert.equal(LISTEN_BREATH_GAP_MS, 1200, 'Breath pause after clip playback must be 1.2s');
+  assert.equal(computeListenMsFromDuration(2.2, 'normal'), 5000 + 2200 + 1200, 'Normal LISTEN = 5s focus + clip + 1.2s breath');
+  assert.equal(computeListenMsFromDuration(2.2, 'pro'), 3000 + 2200 + 1200, 'Pro LISTEN = 3s focus + clip + 1.2s breath');
+  assert.equal(computeSpeakMsFromDuration(2.0, 'normal'), 20_000, 'Short Normal clip SPEAK window must be >= 20s');
+  assert.equal(computeSpeakMsFromDuration(5.0, 'normal'), 29_000, 'Long Normal clip SPEAK window scales up comfortably');
+  assert.equal(computeSpeakMsFromDuration(8.0, 'normal'), 32_000, 'Normal SPEAK window clamps at 32s');
+  assert.equal(computeSpeakMsFromDuration(2.0, 'pro'), 14_000, 'Short Pro clip SPEAK window starts at 14s');
+  assert.equal(computeSpeakMsFromDuration(4.0, 'pro'), 18_000, 'Mid Pro clip SPEAK window gives ~10s prep + 2x clip');
+  assert.equal(computeSpeakMsFromDuration(8.0, 'pro'), 22_000, 'Pro SPEAK window clamps at 22s');
+  assert.ok(ECHO_PHASE_DURATIONS_MS.SPEAK_MAX <= 12_000, 'Local maxRecordSec ceiling must stay <= 12s under vox-audit 14s cap');
+
   console.log(
-    `REV37_VERIFY_PASS ios_capture=ok text_only_zero_guard=ok article_pill=ok orig_diff_kept=ok topic_picker_reel=ok fsm_3round_sim=ok emojis=0`
+    `REV37_VERIFY_PASS ios_capture=ok text_only_zero_guard=ok article_pill=ok orig_diff_kept=ok topic_picker_reel=ok fsm_3round_sim=ok echo_batch3=ok tranche1_whisper=ok academic_align=ok tranche2_hmac=ok tranche3_clip180=ok studio_v40_7=ok pacing_v40_8=ok emojis=0`
   );
 }
 

@@ -11,6 +11,7 @@ import { useTelegramBackButton } from '../../lib/telegramNative';
 import { LazyErrorBoundary, LazyLoadingFallback } from '../../components/LazyErrorBoundary';
 import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import { formatSkillBadgeLabel, getGameManifest } from '../core/registry';
+import { unlockEchoAudioWithChime } from '../cartridges/echo-arena/audioPlayer';
 import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
@@ -40,6 +41,7 @@ import type {
   VoxRoleMode,
   VoxTotalRounds,
 } from '../core/types';
+import type { RoomTier, TicketWalletSnapshot } from '../../services/ticketClient';
 
 interface GameStageShellProps {
   room: GameRoomRecord;
@@ -48,6 +50,9 @@ interface GameStageShellProps {
   incomingFriendRequests?: FriendRequestItem[];
   outgoingFriendRequests?: FriendRequestItem[];
   units: UnitModule[];
+  ticketWallet?: TicketWalletSnapshot;
+  onWalletPatched?: (wallet: TicketWalletSnapshot) => void;
+  onRequestTicketWall?: (mode: 'silver_empty' | 'gold_required', reason?: string) => void;
   onSaveToSrs: (entry: UnitModule['guidebookVocab'][number]) => void;
   onRoomUpdated: (room: GameRoomRecord) => void;
   onFriendsChanged?: () => void;
@@ -65,6 +70,9 @@ export function GameStageShell({
   incomingFriendRequests = [],
   outgoingFriendRequests = [],
   units,
+  ticketWallet,
+  onWalletPatched,
+  onRequestTicketWall,
   onSaveToSrs,
   onRoomUpdated,
   onFriendsChanged,
@@ -109,6 +117,7 @@ export function GameStageShell({
       | 'ladderMode'
       | 'topicCategory'
       | 'customIdea'
+      | 'difficulty'
       | 'displayMode'
       | 'accentFilter'
     >
@@ -121,12 +130,14 @@ export function GameStageShell({
   const lastConfirmedRoomConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
   const configDebounceRef = useRef<number | null>(null);
   const pendingConfigPatchRef = useRef<{
+    roomTier?: RoomTier;
     totalRounds?: VoxTotalRounds | number;
     roleMode?: VoxRoleMode;
     paceMode?: VoxPaceMode;
     ladderMode?: 'relaxed' | 'standard' | 'pro';
     topicCategory?: string;
     customIdea?: string;
+    difficulty?: 'normal' | 'pro';
     displayMode?: 'progressive' | 'scripted' | 'blind';
     accentFilter?: 'mixed' | 'US' | 'UK';
   }>({});
@@ -248,6 +259,7 @@ export function GameStageShell({
               | 'roleMode'
               | 'paceMode'
               | 'topicCategory'
+              | 'difficulty'
               | 'displayMode'
               | 'accentFilter'
             > = [];
@@ -256,6 +268,9 @@ export function GameStageShell({
               changed.push('totalRounds');
             }
             if (isEcho) {
+              if (String(prevCfg.difficulty || 'normal') !== String(nextCfg.difficulty || 'normal')) {
+                changed.push('difficulty');
+              }
               if (String(prevCfg.displayMode || 'progressive') !== String(nextCfg.displayMode || 'progressive')) {
                 changed.push('displayMode');
               }
@@ -279,12 +294,10 @@ export function GameStageShell({
             const hostName = hostRow?.displayName || 'Host';
             const roundsNum = Number(nextCfg.totalRounds || defaultRounds);
             if (isEcho) {
-              const modeRaw = String(nextCfg.displayMode || 'progressive');
-              const modeLabel =
-                modeRaw === 'blind' ? 'Blind' : modeRaw === 'scripted' ? 'Scripted' : 'Progressive';
+              const diffLabel = String(nextCfg.difficulty || 'normal') === 'pro' ? 'Pro 1.25x' : 'Normal';
               const accentRaw = String(nextCfg.accentFilter || 'mixed');
               const accentLabel = accentRaw === 'US' ? 'US' : accentRaw === 'UK' ? 'UK' : 'Mixed';
-              setConfigNotice(`${hostName} changed setup to ${roundsNum} ${roundsNum === 1 ? 'Round' : 'Rounds'} · ${modeLabel} · ${accentLabel}`);
+              setConfigNotice(`${hostName} changed setup to ${roundsNum} ${roundsNum === 1 ? 'Round' : 'Rounds'} · ${diffLabel} · ${accentLabel}`);
             } else {
               const roleLabel =
                 String(nextCfg.roleMode || 'one_by_one') === 'random' ? 'Random' : '1-by-1 Swap';
@@ -340,12 +353,18 @@ export function GameStageShell({
       }
     };
     poll();
-    const timer = window.setInterval(poll, 4500);
+    const isEchoLobby = room.gameId === 'echo-arena' && phase === 'lobby';
+    const timer = window.setInterval(poll, isEchoLobby ? 1500 : 4500);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [phase, room.roomCode, room.status, currentUser.telegramId]);
+  }, [phase, room.roomCode, room.status, room.gameId, currentUser.telegramId]);
+
+  const participantIdsKey = useMemo(
+    () => room.participants.map((p) => p.userId).sort().join(','),
+    [room.participants]
+  );
 
   const LazyCartridge = useMemo(() => {
     if (!manifest?.loader) return null;
@@ -379,6 +398,7 @@ export function GameStageShell({
             room.gameId === 'echo-arena'
               ? {
                   totalRounds: room.config?.totalRounds,
+                  difficulty: room.config?.difficulty,
                   displayMode: room.config?.displayMode,
                   accentFilter: room.config?.accentFilter,
                 }
@@ -394,12 +414,22 @@ export function GameStageShell({
     [
       currentUser.telegramId,
       room.roomCode,
+      room.hostUserId,
+      room.status,
+      room.participants.length,
+      participantIdsKey,
       room.seed,
       room.gameId,
       room.config?.configVersion,
+      room.config?.phase,
+      room.config?.soloPractice,
+      room.config?.matchStartedAt,
+      room.config?.roomTier,
+      room.config?.auditPass,
       room.config?.totalRounds,
       room.config?.roleMode,
       room.config?.paceMode,
+      room.config?.difficulty,
       room.config?.displayMode,
       room.config?.accentFilter,
       manifest?.networkMode,
@@ -645,6 +675,7 @@ export function GameStageShell({
                 room={room}
                 manifest={manifest}
                 currentUser={currentUser}
+                ticketWallet={ticketWallet}
                 hasPlayableCartridge={Boolean(LazyCartridge)}
                 shareHint={shareHint}
                 busyLobbyAction={busyLobbyAction}
@@ -652,6 +683,7 @@ export function GameStageShell({
                 changedConfigFields={changedConfigFields}
                 guestNeedsReconfirm={guestNeedsReconfirm}
                 opponentFriendState={opponentFriendState}
+                onRequireGoldWall={(reason) => onRequestTicketWall?.('gold_required', reason)}
                 onInspectPlayer={(uid) => {
                   haptics.tap('light');
                   setInspectPlayerId(uid);
@@ -684,6 +716,7 @@ export function GameStageShell({
                         currentUserId: currentUser.telegramId,
                         ...mergedPatch,
                       });
+                      if (res.wallet) onWalletPatched?.(res.wallet);
                       if (res.ok && res.room) {
                         const confirmedCfg = { ...(res.room.config || {}) };
                         lastConfigVersionRef.current = Math.max(
@@ -701,8 +734,16 @@ export function GameStageShell({
                         // Roll back cleanly to last confirmed server config
                         const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
                         setRoom((prev) => ({ ...prev, config: rollbackCfg }));
-                        if (res.error) flashHint(res.error);
-                        else flashHint('Could not save match settings — reverted.');
+                        if (
+                          res.errorCode === 'NO_GOLDEN_TICKETS' ||
+                          res.errorCode === 'GOLD_REQUIRED_FOR_OPTION'
+                        ) {
+                          onRequestTicketWall?.('gold_required', res.error);
+                        } else if (res.error) {
+                          flashHint(res.error);
+                        } else {
+                          flashHint('Could not save match settings — reverted.');
+                        }
                       }
                     } catch {
                       const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
@@ -742,6 +783,9 @@ export function GameStageShell({
                 }}
                 onInvite={handleInvite}
                 onToggleReady={async (nextReady) => {
+                  if (room.gameId === 'echo-arena' && nextReady) {
+                    unlockEchoAudioWithChime();
+                  }
                   setBusyLobbyAction(true);
                   haptics.tap('medium');
                   try {
@@ -774,6 +818,9 @@ export function GameStageShell({
                     : undefined
                 }
                 onStart={async (soloMode = false) => {
+                  if (room.gameId === 'echo-arena') {
+                    unlockEchoAudioWithChime();
+                  }
                   setBusyLobbyAction(true);
                   haptics.tap('medium');
                   try {
@@ -781,11 +828,16 @@ export function GameStageShell({
                       roomCode: room.roomCode,
                       soloMode,
                     });
+                    if (res.wallet) onWalletPatched?.(res.wallet);
                     if (res.ok && res.room) {
                       setSoloPracticeActive(Boolean(soloMode));
                       setRoom(res.room);
                       onRoomUpdatedRef.current(res.room);
                       setPhase('playing');
+                    } else if (res.errorCode === 'NO_SILVER_TICKETS') {
+                      onRequestTicketWall?.('silver_empty', res.error);
+                    } else if (res.errorCode === 'NO_GOLDEN_TICKETS') {
+                      onRequestTicketWall?.('gold_required', res.error);
                     } else if (res.error) {
                       flashHint(res.error);
                     }

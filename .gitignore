@@ -8,7 +8,10 @@ coverage/
 !.env.example
 .tgcloud/
 .wrangler/
+.vscode/
 .dev.vars
 scripts/audition/
+scripts/assets/
+scripts/out/
 services/audit-engine/target/
 services/audit-engine/.env

@@ -9,15 +9,19 @@ import {
   ArrowLeftRight,
   Check,
   Clock,
+  Crown,
   Flame,
+  Lock,
   Mic,
   Play,
   Plus,
   Shuffle,
   SlidersHorizontal,
+  Ticket,
   Trophy,
   UserPlus,
 } from 'lucide-react';
+import type { RoomTier, TicketWalletSnapshot } from '../../services/ticketClient';
 import { formatDurationLabel, formatModeLabel } from '../core/registry';
 import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import { participantToIdentity } from '../core/roomClient';
@@ -29,9 +33,10 @@ import {
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
 import { loadTopics150Lazy } from '../cartridges/vox-duel/topicDeck';
+import { resolveVoxAuditBaseUrl } from '../cartridges/vox-duel/auditContract';
 import { normalizeEchoMatchConfig } from '../cartridges/echo-arena/clipBank';
 import { ECHO_ALLOWED_ROUNDS } from '../cartridges/echo-arena/types';
-import type { EchoDisplayMode, EchoTotalRounds } from '../cartridges/echo-arena/types';
+import type { EchoDifficulty, EchoDisplayMode, EchoTotalRounds } from '../cartridges/echo-arena/types';
 import { TokenCoinEmblem } from './GameIcons';
 import { PlayerAvatar, type PlayerAvatarProps } from './PlayerAvatar';
 import type {
@@ -76,6 +81,7 @@ type LobbyConfigField =
   | 'ladderMode'
   | 'topicCategory'
   | 'customIdea'
+  | 'difficulty'
   | 'displayMode'
   | 'accentFilter';
 
@@ -83,6 +89,7 @@ interface RoomLobbyViewProps {
   room: GameRoomRecord;
   manifest?: GameManifest;
   currentUser: GamePlayerIdentity;
+  ticketWallet?: TicketWalletSnapshot;
   hasPlayableCartridge: boolean;
   shareHint: string | null;
   busyLobbyAction?: boolean;
@@ -90,16 +97,19 @@ interface RoomLobbyViewProps {
   changedConfigFields?: LobbyConfigField[];
   guestNeedsReconfirm?: boolean;
   opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
+  onRequireGoldWall?: (reason?: string) => void;
   onInspectPlayer?: (userId: string) => void;
   onAddFriend?: (userId: string) => void;
   onAcceptIncomingFriend?: (userId: string) => void;
   onUpdateConfig?: (patch: {
+    roomTier?: RoomTier;
     totalRounds?: VoxTotalRounds | EchoTotalRounds;
     roleMode?: VoxRoleMode;
     paceMode?: VoxPaceMode;
     ladderMode?: VoxLadderMode;
     topicCategory?: VoxTopicCategory;
     customIdea?: string;
+    difficulty?: EchoDifficulty;
     displayMode?: EchoDisplayMode;
     accentFilter?: 'mixed' | 'US' | 'UK';
   }) => void;
@@ -113,6 +123,7 @@ export function RoomLobbyView({
   room,
   manifest,
   currentUser,
+  ticketWallet,
   hasPlayableCartridge,
   shareHint,
   busyLobbyAction = false,
@@ -120,6 +131,7 @@ export function RoomLobbyView({
   changedConfigFields = [],
   guestNeedsReconfirm = false,
   opponentFriendState = 'friends',
+  onRequireGoldWall,
   onInspectPlayer,
   onAddFriend,
   onAcceptIncomingFriend,
@@ -156,9 +168,45 @@ export function RoomLobbyView({
     if (isVoxDuel) {
       loadTopics150Lazy().catch(() => {});
     }
-  }, [isVoxDuel]);
+    if (isEchoArena) {
+      // Fire-and-forget warm-up ping to wake Cloudflare Worker before Round 1 audio audit
+      const auditBase = resolveVoxAuditBaseUrl();
+      if (auditBase) {
+        fetch(`${auditBase}/health`, { method: 'GET', cache: 'no-store' }).catch(() => {});
+      }
+    }
+  }, [isVoxDuel, isEchoArena]);
   const matchConfig = normalizeVoxMatchConfig(room.config);
   const echoConfig = normalizeEchoMatchConfig(room.config);
+  const roomTier: RoomTier = String(room.config?.roomTier || '').toLowerCase() === 'gold' ? 'gold' : 'silver';
+  const isGoldRoom = roomTier === 'gold';
+  const isSoloOnlyRoom = Boolean(room.config?.soloOnly);
+  const echoMaxSeats = isSoloOnlyRoom ? 1 : isGoldRoom ? 4 : 2;
+  const hostCanUseGold = Boolean(ticketWallet?.isPro || (ticketWallet?.goldenTickets ?? 0) >= 1);
+  const soloEchoRounds = ticketWallet?.isPro
+    ? echoConfig.totalRounds
+    : Math.min(3, echoConfig.totalRounds);
+  const soloEchoRoundsWord = soloEchoRounds === 1 ? 'Round' : 'Rounds';
+  const startMatchCostLabel = ticketWallet?.isPro
+    ? 'PRO · UNLIMITED'
+    : isGoldRoom
+    ? '1 GOLDEN'
+    : '1 SILVER';
+
+  const tryGoldAction = (
+    goldPatch: Parameters<NonNullable<RoomLobbyViewProps['onUpdateConfig']>>[0],
+    reason: string
+  ) => {
+    if (isGoldRoom) {
+      onUpdateConfig?.(goldPatch);
+      return;
+    }
+    if (hostCanUseGold) {
+      onUpdateConfig?.({ ...goldPatch, roomTier: 'gold' });
+      return;
+    }
+    onRequireGoldWall?.(reason);
+  };
   const currentConfigVersion = Math.max(1, Number(room.config?.configVersion || matchConfig.configVersion || 1));
   const echoGuests = room.participants.filter((p) => !hostP || p.userId !== hostP.userId).slice(0, 3);
   const isPlayerReady = (p: (typeof room.participants)[number] | null) =>
@@ -259,19 +307,51 @@ export function RoomLobbyView({
           </section>
         )}
 
-        {/* EchoArena 2×2 4-Seat Sync Lobby Card (zero WebRTC call) */}
+        {/* EchoArena 2×2 4-Seat Sync Lobby Card (Silver: 2P | Gold: 4P Squad) */}
         {isEchoArena && (
           <section className="rounded-3xl bg-white border border-[#E2E8F0] px-4 py-3 space-y-3">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F1F5F9]">
               <p className="text-[12.5px] font-semibold text-[#0F172A] truncate">{bannerTitle}</p>
-              <span className="text-[11px] font-semibold text-[#0F766E] num-tabular shrink-0">
-                {room.participants.length}/4 Seated
-              </span>
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                {!isHost && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-extrabold text-[#047857]">
+                    Free Entry
+                  </span>
+                )}
+                <span className="text-[11px] font-semibold text-[#0F766E] num-tabular">
+                  {room.participants.length}/{echoMaxSeats} Seated
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               {[0, 1, 2, 3].map((seatIdx) => {
                 const seatP = seatIdx === 0 ? hostP : echoGuests[seatIdx - 1] || null;
+                const seatLockedSilver = !seatP && !isGoldRoom && seatIdx >= 2;
+                if (seatLockedSilver) {
+                  return (
+                    <button
+                      key={`locked-${seatIdx}`}
+                      type="button"
+                      onClick={() => {
+                        if (isHost) {
+                          tryGoldAction(
+                            { roomTier: 'gold' },
+                            'Use a Golden Ticket to open 4-player Squad rooms. Your friends join free!'
+                          );
+                        }
+                      }}
+                      className="min-h-[82px] rounded-2xl border border-dashed border-[#FDE68A] bg-[#FFFBEB]/55 p-2.5 flex flex-col items-center justify-center gap-1 text-center"
+                    >
+                      <div className="w-8 h-8 rounded-full bg-white border border-[#FDE68A] flex items-center justify-center text-[#D97706]">
+                        <Lock className="w-3.5 h-3.5" strokeWidth={2.3} />
+                      </div>
+                      <span className="text-[10.5px] font-extrabold text-[#B45309]">
+                        {isHost ? 'Golden · 4P Squad' : 'Golden Seat'}
+                      </span>
+                    </button>
+                  );
+                }
                 if (!seatP) {
                   return (
                     <button
@@ -553,6 +633,73 @@ export function RoomLobbyView({
           </div>
         )}
 
+        {/* Silver vs Golden Room Ticket Pass Bar (Host switches tier · Guests ride Free) */}
+        {(isVoxDuel || isEchoArena) && (
+          <section className="rounded-2xl bg-white border border-[#E2E8F0] p-2">
+            {isHost ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateConfig?.({ roomTier: 'silver' })}
+                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-black inline-flex items-center justify-center gap-1.5 transition-all ${
+                    !isGoldRoom
+                      ? 'bg-[#F1F5F9] border-[#94A3B8] text-[#0F172A]'
+                      : 'bg-white border-transparent text-[#64748B]'
+                  }`}
+                >
+                  <Ticket className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2.2} />
+                  <span>Silver</span>
+                  <span className="text-[10px] font-bold text-[#64748B] num-tabular">
+                    ({ticketWallet?.isPro ? '∞' : ticketWallet?.silverTotal ?? 5})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isGoldRoom) return;
+                    tryGoldAction(
+                      { roomTier: 'gold' },
+                      isEchoArena
+                        ? 'Golden Ticket unlocks 4P Squad, up to 6 rounds, Pro x1.25, and US/UK accents.'
+                        : 'Golden Ticket unlocks up to 6 rounds, Blitz mode, Pro Ladder, and Custom Ideas.'
+                    );
+                  }}
+                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-black inline-flex items-center justify-center gap-1.5 transition-all ${
+                    isGoldRoom
+                      ? 'bg-[#FFFBEB] border-[#F59E0B] text-[#92400E]'
+                      : 'bg-white border-transparent text-[#B45309]'
+                  }`}
+                >
+                  <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.2} />
+                  <span>Golden</span>
+                  <span className="text-[10px] font-bold text-[#B45309] num-tabular">
+                    ({ticketWallet?.isPro ? 'PRO' : ticketWallet?.goldenTickets ?? 0})
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="px-2 py-1 flex items-center justify-between gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]">
+                  {isGoldRoom ? (
+                    <>
+                      <Crown className="w-3.5 h-3.5 text-[#D97706]" />
+                      <span className="text-[#92400E]">Golden Room</span>
+                    </>
+                  ) : (
+                    <>
+                      <Ticket className="w-3.5 h-3.5 text-[#64748B]" />
+                      <span>Silver Room</span>
+                    </>
+                  )}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-extrabold text-[#047857]">
+                  Free Guest Entry
+                </span>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* EchoArena Match Setup Controls */}
         {isEchoArena && (
           <section className="rounded-3xl bg-white border border-[#E2E8F0] p-4 space-y-2.5">
@@ -562,12 +709,12 @@ export function RoomLobbyView({
                 <span>Match Setup</span>
               </div>
               <span className="text-[11px] font-normal text-[#64748B] truncate">
-                {isHost ? 'Host controls' : `Set by ${hostCard?.displayName || 'Host'}`}
+                {isHost ? (isGoldRoom ? 'Golden · Full Access' : 'Silver · 2P · 3R Max') : `Set by ${hostCard?.displayName || 'Host'}`}
               </span>
             </div>
 
             <div className="space-y-2">
-              {/* Rounds Row (1–6) */}
+              {/* Rounds Row (1–3 Silver, 1–6 Golden) */}
               <div
                 className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
                   'totalRounds'
@@ -578,18 +725,31 @@ export function RoomLobbyView({
                   <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
                     {ECHO_ALLOWED_ROUNDS.map((r) => {
                       const active = echoConfig.totalRounds === r;
+                      const goldLocked = !isGoldRoom && r > 3;
                       return (
                         <button
                           key={r}
                           type="button"
-                          onClick={() => onUpdateConfig?.({ totalRounds: r })}
-                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-black num-tabular border transition-all ${
+                          onClick={() => {
+                            if (goldLocked) {
+                              tryGoldAction(
+                                { totalRounds: r },
+                                '4 to 6 rounds require a Golden Ticket (Guests still join free!).'
+                              );
+                            } else {
+                              onUpdateConfig?.({ totalRounds: r });
+                            }
+                          }}
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-black num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
                             active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
+                              : goldLocked
+                              ? 'border-transparent text-[#B45309]/75'
                               : 'border-transparent text-[#475569] hover:text-[#0F172A]'
                           }`}
                         >
-                          {r}
+                          <span>{r}</span>
+                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
                         </button>
                       );
                     })}
@@ -601,47 +761,59 @@ export function RoomLobbyView({
                 )}
               </div>
 
-              {/* Display Mode Row (Progressive / Scripted / Blind) */}
+              {/* Difficulty Row (Normal / Pro Golden-only) */}
               <div
                 className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
-                  'displayMode'
+                  'difficulty'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Mode</span>
+                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Difficulty</span>
                 {isHost ? (
                   <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
                     {(
                       [
-                        { id: 'progressive', label: 'Progressive' },
-                        { id: 'scripted', label: 'Scripted' },
-                        { id: 'blind', label: 'Blind' },
+                        { id: 'normal', label: 'Normal' },
+                        { id: 'pro', label: 'Pro · 1.25x' },
                       ] as const
                     ).map((opt) => {
-                      const active = echoConfig.displayMode === opt.id;
+                      const active = echoConfig.difficulty === opt.id;
+                      const goldLocked = !isGoldRoom && opt.id === 'pro';
                       return (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateConfig?.({ displayMode: opt.id })}
-                          className={`h-7 px-2 rounded-full text-[10px] font-black border transition-all ${
+                          onClick={() => {
+                            if (goldLocked) {
+                              tryGoldAction(
+                                { difficulty: 'pro' },
+                                'Pro x1.25 mode unlocks with a Golden Ticket.'
+                              );
+                            } else {
+                              onUpdateConfig?.({ difficulty: opt.id });
+                            }
+                          }}
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black border inline-flex items-center gap-1 transition-all whitespace-nowrap ${
                             active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
+                              : goldLocked
+                              ? 'border-transparent text-[#B45309]/80'
                               : 'border-transparent text-[#475569] hover:text-[#0F172A]'
                           }`}
                         >
-                          {opt.label}
+                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                          <span>{opt.label}</span>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center capitalize">
-                    {echoConfig.displayMode}
+                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center">
+                    {echoConfig.difficulty === 'pro' ? 'Pro · 1.25x' : 'Normal'}
                   </span>
                 )}
               </div>
 
-              {/* Accent Row (Mixed / US / UK) */}
+              {/* Accent Row (Mixed / US & UK Golden-only) */}
               <div
                 className={`flex items-center justify-between gap-2 rounded-2xl px-1.5 py-1 transition-all duration-300 ${rowHighlightClass(
                   'accentFilter'
@@ -658,18 +830,31 @@ export function RoomLobbyView({
                       ] as const
                     ).map((opt) => {
                       const active = echoConfig.accentFilter === opt.id;
+                      const goldLocked = !isGoldRoom && opt.id !== 'mixed';
                       return (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateConfig?.({ accentFilter: opt.id })}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black border transition-all ${
+                          onClick={() => {
+                            if (goldLocked) {
+                              tryGoldAction(
+                                { accentFilter: opt.id },
+                                'US & UK accent filters unlock with a Golden Ticket.'
+                              );
+                            } else {
+                              onUpdateConfig?.({ accentFilter: opt.id });
+                            }
+                          }}
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black border inline-flex items-center gap-1 transition-all ${
                             active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
+                              : goldLocked
+                              ? 'border-transparent text-[#B45309]/80'
                               : 'border-transparent text-[#475569] hover:text-[#0F172A]'
                           }`}
                         >
-                          {opt.label}
+                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                          <span>{opt.label}</span>
                         </button>
                       );
                     })}
@@ -684,13 +869,11 @@ export function RoomLobbyView({
 
             <div className="pt-1.5 border-t border-[#F1F5F9] flex items-center justify-between gap-2 text-[10.5px] min-w-0">
               <span className="font-semibold text-[#475569] truncate">
-                {echoConfig.displayMode === 'progressive'
-                  ? 'R1–3 Scripted · R4–6 Blind'
-                  : echoConfig.displayMode === 'blind'
-                  ? 'Audio Only Shadowing'
-                  : 'Text & Highlighted Words'}
+                {echoConfig.difficulty === 'pro'
+                  ? 'One-Shot Audio · x1.25 Coins & XP'
+                  : 'R1–2 x2 · R3–6 x1 + 1x Replay'}
               </span>
-              <span className="font-bold text-[#0F766E] shrink-0">36 Clips</span>
+              <span className="font-bold text-[#0F766E] shrink-0">72 Clips</span>
             </div>
           </section>
         )}
@@ -717,21 +900,34 @@ export function RoomLobbyView({
               >
                 <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Rounds</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
                     {ALLOWED_VOX_ROUNDS.map((r) => {
                       const active = matchConfig.totalRounds === r;
+                      const goldLocked = !isGoldRoom && r > 3;
                       return (
                         <button
                           key={r}
                           type="button"
-                          onClick={() => onUpdateConfig?.({ totalRounds: r })}
-                          className={`min-w-[34px] h-7 px-2 rounded-full text-[11px] font-black num-tabular border transition-all ${
+                          onClick={() => {
+                            if (goldLocked) {
+                              tryGoldAction(
+                                { totalRounds: r },
+                                '4 to 6 rounds in VoxDuel unlock with a Golden Ticket.'
+                              );
+                            } else {
+                              onUpdateConfig?.({ totalRounds: r });
+                            }
+                          }}
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-black num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
                             active
                               ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                              : goldLocked
+                              ? 'border-transparent text-[#B45309]/80'
                               : 'border-transparent text-[#475569] hover:text-[#0F172A]'
                           }`}
                         >
-                          {r}
+                          <span>{r}</span>
+                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
                         </button>
                       );
                     })}
@@ -810,20 +1006,34 @@ export function RoomLobbyView({
                       ] as const
                     ).map((opt) => {
                       const active = matchConfig.paceMode === opt.id;
+                      const goldLocked = !isGoldRoom && opt.id === 'blitz';
                       return (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateConfig?.({ paceMode: opt.id })}
+                          onClick={() => {
+                            if (goldLocked) {
+                              tryGoldAction(
+                                { paceMode: 'blitz' },
+                                'Blitz +15% mode unlocks with a Golden Ticket.'
+                              );
+                            } else {
+                              onUpdateConfig?.({ paceMode: opt.id });
+                            }
+                          }}
                           className={`h-7 px-2.5 rounded-full text-[10.5px] font-black inline-flex items-center gap-1 border transition-all ${
                             active
                               ? opt.id === 'blitz'
                                 ? 'bg-[#DCFCE7] text-[#15803D] border-[#86EFAC] shadow-[0_2px_8px_rgba(16,185,129,0.16)]'
                                 : 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                              : goldLocked
+                              ? 'border-transparent text-[#B45309]/80'
                               : 'border-transparent text-[#475569] hover:text-[#0F172A]'
                           }`}
                         >
-                          {opt.id === 'blitz' ? (
+                          {goldLocked ? (
+                            <Lock className="w-2.5 h-2.5 text-[#D97706]" />
+                          ) : opt.id === 'blitz' ? (
                             <Flame className="w-3 h-3" strokeWidth={2.2} />
                           ) : (
                             <Clock className="w-3 h-3" strokeWidth={2.2} />
@@ -871,18 +1081,31 @@ export function RoomLobbyView({
                     ] as const
                   ).map((opt) => {
                     const active = (matchConfig.ladderMode || 'standard') === opt.id;
+                    const goldLocked = !isGoldRoom && opt.id === 'pro';
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => onUpdateConfig?.({ ladderMode: opt.id })}
-                        className={`h-7 px-2 rounded-full text-[10px] font-black border transition-all ${
+                        onClick={() => {
+                          if (goldLocked) {
+                            tryGoldAction(
+                              { ladderMode: 'pro' },
+                              'Pro Ladder difficulty unlocks with a Golden Ticket.'
+                            );
+                          } else {
+                            onUpdateConfig?.({ ladderMode: opt.id });
+                          }
+                        }}
+                        className={`h-7 px-2 rounded-full text-[10px] font-black border inline-flex items-center gap-0.5 transition-all ${
                           active
                             ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                            : goldLocked
+                            ? 'border-transparent text-[#B45309]/80'
                             : 'border-transparent text-[#475569] hover:text-[#0F172A]'
                         }`}
                       >
-                        {opt.label}
+                        {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                        <span>{opt.label}</span>
                       </button>
                     );
                   })}
@@ -931,16 +1154,35 @@ export function RoomLobbyView({
               )}
             </div>
 
-            {/* Optional Custom Idea (0 extra AI tokens) */}
+            {/* Optional Custom Idea (Golden Ticket feature) */}
             {isHost ? (
-              <input
-                type="text"
-                maxLength={80}
-                value={matchConfig.customIdea || ''}
-                onChange={(e) => onUpdateConfig?.({ customIdea: e.target.value })}
-                placeholder="Optional custom debate idea (3-12 words)..."
-                className="w-full h-9 rounded-2xl border border-[#E2E8F0] focus:border-[#0284C7] focus:outline-none bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0F172A] placeholder:text-[#94A3B8]"
-              />
+              isGoldRoom ? (
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={matchConfig.customIdea || ''}
+                  onChange={(e) => onUpdateConfig?.({ customIdea: e.target.value })}
+                  placeholder="Optional custom debate idea (3-12 words)..."
+                  className="w-full h-9 rounded-2xl border border-[#E2E8F0] focus:border-[#0284C7] focus:outline-none bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0F172A] placeholder:text-[#94A3B8]"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    tryGoldAction(
+                      { roomTier: 'gold' },
+                      'Custom debate ideas unlock with a Golden Ticket.'
+                    )
+                  }
+                  className="w-full h-9 rounded-2xl border border-dashed border-[#FDE68A] bg-[#FFFBEB]/60 px-3 text-[11.5px] font-bold text-[#B45309] flex items-center justify-between"
+                >
+                  <span>Custom debate idea...</span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-black">
+                    <Lock className="w-3 h-3" />
+                    Golden
+                  </span>
+                </button>
+              )
             ) : matchConfig.customIdea ? (
               <p className="rounded-2xl bg-[#EFF6FF] px-3 py-1.5 text-[11px] font-medium text-[#0369A1] truncate">
                 Idea: {matchConfig.customIdea}
@@ -1029,17 +1271,27 @@ export function RoomLobbyView({
                 style={{ ['--lip-color' as string]: '#0F766E' }}
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>{busyLobbyAction ? 'Starting...' : `Play Solo · ${echoConfig.totalRounds} ${roundsWord}`}</span>
+                <span>
+                  {busyLobbyAction
+                    ? 'Starting...'
+                    : `Play Solo · ${soloEchoRounds} ${soloEchoRoundsWord} (Free)`}
+                </span>
               </button>
               <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={onInvite}
-                  className="h-10 rounded-2xl bg-white border border-[#5EEAD4] text-[#0F766E] text-[12px] font-bold inline-flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" strokeWidth={2.4} />
-                  <span>Invite (2–4)</span>
-                </button>
+                {!isSoloOnlyRoom ? (
+                  <button
+                    type="button"
+                    onClick={onInvite}
+                    className="h-10 rounded-2xl bg-white border border-[#5EEAD4] text-[#0F766E] text-[12px] font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" strokeWidth={2.4} />
+                    <span>{isGoldRoom ? 'Invite (2–4)' : 'Invite Friend'}</span>
+                  </button>
+                ) : (
+                  <span className="h-10 rounded-2xl bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] text-[11px] font-extrabold inline-flex items-center justify-center">
+                    Free Solo · 0 Tickets
+                  </span>
+                )}
                 {onHostCloseRoom ? (
                   <button
                     type="button"
@@ -1070,12 +1322,12 @@ export function RoomLobbyView({
                   {busyLobbyAction
                     ? 'Starting...'
                     : isGuestReady
-                    ? `Start Match · ${echoConfig.totalRounds} ${roundsWord}`
+                    ? `Start Match · ${startMatchCostLabel}`
                     : `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}...`}
                 </span>
               </button>
               <div className="flex items-center justify-center gap-4">
-                {room.participants.length < 4 && (
+                {room.participants.length < echoMaxSeats && (
                   <button
                     type="button"
                     onClick={onInvite}
@@ -1100,15 +1352,28 @@ export function RoomLobbyView({
         ) : isHost ? (
           !oppCard ? (
             <>
-              <button
-                type="button"
-                onClick={onInvite}
-                className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
-                style={{ ['--lip-color' as string]: '#0284C7' }}
-              >
-                <Plus className="w-4 h-4" strokeWidth={2.4} />
-                <span>Invite Friend</span>
-              </button>
+              {isSoloOnlyRoom ? (
+                <button
+                  type="button"
+                  disabled={busyLobbyAction}
+                  onClick={() => onStart(true)}
+                  className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
+                  style={{ ['--lip-color' as string]: '#0284C7' }}
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>{busyLobbyAction ? 'Starting...' : 'Play Solo · Free'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onInvite}
+                  className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
+                  style={{ ['--lip-color' as string]: '#0284C7' }}
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2.4} />
+                  <span>Invite Friend</span>
+                </button>
+              )}
               {onHostCloseRoom && (
                 <button
                   type="button"
@@ -1138,9 +1403,7 @@ export function RoomLobbyView({
                   {busyLobbyAction
                     ? 'Starting...'
                     : isGuestReady
-                    ? isVoxDuel
-                      ? `Start Match · ${matchConfig.totalRounds} ${roundsWord}`
-                      : 'Start Match'
+                    ? `Start Match · ${startMatchCostLabel}`
                     : `Waiting for ${oppCard.displayName} to Ready...`}
                 </span>
               </button>
@@ -1190,6 +1453,11 @@ export function RoomLobbyView({
                 : 'Toggle Ready so the host can start the match.'}
             </p>
           </div>
+        )}
+        {isEchoArena && (
+          <p className="text-[10px] font-semibold text-[#94A3B8] text-center tracking-wide pt-0.5">
+            v41.0
+          </p>
         )}
       </div>
     </div>

@@ -362,3 +362,63 @@ export const voxGhostTapes = table(
   })
 );
 
+// ============================================================================
+// REVISION 41 — SILVER & GOLDEN TICKETS, STARS ORDERS & ATOMIC ECONOMY LEDGER
+// ============================================================================
+
+export const ticketWallets = table('ticket_wallets', {
+  userId: integer('user_id').primaryKey(),
+  silverFreeDaily: integer('silver_free_daily').notNull().default(5),
+  silverBonus: integer('silver_bonus').notNull().default(0),
+  silverRefillDate: text('silver_refill_date').notNull().default(''),
+  goldenTickets: integer('golden_tickets').notNull().default(0),
+  proExpiresAt: integer('pro_expires_at').notNull().default(0),
+  guestJoinsDate: text('guest_joins_date').notNull().default(''),
+  guestJoinsCount: integer('guest_joins_count').notNull().default(0),
+  adsWatchedDate: text('ads_watched_date').notNull().default(''),
+  adsWatchedCount: integer('ads_watched_count').notNull().default(0),
+  lastAdRewardAt: integer('last_ad_reward_at').notNull().default(0),
+  dailyTasksDate: text('daily_tasks_date').notNull().default(''),
+  dailyTasksJson: text('daily_tasks_json').notNull().default('{}'),
+  tasteMilestonesJson: text('taste_milestones_json').notNull().default('{}'),
+  updatedAt: integer('updated_at').notNull().default(0),
+});
+
+export const economyLedger = table(
+  'economy_ledger',
+  {
+    txId: text('tx_id').primaryKey(), // Atomic idempotency key (stars:<chargeId>, ad:<provider>:<tx>, room_debit:...)
+    userId: integer('user_id').notNull(),
+    kind: text('kind').notNull(), // 'stars_purchase' | 'ad_silver' | 'ad_2x_coins' | 'room_debit' | 'daily_task' | 'free_taste_gold' | 'pro_grant'
+    silverDelta: integer('silver_delta').notNull().default(0),
+    goldenDelta: integer('golden_delta').notNull().default(0),
+    coinsDelta: integer('coins_delta').notNull().default(0),
+    starsAmount: integer('stars_amount').notNull().default(0),
+    metaJson: text('meta_json').notNull().default('{}'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    userCreatedIdx: index('idx_economy_ledger_user').on(t.userId, t.createdAt),
+  })
+);
+
+export const starOrders = table(
+  'star_orders',
+  {
+    orderId: text('order_id').primaryKey(),
+    userId: integer('user_id').notNull(),
+    sku: text('sku').notNull(), // 'gold_pack_3' | 'gold_pack_10' | 'academic_pro_30d' | 'streak_freeze_1'
+    starsPrice: integer('stars_price').notNull(),
+    status: text('status').notNull().default('pending'), // 'pending' | 'fulfilled' | 'refunded'
+    telegramChargeId: text('telegram_charge_id'),
+    providerChargeId: text('provider_charge_id'),
+    createdAt: integer('created_at').notNull(),
+    fulfilledAt: integer('fulfilled_at'),
+  },
+  (t) => ({
+    userCreatedIdx: index('idx_star_orders_user').on(t.userId, t.createdAt),
+    chargeIdx: index('idx_star_orders_charge').on(t.telegramChargeId),
+  })
+);
+
+

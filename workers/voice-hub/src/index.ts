@@ -4,6 +4,7 @@
 // - Zero SQLite polling or writes for ICE/SDP signaling
 // - Optional Cloudflare Realtime TURN ephemeral credential minting (keeps secrets server-side)
 import { DurableObject } from 'cloudflare:workers';
+import { AdLedgerDO, constantTimeEqual, derivePostbackTxId, resolveAdInternalSecret } from './adLedger';
 import { EchoRoomDO } from './echoRoom';
 import {
   buildCorsHeaders,
@@ -16,16 +17,24 @@ import {
   type IceServerEntry,
 } from './security';
 
-export { EchoRoomDO };
+export { AdLedgerDO, EchoRoomDO };
 
 export interface Env {
   VOICE_ROOM: DurableObjectNamespace<VoiceRoomDO>;
   ECHO_ROOM: DurableObjectNamespace<EchoRoomDO>;
+  AD_LEDGER: DurableObjectNamespace<AdLedgerDO>;
   ALLOWED_ORIGINS?: string;
   STUN_URLS?: string;
   MAX_ROOM_SOCKETS?: string;
   ROOM_IDLE_ALARM_MS?: string;
   TELEGRAM_BOT_TOKEN?: string;
+  ECHO_SETTLE_SECRET?: string;
+  AUDIT_SIGNING_SECRET?: string;
+  ADSGRAM_POSTBACK_SECRET?: string;
+  MONETAG_POSTBACK_SECRET?: string;
+  AD_POSTBACK_SECRET?: string;
+  AD_INTERNAL_SECRET?: string;
+  ADS_TEST_MODE?: string;
   CF_TURN_KEY_ID?: string;
   CF_TURN_API_TOKEN?: string;
   TURN_URL?: string;
@@ -452,12 +461,117 @@ export default {
         {
           ok: true,
           service: 'premium-academic-voice-hub',
-          version: '1.0.0',
+          version: '41.0',
           hasTurnConfig: Boolean((env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN) || env.TURN_URL),
           authEnforced: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_BOT_TOKEN.length >= 10),
+          adS2sReady: Boolean(env.ADSGRAM_POSTBACK_SECRET || env.MONETAG_POSTBACK_SECRET || env.AD_POSTBACK_SECRET),
         },
         { headers: cors }
       );
+    }
+
+    // Zero-Trust S2S Postback Endpoints for Adsgram & Monetag (external server -> Worker -> AdLedgerDO)
+    if (
+      (url.pathname === '/ads/postback/adsgram' || url.pathname === '/ads/postback/monetag') &&
+      (request.method === 'GET' || request.method === 'POST')
+    ) {
+      const provider = url.pathname.endsWith('/monetag') ? 'monetag' : 'adsgram';
+      const expectedSecret = String(
+        (provider === 'monetag' ? env.MONETAG_POSTBACK_SECRET : env.ADSGRAM_POSTBACK_SECRET) ||
+          env.AD_POSTBACK_SECRET ||
+          ''
+      ).trim();
+      if (!expectedSecret || expectedSecret.length < 16) {
+        return Response.json({ ok: false, error: 'postback_secret_not_configured' }, { status: 503 });
+      }
+
+      let bodyObj: Record<string, unknown> = {};
+      if (request.method === 'POST') {
+        const ct = (request.headers.get('Content-Type') || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          bodyObj = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+        } else if (ct.includes('application/x-www-form-urlencoded')) {
+          const text = await request.text().catch(() => '');
+          const sp = new URLSearchParams(text);
+          for (const [k, v] of sp.entries()) bodyObj[k] = v;
+        }
+      }
+
+      const pick = (...keys: string[]): string => {
+        for (const k of keys) {
+          const q = url.searchParams.get(k);
+          if (q && q.trim()) return q.trim();
+          const b = bodyObj[k];
+          if (typeof b === 'string' && b.trim()) return b.trim();
+          if (typeof b === 'number' && Number.isFinite(b)) return String(b);
+        }
+        return '';
+      };
+
+      const providedSecret =
+        request.headers.get('X-Ad-Postback-Secret')?.trim() || pick('secret', 'token', 'sig', 'key');
+      if (!constantTimeEqual(providedSecret, expectedSecret)) {
+        return Response.json({ ok: false, error: 'unauthorized' }, { status: 403 });
+      }
+
+      const rawUserId = pick('userid', 'user_id', 'userId', 'subid', 'telegram_id', 'tg_id');
+      const userId = normalizeUserId(rawUserId);
+      if (!userId) {
+        return Response.json({ ok: false, error: 'missing_user_id' }, { status: 400 });
+      }
+
+      const rawTx = pick('tx', 'transaction_id', 'record', 'record_id', 'ymid', 'click_id', 'id');
+      const txId = derivePostbackTxId(rawTx, provider, userId, Date.now());
+      const rewardType = pick('reward_type', 'rewardType') === 'double_coins' ? 'double_coins' : 'silver_ticket';
+
+      const stub = env.AD_LEDGER.getByName(`user:${userId}`);
+      const resp = await stub.fetch(
+        new Request('https://ad-ledger.internal/internal/record', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ txId, provider, rewardType }),
+        })
+      );
+      return new Response(resp.body, {
+        status: resp.status,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
+    }
+
+    // Internal S2S Claim Consumption (called exclusively by tgcloud backend with Bearer AD_INTERNAL_SECRET)
+    if (url.pathname === '/ads/consume-claim' && request.method === 'POST') {
+      const expectedInternal = resolveAdInternalSecret(env);
+      const authHeader = String(request.headers.get('Authorization') || '').trim();
+      const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!expectedInternal || !constantTimeEqual(bearer, expectedInternal)) {
+        return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+      }
+
+      const body = (await request.json().catch(() => ({}))) as {
+        userId?: string | number;
+        maxAgeMs?: number;
+        allowTestSandbox?: boolean;
+      };
+      const userId = normalizeUserId(String(body.userId || ''));
+      if (!userId) {
+        return Response.json({ ok: false, error: 'missing_user_id' }, { status: 400 });
+      }
+
+      const stub = env.AD_LEDGER.getByName(`user:${userId}`);
+      const resp = await stub.fetch(
+        new Request('https://ad-ledger.internal/internal/consume', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            maxAgeMs: body.maxAgeMs,
+            allowTestSandbox: Boolean(body.allowTestSandbox),
+          }),
+        })
+      );
+      return new Response(resp.body, {
+        status: resp.status,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
     }
 
     if (url.pathname === '/turn-config') {
@@ -540,6 +654,54 @@ export default {
       doUrl.searchParams.set('uid', uid);
       const stub = env.ECHO_ROOM.getByName(roomCode);
       return stub.fetch(new Request(doUrl.toString(), request));
+    }
+
+    if (url.pathname === '/echo-clip-upload' && request.method === 'POST') {
+      const roomCode = normalizeRoomCode(url.searchParams.get('room'));
+      let uid = normalizeUserId(url.searchParams.get('uid'));
+      if (!roomCode || roomCode.length < 3 || !uid) {
+        return Response.json({ ok: false, error: 'Invalid room or uid' }, { status: 400, headers: cors });
+      }
+      if (originHeader && !allowedOrigin) {
+        return Response.json({ ok: false, error: 'Origin not allowed' }, { status: 403, headers: cors });
+      }
+      if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_BOT_TOKEN.length >= 10) {
+        const initData =
+          request.headers.get('X-Telegram-Init-Data') || url.searchParams.get('initData') || '';
+        const verified = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+        if (!verified.ok || !verified.userId) {
+          return Response.json(
+            { ok: false, error: 'Unauthorized', reason: verified.reason },
+            { status: 401, headers: cors }
+          );
+        }
+        uid = normalizeUserId(verified.userId);
+      }
+      const doUrl = new URL(request.url);
+      doUrl.searchParams.set('room', roomCode);
+      doUrl.searchParams.set('uid', uid);
+      const stub = env.ECHO_ROOM.getByName(roomCode);
+      const resp = await stub.fetch(new Request(doUrl.toString(), request));
+      const headers = new Headers(resp.headers);
+      for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+      return new Response(resp.body, { status: resp.status, headers });
+    }
+
+    if (url.pathname === '/echo-clip' && request.method === 'GET') {
+      const roomCode = normalizeRoomCode(url.searchParams.get('room'));
+      if (!roomCode || roomCode.length < 3) {
+        return Response.json({ ok: false, error: 'Invalid room' }, { status: 400, headers: cors });
+      }
+      if (originHeader && !allowedOrigin) {
+        return Response.json({ ok: false, error: 'Origin not allowed' }, { status: 403, headers: cors });
+      }
+      const doUrl = new URL(request.url);
+      doUrl.searchParams.set('room', roomCode);
+      const stub = env.ECHO_ROOM.getByName(roomCode);
+      const resp = await stub.fetch(new Request(doUrl.toString(), request));
+      const headers = new Headers(resp.headers);
+      for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+      return new Response(resp.body, { status: resp.status, headers });
     }
 
     return Response.json({ ok: false, error: 'Not found' }, { status: 404, headers: cors });

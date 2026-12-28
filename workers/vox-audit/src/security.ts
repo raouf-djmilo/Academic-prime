@@ -273,3 +273,154 @@ export function bytesToBase64(bytes: Uint8Array): string {
   }
   return btoa(binary);
 }
+
+// ============================================================================
+// CRYPTOGRAPHIC HMAC-SHA256 AUDIT PASS VERIFIER & GEMINI AUDIO CIRCUIT BREAKER
+// Strictly prevents clients from ever spoofing Gold tier or draining Gemini Audio.
+// ============================================================================
+
+export type SilentEngineTier = 'silver' | 'gold';
+
+export interface SignedAuditPass {
+  v?: number;
+  roomCode?: string;
+  gameId?: string;
+  tier?: string;
+  maxRounds?: number;
+  hostUserId?: string;
+  allowedUsers?: string[];
+  exp?: number;
+  sig?: string;
+}
+
+export function resolveAuditSigningSecret(env: {
+  AUDIT_SIGNING_SECRET?: string;
+  ECHO_SETTLE_SECRET?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+}): string {
+  const direct = String(env.AUDIT_SIGNING_SECRET || '').trim();
+  if (direct) return direct;
+  const settle = String(env.ECHO_SETTLE_SECRET || '').trim();
+  if (settle) return settle;
+  const bot = String(env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (bot) return `echo-settle-v1:${bot}`;
+  return '';
+}
+
+function canonicalAuditPassMessage(p: SignedAuditPass): string {
+  const allowed = Array.isArray(p.allowedUsers)
+    ? Array.from(new Set(p.allowedUsers.map((u) => String(u || '').trim()).filter(Boolean)))
+        .sort()
+        .join(',')
+    : '';
+  const tier = String(p.tier || '').trim().toLowerCase() === 'gold' ? 'gold' : 'silver';
+  return [
+    'ap1',
+    String(p.roomCode || '').toUpperCase(),
+    String(p.gameId || ''),
+    tier,
+    Math.max(1, Math.min(6, Math.round(Number(p.maxRounds || 3)))),
+    String(p.hostUserId || ''),
+    allowed,
+    Math.round(Number(p.exp || 0)),
+  ].join('|');
+}
+
+export async function verifySignedAuditPass(params: {
+  rawPass: string | null;
+  secret: string;
+  expectedUserId: string;
+  expectedRoomCode?: string;
+  expectedRound?: number;
+  expectedGameId?: string;
+  nowMs?: number;
+}): Promise<{ ok: boolean; tier: SilentEngineTier; maxRounds: number; reason?: string }> {
+  const nowMs = params.nowMs ?? Date.now();
+  const raw = String(params.rawPass || '').trim();
+  if (!raw || !params.secret || params.secret.length < 16) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'missing_pass_or_secret' };
+  }
+  let pass: SignedAuditPass;
+  try {
+    pass = JSON.parse(raw) as SignedAuditPass;
+  } catch {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'malformed_json' };
+  }
+  if (!pass || typeof pass !== 'object') {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'invalid_object' };
+  }
+  const exp = Number(pass.exp || 0);
+  if (!Number.isFinite(exp) || exp <= nowMs || exp > nowMs + 28 * 60_000) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'pass_expired' };
+  }
+  if (
+    params.expectedRoomCode &&
+    String(pass.roomCode || '').toUpperCase() !== String(params.expectedRoomCode).toUpperCase()
+  ) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'room_mismatch' };
+  }
+  if (
+    params.expectedGameId &&
+    String(pass.gameId || '') &&
+    String(pass.gameId || '') !== params.expectedGameId
+  ) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'game_mismatch' };
+  }
+  const allowed = Array.isArray(pass.allowedUsers) ? pass.allowedUsers.map(String) : [];
+  if (params.expectedUserId && (allowed.length === 0 || !allowed.includes(String(params.expectedUserId)))) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'user_not_authorized' };
+  }
+  const maxRounds = Math.max(1, Math.min(6, Math.round(Number(pass.maxRounds || 3))));
+  if (params.expectedRound && Number(params.expectedRound) > maxRounds) {
+    return { ok: false, tier: 'silver', maxRounds, reason: 'round_exceeds_pass' };
+  }
+
+  const providedSig = String(pass.sig || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(providedSig)) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'invalid_sig_format' };
+  }
+
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(params.secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(canonicalAuditPassMessage(pass)));
+  const expectedSig = bytesToHex(new Uint8Array(sigBuf));
+  const valid = await constantTimeEqualHex(providedSig, expectedSig);
+  if (!valid) {
+    return { ok: false, tier: 'silver', maxRounds: 3, reason: 'signature_mismatch' };
+  }
+
+  const tier: SilentEngineTier = String(pass.tier || '').toLowerCase() === 'gold' ? 'gold' : 'silver';
+  return { ok: true, tier, maxRounds };
+}
+
+// Emergency per-user Gemini Audio circuit breaker (48 multimodal audio calls / rolling hour)
+const GEMINI_AUDIO_WINDOW_MS = 60 * 60_000;
+const GEMINI_AUDIO_HOURLY_CAP = 48;
+const geminiAudioBuckets = new Map<string, number[]>();
+
+export function checkGeminiAudioBudget(userId: string, nowMs: number = Date.now()): boolean {
+  const key = userId || 'anon';
+  const prev = geminiAudioBuckets.get(key) || [];
+  const cutoff = nowMs - GEMINI_AUDIO_WINDOW_MS;
+  const recent = prev.filter((ts) => ts > cutoff);
+  if (recent.length >= GEMINI_AUDIO_HOURLY_CAP) {
+    geminiAudioBuckets.set(key, recent);
+    return false;
+  }
+  recent.push(nowMs);
+  geminiAudioBuckets.set(key, recent);
+  if (geminiAudioBuckets.size > 2000) {
+    for (const [k, arr] of geminiAudioBuckets.entries()) {
+      if (arr.length === 0 || arr[arr.length - 1] <= cutoff) {
+        geminiAudioBuckets.delete(k);
+      }
+    }
+  }
+  return true;
+}

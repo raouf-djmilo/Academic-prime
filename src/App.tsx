@@ -76,7 +76,14 @@ import type { FriendRequestItem, GameInvite, GameRoomRecord } from './games/core
 import { isTelegramServerlessLive } from './services/tgServerless';
 import { InviteGlassModal } from './games/ui/InviteGlassModal';
 import { StreakSheet } from './components/StreakSheet';
+import { TicketShopSheet } from './components/TicketShopSheet';
 import { readGamesHubSwrCache } from './games/core/roomClient';
+import {
+  fetchTicketWallet,
+  readTicketWalletCache,
+  type TicketWalletState,
+} from './services/ticketClient';
+import { prewarmAdNetworks } from './services/adWaterfall';
 
 const LessonModal = lazy(() =>
   import('./components/LessonModal').then((m) => ({ default: m.LessonModal }))
@@ -114,6 +121,10 @@ export default function App() {
   const [lessonOpenSeq, setLessonOpenSeq] = useState(0);
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
+  const [ticketShopOpen, setTicketShopOpen] = useState(false);
+  const [ticketWalletState, setTicketWalletState] = useState<TicketWalletState>(() =>
+    readTicketWalletCache()
+  );
   const [justIgnited, setJustIgnited] = useState(false);
   const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
   const [pendingAcceptedRoom, setPendingAcceptedRoom] = useState<GameRoomRecord | null>(null);
@@ -168,6 +179,12 @@ export default function App() {
     });
 
     let cancelled = false;
+    prewarmAdNetworks();
+    fetchTicketWallet()
+      .then((tw) => {
+        if (!cancelled) setTicketWalletState(tw);
+      })
+      .catch(() => {});
     bootstrapTelegramProfile(loadUserStateLocal(initialSeed))
       .then((res) => {
         if (!cancelled && res.synced) {
@@ -654,6 +671,7 @@ export default function App() {
           justIgnited={justIgnited}
           coins={gameHudStats.coins}
           arcadeXp={gameHudStats.arcadeXp}
+          ticketWallet={ticketWalletState.wallet}
           onOpenBandRadar={() => {
             setAutoExpandRadar(true);
             setActiveTab('profile');
@@ -661,6 +679,7 @@ export default function App() {
           onOpenProfile={() => setActiveTab('profile')}
           onOpenStreak={() => setStreakOpen(true)}
           onOpenArena={() => setActiveTab('games')}
+          onOpenTicketShop={() => setTicketShopOpen(true)}
         />
       )}
 
@@ -685,6 +704,9 @@ export default function App() {
                   isVisible={activeTab === 'games'}
                   currentUser={gamesCurrentUser}
                   units={UNIT_MODULES}
+                  ticketWalletState={ticketWalletState}
+                  onTicketWalletUpdated={setTicketWalletState}
+                  onOpenTicketShop={() => setTicketShopOpen(true)}
                   pendingRoomCode={pendingRoomCode}
                   pendingAcceptedRoom={pendingAcceptedRoom}
                   pendingDeepLink={pendingDeepLink}
@@ -855,6 +877,14 @@ export default function App() {
           }
         />
       )}
+
+      <TicketShopSheet
+        isOpen={ticketShopOpen}
+        userId={user.telegramUserId || 'local-learner'}
+        walletState={ticketWalletState}
+        onWalletUpdated={setTicketWalletState}
+        onClose={() => setTicketShopOpen(false)}
+      />
 
       {activeLesson && (() => {
         const order: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];

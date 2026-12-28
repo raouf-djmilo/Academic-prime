@@ -267,7 +267,7 @@ export interface GameInvite {
   createdAt: number;
 }
 
-export type VoxTotalRounds = 1 | 2 | 4 | 6;
+export type VoxTotalRounds = 1 | 2 | 3 | 4 | 6;
 export type VoxRoleMode = 'one_by_one' | 'random';
 export type VoxPaceMode = 'classic' | 'blitz';
 export type VoxLadderMode = 'relaxed' | 'standard' | 'pro';
@@ -288,6 +288,7 @@ export interface VoxDuelMatchConfig {
   ladderMode?: VoxLadderMode;
   topicCategory?: VoxTopicCategory;
   customIdea?: string;
+  roomTier?: 'silver' | 'gold';
   configVersion?: number;
   updatedAt?: number;
   configUpdatedAt?: number;

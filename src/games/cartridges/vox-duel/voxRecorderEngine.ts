@@ -32,6 +32,8 @@ export interface RecorderEngineSnapshot {
 export interface RecorderStartOptions {
   isSolo: boolean;
   maxDurationSec: number;
+  hardMaxDurationSec?: number;
+  preferMp4?: boolean;
   cloneLocalMicTrack: () => MediaStreamTrack | null;
   setListeningClipActive: (active: boolean) => void;
   suspendLocalMicForCapture: () => Promise<void>;
@@ -171,8 +173,10 @@ export function createVoxRecorderEngine(): VoxRecorderEngine {
         cloneLocalMicTrack: () => null,
         preClonedTrack: track,
         preferFreshMic: fresh,
+        preferMp4: opts.preferMp4,
         enablePcmFallback: true,
         maxDurationSec,
+        hardMaxDurationSec: opts.hardMaxDurationSec,
         onError: (msg) => {
           if (mySession !== sessionId) return;
           error = msg;

@@ -14,6 +14,30 @@ export const HLR_SKILL_KEYS = [
   'pace_fluency',
 ];
 
+// Strictly isolated EchoArena pronunciation namespace (never mixed into VoxDuel HLR_SKILL_KEYS)
+export const ECHO_HLR_SKILL_KEYS = [
+  'pron_words',
+  'pron_stress',
+  'pron_rhythm',
+];
+
+export const ALL_HLR_SKILL_KEYS = [...HLR_SKILL_KEYS, ...ECHO_HLR_SKILL_KEYS];
+
+export const ECHO_HLR_SKILL_META = {
+  pron_words: {
+    label: 'Words',
+    tip: 'Speak every word clearly, especially endings.',
+  },
+  pron_stress: {
+    label: 'Stress',
+    tip: 'Highlight key content words with natural pitch.',
+  },
+  pron_rhythm: {
+    label: 'Rhythm',
+    tip: 'Match the native speaker tempo smoothly.',
+  },
+};
+
 export const HLR_SKILL_META = {
   spelling: {
     label: 'Spelling',
@@ -135,7 +159,7 @@ export function normalizeHlrMemory(raw) {
   }
   const clean = {};
   if (!obj || typeof obj !== 'object') return clean;
-  for (const key of HLR_SKILL_KEYS) {
+  for (const key of ALL_HLR_SKILL_KEYS) {
     const e = obj[key];
     if (!e || typeof e !== 'object') continue;
     const rightCount = Math.max(0, Math.round(Number(e.rightCount || 0)));
@@ -155,7 +179,7 @@ export function normalizeHlrMemory(raw) {
  * Immutable update for a single HLR skill outcome.
  */
 export function recordHlrOutcome(memory, skillKey, isCorrect, nowMs = Date.now()) {
-  if (!HLR_SKILL_KEYS.includes(skillKey)) return normalizeHlrMemory(memory);
+  if (!ALL_HLR_SKILL_KEYS.includes(skillKey)) return normalizeHlrMemory(memory);
   const next = normalizeHlrMemory(memory);
   const prev = next[skillKey] || { rightCount: 0, wrongCount: 0, halfLifeHours: 2, lastSeenAt: nowMs };
   const rightCount = prev.rightCount + (isCorrect ? 1 : 0);
@@ -179,12 +203,12 @@ export function applyTurnSkillsToHlr(memory, signals = {}, nowMs = Date.now()) {
   const passed = Array.from(new Set(Array.isArray(signals.passedSkills) ? signals.passedSkills : []));
 
   for (const k of failed) {
-    if (HLR_SKILL_KEYS.includes(k)) {
+    if (ALL_HLR_SKILL_KEYS.includes(k)) {
       next = recordHlrOutcome(next, k, false, nowMs);
     }
   }
   for (const k of passed) {
-    if (HLR_SKILL_KEYS.includes(k) && !failedSet.has(k)) {
+    if (ALL_HLR_SKILL_KEYS.includes(k) && !failedSet.has(k)) {
       next = recordHlrOutcome(next, k, true, nowMs);
     }
   }
@@ -192,19 +216,42 @@ export function applyTurnSkillsToHlr(memory, signals = {}, nowMs = Date.now()) {
 }
 
 /**
+ * Derive one-shot EchoArena HLR signals at match FINISH from average axis scores:
+ *   >= 75 -> passed, < 65 -> failed, 65..74 -> neutral.
+ */
+export function computeEchoHlrSignals(axesAvg = {}) {
+  const failedSkills = [];
+  const passedSkills = [];
+  const pairs = [
+    ['pron_words', Number(axesAvg.pron_words ?? axesAvg.words)],
+    ['pron_stress', Number(axesAvg.pron_stress ?? axesAvg.stress)],
+    ['pron_rhythm', Number(axesAvg.pron_rhythm ?? axesAvg.rhythm)],
+  ];
+  for (const [key, val] of pairs) {
+    if (!Number.isFinite(val)) continue;
+    if (val >= 75) passedSkills.push(key);
+    else if (val < 65) failedSkills.push(key);
+  }
+  return { failedSkills, passedSkills };
+}
+
+/**
  * Pick the weakest skill whose recall probability dropped below threshold (0.65).
- * If none dropped below 0.65 yet, returns null (or falls back when includeHealthy=true).
+ * Defaults to HLR_SKILL_KEYS (VoxDuel) so EchoArena pronunciation keys never leak into VoxDuel.
  */
 export function pickWeakestSkill(memory, nowMs = Date.now(), options = {}) {
   const norm = normalizeHlrMemory(memory);
   const threshold = Number(options.threshold ?? HLR_PARAMS.weakRecallThreshold);
+  const allowedKeys = Array.isArray(options.allowedKeys) && options.allowedKeys.length > 0
+    ? options.allowedKeys
+    : HLR_SKILL_KEYS;
   const candidates = [];
 
-  for (const skillKey of HLR_SKILL_KEYS) {
+  for (const skillKey of allowedKeys) {
     const entry = norm[skillKey];
     if (!entry) continue;
     const pRecall = computeSkillRecall(entry, nowMs);
-    const meta = HLR_SKILL_META[skillKey] || { label: skillKey, tip: '' };
+    const meta = HLR_SKILL_META[skillKey] || ECHO_HLR_SKILL_META[skillKey] || { label: skillKey, tip: '' };
     candidates.push({
       skillKey,
       label: meta.label,

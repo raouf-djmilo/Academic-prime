@@ -19,7 +19,7 @@ export function computeRankTier(arcadeXp) {
   return 'Bronze';
 }
 
-export const ALLOWED_TOTAL_ROUNDS = [1, 2, 4, 6];
+export const ALLOWED_TOTAL_ROUNDS = [1, 2, 3, 4, 6];
 export const ALLOWED_TOPIC_CATEGORIES = [
   'all',
   'Daily Life',
@@ -47,21 +47,23 @@ export function normalizeVoxMatchConfig(raw = {}) {
   return { totalRounds, roleMode, paceMode, ladderMode, topicCategory, customIdea };
 }
 
-export function getMaxSeatsForGame(gameId) {
-  return String(gameId || '').trim() === 'echo-arena' ? 4 : 2;
+export function getMaxSeatsForGame(gameId, roomTier = 'gold') {
+  if (String(gameId || '').trim() !== 'echo-arena') return 2;
+  return String(roomTier || '').trim().toLowerCase() === 'silver' ? 2 : 4;
 }
 
 export function normalizeEchoMatchConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const rNum = Math.round(Number(src.totalRounds));
   const totalRounds = Number.isFinite(rNum) && rNum >= 1 && rNum <= 6 ? rNum : 4;
+  const difficulty = src.difficulty === 'pro' ? 'pro' : 'normal';
   const displayMode =
     src.displayMode === 'scripted' || src.displayMode === 'blind'
       ? src.displayMode
       : 'progressive';
   const accentFilter =
     src.accentFilter === 'US' || src.accentFilter === 'UK' ? src.accentFilter : 'mixed';
-  return { totalRounds, displayMode, accentFilter };
+  return { totalRounds, difficulty, displayMode, accentFilter };
 }
 
 export function computeRoundsMultiplier(totalRounds) {

@@ -28,6 +28,14 @@ import { GhostDuelShell } from './GhostDuelShell';
 import { GhostPickerView } from './GhostPickerView';
 import { PlayerProfileModal } from './PlayerProfileModal';
 import { RoomsTab } from './RoomsTab';
+import { ZeroTicketWallModal } from '../../components/ZeroTicketWallModal';
+import {
+  fetchTicketWallet,
+  mergeWalletPatchIntoCache,
+  readTicketWalletCache,
+  type RoomTier,
+  type TicketWalletState,
+} from '../../services/ticketClient';
 import type {
   FriendPresence,
   FriendRequestItem,
@@ -43,6 +51,9 @@ interface GamesHubProps {
   isVisible?: boolean;
   currentUser: GamePlayerIdentity;
   units: UnitModule[];
+  ticketWalletState?: TicketWalletState;
+  onTicketWalletUpdated?: (next: TicketWalletState) => void;
+  onOpenTicketShop?: () => void;
   pendingRoomCode?: string | null;
   pendingAcceptedRoom?: GameRoomRecord | null;
   pendingDeepLink?: PendingDeepLink | null;
@@ -78,6 +89,9 @@ export function GamesHub({
   isVisible = true,
   currentUser,
   units,
+  ticketWalletState: ticketWalletProp,
+  onTicketWalletUpdated,
+  onOpenTicketShop,
   pendingRoomCode,
   pendingAcceptedRoom = null,
   pendingDeepLink = null,
@@ -129,6 +143,22 @@ export function GamesHub({
   const [busy, setBusy] = useState(false);
   const [confirmCloseTarget, setConfirmCloseTarget] = useState<GameRoomRecord | null>(null);
   const [terminatedMessage, setTerminatedMessage] = useState<string | null>(null);
+  const [localWalletState, setLocalWalletState] = useState<TicketWalletState>(() =>
+    ticketWalletProp || readTicketWalletCache()
+  );
+  const effectiveWalletState = ticketWalletProp || localWalletState;
+  const applyWalletState = useCallback(
+    (next: TicketWalletState) => {
+      setLocalWalletState(next);
+      onTicketWalletUpdated?.(next);
+    },
+    [onTicketWalletUpdated]
+  );
+  const [ticketWall, setTicketWall] = useState<{
+    mode: 'silver_empty' | 'gold_required';
+    reason?: string;
+    pendingGame?: GameManifest;
+  } | null>(null);
   const isMountedRef = useRef(true);
   const noticeTimerRef = useRef<number | null>(null);
   const onGameProfileChangeRef = useRef(onGameProfileChange);
@@ -363,13 +393,32 @@ export function GamesHub({
         return;
       }
 
+      const requestedTier = (initialConfig?.roomTier as RoomTier | undefined) || undefined;
+      const soloOnly = Boolean(initialConfig?.soloOnly);
       const res = await createGameRoom({
         gameId: game.id,
         networkMode: game.networkMode,
         currentUser,
+        roomTier: requestedTier,
+        soloOnly,
         config: initialConfig,
       });
+      if (res.wallet) {
+        applyWalletState(mergeWalletPatchIntoCache(res.wallet));
+      }
       if (!res.ok || !res.room) {
+        if (res.errorCode === 'NO_SILVER_TICKETS') {
+          setTicketWall({ mode: 'silver_empty', pendingGame: game });
+          return;
+        }
+        if (res.errorCode === 'NO_GOLDEN_TICKETS') {
+          setTicketWall({
+            mode: 'gold_required',
+            reason: 'Unlock a Golden Ticket to open a Golden room (2–4 players, 6 rounds, Pro & all accents).',
+            pendingGame: game,
+          });
+          return;
+        }
         showNotice(res.error || 'Please finish or close your active room first.');
         return;
       }
@@ -521,6 +570,8 @@ export function GamesHub({
       {section === 'arena' ? (
         <ArenaTab
           busyAction={busy}
+          ticketWallet={effectiveWalletState.wallet}
+          onOpenTicketShop={onOpenTicketShop}
           onLaunchGame={(g) => launchGame(g, false)}
           onOpenGhostPicker={() => {
             haptics.tap('light');
@@ -735,6 +786,15 @@ export function GamesHub({
             incomingFriendRequests={incomingRequests}
             outgoingFriendRequests={outgoingRequests}
             units={units}
+            ticketWallet={effectiveWalletState.wallet}
+            onWalletPatched={(w) => applyWalletState(mergeWalletPatchIntoCache(w))}
+            onRequestTicketWall={(mode, reason) => {
+              if (mode === 'gold_required' && onOpenTicketShop) {
+                onOpenTicketShop();
+              } else {
+                setTicketWall({ mode, reason });
+              }
+            }}
             onSaveToSrs={onSaveToSrs}
             onRoomUpdated={handleRoomUpdated}
             onFriendsChanged={loadHub}
@@ -793,10 +853,42 @@ export function GamesHub({
             onClose={() => {
               setActiveRoom(null);
               loadHub();
+              fetchTicketWallet().then(applyWalletState).catch(() => {});
             }}
           />
         </VoiceSessionProvider>
       )}
+
+      <ZeroTicketWallModal
+        mode={ticketWall?.mode ?? null}
+        reasonLabel={ticketWall?.reason}
+        userId={currentUser.telegramId}
+        walletState={effectiveWalletState}
+        onWalletUpdated={applyWalletState}
+        onUseGoldenTicket={
+          ticketWall?.pendingGame
+            ? () => {
+                const g = ticketWall.pendingGame!;
+                setTicketWall(null);
+                launchGame(g, false, { roomTier: 'gold' });
+              }
+            : undefined
+        }
+        onPlaySoloFree={
+          ticketWall?.pendingGame
+            ? () => {
+                const g = ticketWall.pendingGame!;
+                setTicketWall(null);
+                launchGame(g, false, { soloOnly: true, soloPractice: true, roomTier: 'silver' });
+              }
+            : undefined
+        }
+        onOpenFullShop={() => {
+          setTicketWall(null);
+          onOpenTicketShop?.();
+        }}
+        onClose={() => setTicketWall(null)}
+      />
     </div>
   );
 }

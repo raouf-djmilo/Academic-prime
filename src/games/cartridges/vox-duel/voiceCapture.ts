@@ -107,6 +107,9 @@ export interface VoiceCaptureResult {
   captureBackend?: 'media_recorder' | 'pcm_wav';
   capturePath?: 'clone' | 'fresh';
   pcmMaxAbs?: number;
+  noiseFloorRms?: number;
+  snrDb?: number;
+  sawAnySampleDelta?: boolean;
 }
 
 export interface EncodedWavResult {
@@ -237,13 +240,14 @@ function isIosOrWebKit(): boolean {
   return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document);
 }
 
-export function pickSupportedAudioMime(): string {
+export function pickSupportedAudioMime(preferMp4 = false): string {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
-    return isIosOrWebKit() ? 'audio/mp4' : 'audio/webm';
+    return preferMp4 || isIosOrWebKit() ? 'audio/mp4' : 'audio/webm';
   }
-  const candidates = isIosOrWebKit()
-    ? ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
-    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+  const candidates =
+    preferMp4 || isIosOrWebKit()
+      ? ['audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
+      : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
   for (const mime of candidates) {
     try {
       if (MediaRecorder.isTypeSupported(mime)) return mime;
@@ -251,7 +255,7 @@ export function pickSupportedAudioMime(): string {
       // ignore unsupported probe
     }
   }
-  return isIosOrWebKit() ? 'audio/mp4' : 'audio/webm';
+  return preferMp4 || isIosOrWebKit() ? 'audio/mp4' : 'audio/webm';
 }
 
 export function isCapturedAudioValid(result: {
@@ -288,6 +292,60 @@ export function computeSpeechSpanSec(
   }
   const rawSpanSec = (lastVoicedAt - firstVoicedAt + VOX_VAD_SAMPLE_MS) / 1000;
   return Number(Math.max(0, Math.min(Math.max(0.5, durationSec), rawSpanSec)).toFixed(2));
+}
+
+export interface AdaptiveSpeechMetrics {
+  noiseFloorRms: number;
+  snrDb: number;
+  voicedMs: number;
+  speechSpanSec: number;
+}
+
+/**
+ * Estimates room noise floor (15th percentile RMS), trims leading/trailing silence above
+ * max(VOX_RMS_SPEECH_THRESHOLD, noiseFloor * 2.4), and returns SNR dB + trimmed speechSpanSec.
+ */
+export function computeAdaptiveSpeechBounds(
+  samples: Array<{ t: number; rms: number; dtMs: number }>,
+  durationSec: number
+): AdaptiveSpeechMetrics {
+  if (!samples || samples.length === 0) {
+    return { noiseFloorRms: 0, snrDb: 0, voicedMs: 0, speechSpanSec: 0 };
+  }
+  const sortedRms = samples.map((s) => Math.max(0, s.rms)).sort((a, b) => a - b);
+  const p15Idx = Math.min(sortedRms.length - 1, Math.floor(sortedRms.length * 0.15));
+  const noiseFloorRms = Math.max(0.002, Math.min(0.06, sortedRms[p15Idx] || 0.002));
+  const threshold = Math.max(VOX_RMS_SPEECH_THRESHOLD, noiseFloorRms * 2.4);
+
+  let firstVoicedAt: number | null = null;
+  let lastVoicedAt: number | null = null;
+  let voicedMs = 0;
+  let voicedSum = 0;
+  let voicedCount = 0;
+
+  for (const s of samples) {
+    if (s.rms >= threshold) {
+      if (firstVoicedAt === null) firstVoicedAt = s.t;
+      lastVoicedAt = s.t;
+      voicedMs += Math.max(10, s.dtMs);
+      voicedSum += s.rms;
+      voicedCount += 1;
+    }
+  }
+
+  const avgSpeechRms = voicedCount > 0 ? voicedSum / voicedCount : 0;
+  const snrDb =
+    avgSpeechRms > 0
+      ? Number(Math.max(0, 20 * Math.log10(avgSpeechRms / Math.max(0.001, noiseFloorRms))).toFixed(1))
+      : 0;
+  const speechSpanSec = computeSpeechSpanSec(firstVoicedAt, lastVoicedAt, durationSec);
+
+  return {
+    noiseFloorRms: Number(noiseFloorRms.toFixed(4)),
+    snrDb,
+    voicedMs: Math.round(voicedMs),
+    speechSpanSec,
+  };
 }
 
 function buildLightAcousticMetrics(
@@ -330,7 +388,9 @@ export async function startVoxVoiceCapture(params: {
   onTick: (snap: VoiceCaptureSnapshot) => void;
   onError?: (message: string) => void;
   preferFreshMic?: boolean;
+  preferMp4?: boolean;
   maxDurationSec?: number;
+  hardMaxDurationSec?: number;
 }): Promise<VoiceCaptureController> {
   const {
     cloneLocalMicTrack,
@@ -339,11 +399,10 @@ export async function startVoxVoiceCapture(params: {
     onTick,
     onError,
     preferFreshMic = false,
+    preferMp4 = false,
   } = params;
-  const maxDurationSec = Math.min(
-    VOX_MAX_RECORD_SEC,
-    Math.max(2, params.maxDurationSec ?? VOX_MAX_RECORD_SEC)
-  );
+  const maxCap = params.hardMaxDurationSec ?? VOX_MAX_RECORD_SEC;
+  const maxDurationSec = Math.min(maxCap, Math.max(2, params.maxDurationSec ?? VOX_MAX_RECORD_SEC));
 
   let stream: MediaStream | null = null;
   let ownedTracks: MediaStreamTrack[] = [];
@@ -451,6 +510,8 @@ export async function startVoxVoiceCapture(params: {
   let pcmFirstVoicedAt: number | null = null;
   let pcmLastVoicedAt: number | null = null;
   let sawAnyPcmData = false;
+  const pcmRmsSamples: Array<{ t: number; rms: number; dtMs: number }> = [];
+  const analyserRmsSamples: Array<{ t: number; rms: number; dtMs: number }> = [];
 
   try {
     const AudioCtxCtor =
@@ -490,6 +551,10 @@ export async function startVoxVoiceCapture(params: {
           }
           const rms = Math.sqrt(sum / len);
           const bufMs = (len / pcmSampleRate) * 1000;
+          const sampleNowMs = Date.now();
+          if (pcmRmsSamples.length < 320) {
+            pcmRmsSamples.push({ t: sampleNowMs, rms, dtMs: bufMs });
+          }
           pcmLatestRms = rms;
           if (localMax > pcmMaxAbs) pcmMaxAbs = localMax;
           if (rms > pcmPeakRms) pcmPeakRms = rms;
@@ -533,7 +598,7 @@ export async function startVoxVoiceCapture(params: {
     pcmProcessorActive = false;
   }
 
-  const preferredMime = pickSupportedAudioMime();
+  const preferredMime = pickSupportedAudioMime(preferMp4);
   let captureBackend: 'media_recorder' | 'pcm_wav' = 'media_recorder';
   let recorder: MediaRecorder | null = null;
   const chunks: Blob[] = [];
@@ -750,6 +815,9 @@ export async function startVoxVoiceCapture(params: {
           : liveLevel * 0.65 + targetLevel * 0.35;
 
       isSpeaking = rms >= VOX_RMS_SPEECH_THRESHOLD;
+      if (analyserRmsSamples.length < 250 && !pcmHealthy) {
+        analyserRmsSamples.push({ t: now, rms, dtMs: VOX_VAD_SAMPLE_MS });
+      }
       if (isSpeaking) {
         if (!pcmHealthy) {
           if (firstVoicedAt === null) firstVoicedAt = now;
@@ -873,21 +941,34 @@ export async function startVoxVoiceCapture(params: {
       ctxStateBeforeClose !== 'running' ||
       (!sawAnySampleDelta && blobSize >= 3500 && durationSec >= 0.55);
 
+    const adaptiveSamples = pcmHealthy ? pcmRmsSamples : sawAnySampleDelta ? analyserRmsSamples : [];
+    const adaptive = adaptiveSamples.length >= 3
+      ? computeAdaptiveSpeechBounds(adaptiveSamples, durationSec)
+      : null;
+
     const finalVoicedMs = pcmHealthy
-      ? Math.round(pcmVoicedMs)
+      ? Math.round(adaptive ? adaptive.voicedMs : pcmVoicedMs)
       : recorderErrored
       ? 0
       : analyserUnreliable
       ? blobSize >= VOX_MIN_AUDIO_BYTES && durationSec >= 0.5
         ? Math.round(durationSec * 1000)
         : 0
+      : adaptive
+      ? adaptive.voicedMs
       : voicedMs;
 
     const speechSpanSec = pcmHealthy
-      ? computeSpeechSpanSec(pcmFirstVoicedAt, pcmLastVoicedAt, durationSec)
+      ? adaptive && adaptive.speechSpanSec > 0
+        ? adaptive.speechSpanSec
+        : computeSpeechSpanSec(pcmFirstVoicedAt, pcmLastVoicedAt, durationSec)
       : analyserUnreliable
       ? Number(durationSec.toFixed(2))
+      : adaptive && adaptive.speechSpanSec > 0
+      ? adaptive.speechSpanSec
       : computeSpeechSpanSec(firstVoicedAt, lastVoicedAt, durationSec);
+
+    const anyLiveSampleDelta = Boolean(pcmHealthy || sawAnySampleDelta);
 
     const finalPcmMaxAbs = pcmMaxAbs;
     const avgVoicedRms = pcmVoicedFrames > 0 ? pcmVoicedRmsSum / pcmVoicedFrames : 0;
@@ -934,6 +1015,9 @@ export async function startVoxVoiceCapture(params: {
       captureBackend,
       capturePath,
       pcmMaxAbs: finalPcmMaxAbs,
+      noiseFloorRms: adaptive?.noiseFloorRms,
+      snrDb: adaptive?.snrDb,
+      sawAnySampleDelta: anyLiveSampleDelta,
     };
   };
 

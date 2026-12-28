@@ -29,6 +29,10 @@ interface TelegramWebApp {
     chooseChatTypes?: Array<'users' | 'bots' | 'groups' | 'channels'>
   ) => void;
   shareMessage?: (msgId: string, callback?: (sent: boolean) => void) => void;
+  openInvoice?: (
+    url: string,
+    callback?: (status: 'paid' | 'cancelled' | 'failed' | 'pending') => void
+  ) => void;
   requestWriteAccess?: (callback?: (granted: boolean) => void) => void;
   onEvent?: (eventType: string, eventHandler: () => void) => void;
   offEvent?: (eventType: string, eventHandler: () => void) => void;
@@ -74,6 +78,33 @@ export function getTelegramWebApp(): TelegramWebApp | undefined {
 export function isTelegramServerlessLive(): boolean {
   const tg = getTelegramWebApp();
   return Boolean(tg?.initData && tg.initData.length > 0 && tg?.Serverless?.call);
+}
+
+/**
+ * Opens an official Telegram Stars (XTR) invoice sheet natively inside Telegram Mini App.
+ */
+export function openTelegramInvoice(
+  invoiceUrl: string
+): Promise<'paid' | 'cancelled' | 'failed' | 'pending' | 'unsupported'> {
+  const tg = getTelegramWebApp();
+  if (!tg?.openInvoice || !invoiceUrl) {
+    return Promise.resolve('unsupported');
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (status: 'paid' | 'cancelled' | 'failed' | 'pending' | 'unsupported') => {
+      if (settled) return;
+      settled = true;
+      resolve(status);
+    };
+    try {
+      tg.openInvoice?.(invoiceUrl, (status) => {
+        done(status || 'failed');
+      });
+    } catch {
+      done('failed');
+    }
+  });
 }
 
 export function initTelegramMiniApp(): void {

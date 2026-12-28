@@ -5,6 +5,7 @@ import { eq, sql } from 'sdk/db';
 import { users, speakingSubmissions, gameRooms, gameProfiles } from '../schema.js';
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
+import { fulfillStarsOrderAtomic } from '../lib/ticketWallet.js';
 import {
   BOT_USERNAME,
   buildDrillKeyboard,
@@ -43,6 +44,48 @@ export default async function (message) {
     { touchStreak: false }
   );
   const safeName = escapeHtml(firstName);
+
+  // Telegram Stars (XTR) Successful Payment Fulfillment (Atomic & Idempotent via economy_ledger)
+  if (message.successful_payment) {
+    const sp = message.successful_payment;
+    const result = await fulfillStarsOrderAtomic(
+      db,
+      {
+        orderId: sp.invoice_payload,
+        userId,
+        telegramChargeId: sp.telegram_payment_charge_id,
+        providerChargeId: sp.provider_payment_charge_id,
+        totalAmount: sp.total_amount,
+        currency: sp.currency,
+      },
+      now
+    );
+    if (result.ok && result.item) {
+      const rewardLine =
+        result.item.proDays > 0
+          ? `<b>Academic PRO</b> is now active for <b>${result.wallet?.proDaysLeft || result.item.proDays} days</b> (Unlimited Golden Rooms, 1.5x Coins &amp; XP, zero ads).`
+          : result.item.goldenTickets > 0
+          ? `<b>+${result.item.goldenTickets} Golden Tickets</b> added to your wallet (Total: <b>${result.wallet?.goldenTickets ?? result.item.goldenTickets}</b>).`
+          : `<b>+${result.item.streakFreezes} Streak Freeze</b> added to protect your study streak.`;
+      await api
+        .sendMessage({
+          chat_id: chatId,
+          text: [
+            `<b>Payment Confirmed (${Number(sp.total_amount || 0)} Stars)</b>`,
+            '',
+            rewardLine,
+            '',
+            'Tap below to return to your Mini App.',
+          ].join('\n'),
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [buildLaunchRow('Open Premium Academic')],
+          },
+        })
+        .catch(() => {});
+    }
+    return;
+  }
 
   // /start — Deep Links (room_CODE / friend_USERID / friends), Onboarding, or Returning User Dashboard
   if (matchCommand(text, 'start')) {

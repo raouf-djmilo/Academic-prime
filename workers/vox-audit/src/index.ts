@@ -5,18 +5,46 @@
 // - SHA-256 Edge Cache deduplication (identical retries cost 0 Gemini tokens)
 // - Supports mode="audit" (<= 360 out tokens, audio-first + tr-first + ql/pw + density caps) and mode="shadow" (<= 80 out tokens)
 import type { VoxAuditEnv } from './env';
-import { DEFAULT_GEMINI_MODEL, runGeminiEchoAudit, runGeminiShadowCheck, runGeminiTurnAudit } from './gemini';
+import {
+  DEFAULT_GEMINI_MODEL,
+  runGeminiEchoAudit,
+  runGeminiMatchSummary,
+  runGeminiShadowArenaAudit,
+  runGeminiShadowCheck,
+  runGeminiTurnAudit,
+} from './gemini';
+import echoClipsPrivateJson from './echoClipsPrivate.json';
+
+interface PrivateEchoClipRecord {
+  clipId: string;
+  sentenceId: string;
+  accent: string;
+  level: number;
+  durationSec: number;
+  text: string;
+  hardWords: string[];
+  targetPhonemes: string[];
+  topic: string;
+}
+
+const ECHO_PRIVATE_CLIPS = new Map<string, PrivateEchoClipRecord>(
+  ((echoClipsPrivateJson as { clips?: PrivateEchoClipRecord[] }).clips || []).map((c) => [c.clipId, c])
+);
 import {
   DEFAULT_MAX_AUDIO_BYTES,
   DEFAULT_MAX_AUDIO_SEC,
   buildCorsHeaders,
+  checkGeminiAudioBudget,
   checkPerUserRateLimit,
   isAllowedAudioMime,
   normalizeAudioMime,
+  resolveAuditSigningSecret,
   resolveCorsOrigin,
   sha256Hex,
   validateAudioBounds,
+  verifySignedAuditPass,
   verifyTelegramInitData,
+  type SilentEngineTier,
 } from './security';
 
 const CACHE_TTL_SEC = 1800; // 30 min exact-retry dedup cache
@@ -54,7 +82,9 @@ export default {
         {
           ok: true,
           service: 'premium-academic-vox-audit',
-          version: '38.0',
+          version: '41.0',
+          whisperAi: Boolean(env.AI),
+          tieredEngine: true,
           thinkingMode: 'minimal',
           audioFirst: true,
           telemetry: true,
@@ -69,6 +99,79 @@ export default {
         200,
         corsHeaders
       );
+    }
+
+    // Match-End Tiny Text-Only Coach Summary (~150 tokens, ZERO audio)
+    if (request.method === 'POST' && url.pathname === '/match-summary') {
+      if (!env.GEMINI_API_KEY || !env.TELEGRAM_BOT_TOKEN) {
+        return jsonWithCors({ ok: false, error: 'Audit worker secrets not configured' }, 503, corsHeaders);
+      }
+      const initData = request.headers.get('X-Telegram-Init-Data') || '';
+      const auth = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+      if (!auth.ok || !auth.userId) {
+        return jsonWithCors({ ok: false, error: 'Unauthorized', reason: auth.reason }, 401, corsHeaders);
+      }
+      if (!checkPerUserRateLimit(auth.userId)) {
+        return jsonWithCors({ ok: false, error: 'Rate limit exceeded.' }, 429, corsHeaders);
+      }
+      let body: Record<string, unknown>;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return jsonWithCors({ ok: false, error: 'Invalid JSON body' }, 400, corsHeaders);
+      }
+      const gameId = String(body.gameId || 'echo-arena').slice(0, 24);
+      const avgScore = Math.max(0, Math.min(100, Math.round(Number(body.avgScore || 0))));
+      const weakestAxis = String(body.weakestAxis || '').slice(0, 24);
+      const topErrorCategory = String(body.topErrorCategory || '').slice(0, 24);
+      const roundsCount = Math.max(1, Math.min(6, Math.round(Number(body.roundsCount || 1))));
+      const missedWords = Array.isArray(body.missedWords)
+        ? body.missedWords.map((w) => String(w || '').slice(0, 24)).filter(Boolean).slice(0, 6)
+        : [];
+
+      const digest = await sha256Hex([
+        'match-summary-v41',
+        gameId,
+        String(avgScore),
+        weakestAxis,
+        topErrorCategory,
+        String(roundsCount),
+        missedWords.join(','),
+      ]);
+      const cache = caches.default;
+      const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v41/summary/${digest}`, { method: 'GET' });
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        return new Response(await cached.text(), {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'HIT' },
+        });
+      }
+
+      const out = await runGeminiMatchSummary({
+        apiKey: env.GEMINI_API_KEY,
+        model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+        gameId,
+        avgScore,
+        weakestAxis,
+        missedWords,
+        topErrorCategory,
+        roundsCount,
+      });
+      const payload = JSON.stringify(out);
+      ctx.waitUntil(
+        cache.put(
+          cacheKey,
+          new Response(payload, {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SEC}` },
+          })
+        )
+      );
+      return new Response(payload, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'MISS' },
+      });
     }
 
     if (request.method !== 'POST' || url.pathname !== '/audit-turn') {
@@ -106,7 +209,14 @@ export default {
     const maxSec = Number(env.MAX_AUDIO_SEC || DEFAULT_MAX_AUDIO_SEC) || DEFAULT_MAX_AUDIO_SEC;
 
     const rawMode = String(form.get('mode') || 'audit').trim().toLowerCase();
-    const mode = rawMode === 'shadow' ? 'shadow' : rawMode === 'echo' ? 'echo' : 'audit';
+    const mode =
+      rawMode === 'shadow'
+        ? 'shadow'
+        : rawMode === 'shadow-arena'
+        ? 'shadow-arena'
+        : rawMode === 'echo'
+        ? 'echo'
+        : 'audit';
     const durationSec = Math.max(0, Number(form.get('durationSec') || 0));
 
     let audioBytes: Uint8Array | null = null;
@@ -127,14 +237,146 @@ export default {
       }
     }
 
-    const bounds = validateAudioBounds(audioBytes ? audioBytes.byteLength : 0, durationSec, maxBytes, maxSec);
+    const effectiveMaxSec = mode === 'shadow-arena' ? Math.max(maxSec, 14) : maxSec;
+    const bounds = validateAudioBounds(audioBytes ? audioBytes.byteLength : 0, durationSec, maxBytes, effectiveMaxSec);
     if (!bounds.ok) {
       return jsonWithCors({ ok: false, error: bounds.reason || 'Audio out of bounds' }, bounds.status || 400, corsHeaders);
     }
 
     const roomCode = String(form.get('roomCode') || '').trim().slice(0, 32);
     const round = String(form.get('round') || '1').trim().slice(0, 8);
+    const roundNum = Math.max(1, Math.min(6, Math.round(Number(round || 1))));
     const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+
+    // Zero-Trust Cryptographic Audit Pass Verification (NEVER trust any client-claimed tier!)
+    const rawAuditPass = form.get('auditPass');
+    const signingSecret = resolveAuditSigningSecret(env);
+    const passCheck = await verifySignedAuditPass({
+      rawPass: typeof rawAuditPass === 'string' ? rawAuditPass : null,
+      secret: signingSecret,
+      expectedUserId: auth.userId,
+      expectedRoomCode: roomCode || undefined,
+      expectedRound: roundNum,
+      expectedGameId: mode === 'shadow-arena' ? 'echo-arena' : mode === 'audit' ? 'vox-duel' : undefined,
+    });
+    let engineTier: SilentEngineTier = passCheck.ok && passCheck.tier === 'gold' ? 'gold' : 'silver';
+    // Emergency per-user Gemini Audio budget firewall (gracefully drops to silent Silver if tripped)
+    if (engineTier === 'gold' && !checkGeminiAudioBudget(auth.userId)) {
+      console.log(JSON.stringify({ event: 'gemini_audio_circuit_breaker', uid: auth.userId, roomCode }));
+      engineTier = 'silver';
+    }
+
+    // EchoArena v2 hybrid grading (`shadow-arena`): server-side reference lookup in bundled clips-private.json
+    // Words (35%) & Rhythm (15%) computed deterministically; Sounds (30%), Stress (20%) & wordTips from Gemini.
+    if (mode === 'shadow-arena') {
+      const clipId = String(form.get('clipId') || '').trim().slice(0, 32);
+      const refClip = ECHO_PRIVATE_CLIPS.get(clipId);
+      const voicedMs = Math.max(0, Number(form.get('voicedMs') || 0));
+      const sawDeltaRaw = form.get('sawAnySampleDelta');
+      const clientMeterReliable = sawDeltaRaw === null || String(sawDeltaRaw) !== '0';
+
+      if (!refClip) {
+        return jsonWithCors({ ok: false, error: 'Unknown clipId' }, 400, corsHeaders);
+      }
+      if (!audioBytes || audioBytes.byteLength < 1024 || (clientMeterReliable && voicedMs > 0 && voicedMs < 350)) {
+        return jsonWithCors(
+          {
+            ok: true,
+            mode: 'shadow-arena',
+            clipId,
+            axesGraded: false,
+            tr: '',
+            heardText: '',
+            detectedLang: '',
+            asrEngine: 'local-gate',
+            rejectReason: 'no_speech',
+            wa: 0,
+            pc: 0,
+            si: 0,
+            rp: 0,
+            overall: 0,
+            pw: [],
+            wordTips: [],
+            nt: 'No clear speech detected — speak clearly after tapping Speak.',
+            nonEnglish: false,
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      const digest = await sha256Hex(['shadow-arena-v41', engineTier, clipId, audioBytes]);
+      const cache = caches.default;
+      const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v41/shadow-arena/${digest}`, { method: 'GET' });
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const body = await cached.text();
+        return new Response(body, {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'HIT', 'X-Audit-Ms': String(Date.now() - startedAt) },
+        });
+      }
+
+      const res = await runGeminiShadowArenaAudit({
+        ai: env.AI,
+        engineTier,
+        apiKey: env.GEMINI_API_KEY,
+        model,
+        targetText: refClip.text,
+        refDurationSec: refClip.durationSec,
+        spokenDurationSec: durationSec,
+        accent: refClip.accent,
+        targetPhonemes: refClip.targetPhonemes.join(', '),
+        audioBytes,
+        audioMime,
+      });
+
+      if (!res.ok || !res.result) {
+        console.log(JSON.stringify({ event: 'shadow_arena_error', clipId, status: res.status, code: res.code, detail: res.rawDetail }));
+        return jsonWithCors(
+          {
+            ok: false,
+            code: res.code || 'ERR_NET',
+            error: res.error || 'Grading service temporarily unavailable.',
+            referenceText: refClip.text,
+          },
+          res.status,
+          corsHeaders
+        );
+      }
+
+      // Telemetry logged strictly to Cloudflare server logs — NEVER exposed to the player UI!
+      console.log(
+        JSON.stringify({
+          event: 'shadow_arena_ok',
+          uid: auth.userId,
+          roomCode,
+          round: roundNum,
+          clipId,
+          enginePath: res.enginePath || 'silver_whisper',
+          overall: res.result.overall,
+          ms: Date.now() - startedAt,
+        })
+      );
+
+      const payload = JSON.stringify({
+        ok: true,
+        mode: 'shadow-arena',
+        clipId,
+        referenceText: refClip.text,
+        ...res.result,
+      });
+      const cacheResp = new Response(payload, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SEC}` },
+      });
+      ctx.waitUntil(cache.put(cacheKey, cacheResp.clone()));
+
+      return new Response(payload, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'MISS', 'X-Audit-Ms': String(Date.now() - startedAt) },
+      });
+    }
 
     // EchoArena 4-axis pronunciation micro-mode (<= 110 output tokens, audio-first)
     if (mode === 'echo') {
@@ -341,7 +583,8 @@ export default {
       : null;
 
     const digest = await sha256Hex([
-      'audit',
+      'audit-v41',
+      engineTier,
       role,
       topicId || topicTitle.toLowerCase(),
       writtenText.toLowerCase(),
@@ -353,7 +596,7 @@ export default {
       audioBytes || new Uint8Array(0),
     ]);
     const cache = caches.default;
-    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v37/audit/${digest}`, { method: 'GET' });
+    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v41/audit/${digest}`, { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
       const body = await cached.text();
@@ -369,6 +612,8 @@ export default {
     }
 
     const auditRes = await runGeminiTurnAudit({
+      ai: env.AI,
+      engineTier,
       apiKey: env.GEMINI_API_KEY,
       model,
       role,

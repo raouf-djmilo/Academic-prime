@@ -12,8 +12,8 @@ import type {
 import { getActiveTopicPool, pickFirstAskerUserId, pickRoundTopic } from './topicDeck';
 import type { TopicCard } from './types';
 
-export const ALLOWED_VOX_ROUNDS: VoxTotalRounds[] = [1, 2, 4, 6];
-export const ALLOWED_SOLO_ROUNDS: VoxTotalRounds[] = [1, 2, 4];
+export const ALLOWED_VOX_ROUNDS: VoxTotalRounds[] = [1, 2, 3, 4, 6];
+export const ALLOWED_SOLO_ROUNDS: VoxTotalRounds[] = [1, 2, 3];
 export const TOPIC_CATEGORY_OPTIONS: Array<{ id: VoxTopicCategory; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'Daily Life', label: 'Daily' },
@@ -39,7 +39,7 @@ export function normalizeVoxMatchConfig(
   const src = raw && typeof raw === 'object' ? raw : {};
   const rNum = Number(src.totalRounds);
   const totalRounds: VoxTotalRounds =
-    rNum === 1 || rNum === 2 || rNum === 4 || rNum === 6 ? rNum : 2;
+    rNum === 1 || rNum === 2 || rNum === 3 || rNum === 4 || rNum === 6 ? rNum : 2;
   const roleMode: VoxRoleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
   const paceMode: VoxPaceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
   const ladderMode: VoxLadderMode =

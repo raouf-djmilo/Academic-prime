@@ -568,7 +568,7 @@ export function GamesHub({
       </div>
 
       {notice && (
-        <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3.5 py-2.5 text-xs font-extrabold text-[#0369A1]">
+        <div className="rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-slate-700">
           {notice}
         </div>
       )}
@@ -576,8 +576,6 @@ export function GamesHub({
       {section === 'arena' ? (
         <ArenaTab
           busyAction={busy}
-          ticketWallet={effectiveWalletState.wallet}
-          onOpenTicketShop={onOpenTicketShop}
           onLaunchGame={(g) => launchGame(g, false)}
           onOpenGhostPicker={() => {
             haptics.tap('light');
@@ -769,7 +767,7 @@ export function GamesHub({
                   haptics.tap('light');
                   setTerminatedMessage(null);
                 }}
-                className="w-full h-[50px] text-[14.5px] font-black text-[#0284C7] active:bg-[#F0F9FF]"
+                className="w-full h-[50px] text-[14px] font-semibold text-[#0F8B7D] active:bg-slate-50"
               >
                 Got It
               </button>

@@ -1858,11 +1858,13 @@ async function main(): Promise<void> {
     }
   );
   assert.equal(recomputeCheck.ch?.cleared, false, 'Challenge bonus must be stripped on gibberish turn');
+  const arenaTabCode = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/ArenaTab.tsx'), 'utf8'));
   assert.ok(
     recomputeCheck.sc <= 55 &&
       verdictSrc.includes('tactile-25d') &&
-      fs.readFileSync(path.join(ROOT, 'src/games/ui/ArenaTab.tsx'), 'utf8').includes('tactile-25d'),
-    'Rev 59 must keep gibberish capped, recompute longPauses cleanly, and unify tactile CTAs on RoundVerdictView & ArenaTab'
+      !arenaTabCode.includes('tactile-25d') &&
+      arenaTabCode.includes('active:scale-[0.98]'),
+    'v41.2 must keep gibberish capped, recompute longPauses cleanly, and enforce flat minimal CTAs on ArenaTab (HEAVY_3D_HITS=0)'
   );
 
   // Strict TOTAL_EMOJIS: 0 across all new & touched Revision 31 files

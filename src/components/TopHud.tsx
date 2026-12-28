@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Crown, Ticket } from 'lucide-react';
+import { Crown, Plus, Ticket } from 'lucide-react';
 import { StreakFlameState, UserProgressState } from '../types/ielts';
 import { Coin3DIcon, StreakFlame3DIcon, XpBolt3DIcon } from './GameHudIcons';
 import { haptics } from '../services/tgServerless';
@@ -47,7 +47,7 @@ export function TopHud({
 
   const streakTextClass =
     visualFlameState === 'lit'
-      ? 'text-[#C2410C]'
+      ? 'text-[#A16207]'
       : visualFlameState === 'at_risk'
       ? 'text-[#B45309]'
       : visualFlameState === 'pending'
@@ -57,7 +57,7 @@ export function TopHud({
   return (
     <header className="sticky top-0 z-30 pt-safe pb-1 top-hud-fade pointer-events-none">
       <div className="max-w-5xl mx-auto px-3.5 h-[52px] flex items-center justify-between gap-2">
-        {/* Left: Avatar + Compact Band Pill */}
+        {/* Left: Avatar + Compact Band Pill + Tickets Pill */}
         <div className="flex items-center gap-1.5 shrink-0 pointer-events-auto min-w-0">
           <button
             type="button"
@@ -65,10 +65,10 @@ export function TopHud({
               haptics.tap('light');
               onOpenProfile();
             }}
-            className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[36px] h-[36px] p-[2px] flex items-center justify-center overflow-hidden shrink-0"
+            className="liquid-glass-bar liquid-glass-circle liquid-glass-press w-[36px] h-[36px] p-[2px] flex items-center justify-center overflow-hidden shrink-0 border border-slate-200/80"
             aria-label="Open learner profile"
           >
-            <span className="relative z-10 w-full h-full rounded-full overflow-hidden border border-white/90 bg-[#E8F3FC] flex items-center justify-center">
+            <span className="relative z-10 w-full h-full rounded-full overflow-hidden border border-white/90 bg-slate-100 flex items-center justify-center">
               {showPhoto ? (
                 <img
                   src={user.photoUrl}
@@ -77,7 +77,7 @@ export function TopHud({
                   onError={() => setAvatarBroken(true)}
                 />
               ) : (
-                <span className="text-[12px] font-black text-[#0284C7] leading-none">
+                <span className="text-[12px] font-bold text-slate-700 leading-none">
                   {(user.displayName || 'L').slice(0, 1).toUpperCase()}
                 </span>
               )}
@@ -90,16 +90,16 @@ export function TopHud({
               haptics.tap('light');
               onOpenBandRadar();
             }}
-            className="liquid-glass-bar liquid-glass-press h-[36px] px-2 flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="liquid-glass-bar liquid-glass-press h-[36px] px-2.5 flex items-center gap-1 whitespace-nowrap shrink-0 border border-slate-200/80"
             title={`Target Band: ${user.targetBand.toFixed(1)}`}
           >
             <span className="relative z-10 flex items-center gap-1">
-              <span className="text-[9px] font-black text-[#0284C7] uppercase tracking-wider leading-none">
+              <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider leading-none">
                 Band
               </span>
               <span
-                className={`font-black num-tabular leading-none ${
-                  bandStatus.calibrated ? 'text-[11.5px] text-[#0284C7]' : 'text-[10px] text-[#475569]'
+                className={`font-bold num-tabular leading-none ${
+                  bandStatus.calibrated ? 'text-[11.5px] text-[#0F8B7D]' : 'text-[10.5px] text-slate-600'
                 }`}
               >
                 {bandStatus.label}
@@ -114,35 +114,36 @@ export function TopHud({
                 haptics.tap('light');
                 onOpenTicketShop();
               }}
-              className="liquid-glass-bar liquid-glass-press h-[36px] px-2 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="liquid-glass-bar liquid-glass-press h-[36px] px-2.5 flex items-center gap-1.5 whitespace-nowrap shrink-0 border border-slate-200/80"
               title="Arena Tickets & Shop"
               aria-label="Open Arena Tickets"
             >
               {ticketWallet.isPro ? (
-                <span className="relative z-10 inline-flex items-center gap-1 text-[11px] font-black text-[#B45309]">
-                  <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.3} />
+                <span className="relative z-10 inline-flex items-center gap-1 text-[11px] font-bold text-[#A16207]">
+                  <Crown className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />
                   <span>PRO</span>
                 </span>
               ) : (
                 <span className="relative z-10 inline-flex items-center gap-1.5 num-tabular">
-                  <span className="inline-flex items-center gap-0.5 text-[11px] font-black text-[#334155]">
-                    <Ticket className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2.2} />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                    <Ticket className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
                     <span>{ticketWallet.silverTotal}</span>
                   </span>
-                  <span className="w-px h-3 bg-slate-900/10" aria-hidden="true" />
-                  <span className="inline-flex items-center gap-0.5 text-[11px] font-black text-[#B45309]">
-                    <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.2} />
+                  <span className="w-px h-3 bg-slate-200" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#A16207]">
+                    <Crown className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />
                     <span>{ticketWallet.goldenTickets}</span>
                   </span>
+                  <Plus className="w-3 h-3 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                 </span>
               )}
             </button>
           )}
         </div>
 
-        {/* Right: Unified 3D Glass Stats Pill [ Coin3D | XpBolt3D | Streak3D ] */}
+        {/* Right: Unified Stats Pill [ Coins | XP | Streak ] */}
         <div
-          className="liquid-glass-bar pointer-events-auto h-[36px] px-2.5 flex items-center gap-2 shrink-0"
+          className="liquid-glass-bar pointer-events-auto h-[36px] px-2.5 flex items-center gap-2 shrink-0 border border-slate-200/80"
           role="group"
           aria-label="Coins, Arcade XP, and daily study streak"
         >
@@ -156,13 +157,13 @@ export function TopHud({
             title="Coins"
             aria-label={`${coins} Coins`}
           >
-            <Coin3DIcon size={17} />
-            <span className="text-[12px] font-black text-[#0F172A] num-tabular leading-none">
+            <Coin3DIcon size={16} />
+            <span className="text-[12px] font-bold text-slate-800 num-tabular leading-none">
               {coins}
             </span>
           </button>
 
-          <span className="relative z-10 w-px h-3.5 bg-slate-900/10 shrink-0" aria-hidden="true" />
+          <span className="relative z-10 w-px h-3.5 bg-slate-200 shrink-0" aria-hidden="true" />
 
           <button
             type="button"
@@ -174,13 +175,13 @@ export function TopHud({
             title="Arcade XP"
             aria-label={`${arcadeXp} Arcade XP`}
           >
-            <XpBolt3DIcon size={17} />
-            <span className="text-[12px] font-black text-[#0284C7] num-tabular leading-none">
+            <XpBolt3DIcon size={16} />
+            <span className="text-[12px] font-bold text-[#0F8B7D] num-tabular leading-none">
               {arcadeXp}
             </span>
           </button>
 
-          <span className="relative z-10 w-px h-3.5 bg-slate-900/10 shrink-0" aria-hidden="true" />
+          <span className="relative z-10 w-px h-3.5 bg-slate-200 shrink-0" aria-hidden="true" />
 
           <button
             type="button"
@@ -192,8 +193,8 @@ export function TopHud({
             title="Daily study streak & reminders"
             aria-label={`Daily streak ${user.streakDays} days`}
           >
-            <StreakFlame3DIcon state={visualFlameState} size={17} justIgnited={justIgnited} />
-            <span className="text-[12px] font-black num-tabular leading-none">
+            <StreakFlame3DIcon state={visualFlameState} size={16} justIgnited={justIgnited} />
+            <span className="text-[12px] font-bold num-tabular leading-none">
               {user.streakDays}
             </span>
           </button>

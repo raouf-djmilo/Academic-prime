@@ -289,22 +289,12 @@ export function RoomLobbyView({
       <div className="space-y-2.5">
         {/* Non-VoxDuel / Non-EchoArena Match Banner */}
         {!isVoxDuel && !isEchoArena && (
-          <section
-            className="tactile-25d rounded-3xl px-4 py-2.5 text-center space-y-0.5"
-            style={{
-              backgroundColor: manifest?.accentBg || '#F0F9FF',
-              borderColor: manifest?.accentColor || '#0EA5E9',
-              ['--lip-color' as string]: manifest?.accentLip || '#0284C7',
-            }}
-          >
-            <p
-              className="text-[10px] font-extrabold uppercase tracking-wider"
-              style={{ color: manifest?.accentLip || '#0284C7' }}
-            >
+          <section className="rounded-3xl bg-white border border-slate-200 px-4 py-2.5 text-center space-y-0.5">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
               {manifest ? formatModeLabel(manifest.networkMode) : 'Turn-Based'} · Room {room.roomCode}
             </p>
-            <h2 className="text-[17px] font-black text-[#0F172A] leading-tight">{bannerTitle}</h2>
-            <p className="text-[11px] font-bold text-[#475569] leading-snug max-w-sm mx-auto line-clamp-2">
+            <h2 className="text-[17px] font-bold text-[#0F172A] leading-tight">{bannerTitle}</h2>
+            <p className="text-[11px] font-normal text-slate-500 leading-snug max-w-sm mx-auto line-clamp-2">
               {manifest?.purpose || 'Invite a friend from Telegram to play together in real time.'}
             </p>
           </section>
@@ -344,12 +334,12 @@ export function RoomLobbyView({
                           );
                         }
                       }}
-                      className="min-h-[82px] rounded-2xl border border-dashed border-[#FDE68A] bg-[#FFFBEB]/55 p-2.5 flex flex-col items-center justify-center gap-1 text-center"
+                      className="min-h-[82px] rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 hover:bg-slate-100/70 p-2.5 flex flex-col items-center justify-center gap-1 text-center transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-white border border-[#FDE68A] flex items-center justify-center text-[#D97706]">
-                        <Lock className="w-3.5 h-3.5" strokeWidth={2.3} />
+                      <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-400">
+                        <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </div>
-                      <span className="text-[10.5px] font-extrabold text-[#B45309]">
+                      <span className="text-[10.5px] font-semibold text-slate-400">
                         {isHost ? 'Golden · 4P Squad' : 'Golden Seat'}
                       </span>
                     </button>
@@ -361,12 +351,12 @@ export function RoomLobbyView({
                       key={`empty-${seatIdx}`}
                       type="button"
                       onClick={onInvite}
-                      className="min-h-[82px] rounded-2xl border border-dashed border-[#5EEAD4] bg-[#F0FDFA]/60 hover:bg-[#F0FDFA] p-2.5 flex flex-col items-center justify-center gap-1 transition-colors"
+                      className="min-h-[82px] rounded-2xl border border-dashed border-teal-200 bg-teal-50/40 hover:bg-teal-50/80 p-2.5 flex flex-col items-center justify-center gap-1 transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-full bg-white border border-[#99F6E4] flex items-center justify-center text-[#0D9488]">
-                        <Plus className="w-4 h-4" strokeWidth={2.4} />
+                      <div className="w-8 h-8 rounded-full bg-white border border-teal-200 flex items-center justify-center text-[#0F8B7D]">
+                        <Plus className="w-4 h-4" strokeWidth={1.75} />
                       </div>
-                      <span className="text-[11px] font-bold text-[#0F766E]">Invite Player</span>
+                      <span className="text-[11px] font-semibold text-[#0F766E]">Invite Player</span>
                     </button>
                   );
                 }
@@ -436,7 +426,7 @@ export function RoomLobbyView({
                         aria-label={`Remove ${card.displayName}`}
                         title={`Remove ${card.displayName}`}
                       >
-                        <UserX className="w-3.5 h-3.5" strokeWidth={2} />
+                        <UserX className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     )}
                   </div>
@@ -456,10 +446,10 @@ export function RoomLobbyView({
         {!isEchoArena && (
         <section className={`rounded-3xl bg-white border border-[#E2E8F0] ${isVoxDuel ? 'px-4 py-3' : 'p-4'}`}>
           {isVoxDuel && (
-            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#F1F5F9]">
+            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
               <p className="text-[12.5px] font-semibold text-[#0F172A] truncate">{bannerTitle}</p>
-              <span className="text-[11px] font-semibold text-[#B45309] inline-flex items-center gap-1 num-tabular shrink-0">
-                <Trophy className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={1.9} />+{estWinTokens} Coins
+              <span className="text-[11px] font-semibold text-[#A16207] inline-flex items-center gap-1 num-tabular shrink-0">
+                <Trophy className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />+{estWinTokens} Coins
               </span>
             </div>
           )}
@@ -500,7 +490,7 @@ export function RoomLobbyView({
                       </span>
                     </div>
                   )}
-                  <span className="inline-flex items-center h-5 px-2 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[9.5px] font-extrabold text-[#0369A1]">
+                  <span className="inline-flex items-center h-5 px-2 rounded-full bg-slate-100 border border-slate-200 text-[9.5px] font-semibold text-slate-600">
                     Room Host
                   </span>
                 </>
@@ -587,7 +577,7 @@ export function RoomLobbyView({
                       className="h-5 px-2 rounded-full bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#DC2626] hover:border-[#FECACA] text-[9.5px] font-bold inline-flex items-center gap-1 transition-colors"
                       aria-label={`Remove ${oppCard.displayName}`}
                     >
-                      <UserX className="w-2.5 h-2.5" strokeWidth={2} />
+                      <UserX className="w-2.5 h-2.5" strokeWidth={1.75} />
                       <span>Remove</span>
                     </button>
                   )}
@@ -604,18 +594,18 @@ export function RoomLobbyView({
                             onAddFriend(oppCard.userId);
                           }
                         }}
-                        className={`h-5 px-2 rounded-full text-[9.5px] font-extrabold border inline-flex items-center gap-1 transition-colors ${
+                        className={`h-5 px-2 rounded-full text-[9.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
                           opponentFriendState === 'sent'
-                            ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                            ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
                             : opponentFriendState === 'incoming'
-                            ? 'bg-[#0EA5E9] border-[#0284C7] text-white'
-                            : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#0369A1] hover:bg-[#F0F9FF]'
+                            ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
                         {opponentFriendState === 'sent' ? (
-                          <Check className="w-2.5 h-2.5" strokeWidth={2.8} />
+                          <Check className="w-2.5 h-2.5" strokeWidth={1.75} />
                         ) : (
-                          <UserPlus className="w-2.5 h-2.5" />
+                          <UserPlus className="w-2.5 h-2.5" strokeWidth={1.75} />
                         )}
                         <span>
                           {opponentFriendState === 'sent'
@@ -636,12 +626,12 @@ export function RoomLobbyView({
                   <div
                     className={`${
                       isVoxDuel ? 'w-11 h-11' : 'w-14 h-14'
-                    } rounded-full border-2 border-dashed border-[#7DD3FC] bg-[#F0F9FF] group-hover:bg-[#E0F2FE] flex items-center justify-center text-[#0284C7] transition-colors`}
+                    } rounded-full border border-dashed border-slate-300 bg-slate-50 group-hover:bg-teal-50/60 group-hover:border-teal-300 flex items-center justify-center text-slate-500 group-hover:text-[#0F8B7D] transition-colors`}
                   >
-                    <Plus className={isVoxDuel ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={2.4} />
+                    <Plus className={isVoxDuel ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={1.75} />
                   </div>
-                  <span className="text-xs font-black text-[#0284C7] mt-0.5">Invite Friend</span>
-                  <span className="text-[9.5px] font-bold text-[#64748B]">Send VS card</span>
+                  <span className="text-xs font-semibold text-slate-700 mt-0.5">Invite Friend</span>
+                  <span className="text-[9.5px] font-medium text-slate-500">Send VS card</span>
                 </button>
               )}
             </div>
@@ -670,21 +660,21 @@ export function RoomLobbyView({
 
         {/* Silver vs Golden Room Ticket Pass Bar (Host switches tier · Guests ride Free) */}
         {(isVoxDuel || isEchoArena) && (
-          <section className="rounded-2xl bg-white border border-[#E2E8F0] p-2">
+          <section className="rounded-2xl bg-white border border-slate-200 p-1.5">
             {isHost ? (
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => onUpdateConfig?.({ roomTier: 'silver' })}
-                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-black inline-flex items-center justify-center gap-1.5 transition-all ${
+                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
                     !isGoldRoom
-                      ? 'bg-[#F1F5F9] border-[#94A3B8] text-[#0F172A]'
-                      : 'bg-white border-transparent text-[#64748B]'
+                      ? 'bg-slate-100 border-slate-300/80 text-slate-900'
+                      : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  <Ticket className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2.2} />
+                  <Ticket className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
                   <span>Silver</span>
-                  <span className="text-[10px] font-bold text-[#64748B] num-tabular">
+                  <span className="text-[10.5px] font-medium text-slate-500 num-tabular">
                     ({ticketWallet?.isPro ? '∞' : ticketWallet?.silverTotal ?? 5})
                   </span>
                 </button>
@@ -699,35 +689,42 @@ export function RoomLobbyView({
                         : 'Golden Ticket unlocks up to 6 rounds, Blitz mode, Pro Ladder, and Custom Ideas.'
                     );
                   }}
-                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-black inline-flex items-center justify-center gap-1.5 transition-all ${
+                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
                     isGoldRoom
-                      ? 'bg-[#FFFBEB] border-[#F59E0B] text-[#92400E]'
-                      : 'bg-white border-transparent text-[#B45309]'
+                      ? 'bg-amber-50/40 border-amber-300/80 text-amber-800'
+                      : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.2} />
+                  <Crown
+                    className={`w-3.5 h-3.5 ${isGoldRoom ? 'text-[#A16207]' : 'text-slate-400'}`}
+                    strokeWidth={1.75}
+                  />
                   <span>Golden</span>
-                  <span className="text-[10px] font-bold text-[#B45309] num-tabular">
+                  <span
+                    className={`text-[10.5px] font-medium num-tabular ${
+                      isGoldRoom ? 'text-[#A16207]' : 'text-slate-400'
+                    }`}
+                  >
                     ({ticketWallet?.isPro ? 'PRO' : ticketWallet?.goldenTickets ?? 0})
                   </span>
                 </button>
               </div>
             ) : (
               <div className="px-2 py-1 flex items-center justify-between gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1.5 font-bold text-[#0F172A]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                   {isGoldRoom ? (
                     <>
-                      <Crown className="w-3.5 h-3.5 text-[#D97706]" />
-                      <span className="text-[#92400E]">Golden Room</span>
+                      <Crown className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />
+                      <span className="text-amber-800">Golden Room</span>
                     </>
                   ) : (
                     <>
-                      <Ticket className="w-3.5 h-3.5 text-[#64748B]" />
+                      <Ticket className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
                       <span>Silver Room</span>
                     </>
                   )}
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10px] font-extrabold text-[#047857]">
+                <span className="px-2 py-0.5 rounded-full bg-teal-50/70 border border-teal-200/80 text-[10px] font-semibold text-[#0F766E]">
                   Free Guest Entry
                 </span>
               </div>
@@ -737,13 +734,13 @@ export function RoomLobbyView({
 
         {/* EchoArena Match Setup Controls */}
         {isEchoArena && (
-          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-4 space-y-2.5">
+          <section className="rounded-3xl bg-white border border-slate-200 p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0F172A]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0D9488]" strokeWidth={1.9} />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
                 <span>Match Setup</span>
               </div>
-              <span className="text-[11px] font-normal text-[#64748B] truncate">
+              <span className="text-[11px] font-normal text-slate-500 truncate">
                 {isHost ? (isGoldRoom ? 'Golden · Full Access' : 'Silver · 2P · 3R Max') : `Set by ${hostCard?.displayName || 'Host'}`}
               </span>
             </div>
@@ -755,9 +752,9 @@ export function RoomLobbyView({
                   'totalRounds'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Rounds</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Rounds</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {ECHO_ALLOWED_ROUNDS.map((r) => {
                       const active = echoConfig.totalRounds === r;
                       const goldLocked = !isGoldRoom && r > 3;
@@ -775,22 +772,22 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ totalRounds: r });
                             }
                           }}
-                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-black num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-semibold num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
                             active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
                               : goldLocked
-                              ? 'border-transparent text-[#B45309]/75'
-                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                              ? 'border-transparent text-slate-400 hover:text-slate-600'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           <span>{r}</span>
-                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                          {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <span className="h-7 px-3 rounded-full bg-[#F0FDFA] border border-[#99F6E4] text-[11px] font-black text-[#0F766E] inline-flex items-center num-tabular">
+                  <span className="h-7 px-3 rounded-full bg-teal-50/70 border border-teal-200 text-[11px] font-semibold text-[#0F766E] inline-flex items-center num-tabular">
                     {echoConfig.totalRounds} {roundsWord}
                   </span>
                 )}
@@ -802,9 +799,9 @@ export function RoomLobbyView({
                   'difficulty'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Difficulty</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Difficulty</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {(
                       [
                         { id: 'normal', label: 'Normal' },
@@ -827,22 +824,22 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ difficulty: opt.id });
                             }
                           }}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black border inline-flex items-center gap-1 transition-all whitespace-nowrap ${
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-all whitespace-nowrap ${
                             active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
                               : goldLocked
-                              ? 'border-transparent text-[#B45309]/80'
-                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                              ? 'border-transparent text-slate-400 hover:text-slate-600'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
                           }`}
                         >
-                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                          {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                           <span>{opt.label}</span>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center">
+                  <span className="h-7 px-3 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center">
                     {echoConfig.difficulty === 'pro' ? 'Pro · 1.25x' : 'Normal'}
                   </span>
                 )}
@@ -854,9 +851,9 @@ export function RoomLobbyView({
                   'accentFilter'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Accent</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Accent</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {(
                       [
                         { id: 'mixed', label: 'Mixed' },
@@ -880,22 +877,22 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ accentFilter: opt.id });
                             }
                           }}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black border inline-flex items-center gap-1 transition-all ${
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-all ${
                             active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
                               : goldLocked
-                              ? 'border-transparent text-[#B45309]/80'
-                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                              ? 'border-transparent text-slate-400 hover:text-slate-600'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
                           }`}
                         >
-                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                          {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                           <span>{opt.label}</span>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center">
+                  <span className="h-7 px-3 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center">
                     {echoConfig.accentFilter === 'mixed' ? 'Mixed US & UK' : echoConfig.accentFilter}
                   </span>
                 )}
@@ -913,15 +910,15 @@ export function RoomLobbyView({
           </section>
         )}
 
-        {/* Match Setup Controls (Luminous Slate flat hairline card w/ clean divide-y rows) */}
+        {/* Match Setup Controls (Luminous Slate flat hairline card w/ clean rows) */}
         {isVoxDuel && (
-          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-4 space-y-2.5">
+          <section className="rounded-3xl bg-white border border-slate-200 p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0F172A]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={1.9} />
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
                 <span>Match Setup</span>
               </div>
-              <span className="text-[11px] font-normal text-[#64748B] truncate">
+              <span className="text-[11px] font-normal text-slate-500 truncate">
                 {isHost ? 'Host controls' : `Set by ${hostCard?.displayName || 'Host'}`}
               </span>
             </div>
@@ -933,9 +930,9 @@ export function RoomLobbyView({
                   'totalRounds'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Rounds</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Rounds</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {ALLOWED_VOX_ROUNDS.map((r) => {
                       const active = matchConfig.totalRounds === r;
                       const goldLocked = !isGoldRoom && r > 3;
@@ -953,22 +950,22 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ totalRounds: r });
                             }
                           }}
-                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-black num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-semibold num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
                             active
-                              ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                              ? 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                               : goldLocked
-                              ? 'border-transparent text-[#B45309]/80'
-                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                              ? 'border-transparent text-slate-400 hover:text-slate-600'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           <span>{r}</span>
-                          {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                          {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <span className="h-7 px-3 rounded-full bg-[#F0F9FF] border border-[#BAE6FD] text-[11px] font-black text-[#0369A1] inline-flex items-center num-tabular">
+                  <span className="h-7 px-3 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center num-tabular">
                     {matchConfig.totalRounds} {roundsWord}
                   </span>
                 )}
@@ -980,9 +977,9 @@ export function RoomLobbyView({
                   'roleMode'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Roles</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Roles</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {(
                       [
                         { id: 'one_by_one', label: '1-by-1 Swap' },
@@ -995,16 +992,16 @@ export function RoomLobbyView({
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateConfig?.({ roleMode: opt.id })}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black inline-flex items-center gap-1 border transition-all ${
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 border transition-all ${
                             active
-                              ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
-                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                              ? 'bg-[#E0F2FE] text-slate-800 border-slate-300'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {opt.id === 'one_by_one' ? (
-                            <ArrowLeftRight className="w-3 h-3" strokeWidth={2.2} />
+                            <ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />
                           ) : (
-                            <Shuffle className="w-3 h-3" strokeWidth={2.2} />
+                            <Shuffle className="w-3 h-3" strokeWidth={1.75} />
                           )}
                           <span>{opt.label}</span>
                         </button>
@@ -1012,11 +1009,11 @@ export function RoomLobbyView({
                     })}
                   </div>
                 ) : (
-                  <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-black text-[#0F172A] inline-flex items-center gap-1">
+                  <span className="h-7 px-3 rounded-full bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-800 inline-flex items-center gap-1">
                     {matchConfig.roleMode === 'one_by_one' ? (
-                      <ArrowLeftRight className="w-3 h-3 text-[#0284C7]" strokeWidth={2.2} />
+                      <ArrowLeftRight className="w-3 h-3 text-slate-500" strokeWidth={1.75} />
                     ) : (
-                      <Shuffle className="w-3 h-3 text-[#0284C7]" strokeWidth={2.2} />
+                      <Shuffle className="w-3 h-3 text-slate-500" strokeWidth={1.75} />
                     )}
                     <span>
                       {matchConfig.roleMode === 'one_by_one' ? '1-by-1 Swap' : 'Random'}
@@ -1031,9 +1028,9 @@ export function RoomLobbyView({
                   'paceMode'
                 )}`}
               >
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Pace</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Pace</span>
                 {isHost ? (
-                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {(
                       [
                         { id: 'classic', label: 'Classic 45s' },
@@ -1056,22 +1053,22 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ paceMode: opt.id });
                             }
                           }}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-black inline-flex items-center gap-1 border transition-all ${
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 border transition-all ${
                             active
                               ? opt.id === 'blitz'
-                                ? 'bg-[#DCFCE7] text-[#15803D] border-[#86EFAC] shadow-[0_2px_8px_rgba(16,185,129,0.16)]'
-                                : 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                                ? 'bg-[#DCFCE7] text-[#15803D] border-[#86EFAC]'
+                                : 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                               : goldLocked
-                              ? 'border-transparent text-[#B45309]/80'
-                              : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                              ? 'border-transparent text-slate-400 hover:text-slate-600'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {goldLocked ? (
-                            <Lock className="w-2.5 h-2.5 text-[#D97706]" />
+                            <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
                           ) : opt.id === 'blitz' ? (
-                            <Flame className="w-3 h-3" strokeWidth={2.2} />
+                            <Flame className="w-3 h-3" strokeWidth={1.75} />
                           ) : (
-                            <Clock className="w-3 h-3" strokeWidth={2.2} />
+                            <Clock className="w-3 h-3" strokeWidth={1.75} />
                           )}
                           <span>{opt.label}</span>
                         </button>
@@ -1080,16 +1077,16 @@ export function RoomLobbyView({
                   </div>
                 ) : (
                   <span
-                    className={`h-7 px-3 rounded-full border text-[11px] font-black inline-flex items-center gap-1 ${
+                    className={`h-7 px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 ${
                       matchConfig.paceMode === 'blitz'
-                        ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]'
+                        ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                        : 'bg-slate-50 border-slate-200 text-slate-800'
                     }`}
                   >
                     {matchConfig.paceMode === 'blitz' ? (
-                      <Flame className="w-3 h-3" strokeWidth={2.2} />
+                      <Flame className="w-3 h-3" strokeWidth={1.75} />
                     ) : (
-                      <Clock className="w-3 h-3" strokeWidth={2.2} />
+                      <Clock className="w-3 h-3" strokeWidth={1.75} />
                     )}
                     <span>
                       {matchConfig.paceMode === 'blitz' ? 'Blitz +15%' : 'Classic 45s'}
@@ -1105,9 +1102,9 @@ export function RoomLobbyView({
                 'ladderMode'
               )}`}
             >
-              <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Ladder</span>
+              <span className="text-[11px] font-semibold text-slate-600 shrink-0">Ladder</span>
               {isHost ? (
-                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0]">
+                <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                   {(
                     [
                       { id: 'relaxed', label: 'Relaxed' },
@@ -1131,22 +1128,22 @@ export function RoomLobbyView({
                             onUpdateConfig?.({ ladderMode: opt.id });
                           }
                         }}
-                        className={`h-7 px-2 rounded-full text-[10px] font-black border inline-flex items-center gap-0.5 transition-all ${
+                        className={`h-7 px-2 rounded-full text-[10px] font-semibold border inline-flex items-center gap-0.5 transition-all ${
                           active
-                            ? 'bg-[#E0F2FE] text-[#0369A1] border-[#7DD3FC] shadow-[0_2px_8px_rgba(14,165,233,0.16)]'
+                            ? 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                             : goldLocked
-                            ? 'border-transparent text-[#B45309]/80'
-                            : 'border-transparent text-[#475569] hover:text-[#0F172A]'
+                            ? 'border-transparent text-slate-400 hover:text-slate-600'
+                            : 'border-transparent text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        {goldLocked && <Lock className="w-2.5 h-2.5 text-[#D97706]" />}
+                        {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                         <span>{opt.label}</span>
                       </button>
                     );
                   })}
                 </div>
               ) : (
-                <span className="h-7 px-3 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-black text-[#0F172A] inline-flex items-center capitalize">
+                <span className="h-7 px-3 rounded-full bg-slate-50 border border-slate-200 text-[10.5px] font-semibold text-slate-800 inline-flex items-center capitalize">
                   {matchConfig.ladderMode || 'standard'}
                 </span>
               )}
@@ -1159,9 +1156,9 @@ export function RoomLobbyView({
               )}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-extrabold text-[#475569] shrink-0">Topics</span>
+                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Topics</span>
                 {!isHost && (
-                  <span className="h-6 px-2.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-bold text-[#0F172A] inline-flex items-center">
+                  <span className="h-6 px-2.5 rounded-full bg-slate-50 border border-slate-200 text-[10.5px] font-semibold text-slate-800 inline-flex items-center">
                     {TOPIC_CATEGORY_OPTIONS.find((c) => c.id === (matchConfig.topicCategory || 'all'))?.label || 'All'}
                   </span>
                 )}
@@ -1177,8 +1174,8 @@ export function RoomLobbyView({
                         onClick={() => onUpdateConfig?.({ topicCategory: opt.id })}
                         className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
                           active
-                            ? 'bg-[#EFF6FF] text-[#0369A1] border-[#7DD3FC]'
-                            : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569] hover:text-[#0F172A]'
+                            ? 'bg-teal-50/70 text-[#0F766E] border-teal-200'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         {opt.label}
@@ -1198,7 +1195,7 @@ export function RoomLobbyView({
                   value={matchConfig.customIdea || ''}
                   onChange={(e) => onUpdateConfig?.({ customIdea: e.target.value })}
                   placeholder="Optional custom debate idea (3-12 words)..."
-                  className="w-full h-9 rounded-2xl border border-[#E2E8F0] focus:border-[#0284C7] focus:outline-none bg-[#F8FAFC] px-3 text-[12px] font-medium text-[#0F172A] placeholder:text-[#94A3B8]"
+                  className="w-full h-9 rounded-2xl border border-slate-200 focus:border-[#0F8B7D] focus:outline-none bg-slate-50 px-3 text-[12px] font-medium text-[#0F172A] placeholder:text-slate-400"
                 />
               ) : (
                 <button
@@ -1209,27 +1206,27 @@ export function RoomLobbyView({
                       'Custom debate ideas unlock with a Golden Ticket.'
                     )
                   }
-                  className="w-full h-9 rounded-2xl border border-dashed border-[#FDE68A] bg-[#FFFBEB]/60 px-3 text-[11.5px] font-bold text-[#B45309] flex items-center justify-between"
+                  className="w-full h-9 rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 hover:bg-slate-100/70 px-3 text-[11.5px] font-medium text-slate-400 flex items-center justify-between transition-colors"
                 >
                   <span>Custom debate idea...</span>
-                  <span className="inline-flex items-center gap-1 text-[10px] font-black">
-                    <Lock className="w-3 h-3" />
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400">
+                    <Lock className="w-3 h-3" strokeWidth={1.75} />
                     Golden
                   </span>
                 </button>
               )
             ) : matchConfig.customIdea ? (
-              <p className="rounded-2xl bg-[#EFF6FF] px-3 py-1.5 text-[11px] font-medium text-[#0369A1] truncate">
+              <p className="rounded-2xl bg-slate-50 border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-700 truncate">
                 Idea: {matchConfig.customIdea}
               </p>
             ) : null}
 
             {/* 1-Line Live Schedule Summary */}
-            <div className="pt-1.5 border-t border-[#F1F5F9] flex items-center justify-between gap-2 text-[10.5px] min-w-0">
-              <span className="font-extrabold text-[#334155] num-tabular truncate min-w-0 flex-1">
+            <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] min-w-0">
+              <span className="font-semibold text-slate-700 num-tabular truncate min-w-0 flex-1">
                 {scheduleSummary} · {matchConfig.ladderMode === 'pro' ? 'Pro T2-T5' : matchConfig.ladderMode === 'relaxed' ? 'Relaxed T1-T3' : 'Ladder T1-T5'}
               </span>
-              <span className="font-bold text-[#64748B] shrink-0 whitespace-nowrap">{voiceModeLabel}</span>
+              <span className="font-medium text-slate-500 shrink-0 whitespace-nowrap">{voiceModeLabel}</span>
             </div>
           </section>
         )}
@@ -1237,30 +1234,30 @@ export function RoomLobbyView({
         {/* Non-VoxDuel / Non-EchoArena Compact Match Info Strip */}
         {!isVoxDuel && !isEchoArena && (
           <section className="grid grid-cols-3 gap-2">
-            <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
-              <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
-                <Clock className="w-3 h-3 shrink-0" />
+            <div className="rounded-2xl bg-white border border-slate-200 px-2 py-2 text-center space-y-0.5 min-w-0">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+                <Clock className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                 Round
               </p>
-              <p className="text-[11.5px] font-black text-[#0F172A] num-tabular whitespace-nowrap">
+              <p className="text-[11.5px] font-bold text-[#0F172A] num-tabular whitespace-nowrap">
                 4 Qs · {manifest ? formatDurationLabel(manifest.estimatedSec) : '30s'}
               </p>
             </div>
-            <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
-              <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
-                <Trophy className="w-3 h-3 text-[#D97706] shrink-0" />
+            <div className="rounded-2xl bg-white border border-slate-200 px-2 py-2 text-center space-y-0.5 min-w-0">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+                <Trophy className="w-3 h-3 text-[#A16207] shrink-0" strokeWidth={1.75} />
                 Win Est.
               </p>
-              <p className="text-[11.5px] font-black text-[#B45309] num-tabular whitespace-nowrap">
+              <p className="text-[11.5px] font-bold text-[#A16207] num-tabular whitespace-nowrap">
                 +30 Coins
               </p>
             </div>
-            <div className="tactile-25d rounded-2xl bg-white px-2 py-2 text-center space-y-0.5 min-w-0">
-              <p className="text-[9px] font-extrabold uppercase tracking-wider text-[#64748B] inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
-                <Mic className="w-3 h-3 text-[#0284C7] shrink-0" />
+            <div className="rounded-2xl bg-white border border-slate-200 px-2 py-2 text-center space-y-0.5 min-w-0">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center justify-center gap-0.5 whitespace-nowrap">
+                <Mic className="w-3 h-3 text-slate-500 shrink-0" strokeWidth={1.75} />
                 Voice
               </p>
-              <p className="text-[11.5px] font-black text-[#0F172A] truncate whitespace-nowrap">
+              <p className="text-[11.5px] font-bold text-[#0F172A] truncate whitespace-nowrap">
                 {voiceModeLabel}
               </p>
             </div>
@@ -1269,18 +1266,18 @@ export function RoomLobbyView({
 
         {/* Host disconnected warning for Guest */}
         {!isHost && room.hostDisconnected && (
-          <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-1.5 text-center text-[10.5px] font-extrabold text-[#B91C1C]">
+          <div className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-1.5 text-center text-[10.5px] font-semibold text-[#B91C1C]">
             Host appears disconnected — you can close this room anytime using the X button above.
           </div>
         )}
 
         {/* Compact Voice Check Tip when mic is off (hidden in EchoArena — zero live call) */}
         {isMicOff && !isEchoArena && (
-          <div className="rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] px-3 py-1.5 flex items-center gap-2">
-            <div className="w-5 h-5 rounded-full bg-white border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
-              <Mic className="w-3 h-3" strokeWidth={2.3} />
+          <div className="rounded-2xl bg-slate-50 border border-slate-200 px-3 py-1.5 flex items-center gap-2">
+            <div className="w-5 h-5 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-500 shrink-0">
+              <Mic className="w-3 h-3" strokeWidth={1.75} />
             </div>
-            <p className="text-[10.5px] font-bold text-[#0369A1] leading-snug truncate">
+            <p className="text-[10.5px] font-medium text-slate-600 leading-snug truncate">
               {hasLinkedAudio
                 ? 'Audio linked — listening live. Tap Mic below to talk.'
                 : 'Tap Mic below to talk live while waiting.'}
@@ -1289,10 +1286,10 @@ export function RoomLobbyView({
         )}
       </div>
 
-      {/* Host-only Start vs Guest Ready / Not Ready CTA */}
+      {/* Host-only Start vs Guest Ready / Not Ready CTA — Flat Minimal Style (Zero 3D) */}
       <div className="pt-1 pb-1 space-y-1.5">
         {!hasPlayableCartridge ? (
-          <div className="tactile-25d rounded-2xl bg-white p-4 text-center text-xs font-bold text-[#64748B]">
+          <div className="rounded-2xl bg-white border border-slate-200 p-4 text-center text-xs font-medium text-slate-500">
             This game is coming soon.
           </div>
         ) : isEchoArena && isHost ? (
@@ -1302,10 +1299,9 @@ export function RoomLobbyView({
                 type="button"
                 disabled={busyLobbyAction}
                 onClick={() => onStart(true)}
-                className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0D9488] border-[#0F766E] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
-                style={{ ['--lip-color' as string]: '#0F766E' }}
+                className="w-full h-12 rounded-2xl bg-[#0F8B7D] hover:bg-[#0D7A6D] border border-[#0F8B7D] text-white text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-4 h-4" strokeWidth={1.75} />
                 <span>
                   {busyLobbyAction
                     ? 'Starting...'
@@ -1317,13 +1313,13 @@ export function RoomLobbyView({
                   <button
                     type="button"
                     onClick={onInvite}
-                    className="h-10 rounded-2xl bg-white border border-[#5EEAD4] text-[#0F766E] text-[12px] font-bold inline-flex items-center justify-center gap-1.5"
+                    className="h-10 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
                   >
-                    <Plus className="w-4 h-4" strokeWidth={2.4} />
+                    <Plus className="w-4 h-4 text-slate-500" strokeWidth={1.75} />
                     <span>{isGoldRoom ? 'Invite (2–4)' : 'Invite Friend'}</span>
                   </button>
                 ) : (
-                  <span className="h-10 rounded-2xl bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] text-[11px] font-extrabold inline-flex items-center justify-center">
+                  <span className="h-10 rounded-2xl bg-teal-50/60 border border-teal-200/80 text-[#0F766E] text-[11px] font-semibold inline-flex items-center justify-center">
                     Free Solo · 0 Tickets
                   </span>
                 )}
@@ -1332,7 +1328,7 @@ export function RoomLobbyView({
                     type="button"
                     disabled={busyLobbyAction}
                     onClick={onHostCloseRoom}
-                    className="h-10 rounded-2xl text-[12px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                    className="h-10 rounded-2xl text-[12px] font-semibold text-slate-500 hover:text-rose-600 transition-colors"
                   >
                     Close Room
                   </button>
@@ -1345,14 +1341,13 @@ export function RoomLobbyView({
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
                 onClick={() => onStart(false)}
-                className={`w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
+                className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${
                   isGuestReady
-                    ? 'tactile-25d tactile-25d-interactive bg-[#0D9488] border-[#0F766E] text-white'
-                    : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                    ? 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white active:scale-[0.98]'
+                    : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
-                style={isGuestReady ? { ['--lip-color' as string]: '#0F766E' } : undefined}
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-4 h-4" strokeWidth={1.75} />
                 <span>
                   {busyLobbyAction
                     ? 'Starting...'
@@ -1366,7 +1361,7 @@ export function RoomLobbyView({
                   <button
                     type="button"
                     onClick={onInvite}
-                    className="h-7 px-2 text-[11px] font-bold text-[#0F766E]"
+                    className="h-7 px-2 text-[11px] font-semibold text-[#0F8B7D]"
                   >
                     + Invite More
                   </button>
@@ -1376,7 +1371,7 @@ export function RoomLobbyView({
                     type="button"
                     disabled={busyLobbyAction}
                     onClick={onHostCloseRoom}
-                    className="h-7 px-2 text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                    className="h-7 px-2 text-[11px] font-semibold text-slate-500 hover:text-rose-600 transition-colors"
                   >
                     Close Room
                   </button>
@@ -1392,20 +1387,18 @@ export function RoomLobbyView({
                   type="button"
                   disabled={busyLobbyAction}
                   onClick={() => onStart(true)}
-                  className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
-                  style={{ ['--lip-color' as string]: '#0284C7' }}
+                  className="w-full h-12 rounded-2xl bg-[#0F8B7D] hover:bg-[#0D7A6D] border border-[#0F8B7D] text-white text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
                 >
-                  <Play className="w-4 h-4 fill-current" />
+                  <Play className="w-4 h-4" strokeWidth={1.75} />
                   <span>{busyLobbyAction ? 'Starting...' : 'Play Solo · Free'}</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={onInvite}
-                  className="tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2"
-                  style={{ ['--lip-color' as string]: '#0284C7' }}
+                  className="w-full h-12 rounded-2xl bg-[#0F8B7D] hover:bg-[#0D7A6D] border border-[#0F8B7D] text-white text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
                 >
-                  <Plus className="w-4 h-4" strokeWidth={2.4} />
+                  <Plus className="w-4 h-4" strokeWidth={1.75} />
                   <span>Invite Friend</span>
                 </button>
               )}
@@ -1414,7 +1407,7 @@ export function RoomLobbyView({
                   type="button"
                   disabled={busyLobbyAction}
                   onClick={onHostCloseRoom}
-                  className="w-full h-8 rounded-xl text-[11.5px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  className="w-full h-8 rounded-xl text-[11.5px] font-semibold text-slate-500 hover:text-rose-600 transition-colors"
                 >
                   Close Room
                 </button>
@@ -1426,14 +1419,13 @@ export function RoomLobbyView({
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
                 onClick={() => onStart(false)}
-                className={`w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
+                className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${
                   isGuestReady
-                    ? 'tactile-25d tactile-25d-interactive bg-[#0EA5E9] border-[#0284C7] text-white'
-                    : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                    ? 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white active:scale-[0.98]'
+                    : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
-                style={isGuestReady ? { ['--lip-color' as string]: '#0284C7' } : undefined}
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-4 h-4" strokeWidth={1.75} />
                 <span>
                   {busyLobbyAction
                     ? 'Starting...'
@@ -1447,7 +1439,7 @@ export function RoomLobbyView({
                   type="button"
                   disabled={busyLobbyAction}
                   onClick={onHostCloseRoom}
-                  className="w-full h-7 rounded-xl text-[11px] font-bold text-[#64748B] hover:text-[#DC2626] transition-colors"
+                  className="w-full h-7 rounded-xl text-[11px] font-semibold text-slate-500 hover:text-rose-600 transition-colors"
                 >
                   Close Room
                 </button>
@@ -1460,16 +1452,13 @@ export function RoomLobbyView({
               type="button"
               disabled={busyLobbyAction}
               onClick={() => onToggleReady(!amIReady)}
-              className={`tactile-25d tactile-25d-interactive w-full h-12 rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
+              className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform ${
                 amIReady
-                  ? 'bg-[#22C55E] border-[#16A34A] text-white'
-                  : isEchoArena
-                  ? 'bg-[#0D9488] border-[#0F766E] text-white'
-                  : 'bg-[#0EA5E9] border-[#0284C7] text-white'
+                  ? 'bg-[#15803D] border-[#15803D] text-white'
+                  : 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white'
               }`}
-              style={{ ['--lip-color' as string]: amIReady ? '#16A34A' : isEchoArena ? '#0F766E' : '#0284C7' }}
             >
-              <Check className="w-4 h-4" strokeWidth={2.8} />
+              <Check className="w-4 h-4" strokeWidth={1.75} />
               <span>
                 {busyLobbyAction
                   ? 'Updating...'
@@ -1480,7 +1469,7 @@ export function RoomLobbyView({
                   : 'I Am Ready'}
               </span>
             </button>
-            <p className="text-[10.5px] font-bold text-[#64748B] text-center">
+            <p className="text-[10.5px] font-medium text-slate-500 text-center">
               {amIReady
                 ? `Waiting for ${hostCard?.displayName || 'Host'} to start the match...`
                 : guestNeedsReconfirm
@@ -1489,9 +1478,9 @@ export function RoomLobbyView({
             </p>
           </div>
         )}
-        {isEchoArena && (
-          <p className="text-[10px] font-semibold text-[#94A3B8] text-center tracking-wide pt-0.5">
-            v41.0
+        {(isEchoArena || isVoxDuel) && (
+          <p className="text-[10px] font-semibold text-slate-400 text-center tracking-wide pt-0.5">
+            v41.2
           </p>
         )}
       </div>

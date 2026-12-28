@@ -96,7 +96,7 @@ export function ZeroTicketWallModal({
       onClick={onClose}
     >
       <div
-        className="spring-pop w-full max-w-[348px] rounded-[28px] bg-white border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.22)] overflow-hidden"
+        className="spring-pop w-full max-w-[348px] rounded-[28px] bg-white border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 pt-5 pb-4 space-y-3 text-center">
@@ -104,41 +104,41 @@ export function ZeroTicketWallModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-7 h-7 rounded-full bg-[#F1F5F9] flex items-center justify-center text-[#64748B]"
+              className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 active:scale-[0.98] transition-transform"
               aria-label="Close"
             >
-              <X className="w-3.5 h-3.5" strokeWidth={2.5} />
+              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
 
           <div
             className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border ${
               isGoldWall
-                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#D97706]'
-                : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0284C7]'
+                ? 'bg-[#FEFCE8]/60 border-[#EAB308]/35 text-[#A16207]'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
             }`}
           >
             {isGoldWall ? (
-              <Crown className="w-6 h-6" strokeWidth={2.1} />
+              <Crown className="w-5.5 h-5.5" strokeWidth={1.75} />
             ) : (
-              <Ticket className="w-6 h-6" strokeWidth={2.1} />
+              <Ticket className="w-5.5 h-5.5" strokeWidth={1.75} />
             )}
           </div>
 
           <div className="space-y-1">
-            <h3 className="text-[17px] font-black text-[#0F172A] tracking-tight">
+            <h3 className="text-[17px] font-bold text-[#0F172A] tracking-tight">
               {isGoldWall ? 'Golden Ticket Room' : 'Out of Silver Tickets'}
             </h3>
-            <p className="text-[12px] font-medium text-[#64748B] leading-relaxed">
+            <p className="text-[12px] font-normal text-slate-500 leading-relaxed">
               {isGoldWall
                 ? reasonLabel ||
                   'Unlock up to 4 Squad players, 6 rounds, Pro x1.25 mode, and all accents. Your invited friends join free.'
-                : 'Your 5 daily Silver Tickets refill every day. Grab +1 ticket with a quick ad or unlock full Golden Rooms.'}
+                : 'Your 5 daily Silver Tickets refill every day. Practice Solo free or unlock full Golden Rooms.'}
             </p>
           </div>
 
           {statusMsg && (
-            <p className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[11.5px] font-bold text-[#0F172A]">
+            <p className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11.5px] font-semibold text-slate-700">
               {statusMsg}
             </p>
           )}
@@ -149,16 +149,16 @@ export function ZeroTicketWallModal({
                 type="button"
                 disabled={!canWatchAd || busy !== null}
                 onClick={handleWatchAd}
-                className={`w-full h-11 rounded-2xl border text-[13px] font-black inline-flex items-center justify-center gap-2 transition-transform active:scale-[0.98] ${
+                className={`w-full h-11 rounded-2xl border text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-transform active:scale-[0.98] ${
                   canWatchAd
-                    ? 'bg-[#0EA5E9] border-[#0284C7] text-white'
-                    : 'bg-[#F1F5F9] border-[#E2E8F0] text-[#94A3B8] cursor-not-allowed'
+                    ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
+                    : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
               >
                 {wallet.adCooldownSecLeft > 0 ? (
-                  <Clock className="w-4 h-4" />
+                  <Clock className="w-4 h-4" strokeWidth={1.75} />
                 ) : (
-                  <PlayCircle className="w-4 h-4" strokeWidth={2.2} />
+                  <PlayCircle className="w-4 h-4" strokeWidth={1.75} />
                 )}
                 <span>
                   {busy === 'ad'
@@ -172,7 +172,7 @@ export function ZeroTicketWallModal({
               </button>
             )}
             {!isGoldWall && !adsReady && (
-              <div className="w-full rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[11.5px] font-semibold text-[#64748B]">
+              <div className="w-full rounded-2xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11.5px] font-medium text-slate-500">
                 Rewarded ads activating soon — practice Solo free or unlock Golden Packs below.
               </div>
             )}
@@ -185,9 +185,9 @@ export function ZeroTicketWallModal({
                   haptics.tap('medium');
                   onUseGoldenTicket();
                 }}
-                className="w-full h-11 rounded-2xl bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-[13px] font-black inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+                className="w-full h-11 rounded-2xl bg-[#FEFCE8]/60 border border-[#EAB308]/40 text-[#854D0E] text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
               >
-                <Crown className="w-4 h-4 text-[#D97706]" />
+                <Crown className="w-4 h-4 text-[#A16207]" strokeWidth={1.75} />
                 <span>Open with Golden Ticket ({wallet.goldenTickets} left)</span>
               </button>
             )}
@@ -196,9 +196,9 @@ export function ZeroTicketWallModal({
               type="button"
               disabled={busy !== null}
               onClick={handleQuickGoldPack}
-              className="w-full h-11 rounded-2xl bg-[#D97706] border border-[#B45309] text-white text-[13px] font-black inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+              className="w-full h-11 rounded-2xl bg-slate-900 border border-slate-900 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
             >
-              <Star className="w-4 h-4 text-[#FEF08A] fill-[#FEF08A]" />
+              <Star className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
               <span>{busy === 'stars' ? 'Opening Stars...' : '3 Golden Tickets · 35 Stars'}</span>
             </button>
 
@@ -210,9 +210,9 @@ export function ZeroTicketWallModal({
                   haptics.tap('light');
                   onPlaySoloFree();
                 }}
-                className="w-full h-10 rounded-2xl bg-[#F0FDFA] border border-[#99F6E4] text-[#0F766E] text-[12px] font-black inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+                className="w-full h-10 rounded-2xl bg-teal-50/60 border border-teal-200/80 text-[#0F766E] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
               >
-                <Headphones className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <Headphones className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Practice Solo Free (0 Tickets · +1 Task)</span>
               </button>
             )}
@@ -223,7 +223,7 @@ export function ZeroTicketWallModal({
                 onClose();
                 onOpenFullShop();
               }}
-              className="w-full h-9 rounded-xl text-[12px] font-bold text-[#0284C7]"
+              className="w-full h-9 rounded-xl text-[12px] font-semibold text-[#0F8B7D]"
             >
               View All Packs, PRO &amp; Free Tasks
             </button>

@@ -1,7 +1,7 @@
-// Luminous Slate Ticket Shop, Daily Free Tasks & Free Taste Loop Sheet
-// - Zero AI/engine jargon: presents a clean Silver Ticket vs Golden Ticket game economy
-// - 100% Opt-in Rewarded Ad with live 3-minute cooldown timer & 5/day cap
-// - Telegram Stars (XTR) one-tap checkout via tg.openInvoice()
+// Luminous Slate Ticket Shop, Daily Free Tasks & Free Taste Loop Sheet (v41.2 — Unified Minimal Style)
+// - Zero AI/engine jargon: clean Silver Ticket vs Golden Ticket game economy
+// - Simple line Lucide icons (strokeWidth=1.75), calm slate/teal/#A16207 muted gold, ZERO neon
+// - 100% Opt-in Rewarded Ad with live 3-minute cooldown timer & pre-approval calm state
 import React, { useEffect, useState } from 'react';
 import {
   Check,
@@ -11,7 +11,6 @@ import {
   Gift,
   PlayCircle,
   Shield,
-  Sparkles,
   Star,
   Ticket,
   Users,
@@ -51,10 +50,10 @@ export function TicketShopSheet({
   onClose,
 }: TicketShopSheetProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ text: string; tone: 'emerald' | 'sky' | 'amber' } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'teal' | 'slate' | 'amber' } | null>(null);
   const [cooldownSec, setCooldownSec] = useState(walletState.wallet.adCooldownSecLeft || 0);
 
-  const showNotice = (text: string, tone: 'emerald' | 'sky' | 'amber' = 'sky') => {
+  const showNotice = (text: string, tone: 'teal' | 'slate' | 'amber' = 'slate') => {
     setNotice({ text, tone });
     window.setTimeout(() => setNotice(null), 3600);
   };
@@ -67,7 +66,7 @@ export function TicketShopSheet({
         onWalletUpdated(fresh);
         setCooldownSec(fresh.wallet.adCooldownSecLeft || 0);
         if (fresh.sweptAdSilver && fresh.sweptAdSilver > 0) {
-          showNotice(`+${fresh.sweptAdSilver} Silver Ticket added from your completed ad!`, 'emerald');
+          showNotice(`+${fresh.sweptAdSilver} Silver Ticket added from your completed ad!`, 'teal');
         }
       })
       .catch(() => {});
@@ -106,7 +105,7 @@ export function TicketShopSheet({
       }
       if (res.ok) {
         haptics.success();
-        showNotice(res.message, 'emerald');
+        showNotice(res.message, 'teal');
       } else {
         showNotice(res.message, 'amber');
       }
@@ -124,7 +123,7 @@ export function TicketShopSheet({
       onWalletUpdated(res.state);
       if (res.ok) {
         haptics.success();
-        showNotice('+1 Silver Ticket claimed!', 'emerald');
+        showNotice('+1 Silver Ticket claimed!', 'teal');
       } else {
         showNotice(res.error || 'Complete the task first to claim.', 'amber');
       }
@@ -142,7 +141,7 @@ export function TicketShopSheet({
       onWalletUpdated(res.state);
       if (res.ok) {
         haptics.success();
-        showNotice('+1 Free Golden Ticket unlocked!', 'emerald');
+        showNotice('+1 Free Golden Ticket unlocked!', 'teal');
       } else {
         showNotice(res.error || 'Milestone not reached yet.', 'amber');
       }
@@ -166,7 +165,7 @@ export function TicketShopSheet({
             : item.goldenTickets > 0
             ? `+${item.goldenTickets} Golden Tickets added!`
             : 'Streak Freeze added to your account!',
-          'emerald'
+          'teal'
         );
       } else if (res.status !== 'cancelled') {
         showNotice(res.error || 'Checkout could not be completed.', 'amber');
@@ -185,20 +184,20 @@ export function TicketShopSheet({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[430px] max-h-[88dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-[#E2E8F0] shadow-[0_24px_60px_rgba(15,23,42,0.22)] flex flex-col overflow-hidden"
+        className="w-full max-w-[430px] max-h-[88dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Solid Sticky Header */}
-        <div className="px-4 py-3.5 bg-white border-b border-[#E2E8F0] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-[#D97706] shrink-0">
-              <Ticket className="w-4.5 h-4.5" strokeWidth={2.2} />
+            <div className="w-9 h-9 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-600 shrink-0">
+              <Ticket className="w-4.5 h-4.5" strokeWidth={1.75} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-[15.5px] font-black text-[#0F172A] leading-tight">
+              <h2 className="text-[15.5px] font-bold text-[#0F172A] leading-tight">
                 Arena Tickets
               </h2>
-              <p className="text-[11px] font-medium text-[#64748B] truncate">
+              <p className="text-[11px] font-medium text-slate-500 truncate">
                 Host pays 1 ticket · Friends join free
               </p>
             </div>
@@ -209,10 +208,10 @@ export function TicketShopSheet({
               haptics.tap('light');
               onClose();
             }}
-            className="w-8 h-8 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center text-[#475569] shrink-0"
+            className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 active:scale-[0.98] transition-transform shrink-0"
             aria-label="Close tickets shop"
           >
-            <X className="w-4 h-4" strokeWidth={2.4} />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         </div>
 
@@ -220,12 +219,12 @@ export function TicketShopSheet({
         <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3.5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]">
           {notice && (
             <div
-              className={`rounded-2xl px-3.5 py-2.5 text-[12px] font-bold border ${
-                notice.tone === 'emerald'
-                  ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+              className={`rounded-2xl px-3.5 py-2.5 text-[12px] font-semibold border ${
+                notice.tone === 'teal'
+                  ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
                   : notice.tone === 'amber'
-                  ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
-                  : 'bg-[#F0F9FF] border-[#BAE6FD] text-[#0369A1]'
+                  ? 'bg-[#FEFCE8]/70 border-[#EAB308]/35 text-[#854D0E]'
+                  : 'bg-white border-slate-200 text-slate-700'
               }`}
             >
               {notice.text}
@@ -234,88 +233,94 @@ export function TicketShopSheet({
 
           {/* Balance Summary Strip */}
           <section className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl bg-white border border-[#E2E8F0] p-3 space-y-1">
+            <div className="rounded-2xl bg-white border border-slate-200 p-3 space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#64748B]">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
                   Silver Tickets
                 </span>
-                <Ticket className="w-3.5 h-3.5 text-[#64748B]" strokeWidth={2.2} />
+                <Ticket className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
               </div>
-              <p className="text-[22px] font-black text-[#0F172A] num-tabular leading-none">
+              <p className="text-[22px] font-bold text-[#0F172A] num-tabular leading-none">
                 {wallet.isPro ? '∞' : wallet.silverTotal}
               </p>
-              <p className="text-[10.5px] font-medium text-[#64748B]">
+              <p className="text-[10.5px] font-medium text-slate-500">
                 {wallet.isPro
                   ? 'PRO Unlimited'
                   : `${wallet.silverFreeDaily}/${wallet.dailySilverMax} daily${wallet.silverBonus > 0 ? ` + ${wallet.silverBonus} bonus` : ''}`}
               </p>
             </div>
 
-            <div className="rounded-2xl bg-gradient-to-br from-[#FFFBEB] to-white border border-[#FDE68A] p-3 space-y-1">
+            <div className="rounded-2xl bg-[#FEFCE8]/45 border border-[#EAB308]/35 p-3 space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#B45309]">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#A16207]">
                   {wallet.isPro ? 'Academic PRO' : 'Golden Tickets'}
                 </span>
-                <Crown className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={2.2} />
+                <Crown className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />
               </div>
-              <p className="text-[22px] font-black text-[#92400E] num-tabular leading-none">
+              <p className="text-[22px] font-bold text-[#854D0E] num-tabular leading-none">
                 {wallet.isPro ? `${wallet.proDaysLeft}d` : wallet.goldenTickets}
               </p>
-              <p className="text-[10.5px] font-medium text-[#B45309]">
+              <p className="text-[10.5px] font-medium text-[#A16207]">
                 {wallet.isPro ? 'All Golden rooms free' : '4P Squad · 6R · Pro'}
               </p>
             </div>
           </section>
 
           {/* Ticket Rules Comparison Mini-Card (100% Game-Facing, Zero AI Jargon) */}
-          <section className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5 text-[11px] text-[#475569] space-y-1">
+          <section className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-[#334155]">Silver Ticket</span>
+              <span className="font-semibold text-slate-800">Silver Ticket</span>
               <span className="font-medium text-right">2 Players · Up to 3 Rounds · Normal</span>
             </div>
-            <div className="border-t border-[#F1F5F9] pt-1 flex items-center justify-between gap-2">
-              <span className="font-bold text-[#B45309]">Golden Ticket</span>
-              <span className="font-semibold text-[#92400E] text-right">2–4 Squad · Up to 6 Rounds · Pro &amp; Accents</span>
+            <div className="border-t border-slate-100 pt-1.5 flex items-center justify-between gap-2">
+              <span className="font-semibold text-[#A16207]">Golden Ticket</span>
+              <span className="font-medium text-slate-700 text-right">2–4 Squad · Up to 6 Rounds · Pro &amp; Accents</span>
             </div>
           </section>
 
           {/* Earn Free Silver Tickets (Opt-In Ad + Non-Ad Tasks) */}
           {!wallet.isPro && (
-            <section className="rounded-3xl bg-white border border-[#E2E8F0] p-3.5 space-y-2.5">
+            <section className="rounded-3xl bg-white border border-slate-200 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <h3 className="text-[12px] font-black uppercase tracking-wider text-[#0F172A]">
+                <h3 className="text-[11.5px] font-bold uppercase tracking-wider text-slate-800">
                   Earn Silver Tickets
                 </h3>
-                <span className="text-[10.5px] font-bold text-[#64748B] num-tabular">
+                <span className="text-[10.5px] font-medium text-slate-500 num-tabular">
                   Refills 5/day
                 </span>
               </div>
 
-              {/* Opt-in 15s Rewarded Ad Button */}
+              {/* Opt-in 15s Rewarded Ad Button — Calm Minimal Styling */}
               <button
                 type="button"
                 disabled={!canWatchAd || busyKey !== null}
                 onClick={handleWatchAd}
-                className={`w-full rounded-2xl p-3 border flex items-center justify-between gap-3 text-left transition-transform active:scale-[0.99] ${
+                className={`w-full rounded-2xl p-3 border flex items-center justify-between gap-3 text-left transition-transform ${
                   canWatchAd
-                    ? 'bg-[#F0F9FF] border-[#7DD3FC] text-[#0369A1]'
-                    : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#94A3B8] cursor-not-allowed'
+                    ? 'bg-white border-teal-200/80 text-slate-800 active:scale-[0.98]'
+                    : 'bg-slate-50/70 border-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      canWatchAd ? 'bg-[#0EA5E9] text-white' : 'bg-[#E2E8F0] text-[#94A3B8]'
+                    className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                      canWatchAd
+                        ? 'bg-teal-50/70 border-teal-200/70 text-[#0F8B7D]'
+                        : 'bg-slate-100 border-slate-200/70 text-slate-400'
                     }`}
                   >
                     {cooldownSec > 0 ? (
-                      <Clock className="w-4 h-4" />
+                      <Clock className="w-4 h-4" strokeWidth={1.75} />
                     ) : (
-                      <PlayCircle className="w-4.5 h-4.5" strokeWidth={2.2} />
+                      <PlayCircle className="w-4.5 h-4.5" strokeWidth={1.75} />
                     )}
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[12.5px] font-black leading-tight text-[#0F172A]">
+                    <p
+                      className={`text-[12.5px] font-semibold leading-tight ${
+                        canWatchAd ? 'text-[#0F172A]' : 'text-slate-600'
+                      }`}
+                    >
                       {!adsReady
                         ? 'Rewarded ads activating soon'
                         : busyKey === 'watch_ad'
@@ -326,7 +331,7 @@ export function TicketShopSheet({
                         ? 'Daily ad limit reached'
                         : 'Watch a short ad → +1 Silver'}
                     </p>
-                    <p className="text-[10.5px] font-medium text-[#64748B] num-tabular">
+                    <p className="text-[10.5px] font-medium text-slate-500 num-tabular">
                       {!adsReady
                         ? 'Daily 5 Silver refills & free tasks are active now'
                         : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`}
@@ -334,10 +339,10 @@ export function TicketShopSheet({
                   </div>
                 </div>
                 <span
-                  className={`px-2.5 py-1 rounded-full border text-[11px] font-black shrink-0 ${
-                    adsReady
-                      ? 'bg-white border-[#BAE6FD] text-[#0284C7]'
-                      : 'bg-[#F1F5F9] border-[#E2E8F0] text-[#94A3B8]'
+                  className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold shrink-0 ${
+                    canWatchAd
+                      ? 'bg-teal-50/70 border-teal-200/80 text-[#0F766E]'
+                      : 'bg-slate-100 border-slate-200 text-slate-400'
                   }`}
                 >
                   {adsReady ? '+1 Silver' : 'Soon'}
@@ -362,24 +367,24 @@ export function TicketShopSheet({
                 ).map((t) => (
                   <div
                     key={t.id}
-                    className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2.5 flex items-center justify-between gap-2"
+                    className="rounded-2xl bg-slate-50/70 border border-slate-200/80 px-3 py-2.5 flex items-center justify-between gap-2"
                   >
-                    <p className="text-[12px] font-bold text-[#334155] leading-snug">{t.title}</p>
+                    <p className="text-[12px] font-medium text-slate-700 leading-snug">{t.title}</p>
                     <button
                       type="button"
                       disabled={t.status.claimed || !t.status.completed || busyKey !== null}
                       onClick={() => handleClaimTask(t.id)}
-                      className={`h-7 px-3 rounded-full text-[11px] font-black shrink-0 border transition-colors ${
+                      className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
                         t.status.claimed
-                          ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                          ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
                           : t.status.completed
-                          ? 'bg-[#0D9488] border-[#0F766E] text-white'
-                          : 'bg-white border-[#E2E8F0] text-[#94A3B8]'
+                          ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
+                          : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
                       }`}
                     >
                       {t.status.claimed ? (
                         <span className="inline-flex items-center gap-1">
-                          <Check className="w-3 h-3" strokeWidth={2.8} />
+                          <Check className="w-3 h-3" strokeWidth={1.75} />
                           Done
                         </span>
                       ) : busyKey === `task_${t.id}` ? (
@@ -396,11 +401,11 @@ export function TicketShopSheet({
             </section>
           )}
 
-          {/* Free Taste Loop: Earn Free Golden Tickets! */}
-          <section className="rounded-3xl bg-gradient-to-br from-[#FFFBEB] via-white to-white border border-[#FDE68A] p-3.5 space-y-2.5">
+          {/* Free Taste Loop: Earn Free Golden Tickets */}
+          <section className="rounded-3xl bg-white border border-slate-200 p-3.5 space-y-2.5">
             <div className="flex items-center gap-1.5">
-              <Gift className="w-4 h-4 text-[#D97706]" strokeWidth={2.2} />
-              <h3 className="text-[12px] font-black uppercase tracking-wider text-[#92400E]">
+              <Gift className="w-4 h-4 text-[#A16207]" strokeWidth={1.75} />
+              <h3 className="text-[11.5px] font-bold uppercase tracking-wider text-slate-800">
                 Free Golden Ticket Milestones
               </h3>
             </div>
@@ -430,21 +435,23 @@ export function TicketShopSheet({
                 return (
                   <div
                     key={id}
-                    className="rounded-2xl bg-white border border-[#FDE68A]/80 px-3 py-2.5 flex items-center justify-between gap-2.5"
+                    className="rounded-2xl bg-slate-50/70 border border-slate-200/80 px-3 py-2.5 flex items-center justify-between gap-2.5"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] font-bold text-[#0F172A] inline-flex items-center gap-1.5 truncate">
-                          <Icon className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                        <span className="text-[12px] font-semibold text-slate-800 inline-flex items-center gap-1.5 truncate">
+                          <Icon className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />
                           {label}
                         </span>
-                        <span className="text-[10.5px] font-extrabold text-[#B45309] num-tabular shrink-0">
+                        <span className="text-[10.5px] font-semibold text-slate-500 num-tabular shrink-0">
                           {Math.min(current, target)}/{target}
                         </span>
                       </div>
-                      <div className="h-1.5 rounded-full bg-[#FEF3C7] overflow-hidden">
+                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-[#F59E0B] transition-all"
+                          className={`h-full rounded-full transition-all ${
+                            claimable ? 'bg-[#0F8B7D]' : 'bg-amber-600/70'
+                          }`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -453,10 +460,10 @@ export function TicketShopSheet({
                       type="button"
                       disabled={!claimable || busyKey !== null}
                       onClick={() => handleClaimTaste(id)}
-                      className={`h-7 px-3 rounded-full text-[11px] font-black shrink-0 border ${
+                      className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
                         claimable
-                          ? 'bg-[#F59E0B] border-[#D97706] text-white'
-                          : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]/60'
+                          ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
+                          : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
                       }`}
                     >
                       {busyKey === `taste_${id}` ? '...' : claimable ? 'Claim +1' : '+1 Gold'}
@@ -468,16 +475,16 @@ export function TicketShopSheet({
           </section>
 
           {/* Telegram Stars (XTR) Packs & Academic PRO */}
-          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-3.5 space-y-2.5">
+          <section className="rounded-3xl bg-white border border-slate-200 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="inline-flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-[#D97706]" strokeWidth={2.2} />
-                <h3 className="text-[12px] font-black uppercase tracking-wider text-[#0F172A]">
+                <Crown className="w-4 h-4 text-[#A16207]" strokeWidth={1.75} />
+                <h3 className="text-[11.5px] font-bold uppercase tracking-wider text-slate-800">
                   Golden Packs &amp; PRO
                 </h3>
               </div>
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#64748B]">
-                <Star className="w-3 h-3 text-[#F59E0B] fill-[#F59E0B]" />
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-500">
+                <Star className="w-3 h-3 text-[#A16207]" strokeWidth={1.75} />
                 Telegram Stars
               </span>
             </div>
@@ -491,29 +498,35 @@ export function TicketShopSheet({
                     key={item.sku}
                     className={`rounded-2xl border p-3 flex items-center justify-between gap-3 ${
                       isProSku
-                        ? 'bg-gradient-to-r from-[#FFFBEB] to-[#FEF3C7]/40 border-[#FCD34D]'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                        ? 'bg-teal-50/40 border-teal-200/80'
+                        : 'bg-slate-50/70 border-slate-200/80'
                     }`}
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {isProSku ? (
-                          <Crown className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                          <Crown className="w-3.5 h-3.5 text-[#0F8B7D] shrink-0" strokeWidth={1.75} />
                         ) : isFreeze ? (
-                          <Shield className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
+                          <Shield className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />
                         ) : (
-                          <Ticket className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+                          <Ticket className="w-3.5 h-3.5 text-[#A16207] shrink-0" strokeWidth={1.75} />
                         )}
-                        <p className="text-[13px] font-black text-[#0F172A] leading-tight">
+                        <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
                           {item.title}
                         </p>
                         {item.badge && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-white border border-[#FDE68A] text-[9.5px] font-extrabold text-[#B45309]">
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[9.5px] font-semibold ${
+                              isProSku
+                                ? 'bg-teal-50 border-teal-200/80 text-[#0F766E]'
+                                : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
                             {item.badge}
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] font-medium text-[#64748B] leading-snug">
+                      <p className="text-[11px] font-normal text-slate-500 leading-snug">
                         {item.description}
                       </p>
                     </div>
@@ -522,13 +535,16 @@ export function TicketShopSheet({
                       type="button"
                       disabled={busyKey !== null}
                       onClick={() => handleBuySku(item)}
-                      className={`h-9 px-3 rounded-xl text-[12px] font-black inline-flex items-center gap-1 shrink-0 border transition-transform active:scale-95 ${
+                      className={`h-9 px-3.5 rounded-xl text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 border transition-transform active:scale-[0.98] disabled:opacity-50 ${
                         isProSku
-                          ? 'bg-[#D97706] border-[#B45309] text-white'
-                          : 'bg-[#0F172A] border-[#0F172A] text-white'
+                          ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
+                          : 'bg-slate-900 border-slate-900 text-white'
                       }`}
                     >
-                      <Star className="w-3.5 h-3.5 text-[#FBBF24] fill-[#FBBF24]" />
+                      <Star
+                        className={`w-3.5 h-3.5 ${isProSku ? 'text-white/90' : 'text-amber-300'}`}
+                        strokeWidth={1.75}
+                      />
                       <span className="num-tabular">
                         {busyKey === `sku_${item.sku}` ? '...' : item.starsPrice}
                       </span>

@@ -47,8 +47,10 @@ import {
   shouldKillRoomOnExit,
 } from './zombieGuard.js';
 import {
+  JOIN_FAIL_LIMIT_PER_MIN,
   enforceConfigForRoomTier,
   getMaxSeatsForGameAndTier,
+  isLobbyGuestAfk,
   normalizeRoomTier,
 } from './ticketEconomy.js';
 import {
@@ -56,6 +58,7 @@ import {
   debitHostTicketForMatchStart,
   ensureTicketWalletRow,
   mintSoloAuditPass,
+  refundHostTicketIfZeroRounds,
 } from './ticketWallet.js';
 import {
   gameInvites,
@@ -286,7 +289,13 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     if (gp) profileMap.set(uid, gp);
   }
 
+  const roomCfg = safeParseJson(roomRow.configJson, {});
+  const inWaitingLobby =
+    (status === 'waiting' || status === 'active') &&
+    roomCfg.phase !== 'playing' &&
+    !roomCfg.matchStartedAt;
   const participants = [];
+  let evictedAnyAfk = false;
   for (const p of pRows || []) {
     const uid = Number(p.userId);
     const pub = userMap.get(uid) || {
@@ -305,10 +314,11 @@ async function hydrateRoom(roomRow, now = Date.now()) {
       inRoomCode: null,
     };
 
+    const pPayload = safeParseJson(p.payloadJson, {});
     let effectiveStatus = p.status;
     // Auto-Unready Guard (Rev 24): if a Ready guest went away/offline > 8s, revert to Not Ready
     if (
-      status === 'waiting' &&
+      inWaitingLobby &&
       shouldAutoUnreadyGuest({
         role: p.role,
         participantStatus: p.status,
@@ -318,12 +328,44 @@ async function hydrateRoom(roomRow, now = Date.now()) {
       })
     ) {
       effectiveStatus = 'joined';
+      pPayload.unreadyAt = now;
       await db
         .update(gameParticipants)
-        .set({ status: 'joined' })
+        .set({ status: 'joined', payloadJson: JSON.stringify(pPayload) })
         .where(eq(gameParticipants.participantKey, p.participantKey))
         .run()
         .catch(() => {});
+    }
+
+    // Lobby Seat-Squatting / AFK Eviction (v41.1): remove unready guests idle > 90s in lobby
+    if (
+      inWaitingLobby &&
+      isLobbyGuestAfk({
+        role: p.role,
+        participantStatus: effectiveStatus,
+        joinedAt: Number(pPayload?.joinedAt || 0),
+        unreadyAt: Number(pPayload?.unreadyAt || 0),
+        configUpdatedAt: Number(roomCfg.configUpdatedAt || 0),
+        roomCreatedAt: Number(roomRow.createdAt || 0),
+        nowMs: now,
+      })
+    ) {
+      evictedAnyAfk = true;
+      await cache
+        .set(`kicked:${roomRow.roomCode}:${uid}`, 'AFK timeout (90s)', { ttl: 30 })
+        .catch(() => {});
+      await db
+        .delete(gameParticipants)
+        .where(eq(gameParticipants.participantKey, p.participantKey))
+        .run()
+        .catch(() => {});
+      await db
+        .update(userPresence)
+        .set({ inRoomCode: null })
+        .where(and(eq(userPresence.userId, uid), eq(userPresence.inRoomCode, roomRow.roomCode)))
+        .run()
+        .catch(() => {});
+      continue;
     }
 
     participants.push({
@@ -351,6 +393,16 @@ async function hydrateRoom(roomRow, now = Date.now()) {
       readyConfigVersion: Number(p.readyConfigVersion || 0),
       submittedAt: p.submittedAt ? Number(p.submittedAt) : null,
     });
+  }
+
+  if (evictedAnyAfk && status === 'active' && participants.length <= 1) {
+    status = 'waiting';
+    await db
+      .update(gameRooms)
+      .set({ status: 'waiting' })
+      .where(eq(gameRooms.roomCode, roomRow.roomCode))
+      .run()
+      .catch(() => {});
   }
 
   const hostPresence = presenceMap.get(Number(roomRow.hostUserId)) || {
@@ -454,9 +506,21 @@ async function expirePendingInvitesForRoom(roomCode) {
     .catch(() => {});
 }
 
-async function expireRoomIfIdle(roomRow, nowMs = Date.now()) {
+async function expireRoomIfIdle(roomRow, nowMs = Date.now(), ctx = {}) {
   if (!roomRow || !isRoomIdleExpired(roomRow, nowMs)) return roomRow;
   const code = roomRow.roomCode;
+  const pRows = await db
+    .select()
+    .from(gameParticipants)
+    .where(eq(gameParticipants.roomCode, code))
+    .all()
+    .catch(() => []);
+  await refundHostTicketIfZeroRounds(
+    db,
+    { roomRow, participants: pRows || [], reason: 'room_idle_expired' },
+    ctx,
+    nowMs
+  ).catch(() => {});
   await purgeRoomAtomic(db, code);
   return null;
 }
@@ -742,8 +806,22 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
   await sweepZombieRooms(now).catch(() => {});
+
+  // Brute-force room-code guessing protection (v41.1): max 5 failed join attempts / min per user
+  const failKey = `rl:joinfail:${auth.telegramId}`;
+  const prevFails = Number((await cache.get(failKey).catch(() => 0)) || 0);
+  if (prevFails >= JOIN_FAIL_LIMIT_PER_MIN) {
+    throw new EndpointError('Too many failed room attempts. Please wait a minute.', {
+      code: 'JOIN_RATE_LIMITED',
+    });
+  }
+  const recordJoinFail = async () => {
+    await cache.set(failKey, String(prevFails + 1), { ttl: 60 }).catch(() => {});
+  };
+
   const code = normalizeRoomCode(payload.roomCode || payload.code);
   if (!code) {
+    await recordJoinFail();
     throw new EndpointError('Missing room code', { code: 'INVALID_ROOM_CODE' });
   }
 
@@ -753,6 +831,7 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     .where(eq(gameRooms.roomCode, code))
     .get();
   if (!roomRow) {
+    await recordJoinFail();
     const closerName = await cache.get(`closed_by_host:${code}`).catch(() => '');
     if (closerName) {
       throw new EndpointError(`${closerName} closed this room.`, { code: 'ROOM_CLOSED' });
@@ -760,11 +839,13 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
     throw new EndpointError('Room not found', { code: 'ROOM_NOT_FOUND' });
   }
   if (roomRow.status === 'closed') {
+    await recordJoinFail();
     await clearPresenceForRoom(code);
     throw new EndpointError('This room was closed by the host', { code: 'ROOM_CLOSED' });
   }
-  roomRow = await expireRoomIfIdle(roomRow, now);
+  roomRow = await expireRoomIfIdle(roomRow, now, ctx);
   if (!roomRow || roomRow.status === 'expired') {
+    await recordJoinFail();
     throw new EndpointError('This room invite has expired', { code: 'ROOM_EXPIRED' });
   }
 
@@ -792,6 +873,7 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
   // Atomic per-game + roomTier seat concurrency guard (EchoArena Silver = 2P, EchoArena Gold = 4P, VoxDuel = 2P)
   const roomCfg = safeParseJson(roomRow.configJson, {});
   if (!isHost && roomCfg.soloOnly) {
+    await recordJoinFail();
     throw new EndpointError('This is a Solo practice room.', { code: 'SOLO_ROOM_ONLY' });
   }
   const roomTier = normalizeRoomTier(roomCfg.roomTier);
@@ -851,7 +933,7 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
         score: 0,
         timeMs: 0,
         accuracyPct: 0,
-        payloadJson: '{}',
+        payloadJson: JSON.stringify({ joinedAt: now }),
         submittedAt: null,
       })
       .run();
@@ -880,9 +962,10 @@ export async function handleJoinGameRoom(ctx, payload = {}) {
       }
     }
   } else if (existingP.status === 'invited') {
+    const prevPayload = safeParseJson(existingP.payloadJson, {});
     await db
       .update(gameParticipants)
-      .set({ status: 'joined' })
+      .set({ status: 'joined', payloadJson: JSON.stringify({ ...prevPayload, joinedAt: now }) })
       .where(eq(gameParticipants.participantKey, pKey))
       .run();
   }
@@ -1266,6 +1349,18 @@ export async function handleCloseGameRoom(ctx, payload = {}) {
   const isHost = Number(roomRow.hostUserId) === auth.telegramId;
   const now = Date.now();
   if (isHost) {
+    const pRows = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, code))
+      .all()
+      .catch(() => []);
+    const refundRes = await refundHostTicketIfZeroRounds(
+      db,
+      { roomRow, participants: pRows || [], reason: 'host_closed_room' },
+      ctx,
+      now
+    ).catch(() => ({ refunded: false }));
     // Mark short-lived host-close reason so guests polling get ROOM_CLOSED naming the host (Rev 48)
     await cache
       .set(`closed_by_host:${code}`, auth.firstName || 'Host', { ttl: 90 })
@@ -1280,6 +1375,10 @@ export async function handleCloseGameRoom(ctx, payload = {}) {
       closedAt: now,
       role: 'host',
       roomCode: code,
+      ticketRefunded: Boolean(refundRes?.refunded),
+      refundTier: refundRes?.tier || undefined,
+      refundMessage: refundRes?.refunded ? refundRes.message : undefined,
+      wallet: refundRes?.wallet || undefined,
     };
   }
 
@@ -1296,6 +1395,19 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
   const roomRow = await db.select().from(gameRooms).where(eq(gameRooms.roomCode, code)).get();
   const isHost = Boolean(roomRow && Number(roomRow.hostUserId) === auth.telegramId);
   if (isHost) {
+    const now = Date.now();
+    const pRows = await db
+      .select()
+      .from(gameParticipants)
+      .where(eq(gameParticipants.roomCode, code))
+      .all()
+      .catch(() => []);
+    const refundRes = await refundHostTicketIfZeroRounds(
+      db,
+      { roomRow, participants: pRows || [], reason: 'host_left_room' },
+      ctx,
+      now
+    ).catch(() => ({ refunded: false }));
     // Host Exit Kill: leaving as host immediately terminates the room for everyone
     await cache
       .set(`closed_by_host:${code}`, auth.firstName || 'Host', { ttl: 90 })
@@ -1308,6 +1420,10 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
       status: 'closed',
       role: 'host',
       roomCode: code,
+      ticketRefunded: Boolean(refundRes?.refunded),
+      refundTier: refundRes?.tier || undefined,
+      refundMessage: refundRes?.refunded ? refundRes.message : undefined,
+      wallet: refundRes?.wallet || undefined,
     };
   }
 
@@ -1367,6 +1483,14 @@ export async function handleLeaveGameRoom(ctx, payload = {}) {
   });
   let purged = false;
   if (exitDecision.kill) {
+    if (roomRow) {
+      await refundHostTicketIfZeroRounds(
+        db,
+        { roomRow, participants: remaining || [], reason: 'room_emptied' },
+        ctx,
+        leaveNow
+      ).catch(() => {});
+    }
     await purgeRoomAtomic(db, code);
     purged = true;
   } else {
@@ -1535,9 +1659,18 @@ export async function handleSetRoomReady(ctx, payload = {}) {
   const currentConfigVersion = Math.max(1, Number(cfg.configVersion || 1));
   const nextStatus = payload.ready ? 'ready' : 'joined';
   const nextReadyConfigVersion = nextStatus === 'ready' ? currentConfigVersion : 0;
+  const prevPayload = safeParseJson(existingP.payloadJson, {});
+  const nextPayload =
+    nextStatus === 'joined'
+      ? { ...prevPayload, unreadyAt: Date.now() }
+      : prevPayload;
   await db
     .update(gameParticipants)
-    .set({ status: nextStatus, readyConfigVersion: nextReadyConfigVersion })
+    .set({
+      status: nextStatus,
+      readyConfigVersion: nextReadyConfigVersion,
+      payloadJson: JSON.stringify(nextPayload),
+    })
     .where(eq(gameParticipants.participantKey, pKey))
     .run();
 
@@ -1648,6 +1781,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
   let effectiveRoomTier = requestedRoomTier;
   let auditPass = null;
   let updatedWallet = null;
+  let ticketDebitReceipt = null;
 
   if (!isSoloRun) {
     // Host-Pays Atomic Ticket Debit + Signed HMAC auditPass for all seated players (Guests ride FREE!)
@@ -1677,6 +1811,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     effectiveRoomTier = debitRes.effectiveTier;
     auditPass = debitRes.auditPass;
     updatedWallet = debitRes.wallet;
+    ticketDebitReceipt = debitRes.ticketDebit || null;
   } else {
     // Solo practice: 0 tickets spent, receives signed Silver pass (or Gold if PRO) so Solo never drains Gemini Audio
     const soloPass = await mintSoloAuditPass(
@@ -1750,6 +1885,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     ...finalEnforced,
     roomTier: effectiveRoomTier,
     auditPass: auditPass || undefined,
+    ticketDebit: ticketDebitReceipt || undefined,
     phase: 'playing',
     matchStartedAt: now,
     updatedAt: now,
@@ -2369,6 +2505,12 @@ export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
       nowMs,
     });
     if (check.zombie) {
+      await refundHostTicketIfZeroRounds(
+        db,
+        { roomRow: row, participants: participants || [], reason: 'zombie_room_reaped' },
+        {},
+        nowMs
+      ).catch(() => {});
       await purgeRoomAtomic(db, row.roomCode);
       reaped += 1;
     }

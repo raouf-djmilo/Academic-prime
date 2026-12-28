@@ -26,7 +26,7 @@ import {
   type StarsSkuItem,
   type TicketWalletState,
 } from '../services/ticketClient';
-import { runRewardedAdWaterfall } from '../services/adWaterfall';
+import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
 
 interface TicketShopSheetProps {
   isOpen: boolean;
@@ -88,7 +88,8 @@ export function TicketShopSheet({
   if (!isOpen) return null;
 
   const { wallet, tasksProgress, freeTaste, catalog } = walletState;
-  const canWatchAd = !wallet.isPro && wallet.adsRemainingToday > 0 && cooldownSec <= 0;
+  const adsReady = isLiveAdsConfigured();
+  const canWatchAd = adsReady && !wallet.isPro && wallet.adsRemainingToday > 0 && cooldownSec <= 0;
 
   const handleWatchAd = async () => {
     if (busyKey || !canWatchAd) return;
@@ -315,7 +316,9 @@ export function TicketShopSheet({
                   </div>
                   <div className="min-w-0">
                     <p className="text-[12.5px] font-black leading-tight text-[#0F172A]">
-                      {busyKey === 'watch_ad'
+                      {!adsReady
+                        ? 'Rewarded ads activating soon'
+                        : busyKey === 'watch_ad'
                         ? 'Loading ad...'
                         : cooldownSec > 0
                         ? `Next ad ready in ${formatCountdown(cooldownSec)}`
@@ -324,12 +327,20 @@ export function TicketShopSheet({
                         : 'Watch a short ad → +1 Silver'}
                     </p>
                     <p className="text-[10.5px] font-medium text-[#64748B] num-tabular">
-                      {wallet.adsRemainingToday}/{wallet.adsDailyMax} available today
+                      {!adsReady
+                        ? 'Daily 5 Silver refills & free tasks are active now'
+                        : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`}
                     </p>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-white border border-[#BAE6FD] text-[11px] font-black text-[#0284C7] shrink-0">
-                  +1 Silver
+                <span
+                  className={`px-2.5 py-1 rounded-full border text-[11px] font-black shrink-0 ${
+                    adsReady
+                      ? 'bg-white border-[#BAE6FD] text-[#0284C7]'
+                      : 'bg-[#F1F5F9] border-[#E2E8F0] text-[#94A3B8]'
+                  }`}
+                >
+                  {adsReady ? '+1 Silver' : 'Soon'}
                 </span>
               </button>
 

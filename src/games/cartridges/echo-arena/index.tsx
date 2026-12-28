@@ -434,6 +434,7 @@ export default function EchoArenaCartridge({ sdk }: GameCartridgeProps) {
           roundIndex: rIdx,
           replayUsed: replayUsedRef.current,
           auditPass: startPayloadRef.current.auditPass,
+          isSolo: !isMultiplayer,
         }));
 
       if (captured?.audioBlob && captured.audioBlob.size >= 1024) {
@@ -1116,6 +1117,7 @@ export default function EchoArenaCartridge({ sdk }: GameCartridgeProps) {
       roomCode: sdk.room.roomCode,
       roundIndex: roundIndexRef.current,
       token: winnerClipToken,
+      userId: sdk.currentUser.telegramId,
     }).then((blob) => {
       if (!blob) {
         setPlayingTopClip(false);
@@ -1209,6 +1211,7 @@ export default function EchoArenaCartridge({ sdk }: GameCartridgeProps) {
       missedWords: missedWordsLog,
       topErrorCategory: myLastAudit?.topErrorCategory || null,
       roundsCount: totalRounds,
+      isSolo: !isMultiplayer,
     }).then((res) => {
       if (!cancelled && res) setCoachWrapUp(res);
     });

@@ -131,6 +131,7 @@ export async function fetchEchoWinnerClipBlob(params: {
   roomCode: string;
   roundIndex: number;
   token: string;
+  userId?: string;
   timeoutMs?: number;
 }): Promise<Blob | null> {
   if (!params.token) return null;
@@ -141,11 +142,16 @@ export async function fetchEchoWinnerClipBlob(params: {
     round: String(params.roundIndex),
     token: params.token,
   });
+  if (params.userId) q.set('uid', params.userId);
+  const headers: Record<string, string> = {};
+  const initData = getTelegramWebApp()?.initData || '';
+  if (initData) headers['X-Telegram-Init-Data'] = initData;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), params.timeoutMs ?? 4500);
   try {
     const resp = await fetch(`${base}/echo-clip?${q.toString()}`, {
       method: 'GET',
+      headers,
       cache: 'no-store',
       signal: controller.signal,
     });

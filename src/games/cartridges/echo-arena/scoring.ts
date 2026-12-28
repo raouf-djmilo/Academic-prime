@@ -143,6 +143,7 @@ export async function auditEchoAttempt(params: {
   roundIndex?: number;
   replayUsed?: boolean;
   auditPass?: unknown;
+  isSolo?: boolean;
 }): Promise<EchoAuditResult> {
   const { clip, audioBlob, durationSec, speechSpanSec, voicedMs, snrDb, sawAnySampleDelta, replayUsed = false } = params;
   // Use active speechSpanSec (trimmed of leading/trailing silence) so Rhythm is accurate!
@@ -227,6 +228,7 @@ export async function auditEchoAttempt(params: {
     }
     if (params.roomCode) form.set('roomCode', params.roomCode);
     if (params.roundIndex) form.set('round', String(params.roundIndex));
+    if (params.isSolo) form.set('isSolo', '1');
     if (params.auditPass && typeof params.auditPass === 'object') {
       form.set('auditPass', JSON.stringify(params.auditPass));
     }

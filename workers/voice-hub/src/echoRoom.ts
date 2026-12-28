@@ -107,6 +107,7 @@ interface EchoPendingStart {
   difficulty: EchoDifficulty;
   roomTier: EchoRoomTier;
   expectedPlayerIds: string[];
+  allowedUserIds?: string[];
   requestedAt: number;
   deadlineAt: number;
 }
@@ -116,6 +117,7 @@ interface EchoRoomState {
   matchId: string;
   hostUserId: string;
   roomTier?: EchoRoomTier;
+  allowedUserIds?: string[];
   expectedPlayerIds?: string[];
   pendingStart?: EchoPendingStart | null;
   phase: EchoPhase;
@@ -200,28 +202,35 @@ function resolveSettleSecret(env: EchoDoEnv): string {
   return '';
 }
 
-async function verifyEchoAuditPassTier(
+async function verifyEchoAuditPass(
   rawPass: unknown,
   secret: string,
   roomCode: string,
   hostUid: string,
   now = Date.now()
-): Promise<EchoRoomTier> {
-  if (!secret || !rawPass || typeof rawPass !== 'object') return 'silver';
+): Promise<{ ok: boolean; tier: EchoRoomTier; allowedUsers: string[] }> {
+  if (!secret || !rawPass || typeof rawPass !== 'object') {
+    return { ok: false, tier: 'silver', allowedUsers: [] };
+  }
   const p = rawPass as Record<string, unknown>;
   const exp = Number(p.exp || 0);
-  if (!Number.isFinite(exp) || exp <= now || exp > now + 28 * 60_000) return 'silver';
-  if (String(p.roomCode || '').toUpperCase() !== roomCode.toUpperCase()) return 'silver';
-  if (hostUid && String(p.hostUserId || '') !== hostUid) return 'silver';
+  if (!Number.isFinite(exp) || exp <= now || exp > now + 28 * 60_000) {
+    return { ok: false, tier: 'silver', allowedUsers: [] };
+  }
+  if (String(p.roomCode || '').toUpperCase() !== roomCode.toUpperCase()) {
+    return { ok: false, tier: 'silver', allowedUsers: [] };
+  }
+  if (hostUid && String(p.hostUserId || '') !== hostUid) {
+    return { ok: false, tier: 'silver', allowedUsers: [] };
+  }
   const tier: EchoRoomTier = String(p.tier || '').toLowerCase() === 'gold' ? 'gold' : 'silver';
-  if (tier !== 'gold') return 'silver';
   const providedSig = String(p.sig || '').trim().toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(providedSig)) return 'silver';
-  const allowed = Array.isArray(p.allowedUsers)
-    ? Array.from(new Set(p.allowedUsers.map((u) => String(u || '').trim()).filter(Boolean)))
-        .sort()
-        .join(',')
-    : '';
+  if (!/^[a-f0-9]{64}$/.test(providedSig)) {
+    return { ok: false, tier: 'silver', allowedUsers: [] };
+  }
+  const allowedList = Array.isArray(p.allowedUsers)
+    ? Array.from(new Set(p.allowedUsers.map((u) => sanitizeUid(u)).filter(Boolean))).sort()
+    : [];
   const msg = [
     'ap1',
     String(p.roomCode || '').toUpperCase(),
@@ -229,7 +238,7 @@ async function verifyEchoAuditPassTier(
     tier,
     Math.max(1, Math.min(6, Math.round(Number(p.maxRounds || 3)))),
     String(p.hostUserId || ''),
-    allowed,
+    allowedList.join(','),
     Math.round(exp),
   ].join('|');
   const enc = new TextEncoder();
@@ -246,7 +255,10 @@ async function verifyEchoAuditPassTier(
   for (let i = 0; i < bytes.length; i += 1) hex += bytes[i].toString(16).padStart(2, '0');
   let diff = 0;
   for (let i = 0; i < hex.length; i += 1) diff |= hex.charCodeAt(i) ^ providedSig.charCodeAt(i);
-  return diff === 0 ? 'gold' : 'silver';
+  if (diff !== 0) {
+    return { ok: false, tier: 'silver', allowedUsers: [] };
+  }
+  return { ok: true, tier, allowedUsers: allowedList };
 }
 
 function canonicalTicketMessage(t: Omit<EchoSettlementTicket, 'sig'>): string {
@@ -738,7 +750,13 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
 
   private async applyStartAndEnterPreload(
     state: EchoRoomState,
-    params: { clipIds: string[]; totalRounds: number; difficulty: EchoDifficulty; roomTier?: EchoRoomTier },
+    params: {
+      clipIds: string[];
+      totalRounds: number;
+      difficulty: EchoDifficulty;
+      roomTier?: EchoRoomTier;
+      allowedUserIds?: string[];
+    },
     now: number
   ): Promise<void> {
     const tier: EchoRoomTier = params.roomTier === 'gold' ? 'gold' : 'silver';
@@ -748,6 +766,22 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
       ? params.clipIds.map((c) => String(c || '').slice(0, 32)).filter(Boolean)
       : [];
     state.roomTier = tier;
+    if (params.allowedUserIds && params.allowedUserIds.length > 0) {
+      state.allowedUserIds = params.allowedUserIds;
+      // Evict any uninvited sockets/players outside the cryptographically signed allowedUsers list
+      for (const existingUid of Object.keys(state.players)) {
+        if (!params.allowedUserIds.includes(existingUid)) {
+          delete state.players[existingUid];
+          for (const ws of this.ctx.getWebSockets(existingUid)) {
+            try {
+              ws.close(4003, 'not_authorized');
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    }
     state.pendingStart = null;
     state.totalRounds = totalRounds;
     state.matchId = `${state.roomCode}-${now.toString(36)}`;
@@ -774,6 +808,29 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
     const url = new URL(request.url);
     const roomCode = String(url.searchParams.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 
+    // Internal graded-rounds status check for tgcloud Auto-Refund Guard (v41.1)
+    if (request.method === 'GET' && url.pathname === '/echo-internal-status') {
+      if (!roomCode) return Response.json({ ok: false, error: 'missing_room' }, { status: 400 });
+      const stored = await this.ctx.storage.get<EchoRoomState>(STATE_KEY);
+      if (!stored || stored.roomCode !== roomCode) {
+        return Response.json({ ok: true, roomCode, exists: false, phase: 'LOBBY', roundIndex: 0, gradedRounds: 0 });
+      }
+      const playerGraded = Object.values(stored.players || {}).reduce(
+        (max, p) => Math.max(max, Number(p?.gradedCount || 0), Number(p?.roundsCompleted || 0)),
+        0
+      );
+      const liveGraded = Object.values(stored.roundSubmissions || {}).some((s) => s?.axesGraded) ? 1 : 0;
+      const gradedRounds = Math.max(playerGraded, liveGraded);
+      return Response.json({
+        ok: true,
+        roomCode,
+        exists: true,
+        phase: stored.phase,
+        roundIndex: stored.roundIndex,
+        gradedRounds,
+      });
+    }
+
     // Binary RAM-only candidate upload (<= 180 KB, ZERO Base64 over WebSocket)
     if (request.method === 'POST' && url.pathname === '/echo-clip-upload') {
       const uid = sanitizeUid(url.searchParams.get('uid'));
@@ -782,6 +839,13 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
         return new Response('Bad request', { status: 400 });
       }
       const state = await this.loadState(roomCode);
+      // Voice Isolation (v41.1): reject uploads from anyone not seated or outside signed allowedUsers
+      const isAllowedUploader =
+        Boolean(state.players[uid]) &&
+        (!state.allowedUserIds?.length || state.allowedUserIds.includes(uid));
+      if (!isAllowedUploader) {
+        return new Response('Forbidden', { status: 403 });
+      }
       if ((state.phase !== 'SPEAK' && state.phase !== 'AUDIT') || state.roundIndex !== rIdx) {
         return new Response('Round closed', { status: 409 });
       }
@@ -801,14 +865,23 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
       return Response.json({ ok: true, bytes: buf.byteLength, mimeType });
     }
 
-    // Lazy Binary Pull for #1 winner clip (token-gated, RAM-only, 45s TTL)
+    // Lazy Binary Pull for #1 winner clip (token-gated + room-member isolated, RAM-only, 45s TTL)
     if (request.method === 'GET' && url.pathname === '/echo-clip') {
+      const uid = sanitizeUid(url.searchParams.get('uid'));
       const rIdx = Number(url.searchParams.get('round') || 0);
       const token = String(url.searchParams.get('token') || '').trim();
       if (!roomCode || rIdx < 1 || !token) {
         return new Response('Bad request', { status: 400 });
       }
       const state = await this.loadState(roomCode);
+      // Voice Privacy Guard (v41.1): refuse clip downloads for anyone outside this room
+      const isAllowedListener =
+        Boolean(uid) &&
+        Boolean(state.players[uid]) &&
+        (!state.allowedUserIds?.length || state.allowedUserIds.includes(uid));
+      if (!isAllowedListener) {
+        return new Response('Forbidden', { status: 403 });
+      }
       if (state.phase !== 'PODIUM' || state.roundIndex !== rIdx) {
         return new Response('Clip expired', { status: 404 });
       }
@@ -841,6 +914,13 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
 
     const state = await this.loadState(roomCode);
     const isExisting = Boolean(state.players[uid]);
+    // Strict Room Membership Enforcement (v41.1): block unauthorized users from joining/eavesdropping on a locked room
+    if (state.allowedUserIds && state.allowedUserIds.length > 0 && !state.allowedUserIds.includes(uid)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    if (state.phase !== 'LOBBY' && !isExisting) {
+      return new Response('Match already in progress', { status: 403 });
+    }
     if (!isExisting && Object.keys(state.players).length >= MAX_PLAYERS) {
       return new Response('Room is full (4/4)', { status: 429 });
     }
@@ -903,7 +983,13 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
         const ps = state.pendingStart;
         await this.applyStartAndEnterPreload(
           state,
-          { clipIds: ps.clipIds, totalRounds: ps.totalRounds, difficulty: ps.difficulty, roomTier: ps.roomTier },
+          {
+            clipIds: ps.clipIds,
+            totalRounds: ps.totalRounds,
+            difficulty: ps.difficulty,
+            roomTier: ps.roomTier,
+            allowedUserIds: ps.allowedUserIds,
+          },
           now
         );
         return new Response(null, { status: 101, webSocket: client });
@@ -945,14 +1031,15 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
       if (state.hostUserId && meta.uid !== state.hostUserId) {
         return;
       }
-      // Verify server-signed auditPass before allowing Gold room rules (4P / 6R / Pro)!
-      const verifiedTier = await verifyEchoAuditPassTier(
+      // Verify server-signed auditPass before allowing Gold rules (4P / 6R / Pro) & extract allowedUsers!
+      const verifiedPass = await verifyEchoAuditPass(
         pkt.auditPass,
         resolveSettleSecret(this.env),
         state.roomCode,
         state.hostUserId || meta.uid,
         now
       );
+      const verifiedTier = verifiedPass.tier;
       const maxRoundsForTier = verifiedTier === 'gold' ? 6 : 3;
       const maxPlayersForTier = verifiedTier === 'gold' ? MAX_PLAYERS : 2;
       const totalRounds = Math.max(
@@ -965,13 +1052,20 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
       const difficulty: EchoDifficulty =
         verifiedTier === 'gold' && pkt.difficulty === 'pro' ? 'pro' : 'normal';
       const expectedFromPkt = sanitizeExpectedIds(pkt.expectedPlayerIds);
-      const expectedIds = sanitizeExpectedIds([
-        ...(state.expectedPlayerIds || []),
-        ...expectedFromPkt,
-        meta.uid,
-      ]).slice(0, maxPlayersForTier);
+      const signedAllowed =
+        verifiedPass.ok && verifiedPass.allowedUsers.length > 0
+          ? verifiedPass.allowedUsers.slice(0, maxPlayersForTier)
+          : [];
+      const expectedIds = (
+        signedAllowed.length > 0
+          ? signedAllowed
+          : sanitizeExpectedIds([...(state.expectedPlayerIds || []), ...expectedFromPkt, meta.uid])
+      ).slice(0, maxPlayersForTier);
       state.roomTier = verifiedTier;
       state.expectedPlayerIds = expectedIds;
+      if (signedAllowed.length > 0) {
+        state.allowedUserIds = signedAllowed;
+      }
 
       const allExpectedHere =
         expectedIds.length <= 1 ||
@@ -980,7 +1074,13 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
       if (allExpectedHere) {
         await this.applyStartAndEnterPreload(
           state,
-          { clipIds: rawClipIds, totalRounds, difficulty, roomTier: verifiedTier },
+          {
+            clipIds: rawClipIds,
+            totalRounds,
+            difficulty,
+            roomTier: verifiedTier,
+            allowedUserIds: signedAllowed.length > 0 ? signedAllowed : undefined,
+          },
           now
         );
         return;
@@ -993,6 +1093,7 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
         difficulty,
         roomTier: verifiedTier,
         expectedPlayerIds: expectedIds,
+        allowedUserIds: signedAllowed.length > 0 ? signedAllowed : undefined,
         requestedAt: state.pendingStart?.requestedAt || now,
         deadlineAt,
       };
@@ -1224,7 +1325,13 @@ export class EchoRoomDO extends DurableObject<EchoDoEnv> {
       const ps = state.pendingStart;
       await this.applyStartAndEnterPreload(
         state,
-        { clipIds: ps.clipIds, totalRounds: ps.totalRounds, difficulty: ps.difficulty, roomTier: ps.roomTier },
+        {
+          clipIds: ps.clipIds,
+          totalRounds: ps.totalRounds,
+          difficulty: ps.difficulty,
+          roomTier: ps.roomTier,
+          allowedUserIds: ps.allowedUserIds,
+        },
         now
       );
       return;

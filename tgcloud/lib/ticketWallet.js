@@ -10,8 +10,11 @@ import {
   STARS_CATALOG_LIST,
   TICKET_ECONOMY,
   computeFreeTasteProgress,
+  countActiveQualifiedFriends,
   evaluateAdEligibility,
+  evaluateAutoRefundEligibility,
   evaluateHostTicketDebit,
+  isDoubleCoinsWindowOpen,
   normalizeRoomTier,
   normalizeWalletSnapshot,
   signAuditPass,
@@ -253,9 +256,49 @@ export async function computeUserProgressExtras(dbClient, userId, nowMs = Date.n
     (todayMatches || []).some((m) => Number(m.player2Id || 0) > 0) ||
     (friendRows || []).some((f) => Number(f.createdAt || 0) >= todayStart || Number(f.lastPlayedAt || 0) >= todayStart);
 
+  // Anti-farming (v41.1): count ONLY friends who completed >=1 actual round/match/lesson
+  const uniqueFriendPairs = [];
+  const seenFriendIds = new Set();
+  for (const f of friendRows || []) {
+    const otherId = Number(f.userId) === uid ? Number(f.friendId) : Number(f.userId);
+    if (otherId > 0 && otherId !== uid && !seenFriendIds.has(otherId)) {
+      seenFriendIds.add(otherId);
+      uniqueFriendPairs.push({ otherId, friendMatchesPlayed: Number(f.matchesPlayed || 0) });
+      if (uniqueFriendPairs.length >= 60) break;
+    }
+  }
+  const friendActivities = await Promise.all(
+    uniqueFriendPairs.map(async ({ otherId, friendMatchesPlayed }) => {
+      if (friendMatchesPlayed >= 1) {
+        return { friendMatchesPlayed };
+      }
+      const [gp, oneLesson] = await Promise.all([
+        dbClient.select().from(gameProfiles).where(eq(gameProfiles.userId, otherId)).get().catch(() => null),
+        dbClient
+          .select()
+          .from(completedLessons)
+          .where(eq(completedLessons.telegramId, otherId))
+          .get()
+          .catch(() => null),
+      ]);
+      return {
+        friendMatchesPlayed,
+        roundsPlayed: Number(gp?.roundsPlayed || 0),
+        matchesPlayed: Number(gp?.matchesPlayed || 0),
+        soloSessions: Number(gp?.soloSessions || 0),
+        wins: Number(gp?.wins || 0),
+        losses: Number(gp?.losses || 0),
+        draws: Number(gp?.draws || 0),
+        lessonsCompleted: oneLesson ? 1 : 0,
+      };
+    })
+  );
+  const activeFriendsCount = countActiveQualifiedFriends(friendActivities);
+
   return {
     streakDays: Math.max(0, Number(userRow?.streakDays || 0)),
-    friendsCount: (friendRows || []).length,
+    friendsCount: activeFriendsCount,
+    totalFriendsCount: (friendRows || []).length,
     soloCompletedToday,
     invitedOrPlayedFriendToday,
   };
@@ -320,7 +363,165 @@ export async function debitHostTicketForMatchStart(
     effectiveTier: decision.effectiveTier,
     debited: isNew && !decision.usedPro,
     usedPro: decision.usedPro,
+    ticketDebit: {
+      debited: Boolean(isNew && !decision.usedPro),
+      usedPro: Boolean(decision.usedPro),
+      tier: decision.effectiveTier,
+      hostUserId: String(hostUserId),
+      silverFreeDelta: decision.silverFreeDelta,
+      silverBonusDelta: decision.silverBonusDelta,
+      goldenDelta: decision.goldenDelta,
+      matchSeq: Number(matchSeq || 1),
+      debitedAt: nowMs,
+    },
     auditPass,
+    wallet: after.snap,
+  };
+}
+
+async function fetchEchoRoomGradedRounds(roomCode, ctx = {}) {
+  const cfg = await resolveAdPostbackConfig(ctx);
+  if (!cfg.workerBaseUrl || !cfg.internalSecret) return null;
+  try {
+    const resp = await fetch(
+      `${cfg.workerBaseUrl}/echo-internal-status?room=${encodeURIComponent(String(roomCode).toUpperCase())}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${cfg.internalSecret}`,
+        },
+      }
+    );
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    if (json && json.ok) {
+      return Math.max(0, Number(json.gradedRounds || 0));
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Atomic Idempotent Auto-Refund Guard (v41.1):
+ * Automatically returns the Host's debited Silver or Golden ticket (tx_id = refund_<roomCode>)
+ * if a paid multiplayer room closes/expires/fails with 0 graded rounds.
+ */
+export async function refundHostTicketIfZeroRounds(
+  dbClient,
+  { roomRow, participants = [], reason = 'room_closed' },
+  ctx = {},
+  nowMs = Date.now()
+) {
+  if (!roomRow) return { refunded: false, reason: 'missing_room' };
+  const code = String(roomRow.roomCode || '').trim().toUpperCase();
+  const cfg = safeJson(roomRow.configJson, {});
+  const ticketDebit = cfg?.ticketDebit || null;
+  if (!code || !ticketDebit || !ticketDebit.debited || ticketDebit.usedPro) {
+    return { refunded: false, reason: 'no_ticket_debited' };
+  }
+
+  const hostUid = Number(ticketDebit.hostUserId || roomRow.hostUserId || 0);
+  if (!hostUid) return { refunded: false, reason: 'missing_host' };
+
+  const matchStartedAt = Number(cfg.matchStartedAt || ticketDebit.debitedAt || roomRow.createdAt || 0);
+  const recentMatches = await dbClient
+    .select()
+    .from(gameMatchHistory)
+    .where(
+      and(
+        or(eq(gameMatchHistory.player1Id, hostUid), eq(gameMatchHistory.player2Id, hostUid)),
+        gte(gameMatchHistory.settledAt, Math.max(0, matchStartedAt - 60_000))
+      )
+    )
+    .all()
+    .catch(() => []);
+
+  const hasSettledMatch = (recentMatches || []).some((m) => {
+    const rc = String(m.roomCode || '').toUpperCase();
+    const mid = String(m.matchId || '');
+    return (
+      rc === code ||
+      rc.startsWith(`ECHO:${code}-`) ||
+      mid.toUpperCase().startsWith(`ECHO:${code}-`)
+    );
+  });
+
+  let echoGradedRounds = 0;
+  if (roomRow.gameId === 'echo-arena' && !hasSettledMatch) {
+    const workerGraded = await fetchEchoRoomGradedRounds(code, ctx);
+    if (workerGraded !== null) {
+      echoGradedRounds = workerGraded;
+    } else if (matchStartedAt > 0 && nowMs - matchStartedAt > 90_000) {
+      // Conservative anti-exploit fallback if DO status is unreachable long after start
+      return { refunded: false, reason: 'echo_status_unreachable' };
+    }
+  }
+
+  const matchState = safeJson(roomRow.matchStateJson, null);
+  const elig = evaluateAutoRefundEligibility({
+    ticketDebit,
+    hasSettledMatch,
+    participants,
+    matchState,
+    echoGradedRounds,
+  });
+
+  if (!elig.eligible) {
+    return { refunded: false, reason: elig.reason };
+  }
+
+  const refundTxId = `refund_${code}`;
+  const silverAdd = elig.silverFreeRestore + elig.silverBonusRestore;
+  const goldAdd = elig.goldenRestore;
+  const isNew = await claimLedgerKeyOnce(dbClient, {
+    txId: refundTxId,
+    userId: hostUid,
+    kind: 'room_auto_refund',
+    silverDelta: silverAdd,
+    goldenDelta: goldAdd,
+    meta: { roomCode: code, gameId: roomRow.gameId, tier: elig.tier, reason },
+    createdAt: nowMs,
+  });
+
+  if (!isNew) {
+    const fresh = await ensureTicketWalletRow(dbClient, hostUid, nowMs);
+    return { refunded: false, alreadyRefunded: true, reason: 'already_refunded', wallet: fresh.snap };
+  }
+
+  const { snap } = await ensureTicketWalletRow(dbClient, hostUid, nowMs);
+  const nextSilverFree = Math.min(
+    TICKET_ECONOMY.DAILY_SILVER_REFILL,
+    snap.silverFreeDaily + elig.silverFreeRestore
+  );
+  const overflowFree = Math.max(
+    0,
+    snap.silverFreeDaily + elig.silverFreeRestore - TICKET_ECONOMY.DAILY_SILVER_REFILL
+  );
+  const nextSilverBonus = Math.min(
+    TICKET_ECONOMY.MAX_SILVER_BONUS,
+    snap.silverBonus + elig.silverBonusRestore + overflowFree
+  );
+  const nextGolden = snap.goldenTickets + goldAdd;
+
+  await dbClient
+    .update(ticketWallets)
+    .set({
+      silverFreeDaily: nextSilverFree,
+      silverBonus: nextSilverBonus,
+      goldenTickets: nextGolden,
+      updatedAt: nowMs,
+    })
+    .where(eq(ticketWallets.userId, hostUid))
+    .run();
+
+  const after = await ensureTicketWalletRow(dbClient, hostUid, nowMs);
+  return {
+    refunded: true,
+    tier: elig.tier,
+    txId: refundTxId,
+    message: 'Ticket refunded — match did not start.',
     wallet: after.snap,
   };
 }
@@ -471,10 +672,24 @@ export async function claimVerifiedAdReward(
         wallet: snap,
       };
     }
+    if (!isDoubleCoinsWindowOpen(matchRow.settledAt, nowMs)) {
+      return {
+        ok: false,
+        errorCode: 'DOUBLE_COINS_EXPIRED',
+        error: '2x Match Coins offer expired (10-minute window after match end).',
+        wallet: snap,
+      };
+    }
+    const doubleLockKey = `double_coins_${cleanMatchId}_${uid}`;
     const alreadyDoubled = await dbClient
       .select()
       .from(economyLedger)
-      .where(eq(economyLedger.txId, `ad_2x:${cleanMatchId}:${uid}`))
+      .where(
+        or(
+          eq(economyLedger.txId, doubleLockKey),
+          eq(economyLedger.txId, `ad_2x:${cleanMatchId}:${uid}`)
+        )
+      )
       .get();
     if (alreadyDoubled) {
       return {
@@ -517,7 +732,7 @@ export async function claimVerifiedAdReward(
 
   if (normalizedReward === 'double_coins') {
     const matchGuard = await claimLedgerKeyOnce(dbClient, {
-      txId: `ad_2x:${cleanMatchId}:${uid}`,
+      txId: `double_coins_${cleanMatchId}_${uid}`,
       userId: uid,
       kind: 'ad_2x_coins_lock',
       coinsDelta: 0,
@@ -869,6 +1084,97 @@ export async function fulfillStarsOrderAtomic(
     ok: true,
     alreadyFulfilled: false,
     sku: item.sku,
+    item,
+    wallet: fresh.snap,
+  };
+}
+
+/**
+ * Atomic Idempotent Telegram Stars (XTR) Refund Handler (v41.1):
+ * Triggered by message.refunded_payment; marks star_orders='refunded' and cleanly revokes unused rewards.
+ */
+export async function handleStarsRefundAtomic(
+  dbClient,
+  { orderId = '', userId, telegramChargeId, totalAmount = 0, currency = 'XTR' },
+  nowMs = Date.now()
+) {
+  const cleanChargeId = String(telegramChargeId || '').trim();
+  const cleanOrderId = String(orderId || '').trim();
+  if (!cleanChargeId || String(currency || 'XTR').toUpperCase() !== 'XTR') {
+    return { ok: false, reason: 'invalid_refund_fields' };
+  }
+
+  let order = await dbClient
+    .select()
+    .from(starOrders)
+    .where(eq(starOrders.telegramChargeId, cleanChargeId))
+    .get();
+  if (!order && cleanOrderId) {
+    order = await dbClient
+      .select()
+      .from(starOrders)
+      .where(eq(starOrders.orderId, cleanOrderId))
+      .get();
+  }
+  if (!order) {
+    return { ok: false, reason: 'order_not_found' };
+  }
+
+  const uid = Number(order.userId || userId);
+  const item = STARS_CATALOG[order.sku];
+  const txId = `stars_refund:${cleanChargeId}`;
+  const firstRefund = await claimLedgerKeyOnce(dbClient, {
+    txId,
+    userId: uid,
+    kind: 'stars_refund',
+    goldenDelta: item ? -item.goldenTickets : 0,
+    starsAmount: -Math.abs(Number(totalAmount || order.starsPrice || 0)),
+    meta: { orderId: order.orderId, sku: order.sku, chargeId: cleanChargeId },
+    createdAt: nowMs,
+  });
+
+  if (!firstRefund) {
+    return { ok: true, alreadyRefunded: true, sku: order.sku, item };
+  }
+
+  if (item) {
+    const { snap } = await ensureTicketWalletRow(dbClient, uid, nowMs);
+    const walletPatch = { updatedAt: nowMs };
+    if (item.goldenTickets > 0) {
+      walletPatch.goldenTickets = Math.max(0, snap.goldenTickets - item.goldenTickets);
+    }
+    if (item.proDays > 0) {
+      const reduced = Math.max(0, snap.proExpiresAt - item.proDays * 24 * 60 * 60 * 1000);
+      walletPatch.proExpiresAt = reduced > nowMs ? reduced : 0;
+    }
+    await dbClient
+      .update(ticketWallets)
+      .set(walletPatch)
+      .where(eq(ticketWallets.userId, uid))
+      .run();
+
+    if (item.streakFreezes > 0) {
+      await dbClient
+        .update(users)
+        .set({
+          streakFreezes: sql`MAX(0, ${users.streakFreezes} - ${item.streakFreezes})`,
+        })
+        .where(eq(users.telegramId, uid))
+        .run();
+    }
+  }
+
+  await dbClient
+    .update(starOrders)
+    .set({ status: 'refunded' })
+    .where(eq(starOrders.orderId, order.orderId))
+    .run();
+
+  const fresh = await ensureTicketWalletRow(dbClient, uid, nowMs);
+  return {
+    ok: true,
+    alreadyRefunded: false,
+    sku: order.sku,
     item,
     wallet: fresh.snap,
   };

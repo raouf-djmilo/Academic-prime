@@ -688,6 +688,27 @@ export function GameStageShell({
                   haptics.tap('light');
                   setInspectPlayerId(uid);
                 }}
+                onKickPlayer={async (targetUserId, displayName) => {
+                  if (busyLobbyAction) return;
+                  setBusyLobbyAction(true);
+                  haptics.tap('medium');
+                  try {
+                    const res = await kickGamePlayer({
+                      roomCode: room.roomCode,
+                      targetUserId,
+                    });
+                    if (res.ok && res.room) {
+                      setRoom(res.room);
+                      onRoomUpdatedRef.current(res.room);
+                      haptics.success();
+                      flashHint(`Removed ${displayName} from room.`);
+                    } else {
+                      flashHint(res.error || 'Could not remove player.');
+                    }
+                  } finally {
+                    setBusyLobbyAction(false);
+                  }
+                }}
                 onUpdateConfig={(patch) => {
                   haptics.tap('light');
                   // Optimistic immediate UI update for rapid Host taps (2 -> 4 -> 6)

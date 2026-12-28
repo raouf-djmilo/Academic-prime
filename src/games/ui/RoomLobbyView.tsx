@@ -20,6 +20,7 @@ import {
   Ticket,
   Trophy,
   UserPlus,
+  UserX,
 } from 'lucide-react';
 import type { RoomTier, TicketWalletSnapshot } from '../../services/ticketClient';
 import { formatDurationLabel, formatModeLabel } from '../core/registry';
@@ -99,6 +100,7 @@ interface RoomLobbyViewProps {
   opponentFriendState?: 'friends' | 'sent' | 'incoming' | 'none';
   onRequireGoldWall?: (reason?: string) => void;
   onInspectPlayer?: (userId: string) => void;
+  onKickPlayer?: (userId: string, displayName: string) => void;
   onAddFriend?: (userId: string) => void;
   onAcceptIncomingFriend?: (userId: string) => void;
   onUpdateConfig?: (patch: {
@@ -133,6 +135,7 @@ export function RoomLobbyView({
   opponentFriendState = 'friends',
   onRequireGoldWall,
   onInspectPlayer,
+  onKickPlayer,
   onAddFriend,
   onAcceptIncomingFriend,
   onUpdateConfig,
@@ -372,12 +375,13 @@ export function RoomLobbyView({
                 const seatIsHost = seatIdx === 0;
                 const seatReady = isPlayerReady(seatP);
                 const seatPresence = seatP.presenceStatus || (card.isOnline ? 'online' : 'offline');
+                const canKickSeat = Boolean(
+                  isHost && !seatIsHost && seatP.userId !== currentUser.telegramId && onKickPlayer
+                );
                 return (
-                  <button
+                  <div
                     key={seatP.userId}
-                    type="button"
-                    onClick={() => onInspectPlayer?.(seatP.userId)}
-                    className={`min-h-[82px] rounded-2xl border p-2.5 flex items-center gap-2.5 text-left transition-colors ${
+                    className={`relative min-h-[82px] rounded-2xl border p-2.5 flex items-center gap-2 transition-colors ${
                       seatIsHost
                         ? 'bg-[#F0FDFA] border-[#99F6E4]'
                         : seatReady
@@ -385,39 +389,57 @@ export function RoomLobbyView({
                         : 'bg-[#F8FAFC] border-[#E2E8F0]'
                     }`}
                   >
-                    <PlayerAvatar
-                      userId={card.userId}
-                      displayName={card.displayName}
-                      avatarUrl={card.avatarUrl}
-                      decorationUrl={assets?.avatarDeco}
-                      isOnline={seatIsHost ? true : card.isOnline}
-                      presenceStatus={seatPresence}
-                      size="sm"
-                    />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="text-[11.5px] font-black text-[#0F172A] truncate leading-tight">
-                        {card.displayName}
-                        {card.userId === currentUser.telegramId ? ' (You)' : ''}
-                      </p>
-                      <p
-                        className={`text-[10px] font-bold leading-tight ${
-                          seatIsHost
-                            ? 'text-[#0F766E]'
+                    <button
+                      type="button"
+                      onClick={() => onInspectPlayer?.(seatP.userId)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                    >
+                      <PlayerAvatar
+                        userId={card.userId}
+                        displayName={card.displayName}
+                        avatarUrl={card.avatarUrl}
+                        decorationUrl={assets?.avatarDeco}
+                        isOnline={seatIsHost ? true : card.isOnline}
+                        presenceStatus={seatPresence}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="text-[11.5px] font-black text-[#0F172A] truncate leading-tight">
+                          {card.displayName}
+                          {card.userId === currentUser.telegramId ? ' (You)' : ''}
+                        </p>
+                        <p
+                          className={`text-[10px] font-bold leading-tight ${
+                            seatIsHost
+                              ? 'text-[#0F766E]'
+                              : seatReady
+                              ? 'text-[#15803D]'
+                              : 'text-[#B45309]'
+                          }`}
+                        >
+                          {seatIsHost
+                            ? 'Host'
                             : seatReady
-                            ? 'text-[#15803D]'
-                            : 'text-[#B45309]'
-                        }`}
+                            ? 'Ready'
+                            : seatPresence === 'away'
+                            ? 'Away'
+                            : 'Not Ready'}
+                        </p>
+                      </div>
+                    </button>
+                    {canKickSeat && (
+                      <button
+                        type="button"
+                        disabled={busyLobbyAction}
+                        onClick={() => onKickPlayer?.(seatP.userId, card.displayName)}
+                        className="w-7 h-7 rounded-full bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#DC2626] hover:border-[#FECACA] flex items-center justify-center shrink-0 active:scale-95 transition-colors"
+                        aria-label={`Remove ${card.displayName}`}
+                        title={`Remove ${card.displayName}`}
                       >
-                        {seatIsHost
-                          ? 'Host'
-                          : seatReady
-                          ? 'Ready'
-                          : seatPresence === 'away'
-                          ? 'Away'
-                          : 'Not Ready'}
-                      </p>
-                    </div>
-                  </button>
+                        <UserX className="w-3.5 h-3.5" strokeWidth={2} />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -556,6 +578,19 @@ export function RoomLobbyView({
                     {isGuestReady && <Check className="w-2.5 h-2.5" strokeWidth={2.8} />}
                     <span>{isGuestReady ? 'Ready' : 'Not Ready'}</span>
                   </span>
+
+                  {isHost && oppCard.userId !== currentUser.telegramId && onKickPlayer && (
+                    <button
+                      type="button"
+                      disabled={busyLobbyAction}
+                      onClick={() => onKickPlayer(oppCard.userId, oppCard.displayName)}
+                      className="h-5 px-2 rounded-full bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#DC2626] hover:border-[#FECACA] text-[9.5px] font-bold inline-flex items-center gap-1 transition-colors"
+                      aria-label={`Remove ${oppCard.displayName}`}
+                    >
+                      <UserX className="w-2.5 h-2.5" strokeWidth={2} />
+                      <span>Remove</span>
+                    </button>
+                  )}
 
                   {oppCard.userId !== currentUser.telegramId &&
                     opponentFriendState !== 'friends' && (

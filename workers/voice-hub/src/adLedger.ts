@@ -5,12 +5,20 @@
 // - Clients can NEVER forge or replay ad completions via DevTools!
 import { DurableObject } from 'cloudflare:workers';
 import {
+  AD_POSTBACK_COOLDOWN_MS,
   FALLBACK_TX_BUCKET_MS,
   constantTimeEqual,
   derivePostbackTxId,
+  isWithinPostbackCooldown,
 } from './adPostbackUtils';
 
-export { FALLBACK_TX_BUCKET_MS, constantTimeEqual, derivePostbackTxId };
+export {
+  AD_POSTBACK_COOLDOWN_MS,
+  FALLBACK_TX_BUCKET_MS,
+  constantTimeEqual,
+  derivePostbackTxId,
+  isWithinPostbackCooldown,
+};
 
 export interface AdLedgerEnv {
   AD_LEDGER: DurableObjectNamespace<AdLedgerDO>;
@@ -85,6 +93,21 @@ export class AdLedgerDO extends DurableObject<AdLedgerEnv> {
         .toArray();
       if (existing.length > 0) {
         return Response.json({ ok: true, duplicate: true, txId, provider });
+      }
+      // Hard 180s per-user barrier (v41.1): blocks late retries crossing the 2-min bucket boundary
+      const latestRows = this.ctx.storage.sql
+        .exec('SELECT MAX(created_at) AS last_ts FROM s2s_ad_claims')
+        .toArray();
+      const lastTs = Number((latestRows[0] as { last_ts?: number | null } | undefined)?.last_ts || 0);
+      if (isWithinPostbackCooldown(lastTs, nowMs)) {
+        return Response.json({
+          ok: true,
+          throttled: true,
+          reason: 'cooldown_180s',
+          retryAfterSec: Math.max(1, Math.ceil((AD_POSTBACK_COOLDOWN_MS - (nowMs - lastTs)) / 1000)),
+          txId,
+          provider,
+        });
       }
       this.ctx.storage.sql.exec(
         'INSERT INTO s2s_ad_claims (tx_id, provider, reward_type, created_at, consumed_at) VALUES (?, ?, ?, ?, 0)',

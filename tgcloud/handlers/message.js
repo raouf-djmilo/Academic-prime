@@ -5,7 +5,7 @@ import { eq, sql } from 'sdk/db';
 import { users, speakingSubmissions, gameRooms, gameProfiles } from '../schema.js';
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
-import { fulfillStarsOrderAtomic } from '../lib/ticketWallet.js';
+import { fulfillStarsOrderAtomic, handleStarsRefundAtomic } from '../lib/ticketWallet.js';
 import {
   BOT_USERNAME,
   buildDrillKeyboard,
@@ -81,6 +81,36 @@ export default async function (message) {
           reply_markup: {
             inline_keyboard: [buildLaunchRow('Open Premium Academic')],
           },
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  // Telegram Stars (XTR) Refund Webhook Handling (v41.1 — Atomic & Idempotent)
+  if (message.refunded_payment) {
+    const rp = message.refunded_payment;
+    const refundRes = await handleStarsRefundAtomic(
+      db,
+      {
+        orderId: rp.invoice_payload,
+        userId,
+        telegramChargeId: rp.telegram_payment_charge_id,
+        totalAmount: rp.total_amount,
+        currency: rp.currency,
+      },
+      now
+    );
+    if (refundRes.ok && !refundRes.alreadyRefunded) {
+      await api
+        .sendMessage({
+          chat_id: chatId,
+          text: [
+            `<b>Stars Refund Processed (${Number(rp.total_amount || 0)} Stars)</b>`,
+            '',
+            'Your Telegram Stars payment was refunded and your ticket wallet has been updated.',
+          ].join('\n'),
+          parse_mode: 'HTML',
         })
         .catch(() => {});
     }

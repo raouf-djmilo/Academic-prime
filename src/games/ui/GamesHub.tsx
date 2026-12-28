@@ -454,7 +454,13 @@ export function GamesHub({
     setRooms((prev) => prev.filter((r) => r.roomCode !== room.roomCode));
     if (myOpenRoom?.roomCode === room.roomCode) setMyOpenRoom(null);
     const res = await closeGameRoom(room.roomCode);
-    if (isHostUser || res.status === 'closed') {
+    if (res.wallet) {
+      applyWalletState(mergeWalletPatchIntoCache(res.wallet));
+    }
+    if (res.ticketRefunded) {
+      haptics.success();
+      showNotice(res.refundMessage || 'Ticket refunded — match did not start.');
+    } else if (isHostUser || res.status === 'closed') {
       showNotice(`Room ${room.roomCode} has been closed and cleared.`);
     } else if (res.status === 'paused') {
       showNotice(`You left room ${room.roomCode}. Match paused.`);

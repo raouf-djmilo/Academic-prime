@@ -334,7 +334,7 @@ export async function verifySignedAuditPass(params: {
   expectedRound?: number;
   expectedGameId?: string;
   nowMs?: number;
-}): Promise<{ ok: boolean; tier: SilentEngineTier; maxRounds: number; reason?: string }> {
+}): Promise<{ ok: boolean; tier: SilentEngineTier; maxRounds: number; allowedUsersCount?: number; reason?: string }> {
   const nowMs = params.nowMs ?? Date.now();
   const raw = String(params.rawPass || '').trim();
   if (!raw || !params.secret || params.secret.length < 16) {
@@ -396,7 +396,7 @@ export async function verifySignedAuditPass(params: {
   }
 
   const tier: SilentEngineTier = String(pass.tier || '').toLowerCase() === 'gold' ? 'gold' : 'silver';
-  return { ok: true, tier, maxRounds };
+  return { ok: true, tier, maxRounds, allowedUsersCount: allowed.length };
 }
 
 // Emergency per-user Gemini Audio circuit breaker (48 multimodal audio calls / rolling hour)
@@ -423,4 +423,78 @@ export function checkGeminiAudioBudget(userId: string, nowMs: number = Date.now(
     }
   }
   return true;
+}
+
+// Silent Per-User Free / Solo Anti-Drain Quota (v41.1 Red-Team Hardening)
+// Prevents bots or scripts from burning Workers AI Whisper / free quota via unlimited Solo Free loops:
+// - 20 Solo free rounds / rolling 24h
+// - 30 Total free (Silver + Guest + Solo) rounds / rolling 24h
+// - 25 Free rounds / rolling hour
+export const FREE_SOLO_DAILY_CAP = 20;
+export const FREE_TOTAL_DAILY_CAP = 30;
+export const FREE_HOURLY_CAP = 25;
+const FREE_DAY_WINDOW_MS = 24 * 60 * 60_000;
+const FREE_HOUR_WINDOW_MS = 60 * 60_000;
+
+interface FreeAuditEntry {
+  ts: number;
+  solo: boolean;
+}
+
+const freeAuditBuckets = new Map<string, FreeAuditEntry[]>();
+
+export function checkFreeAuditQuota(
+  userId: string,
+  isSolo: boolean,
+  nowMs: number = Date.now()
+): {
+  ok: boolean;
+  reason?: 'solo_daily_cap' | 'free_daily_cap' | 'free_hourly_cap';
+  remainingDaily: number;
+} {
+  const key = userId || 'anon';
+  const dayCutoff = nowMs - FREE_DAY_WINDOW_MS;
+  const hourCutoff = nowMs - FREE_HOUR_WINDOW_MS;
+  const recent = (freeAuditBuckets.get(key) || []).filter((e) => e.ts > dayCutoff);
+
+  const hourlyCount = recent.filter((e) => e.ts > hourCutoff).length;
+  if (hourlyCount >= FREE_HOURLY_CAP) {
+    freeAuditBuckets.set(key, recent);
+    return {
+      ok: false,
+      reason: 'free_hourly_cap',
+      remainingDaily: Math.max(0, FREE_TOTAL_DAILY_CAP - recent.length),
+    };
+  }
+
+  if (recent.length >= FREE_TOTAL_DAILY_CAP) {
+    freeAuditBuckets.set(key, recent);
+    return { ok: false, reason: 'free_daily_cap', remainingDaily: 0 };
+  }
+
+  if (isSolo) {
+    const soloCount = recent.filter((e) => e.solo).length;
+    if (soloCount >= FREE_SOLO_DAILY_CAP) {
+      freeAuditBuckets.set(key, recent);
+      return {
+        ok: false,
+        reason: 'solo_daily_cap',
+        remainingDaily: Math.max(0, FREE_TOTAL_DAILY_CAP - recent.length),
+      };
+    }
+  }
+
+  recent.push({ ts: nowMs, solo: isSolo });
+  freeAuditBuckets.set(key, recent);
+  if (freeAuditBuckets.size > 3000) {
+    for (const [k, arr] of freeAuditBuckets.entries()) {
+      if (arr.length === 0 || arr[arr.length - 1].ts <= dayCutoff) {
+        freeAuditBuckets.delete(k);
+      }
+    }
+  }
+  return {
+    ok: true,
+    remainingDaily: Math.max(0, FREE_TOTAL_DAILY_CAP - recent.length),
+  };
 }

@@ -6,27 +6,40 @@
 // - Ad Cooldown (3 min) & Daily Cap (5/day) + Free Taste Loop Milestones
 import assert from 'node:assert/strict';
 import {
+  DOUBLE_COINS_WINDOW_MS,
+  LOBBY_GUEST_AFK_MS,
   STARS_CATALOG,
   TICKET_ECONOMY,
   computeFreeTasteProgress,
+  countActiveQualifiedFriends,
   enforceConfigForRoomTier,
   evaluateAdEligibility,
+  evaluateAutoRefundEligibility,
   evaluateHostTicketDebit,
   getMaxSeatsForGameAndTier,
+  isDoubleCoinsWindowOpen,
+  isLobbyGuestAfk,
   normalizeWalletSnapshot,
   signAuditPass,
   verifyAuditPassLocal,
 } from '../tgcloud/lib/ticketEconomy.js';
 import {
+  FREE_HOURLY_CAP,
+  FREE_SOLO_DAILY_CAP,
+  FREE_TOTAL_DAILY_CAP,
+  checkFreeAuditQuota,
   checkGeminiAudioBudget,
   verifySignedAuditPass,
 } from '../workers/vox-audit/src/security.ts';
 import {
+  runGeminiMatchSummary,
   runGeminiShadowArenaAudit,
 } from '../workers/vox-audit/src/gemini.ts';
 import {
+  AD_POSTBACK_COOLDOWN_MS,
   FALLBACK_TX_BUCKET_MS,
   derivePostbackTxId,
+  isWithinPostbackCooldown,
 } from '../workers/voice-hub/src/adPostbackUtils.ts';
 
 async function main() {
@@ -358,7 +371,175 @@ async function main() {
     'Explicit provider tx/ymid must be preserved verbatim'
   );
 
-  console.log('ALL TICKET ECONOMY, HMAC SECURITY, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
+  // 8. v41.1 Red-Team: AdLedgerDO 180s Barrier across 2-min Bucket Boundary (1:59 -> 2:01)
+  const bucketBoundary = Math.floor(now / FALLBACK_TX_BUCKET_MS) * FALLBACK_TX_BUCKET_MS + FALLBACK_TX_BUCKET_MS;
+  const tAt1m59 = bucketBoundary - 1_000;
+  const tAt2m01 = bucketBoundary + 1_000;
+  const txBeforeBoundary = derivePostbackTxId('', 'adsgram', '55501', tAt1m59);
+  const txAfterBoundary = derivePostbackTxId('', 'adsgram', '55501', tAt2m01);
+  assert.notEqual(txBeforeBoundary, txAfterBoundary, '2-min buckets differ across 1:59 -> 2:01');
+  assert.equal(
+    isWithinPostbackCooldown(tAt1m59, tAt2m01),
+    true,
+    'AdLedgerDO 180s cooldown MUST block retry 2s later across bucket boundary'
+  );
+  assert.equal(
+    isWithinPostbackCooldown(tAt1m59, tAt1m59 + AD_POSTBACK_COOLDOWN_MS - 1_000),
+    true,
+    'Still blocked at 179s'
+  );
+  assert.equal(
+    isWithinPostbackCooldown(tAt1m59, tAt1m59 + AD_POSTBACK_COOLDOWN_MS + 1_000),
+    false,
+    'Allowed after 181s'
+  );
+
+  // 9. v41.1 Red-Team: Auto-Refund Guard (0 graded rounds vs played/settled rooms)
+  const goldDebit = {
+    debited: true,
+    usedPro: false,
+    tier: 'gold',
+    silverFreeDelta: 0,
+    silverBonusDelta: 0,
+    goldenDelta: -1,
+  };
+  const refundZero = evaluateAutoRefundEligibility({
+    ticketDebit: goldDebit,
+    hasSettledMatch: false,
+    participants: [{ status: 'ready', score: 0 }],
+    matchState: { round: 1, phase: 'ASKER_TURN', history: [], scores: {} },
+    echoGradedRounds: 0,
+  });
+  assert.equal(refundZero.eligible, true, '0 graded rounds MUST trigger Host Auto-Refund');
+  assert.equal(refundZero.goldenRestore, 1);
+
+  const refundBlockedEcho = evaluateAutoRefundEligibility({
+    ticketDebit: goldDebit,
+    hasSettledMatch: false,
+    participants: [],
+    echoGradedRounds: 1,
+  });
+  assert.equal(refundBlockedEcho.eligible, false, 'EchoArena with >=1 graded round MUST NOT refund');
+  assert.equal(refundBlockedEcho.reason, 'echo_rounds_graded');
+
+  const refundBlockedSettled = evaluateAutoRefundEligibility({
+    ticketDebit: goldDebit,
+    hasSettledMatch: true,
+  });
+  assert.equal(refundBlockedSettled.eligible, false);
+  assert.equal(refundBlockedSettled.reason, 'match_already_settled');
+
+  const refundBlockedVox = evaluateAutoRefundEligibility({
+    ticketDebit: { debited: true, usedPro: false, tier: 'silver', silverFreeDelta: -1, silverBonusDelta: 0, goldenDelta: 0 },
+    hasSettledMatch: false,
+    matchState: { round: 1, phase: 'ANSWERER_TURN', askerAudit: { overallScore: 80 } },
+  });
+  assert.equal(refundBlockedVox.eligible, false, 'VoxDuel with graded asker turn MUST NOT refund');
+
+  const refundProNoop = evaluateAutoRefundEligibility({
+    ticketDebit: { debited: false, usedPro: true, tier: 'gold', silverFreeDelta: 0, silverBonusDelta: 0, goldenDelta: 0 },
+  });
+  assert.equal(refundProNoop.eligible, false);
+
+  // 10. v41.1 Red-Team: Solo Free Quota (20 Solo/day, 30 Total/day, 25/hr) + 0-Token 1-Round Solo Summary
+  const soloUser = 'v41_1_solo_quota_user';
+  // Spread 20 Solo calls across 2 hours (10 at t0, 10 at t0 + 70m) so hourly cap (25) isn't tripped first
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(checkFreeAuditQuota(soloUser, true, now + i * 1000).ok, true);
+  }
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(checkFreeAuditQuota(soloUser, true, now + 70 * 60_000 + i * 1000).ok, true);
+  }
+  const solo21 = checkFreeAuditQuota(soloUser, true, now + 71 * 60_000);
+  assert.equal(solo21.ok, false, `Solo round #${FREE_SOLO_DAILY_CAP + 1} MUST be blocked`);
+  assert.equal(solo21.reason, 'solo_daily_cap');
+
+  // Same user can still play up to 10 non-solo guest/silver rounds (total 30/day)
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(checkFreeAuditQuota(soloUser, false, now + 72 * 60_000 + i * 1000).ok, true);
+  }
+  const total31 = checkFreeAuditQuota(soloUser, false, now + 73 * 60_000);
+  assert.equal(total31.ok, false, `Free round #${FREE_TOTAL_DAILY_CAP + 1} MUST be blocked`);
+  assert.equal(total31.reason, 'free_daily_cap');
+
+  // Hourly burst cap (25/hr)
+  const burstUser = 'v41_1_burst_user';
+  for (let i = 0; i < FREE_HOURLY_CAP; i += 1) {
+    assert.equal(checkFreeAuditQuota(burstUser, false, now + i * 500).ok, true);
+  }
+  const burst26 = checkFreeAuditQuota(burstUser, false, now + 30_000);
+  assert.equal(burst26.ok, false);
+  assert.equal(burst26.reason, 'free_hourly_cap');
+
+  // 1-Round Solo Summary MUST spend 0 Gemini tokens (fetch throws if called)
+  const origFetch2 = globalThis.fetch;
+  let summaryGeminiCalls = 0;
+  globalThis.fetch = (async () => {
+    summaryGeminiCalls += 1;
+    throw new Error('Gemini Text must NOT be called for 1-round Solo summary!');
+  }) as typeof fetch;
+  try {
+    const detSum = await runGeminiMatchSummary({
+      apiKey: 'DUMMY_KEY',
+      gameId: 'echo-arena',
+      avgScore: 82,
+      weakestAxis: 'Rhythm',
+      missedWords: ['packed'],
+      roundsCount: 1,
+      isSolo: true,
+    });
+    assert.equal(detSum.ok, true);
+    assert.equal(detSum.deterministic, true);
+    assert.equal(summaryGeminiCalls, 0, '1-round Solo summary MUST spend 0 Gemini tokens');
+  } finally {
+    globalThis.fetch = origFetch2;
+  }
+
+  // 11. v41.1 Red-Team: Active Friends Anti-Farming + Lobby 90s AFK + 2x Coins 10-Min Expiry
+  const activeFriends = countActiveQualifiedFriends([
+    { roundsPlayed: 0, matchesPlayed: 0, soloSessions: 0, wins: 0, losses: 0, draws: 0, lessonsCompleted: 0 }, // dummy farm account
+    { roundsPlayed: 0, matchesPlayed: 0, soloSessions: 0, wins: 0, losses: 0, draws: 0, lessonsCompleted: 0 }, // dummy farm account
+    { roundsPlayed: 1, matchesPlayed: 0, soloSessions: 0 }, // real player
+    { roundsPlayed: 0, lessonsCompleted: 1 }, // real learner
+  ]);
+  assert.equal(activeFriends, 2, 'Zero-activity farm accounts MUST NOT count toward Free Golden Ticket');
+
+  assert.equal(
+    isLobbyGuestAfk({ role: 'host', participantStatus: 'joined', joinedAt: now - 300_000, nowMs: now }),
+    false,
+    'Host is never AFK-evicted'
+  );
+  assert.equal(
+    isLobbyGuestAfk({ role: 'guest', participantStatus: 'ready', joinedAt: now - 300_000, nowMs: now }),
+    false,
+    'Ready guest is never AFK-evicted'
+  );
+  assert.equal(
+    isLobbyGuestAfk({ role: 'guest', participantStatus: 'joined', joinedAt: now - 45_000, nowMs: now }),
+    false,
+    'Unready guest < 90s is not evicted'
+  );
+  assert.equal(
+    isLobbyGuestAfk({ role: 'guest', participantStatus: 'joined', joinedAt: now - LOBBY_GUEST_AFK_MS - 5_000, nowMs: now }),
+    true,
+    'Unready guest > 90s MUST be evicted'
+  );
+  assert.equal(
+    isLobbyGuestAfk({
+      role: 'guest',
+      participantStatus: 'joined',
+      joinedAt: now - 150_000,
+      configUpdatedAt: now - 20_000,
+      nowMs: now,
+    }),
+    false,
+    'Recent host rule change resets guest 90s Ready grace clock'
+  );
+
+  assert.equal(isDoubleCoinsWindowOpen(now - 5 * 60_000, now), true, '2x Coins valid within 10 min');
+  assert.equal(isDoubleCoinsWindowOpen(now - DOUBLE_COINS_WINDOW_MS - 5_000, now), false, '2x Coins expired after 10 min');
+
+  console.log('ALL v41.1 TICKET ECONOMY, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
 }
 
 main().catch((err) => {

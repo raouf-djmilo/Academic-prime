@@ -7,6 +7,7 @@
 import type { VoxAuditEnv } from './env';
 import {
   DEFAULT_GEMINI_MODEL,
+  buildDeterministicMatchSummary,
   runGeminiEchoAudit,
   runGeminiMatchSummary,
   runGeminiShadowArenaAudit,
@@ -34,6 +35,7 @@ import {
   DEFAULT_MAX_AUDIO_BYTES,
   DEFAULT_MAX_AUDIO_SEC,
   buildCorsHeaders,
+  checkFreeAuditQuota,
   checkGeminiAudioBudget,
   checkPerUserRateLimit,
   isAllowedAudioMime,
@@ -82,9 +84,10 @@ export default {
         {
           ok: true,
           service: 'premium-academic-vox-audit',
-          version: '41.0',
+          version: '41.1',
           whisperAi: Boolean(env.AI),
           tieredEngine: true,
+          freeQuotaGuard: true,
           thinkingMode: 'minimal',
           audioFirst: true,
           telemetry: true,
@@ -125,9 +128,28 @@ export default {
       const weakestAxis = String(body.weakestAxis || '').slice(0, 24);
       const topErrorCategory = String(body.topErrorCategory || '').slice(0, 24);
       const roundsCount = Math.max(1, Math.min(6, Math.round(Number(body.roundsCount || 1))));
+      const isSolo = body.isSolo === true || (body.isSolo !== false && roundsCount < 2);
       const missedWords = Array.isArray(body.missedWords)
         ? body.missedWords.map((w) => String(w || '').slice(0, 24)).filter(Boolean).slice(0, 6)
         : [];
+
+      // Zero-token fast path for 1-round Solo sessions (v41.1)
+      if (isSolo && roundsCount < 2) {
+        const det = buildDeterministicMatchSummary({
+          gameId,
+          avgScore,
+          weakestAxis,
+          missedWords,
+          topErrorCategory,
+          roundsCount,
+        });
+        return jsonWithCors(
+          { ok: true, summary: det.summary, drillTip: det.drillTip },
+          200,
+          corsHeaders,
+          { 'X-Audit-Cache': 'DETERMINISTIC' }
+        );
+      }
 
       const digest = await sha256Hex([
         'match-summary-v41',
@@ -157,6 +179,7 @@ export default {
         missedWords,
         topErrorCategory,
         roundsCount,
+        isSolo,
       });
       const payload = JSON.stringify(out);
       ctx.waitUntil(
@@ -266,6 +289,39 @@ export default {
       engineTier = 'silver';
     }
 
+    const verifiedUserId = auth.userId;
+    const explicitSolo = String(form.get('isSolo') || '') === '1';
+    const inferredSolo =
+      explicitSolo ||
+      (passCheck.ok ? (passCheck.allowedUsersCount ?? 0) <= 1 : !roomCode);
+    const enforceFreeQuota = (): Response | null => {
+      if (engineTier === 'gold') return null;
+      const q = checkFreeAuditQuota(verifiedUserId, inferredSolo);
+      if (q.ok) return null;
+      console.log(
+        JSON.stringify({
+          event: 'free_audit_quota_hit',
+          uid: verifiedUserId,
+          roomCode,
+          mode,
+          isSolo: inferredSolo,
+          reason: q.reason,
+        })
+      );
+      return jsonWithCors(
+        {
+          ok: false,
+          code: 'DAILY_FREE_LIMIT',
+          error:
+            q.reason === 'solo_daily_cap'
+              ? 'Daily Solo practice limit reached (20 rounds/day). Play with a friend or try again tomorrow.'
+              : 'Daily free practice limit reached. Try again later or unlock PRO for unlimited rounds.',
+        },
+        429,
+        corsHeaders
+      );
+    };
+
     // EchoArena v2 hybrid grading (`shadow-arena`): server-side reference lookup in bundled clips-private.json
     // Words (35%) & Rhythm (15%) computed deterministically; Sounds (30%), Stress (20%) & wordTips from Gemini.
     if (mode === 'shadow-arena') {
@@ -316,6 +372,9 @@ export default {
           headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'HIT', 'X-Audit-Ms': String(Date.now() - startedAt) },
         });
       }
+
+      const quotaBlock = enforceFreeQuota();
+      if (quotaBlock) return quotaBlock;
 
       const res = await runGeminiShadowArenaAudit({
         ai: env.AI,
@@ -407,7 +466,10 @@ export default {
         });
       }
 
-      const echoRes = await runGeminiEchoAudit({
+      const echoQuotaBlock = enforceFreeQuota();
+      if (echoQuotaBlock) return echoQuotaBlock;
+
+      const echoResReal = await runGeminiEchoAudit({
         apiKey: env.GEMINI_API_KEY,
         model,
         targetText,
@@ -419,16 +481,16 @@ export default {
         audioMime,
       });
 
-      if (!echoRes.ok || !echoRes.result) {
-        console.log(JSON.stringify({ event: 'echo_error', status: echoRes.status, code: echoRes.code, detail: echoRes.rawDetail }));
+      if (!echoResReal.ok || !echoResReal.result) {
+        console.log(JSON.stringify({ event: 'echo_error', status: echoResReal.status, code: echoResReal.code, detail: echoResReal.rawDetail }));
         return jsonWithCors(
-          { ok: false, code: echoRes.code || 'ERR_NET', error: echoRes.error || 'Grading service temporarily unavailable.' },
-          echoRes.status,
+          { ok: false, code: echoResReal.code || 'ERR_NET', error: echoResReal.error || 'Grading service temporarily unavailable.' },
+          echoResReal.status,
           corsHeaders
         );
       }
 
-      const payload = JSON.stringify({ ok: true, mode: 'echo', ...echoRes.result });
+      const payload = JSON.stringify({ ok: true, mode: 'echo', ...echoResReal.result });
       const cacheResp = new Response(payload, {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${CACHE_TTL_SEC}` },
@@ -464,6 +526,9 @@ export default {
           },
         });
       }
+
+      const shadowQuotaBlock = enforceFreeQuota();
+      if (shadowQuotaBlock) return shadowQuotaBlock;
 
       const shadowRes = await runGeminiShadowCheck({
         apiKey: env.GEMINI_API_KEY,
@@ -611,7 +676,10 @@ export default {
       });
     }
 
-    const auditRes = await runGeminiTurnAudit({
+      const auditQuotaBlock = enforceFreeQuota();
+      if (auditQuotaBlock) return auditQuotaBlock;
+
+      const auditRes = await runGeminiTurnAudit({
       ai: env.AI,
       engineTier,
       apiKey: env.GEMINI_API_KEY,

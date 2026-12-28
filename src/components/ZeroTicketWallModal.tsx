@@ -8,7 +8,7 @@ import {
   purchaseStarsSku,
   type TicketWalletState,
 } from '../services/ticketClient';
-import { runRewardedAdWaterfall } from '../services/adWaterfall';
+import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
 
 interface ZeroTicketWallModalProps {
   mode: 'silver_empty' | 'gold_required' | null;
@@ -39,7 +39,8 @@ export function ZeroTicketWallModal({
   if (!mode) return null;
 
   const { wallet } = walletState;
-  const canWatchAd = !wallet.isPro && wallet.adsRemainingToday > 0 && wallet.adCooldownSecLeft <= 0;
+  const adsReady = isLiveAdsConfigured();
+  const canWatchAd = adsReady && !wallet.isPro && wallet.adsRemainingToday > 0 && wallet.adCooldownSecLeft <= 0;
 
   const handleWatchAd = async () => {
     if (busy || !canWatchAd) return;
@@ -143,7 +144,7 @@ export function ZeroTicketWallModal({
           )}
 
           <div className="space-y-2 pt-1">
-            {!isGoldWall && (
+            {!isGoldWall && adsReady && (
               <button
                 type="button"
                 disabled={!canWatchAd || busy !== null}
@@ -169,6 +170,11 @@ export function ZeroTicketWallModal({
                     : 'Watch 15s Ad → +1 Silver'}
                 </span>
               </button>
+            )}
+            {!isGoldWall && !adsReady && (
+              <div className="w-full rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 text-[11.5px] font-semibold text-[#64748B]">
+                Rewarded ads activating soon — practice Solo free or unlock Golden Packs below.
+              </div>
             )}
 
             {!isGoldWall && wallet.goldenTickets >= 1 && onUseGoldenTicket && (

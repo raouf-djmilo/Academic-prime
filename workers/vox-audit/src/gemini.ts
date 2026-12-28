@@ -2486,6 +2486,31 @@ const MATCH_SUMMARY_SCHEMA = {
   required: ['summary', 'drillTip'],
 } as const;
 
+export function buildDeterministicMatchSummary(params: {
+  gameId: string;
+  avgScore: number;
+  weakestAxis?: string;
+  missedWords: string[];
+  topErrorCategory?: string;
+  roundsCount: number;
+}): { ok: true; summary: string; drillTip: string; deterministic: true } {
+  const missed = params.missedWords
+    .map((w) => stripEmoji(String(w || '')).replace(/[^a-z'-]/gi, '').slice(0, 24))
+    .filter(Boolean)
+    .slice(0, 6);
+  const score = clampInt(params.avgScore);
+  const summary =
+    score >= 85
+      ? 'Strong clarity and steady rhythm across the session — keep pushing speed without losing endings.'
+      : missed.length > 0
+      ? `Focus on crisp pronunciation for ${missed.slice(0, 3).join(', ')} while keeping a relaxed pace.`
+      : 'Good effort — listen closely to word endings and main word stress on your next match.';
+  const drillTip = params.weakestAxis
+    ? `Next match: focus on ${stripEmoji(String(params.weakestAxis)).slice(0, 24)} before increasing pace.`
+    : 'Next match: hold final consonants cleanly on every phrase.';
+  return { ok: true, summary, drillTip, deterministic: true };
+}
+
 export async function runGeminiMatchSummary(params: {
   apiKey: string;
   model?: string;
@@ -2495,20 +2520,20 @@ export async function runGeminiMatchSummary(params: {
   missedWords: string[];
   topErrorCategory?: string;
   roundsCount: number;
-}): Promise<{ ok: true; summary: string; drillTip: string }> {
+  isSolo?: boolean;
+}): Promise<{ ok: true; summary: string; drillTip: string; deterministic?: boolean }> {
+  const deterministic = buildDeterministicMatchSummary(params);
+  // Zero-token Solo 1-round guard (v41.1): never burn Gemini Text calls on single-round Solo runs
+  if (params.roundsCount < 2 && params.isSolo !== false) {
+    return deterministic;
+  }
+
   const missed = params.missedWords
     .map((w) => stripEmoji(String(w || '')).replace(/[^a-z'-]/gi, '').slice(0, 24))
     .filter(Boolean)
     .slice(0, 6);
-  const fallbackSummary =
-    params.avgScore >= 85
-      ? 'Strong clarity and steady rhythm across the match — keep pushing speed without losing endings.'
-      : missed.length > 0
-      ? `Focus on crisp pronunciation for ${missed.slice(0, 3).join(', ')} while keeping a relaxed pace.`
-      : 'Good effort — listen closely to word endings and main word stress on your next match.';
-  const fallbackTip = params.weakestAxis
-    ? `Next match: focus on ${params.weakestAxis} before increasing pace.`
-    : 'Next match: hold final consonants cleanly on every phrase.';
+  const fallbackSummary = deterministic.summary;
+  const fallbackTip = deterministic.drillTip;
 
   const lines = [
     `game:${params.gameId === 'vox-duel' ? 'vox-duel' : 'echo-arena'}`,

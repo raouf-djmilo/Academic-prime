@@ -1,5 +1,6 @@
-// Pure S2S Ad Postback Transaction-ID & Constant-Time Secret Helpers (zero Cloudflare runtime imports)
+// Pure S2S Ad Postback Transaction-ID, 180s Cooldown & Constant-Time Secret Helpers (zero Cloudflare runtime imports)
 export const FALLBACK_TX_BUCKET_MS = 120_000; // 2-min window (< 3-min ad cooldown): dedupes S2S retries without blocking next valid ad
+export const AD_POSTBACK_COOLDOWN_MS = 180_000; // Hard 3-minute per-user postback barrier (blocks 1:59 -> 2:01 bucket-boundary retries)
 
 export function constantTimeEqual(a: string, b: string): boolean {
   if (!a || !b || a.length !== b.length) return false;
@@ -11,10 +12,24 @@ export function constantTimeEqual(a: string, b: string): boolean {
 }
 
 /**
+ * Enforces a hard 180s gap since the user's latest recorded postback timestamp in AdLedgerDO,
+ * closing the 1:59 -> 2:01 2-minute bucket-boundary retry edge case regardless of txId.
+ */
+export function isWithinPostbackCooldown(
+  lastGrantedAtMs: number,
+  nowMs: number = Date.now(),
+  cooldownMs: number = AD_POSTBACK_COOLDOWN_MS
+): boolean {
+  if (!Number.isFinite(lastGrantedAtMs) || lastGrantedAtMs <= 0) return false;
+  const elapsed = nowMs - lastGrantedAtMs;
+  return elapsed < cooldownMs && elapsed >= -5_000;
+}
+
+/**
  * Resolves an idempotent S2S transaction ID:
  * - Prefers explicit provider tx/record/ymid ID whenever sent.
  * - If omitted (e.g. Adsgram ?userid=[userId]&secret=...), derives a 2-minute time-window ID
- *   strictly shorter than the 3-minute ad cooldown so retries dedupe while every valid ad gets a fresh txId.
+ *   paired with the 180s AdLedgerDO cooldown guard so retries dedupe even across bucket boundaries.
  */
 export function derivePostbackTxId(
   rawTx: string,

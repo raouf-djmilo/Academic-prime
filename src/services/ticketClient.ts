@@ -446,10 +446,11 @@ export async function purchaseStarsSku(
     };
   }
 
-  // Poll wallet briefly so Telegram's successful_payment webhook settles into SQLite
+  // Poll wallet immediately after Telegram returns 'paid' so Golden Tickets / PRO appear with minimal delay
   let latest = before;
-  for (let i = 0; i < 4; i += 1) {
-    await new Promise((r) => setTimeout(r, i === 0 ? 500 : 900));
+  const delays = [150, 400, 600, 800, 1000];
+  for (let i = 0; i < delays.length; i += 1) {
+    await new Promise((r) => setTimeout(r, delays[i]));
     latest = await fetchTicketWallet({ sweepPendingAd: false });
     if (
       latest.wallet.goldenTickets > before.wallet.goldenTickets ||
@@ -473,6 +474,7 @@ export async function fetchMatchCoachSummary(params: {
   missedWords: string[];
   topErrorCategory?: string | null;
   roundsCount: number;
+  isSolo?: boolean;
 }): Promise<{ summary: string; drillTip: string } | null> {
   const base = resolveVoxAuditBaseUrl();
   const initData = getTelegramWebApp()?.initData || '';
@@ -494,6 +496,7 @@ export async function fetchMatchCoachSummary(params: {
         missedWords: params.missedWords.slice(0, 6),
         topErrorCategory: params.topErrorCategory || '',
         roundsCount: params.roundsCount,
+        isSolo: Boolean(params.isSolo),
       }),
       signal: controller.signal,
     });

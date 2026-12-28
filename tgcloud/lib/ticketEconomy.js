@@ -13,8 +13,15 @@ export const TICKET_ECONOMY = {
   PRO_DURATION_MS: 30 * 24 * 60 * 60 * 1000, // 30 days
   PRO_COINS_MULTIPLIER: 1.5,
   FREE_TASTE_STREAK_STEP: 5, // 5-day streak -> +1 Free Golden Ticket
-  FREE_TASTE_FRIENDS_STEP: 2, // 2 invited friends -> +1 Free Golden Ticket
+  FREE_TASTE_FRIENDS_STEP: 2, // 2 active invited friends -> +1 Free Golden Ticket
+  DOUBLE_COINS_WINDOW_MS: 10 * 60 * 1000, // 10 minutes after match settlement
+  LOBBY_GUEST_AFK_MS: 90 * 1000, // 90 seconds unready AFK auto-eviction in lobby
+  JOIN_FAIL_LIMIT_PER_MIN: 5, // max 5 failed room code join attempts/min per user
 };
+
+export const DOUBLE_COINS_WINDOW_MS = TICKET_ECONOMY.DOUBLE_COINS_WINDOW_MS;
+export const LOBBY_GUEST_AFK_MS = TICKET_ECONOMY.LOBBY_GUEST_AFK_MS;
+export const JOIN_FAIL_LIMIT_PER_MIN = TICKET_ECONOMY.JOIN_FAIL_LIMIT_PER_MIN;
 
 export const ROOM_TIERS = {
   SILVER: 'silver',
@@ -468,5 +475,132 @@ export function verifyAuditPassLocal(pass, secret, expectedUserId, expectedRoomC
     tier: normalizeRoomTier(pass.tier),
     maxRounds,
     gameId: String(pass.gameId || ''),
+  };
+}
+
+// ============================================================================
+// v41.1 RED-TEAM HARDENING PURE HELPERS (Anti-Farm, Auto-Refund, Lobby AFK, 2x Coins Window)
+// ============================================================================
+
+/**
+ * Counts only real active friends who completed at least 1 round/match/lesson
+ * (blocks 0-activity farm accounts from unlocking Free Golden Tickets).
+ * @param {Array<Record<string, any>>} [friendActivities]
+ */
+export function countActiveQualifiedFriends(friendActivities = []) {
+  if (!Array.isArray(friendActivities)) return 0;
+  let count = 0;
+  for (const f of friendActivities) {
+    if (!f || typeof f !== 'object') continue;
+    const rounds = Math.max(0, Number(f.roundsPlayed || 0));
+    const matches = Math.max(0, Number(f.matchesPlayed || 0));
+    const solo = Math.max(0, Number(f.soloSessions || 0));
+    const wld =
+      Math.max(0, Number(f.wins || 0)) +
+      Math.max(0, Number(f.losses || 0)) +
+      Math.max(0, Number(f.draws || 0));
+    const friendMatches = Math.max(0, Number(f.friendMatchesPlayed || 0));
+    const lessons = Math.max(0, Number(f.lessonsCompleted || 0));
+    if (rounds >= 1 || matches >= 1 || solo >= 1 || wld >= 1 || friendMatches >= 1 || lessons >= 1) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Lobby seat-squatting / AFK check: evicts unready non-host guests after 90s in lobby.
+ * @param {Record<string, any>} [opts]
+ */
+export function isLobbyGuestAfk(opts = {}) {
+  const {
+    role = 'guest',
+    participantStatus = 'joined',
+    joinedAt = 0,
+    unreadyAt = 0,
+    configUpdatedAt = 0,
+    roomCreatedAt = 0,
+    nowMs = Date.now(),
+  } = opts || {};
+  if (role === 'host') return false;
+  if (participantStatus === 'ready' || participantStatus === 'submitted') return false;
+  const anchor = Math.max(
+    Number(joinedAt || 0),
+    Number(unreadyAt || 0),
+    Number(configUpdatedAt || 0),
+    Number(roomCreatedAt || 0)
+  );
+  if (anchor <= 0) return false;
+  return nowMs - anchor > LOBBY_GUEST_AFK_MS;
+}
+
+/**
+ * Checks whether a 2x Match Coins rewarded ad offer is still within its 10-minute window.
+ */
+export function isDoubleCoinsWindowOpen(settledAtMs, nowMs = Date.now()) {
+  const ts = Number(settledAtMs || 0);
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  const age = nowMs - ts;
+  return age >= -60_000 && age <= DOUBLE_COINS_WINDOW_MS;
+}
+
+/**
+ * Pure Auto-Refund Guard decision: refunds the Host's debited Silver/Golden ticket
+ * ONLY when a paid match was started and closed/failed with 0 graded rounds.
+ * @param {Record<string, any>} [opts]
+ */
+export function evaluateAutoRefundEligibility(opts = {}) {
+  const {
+    ticketDebit = null,
+    hasSettledMatch = false,
+    participants = [],
+    matchState = null,
+    echoGradedRounds = 0,
+  } = opts || {};
+  if (!ticketDebit || !ticketDebit.debited || ticketDebit.usedPro) {
+    return { eligible: false, reason: 'no_ticket_debited' };
+  }
+  if (hasSettledMatch) {
+    return { eligible: false, reason: 'match_already_settled' };
+  }
+  if (Number(echoGradedRounds || 0) > 0) {
+    return { eligible: false, reason: 'echo_rounds_graded' };
+  }
+  if (Array.isArray(participants)) {
+    for (const p of participants) {
+      if (!p) continue;
+      if (p.status === 'submitted' || Number(p.score || 0) > 0) {
+        return { eligible: false, reason: 'participant_already_scored' };
+      }
+    }
+  }
+  if (matchState && typeof matchState === 'object') {
+    if (matchState.phase === 'MATCH_FINISH') {
+      return { eligible: false, reason: 'match_finished' };
+    }
+    if (Array.isArray(matchState.history) && matchState.history.length > 0) {
+      return { eligible: false, reason: 'match_history_present' };
+    }
+    if (matchState.scores && typeof matchState.scores === 'object') {
+      const anyScore = Object.values(matchState.scores).some((v) => Number(v || 0) > 0);
+      if (anyScore) {
+        return { eligible: false, reason: 'match_scores_present' };
+      }
+    }
+    if (
+      Number(matchState.round || 1) > 1 ||
+      matchState.askerAudit ||
+      matchState.answererAudit
+    ) {
+      return { eligible: false, reason: 'round_already_graded' };
+    }
+  }
+  return {
+    eligible: true,
+    reason: 'zero_graded_rounds',
+    tier: normalizeRoomTier(ticketDebit.tier),
+    silverFreeRestore: Math.max(0, Math.abs(Number(ticketDebit.silverFreeDelta || 0))),
+    silverBonusRestore: Math.max(0, Math.abs(Number(ticketDebit.silverBonusDelta || 0))),
+    goldenRestore: Math.max(0, Math.abs(Number(ticketDebit.goldenDelta || 0))),
   };
 }

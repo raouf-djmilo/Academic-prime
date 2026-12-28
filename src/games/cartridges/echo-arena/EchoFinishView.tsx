@@ -6,7 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { BookmarkPlus, Check, PlayCircle, RotateCcw, Sparkles, Trophy } from 'lucide-react';
 import { haptics } from '../../../services/tgServerless';
 import { readTicketWalletCache } from '../../../services/ticketClient';
-import { runRewardedAdWaterfall } from '../../../services/adWaterfall';
+import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../../../services/adWaterfall';
 import { EchoProfileBannerRow } from './EchoProfileBannerRow';
 import type { EchoPlayerState, EchoSettlementOutcome } from './types';
 
@@ -53,7 +53,8 @@ export function EchoFinishView({
   const [doubleNotice, setDoubleNotice] = useState<string | null>(null);
   const walletSnap = useMemo(() => readTicketWalletCache().wallet, [doubledCoins]);
   const showDoubleCoinsBtn = Boolean(
-    !walletSnap.isPro &&
+    isLiveAdsConfigured() &&
+      !walletSnap.isPro &&
       walletSnap.adsRemainingToday > 0 &&
       walletSnap.adCooldownSecLeft <= 0 &&
       matchId &&

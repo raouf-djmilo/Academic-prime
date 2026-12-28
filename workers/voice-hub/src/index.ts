@@ -461,10 +461,11 @@ export default {
         {
           ok: true,
           service: 'premium-academic-voice-hub',
-          version: '41.0',
+          version: '41.1',
           hasTurnConfig: Boolean((env.CF_TURN_KEY_ID && env.CF_TURN_API_TOKEN) || env.TURN_URL),
           authEnforced: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_BOT_TOKEN.length >= 10),
           adS2sReady: Boolean(env.ADSGRAM_POSTBACK_SECRET || env.MONETAG_POSTBACK_SECRET || env.AD_POSTBACK_SECRET),
+          echoVoiceIsolation: true,
         },
         { headers: cors }
       );
@@ -687,16 +688,57 @@ export default {
       return new Response(resp.body, { status: resp.status, headers });
     }
 
+    // Internal EchoArena Graded-Rounds Status Check (called by tgcloud Auto-Refund Guard with Bearer AD_INTERNAL_SECRET)
+    if (url.pathname === '/echo-internal-status' && request.method === 'GET') {
+      const expectedInternal = resolveAdInternalSecret(env);
+      const authHeader = String(request.headers.get('Authorization') || '').trim();
+      const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!expectedInternal || !constantTimeEqual(bearer, expectedInternal)) {
+        return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+      }
+      const roomCode = normalizeRoomCode(url.searchParams.get('room'));
+      if (!roomCode || roomCode.length < 3) {
+        return Response.json({ ok: false, error: 'Invalid room' }, { status: 400 });
+      }
+      const stub = env.ECHO_ROOM.getByName(roomCode);
+      const resp = await stub.fetch(
+        new Request(`https://echo-room.internal/echo-internal-status?room=${encodeURIComponent(roomCode)}`, {
+          method: 'GET',
+        })
+      );
+      return new Response(resp.body, {
+        status: resp.status,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
+    }
+
     if (url.pathname === '/echo-clip' && request.method === 'GET') {
       const roomCode = normalizeRoomCode(url.searchParams.get('room'));
+      let uid = normalizeUserId(url.searchParams.get('uid'));
       if (!roomCode || roomCode.length < 3) {
         return Response.json({ ok: false, error: 'Invalid room' }, { status: 400, headers: cors });
       }
       if (originHeader && !allowedOrigin) {
         return Response.json({ ok: false, error: 'Origin not allowed' }, { status: 403, headers: cors });
       }
+      if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_BOT_TOKEN.length >= 10) {
+        const initData =
+          request.headers.get('X-Telegram-Init-Data') || url.searchParams.get('initData') || '';
+        const verified = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+        if (!verified.ok || !verified.userId) {
+          return Response.json(
+            { ok: false, error: 'Unauthorized', reason: verified.reason },
+            { status: 401, headers: cors }
+          );
+        }
+        uid = normalizeUserId(verified.userId);
+      }
+      if (!uid) {
+        return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401, headers: cors });
+      }
       const doUrl = new URL(request.url);
       doUrl.searchParams.set('room', roomCode);
+      doUrl.searchParams.set('uid', uid);
       const stub = env.ECHO_ROOM.getByName(roomCode);
       const resp = await stub.fetch(new Request(doUrl.toString(), request));
       const headers = new Headers(resp.headers);

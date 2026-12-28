@@ -43,6 +43,14 @@ function isAdsTestMode(): boolean {
   return String((import.meta.env?.VITE_ADS_TEST_MODE as string | undefined) || '') === '1';
 }
 
+/**
+ * Returns true ONLY once real publisher ad IDs (Adsgram Block ID or Monetag Zone ID)
+ * or explicit dev test mode are configured. Keeps pre-approval UI calm with zero broken ad taps.
+ */
+export function isLiveAdsConfigured(): boolean {
+  return Boolean(getAdsgramBlockId() || getMonetagZoneId() || isAdsTestMode());
+}
+
 let monetagLoadPromise: Promise<boolean> | null = null;
 
 function ensureMonetagScriptLoaded(zoneId: string): Promise<boolean> {

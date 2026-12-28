@@ -753,19 +753,31 @@ export async function closeGameRoom(
   source: 'tgcloud' | 'local-preview';
   status?: string;
   role?: 'host' | 'guest';
+  ticketRefunded?: boolean;
+  refundMessage?: string;
+  wallet?: TicketWalletSnapshot;
 }> {
   const code = normalizeRoomCode(roomCodeRaw);
   const res = await callServerlessEndpoint<{
     ok: boolean;
     status?: string;
     role?: 'host' | 'guest';
+    ticketRefunded?: boolean;
+    refundMessage?: string;
+    wallet?: TicketWalletSnapshot;
   }>('closeGameRoom', { roomCode: code });
   if (res.source === 'tgcloud') {
+    if (res.data?.wallet) {
+      mergeWalletPatchIntoCache(res.data.wallet);
+    }
     return {
       ok: Boolean(res.ok && res.data?.ok),
       source: 'tgcloud',
       status: res.data?.status,
       role: res.data?.role,
+      ticketRefunded: Boolean(res.data?.ticketRefunded),
+      refundMessage: res.data?.refundMessage,
+      wallet: res.data?.wallet,
     };
   }
   const store = readLocalStore();
@@ -782,17 +794,29 @@ export async function leaveGameRoom(
   ok: boolean;
   source: 'tgcloud' | 'local-preview';
   purged?: boolean;
+  ticketRefunded?: boolean;
+  refundMessage?: string;
+  wallet?: TicketWalletSnapshot;
 }> {
   const code = normalizeRoomCode(roomCodeRaw);
-  const res = await callServerlessEndpoint<{ ok: boolean; purged?: boolean }>(
-    'leaveGameRoom',
-    { roomCode: code }
-  );
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    purged?: boolean;
+    ticketRefunded?: boolean;
+    refundMessage?: string;
+    wallet?: TicketWalletSnapshot;
+  }>('leaveGameRoom', { roomCode: code });
   if (res.source === 'tgcloud') {
+    if (res.data?.wallet) {
+      mergeWalletPatchIntoCache(res.data.wallet);
+    }
     return {
       ok: Boolean(res.ok && res.data?.ok),
       source: 'tgcloud',
       purged: Boolean(res.data?.purged),
+      ticketRefunded: Boolean(res.data?.ticketRefunded),
+      refundMessage: res.data?.refundMessage,
+      wallet: res.data?.wallet,
     };
   }
   const store = readLocalStore();

@@ -20,6 +20,7 @@ import {
   isDoubleCoinsWindowOpen,
   isLobbyGuestAfk,
   normalizeWalletSnapshot,
+  resolveStarsSku,
   signAuditPass,
   verifyAuditPassLocal,
 } from '../tgcloud/lib/ticketEconomy.js';
@@ -346,11 +347,18 @@ async function main() {
   assert.equal(taste.streak5.claimable, true);
   assert.equal(taste.friends2.claimable, true);
 
-  // Stars Catalog Prices Match Agreed Starter Pricing
-  assert.equal(STARS_CATALOG.gold_pack_3.starsPrice, 35);
-  assert.equal(STARS_CATALOG.gold_pack_10.starsPrice, 99);
-  assert.equal(STARS_CATALOG.academic_pro_30d.starsPrice, 199);
-  assert.equal(STARS_CATALOG.streak_freeze_1.starsPrice, 50);
+  // Stars Catalog Prices Match v41.4 Commercial Anchoring (49 / 129 / 249 / 299 / 50) + Legacy Backward Compat
+  assert.equal(STARS_CATALOG.golden_5.starsPrice, 49);
+  assert.equal(STARS_CATALOG.golden_5.goldenTickets, 5);
+  assert.equal(STARS_CATALOG.golden_15.starsPrice, 129);
+  assert.equal(STARS_CATALOG.golden_15.goldenTickets, 15);
+  assert.equal(STARS_CATALOG.golden_35.starsPrice, 249);
+  assert.equal(STARS_CATALOG.golden_35.goldenTickets, 35);
+  assert.equal(STARS_CATALOG.academic_pro_30d.starsPrice, 299);
+  assert.equal(STARS_CATALOG.streak_freeze.starsPrice, 50);
+  assert.equal(resolveStarsSku('gold_pack_3')?.goldenTickets, 3, 'Legacy gold_pack_3 stays resolvable for pending invoices');
+  assert.equal(resolveStarsSku('gold_pack_10')?.goldenTickets, 10, 'Legacy gold_pack_10 stays resolvable for pending invoices');
+  assert.equal(resolveStarsSku('streak_freeze_1')?.streakFreezes, 1, 'Legacy streak_freeze_1 stays resolvable');
 
   // Circuit breaker sanity
   for (let i = 0; i < 48; i += 1) {

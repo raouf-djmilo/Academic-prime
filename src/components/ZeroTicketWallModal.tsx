@@ -2,13 +2,14 @@
 // Triggered when a player tries to open/start a room with 0 Silver Tickets,
 // or taps a Golden-only customization option (4–6 rounds, Pro, US/UK, 3–4 players, Blitz).
 import React, { useState } from 'react';
-import { Clock, Headphones, PlayCircle, Star, X } from 'lucide-react';
+import { Clock, Headphones, PlayCircle, X } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
 import {
   purchaseStarsSku,
   type TicketWalletState,
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
+import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketIcon } from './icons/TicketIcon';
 
 interface ZeroTicketWallModalProps {
@@ -72,11 +73,11 @@ export function ZeroTicketWallModal({
     setBusy('stars');
     setStatusMsg(null);
     try {
-      const res = await purchaseStarsSku('gold_pack_3');
+      const res = await purchaseStarsSku('golden_5');
       onWalletUpdated(res.state);
       if (res.ok) {
         haptics.success();
-        setStatusMsg('+3 Golden Tickets added!');
+        setStatusMsg('+5 Golden Tickets added!');
         window.setTimeout(() => onClose(), 850);
       } else if (res.status !== 'cancelled') {
         setStatusMsg(res.error || 'Could not open Telegram Stars checkout.');
@@ -195,8 +196,8 @@ export function ZeroTicketWallModal({
               onClick={handleQuickGoldPack}
               className="w-full h-11 rounded-2xl bg-slate-900 border border-slate-900 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
             >
-              <Star className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
-              <span>{busy === 'stars' ? 'Opening Stars...' : '3 Golden Tickets · 35 Stars'}</span>
+              <TelegramStarIcon size={15} />
+              <span>{busy === 'stars' ? 'Opening Stars...' : '5 Golden Tickets · 49'}</span>
             </button>
 
             {!isGoldWall && onPlaySoloFree && (

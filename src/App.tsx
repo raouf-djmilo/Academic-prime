@@ -61,7 +61,16 @@ import { AppSplash } from './components/AppSplash';
 import { SectionOpener } from './components/SectionOpener';
 import { ConfettiBurst } from './components/TactileIcons';
 
-import { respondToFriendRequest } from './games/core/roomClient';
+import {
+  getUserCustomization,
+  readGamesHubSwrCache,
+  readUserCustomizationCache,
+  respondToFriendRequest,
+} from './games/core/roomClient';
+import {
+  resolveEffectiveBundleAssets,
+  type UserCustomizationState,
+} from './games/core/cardThemes';
 import {
   resolveInitialPendingDeepLink,
   type PendingDeepLink,
@@ -77,7 +86,6 @@ import { isTelegramServerlessLive } from './services/tgServerless';
 import { InviteGlassModal } from './games/ui/InviteGlassModal';
 import { StreakSheet } from './components/StreakSheet';
 import { TicketShopSheet } from './components/TicketShopSheet';
-import { readGamesHubSwrCache } from './games/core/roomClient';
 import {
   fetchTicketWallet,
   readTicketWalletCache,
@@ -141,6 +149,39 @@ export default function App() {
       arcadeXp: Number(cached?.gameProfile?.arcadeXp || 0),
     };
   });
+  const [avatarDecorationUrl, setAvatarDecorationUrl] = useState<string | undefined>(() => {
+    const custom = readUserCustomizationCache();
+    return resolveEffectiveBundleAssets(custom.profileCardTheme, custom.cardSlots)?.avatarDeco;
+  });
+
+  // Keep TopHud Avatar Frame live-synced with Theme Shop & cloud customization
+  useEffect(() => {
+    const syncCustom = (custom: UserCustomizationState | undefined) => {
+      if (!custom) return;
+      const deco = resolveEffectiveBundleAssets(custom.profileCardTheme, custom.cardSlots)?.avatarDeco;
+      setAvatarDecorationUrl(deco);
+    };
+    const onCustomUpdated = (ev: Event) => {
+      syncCustom((ev as CustomEvent<UserCustomizationState>).detail);
+    };
+    window.addEventListener('pa_customization_updated', onCustomUpdated);
+    return () => window.removeEventListener('pa_customization_updated', onCustomUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!bootstrapReady) return;
+    getUserCustomization()
+      .then((res) => {
+        if (res?.customization) {
+          const deco = resolveEffectiveBundleAssets(
+            res.customization.profileCardTheme,
+            res.customization.cardSlots
+          )?.avatarDeco;
+          setAvatarDecorationUrl(deco);
+        }
+      })
+      .catch(() => {});
+  }, [bootstrapReady]);
   const [gamesMounted, setGamesMounted] = useState<boolean>(() => activeTab === 'games');
   const [inActiveMatch, setInActiveMatch] = useState(false);
   const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
@@ -670,7 +711,7 @@ export default function App() {
           flameState={flameState}
           justIgnited={justIgnited}
           coins={gameHudStats.coins}
-          arcadeXp={gameHudStats.arcadeXp}
+          avatarDecorationUrl={avatarDecorationUrl}
           ticketWallet={ticketWalletState.wallet}
           onOpenBandRadar={() => {
             setAutoExpandRadar(true);

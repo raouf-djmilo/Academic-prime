@@ -48,7 +48,7 @@ export interface TicketWalletSnapshot {
 }
 
 export interface StarsSkuItem {
-  sku: 'gold_pack_3' | 'gold_pack_10' | 'academic_pro_30d' | 'streak_freeze_1';
+  sku: 'golden_5' | 'golden_15' | 'golden_35' | 'academic_pro_30d' | 'streak_freeze';
   title: string;
   description: string;
   starsPrice: number;
@@ -78,39 +78,48 @@ export interface TicketWalletState {
 
 export const DEFAULT_STARS_CATALOG: StarsSkuItem[] = [
   {
-    sku: 'gold_pack_3',
-    title: '3 Golden Tickets',
-    description: 'Open 3 Golden Rooms (up to 4 players, 6 rounds, Pro & all accents). Guests join free.',
-    starsPrice: 35,
-    goldenTickets: 3,
+    sku: 'golden_5',
+    title: '5 Golden Tickets',
+    description: '4P Squad · 6 Rounds · Pro',
+    starsPrice: 49,
+    goldenTickets: 5,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  {
+    sku: 'golden_15',
+    title: '15 Golden Tickets',
+    description: 'Squad matches & all accents',
+    starsPrice: 129,
+    goldenTickets: 15,
     proDays: 0,
     streakFreezes: 0,
     badge: 'Popular',
   },
   {
-    sku: 'gold_pack_10',
-    title: '10 Golden Tickets',
-    description: 'Best value: 10 Golden Rooms for squad tournaments & custom matches. Guests join free.',
-    starsPrice: 99,
-    goldenTickets: 10,
+    sku: 'golden_35',
+    title: '35 Golden Tickets',
+    description: 'Best value for squad hosts',
+    starsPrice: 249,
+    goldenTickets: 35,
     proDays: 0,
     streakFreezes: 0,
     badge: 'Best Value',
   },
   {
     sku: 'academic_pro_30d',
-    title: 'Academic PRO · 30 Days',
-    description: 'Unlimited Golden Rooms, 1.5x Coins & XP across matches, zero ads, full coaching.',
-    starsPrice: 199,
+    title: 'Academic PRO · 30d',
+    description: 'Unlimited Golden · 1.5x · Ad-Free',
+    starsPrice: 299,
     goldenTickets: 0,
     proDays: 30,
     streakFreezes: 0,
     badge: 'Unlimited',
   },
   {
-    sku: 'streak_freeze_1',
+    sku: 'streak_freeze',
     title: 'Streak Freeze',
-    description: 'Protect your daily study streak automatically if you miss a day.',
+    description: 'Protects 1 missed day',
     starsPrice: 50,
     goldenTickets: 0,
     proDays: 0,
@@ -119,7 +128,7 @@ export const DEFAULT_STARS_CATALOG: StarsSkuItem[] = [
   },
 ];
 
-const CACHE_KEY = 'bandquest_ticket_wallet_v1';
+const CACHE_KEY = 'bandquest_ticket_wallet_v2';
 
 function todayUtcKey(): string {
   const d = new Date();
@@ -455,7 +464,7 @@ export async function purchaseStarsSku(
     if (
       latest.wallet.goldenTickets > before.wallet.goldenTickets ||
       latest.wallet.proExpiresAt > before.wallet.proExpiresAt ||
-      sku === 'streak_freeze_1'
+      sku === 'streak_freeze'
     ) {
       break;
     }

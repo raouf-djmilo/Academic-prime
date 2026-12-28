@@ -17,6 +17,7 @@ import {
   isDoubleCoinsWindowOpen,
   normalizeRoomTier,
   normalizeWalletSnapshot,
+  resolveStarsSku,
   signAuditPass,
 } from './ticketEconomy.js';
 import {
@@ -996,7 +997,7 @@ export async function validatePreCheckoutOrder(dbClient, preCheckoutQuery) {
   if (Number(order.starsPrice) !== totalAmount) {
     return { ok: false, errorMessage: 'Order price mismatch. Please refresh the shop.' };
   }
-  const item = STARS_CATALOG[order.sku];
+  const item = resolveStarsSku(order.sku);
   if (!item) {
     return { ok: false, errorMessage: 'Package is no longer available.' };
   }
@@ -1023,7 +1024,7 @@ export async function fulfillStarsOrderAtomic(
     return { ok: false, reason: 'order_not_found' };
   }
   const uid = Number(order.userId || userId);
-  const item = STARS_CATALOG[order.sku];
+  const item = resolveStarsSku(order.sku);
   if (!item || Number(order.starsPrice) !== Number(totalAmount || order.starsPrice)) {
     return { ok: false, reason: 'sku_or_price_mismatch' };
   }
@@ -1121,7 +1122,7 @@ export async function handleStarsRefundAtomic(
   }
 
   const uid = Number(order.userId || userId);
-  const item = STARS_CATALOG[order.sku];
+  const item = resolveStarsSku(order.sku);
   const txId = `stars_refund:${cleanChargeId}`;
   const firstRefund = await claimLedgerKeyOnce(dbClient, {
     txId,

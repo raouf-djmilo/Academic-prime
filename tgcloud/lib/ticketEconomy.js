@@ -70,40 +70,50 @@ export const ROOM_TIER_LIMITS = {
 };
 
 export const STARS_CATALOG = {
-  gold_pack_3: {
-    sku: 'gold_pack_3',
-    title: '3 Golden Tickets',
-    description: 'Open 3 full-access Golden Rooms (up to 4 players, 6 rounds, Pro mode & all accents). Guests join free.',
-    starsPrice: 35,
-    goldenTickets: 3,
+  golden_5: {
+    sku: 'golden_5',
+    title: '5 Golden Tickets',
+    description: '4P Squad · 6 Rounds · Pro',
+    starsPrice: 49,
+    goldenTickets: 5,
+    proDays: 0,
+    streakFreezes: 0,
+    badge: '',
+  },
+  golden_15: {
+    sku: 'golden_15',
+    title: '15 Golden Tickets',
+    description: 'Squad matches & all accents',
+    starsPrice: 129,
+    goldenTickets: 15,
     proDays: 0,
     streakFreezes: 0,
     badge: 'Popular',
   },
-  gold_pack_10: {
-    sku: 'gold_pack_10',
-    title: '10 Golden Tickets',
-    description: 'Best value pack: 10 full-access Golden Rooms for squad tournaments & custom matches. Guests join free.',
-    starsPrice: 99,
-    goldenTickets: 10,
+  golden_35: {
+    sku: 'golden_35',
+    title: '35 Golden Tickets',
+    description: 'Best value for squad hosts',
+    starsPrice: 249,
+    goldenTickets: 35,
     proDays: 0,
     streakFreezes: 0,
     badge: 'Best Value',
   },
   academic_pro_30d: {
     sku: 'academic_pro_30d',
-    title: 'Academic PRO · 30 Days',
-    description: 'Unlimited Golden Rooms, 1.5x Coins & XP across matches, zero ads, and full IELTS speaking coaching.',
-    starsPrice: 199,
+    title: 'Academic PRO · 30d',
+    description: 'Unlimited Golden · 1.5x · Ad-Free',
+    starsPrice: 299,
     goldenTickets: 0,
     proDays: 30,
     streakFreezes: 0,
     badge: 'Unlimited',
   },
-  streak_freeze_1: {
-    sku: 'streak_freeze_1',
+  streak_freeze: {
+    sku: 'streak_freeze',
     title: 'Streak Freeze',
-    description: 'Protect your daily study streak automatically if you miss a day.',
+    description: 'Protects 1 missed day',
     starsPrice: 50,
     goldenTickets: 0,
     proDays: 0,
@@ -111,6 +121,60 @@ export const STARS_CATALOG = {
     badge: 'Shield',
   },
 };
+
+// Backward-compatible legacy SKU lookup strictly for pending pre_checkout / fulfillment / refund webhooks
+export const LEGACY_STARS_SKUS = {
+  gold_pack_3: {
+    sku: 'gold_pack_3',
+    title: '3 Golden Tickets',
+    description: 'Open 3 Golden Rooms.',
+    starsPrice: 35,
+    goldenTickets: 3,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  golden_3: {
+    sku: 'golden_3',
+    title: '3 Golden Tickets',
+    description: 'Open 3 Golden Rooms.',
+    starsPrice: 35,
+    goldenTickets: 3,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  gold_pack_10: {
+    sku: 'gold_pack_10',
+    title: '10 Golden Tickets',
+    description: 'Open 10 Golden Rooms.',
+    starsPrice: 99,
+    goldenTickets: 10,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  golden_10: {
+    sku: 'golden_10',
+    title: '10 Golden Tickets',
+    description: 'Open 10 Golden Rooms.',
+    starsPrice: 99,
+    goldenTickets: 10,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  streak_freeze_1: {
+    sku: 'streak_freeze_1',
+    title: 'Streak Freeze',
+    description: 'Protects 1 missed day.',
+    starsPrice: 50,
+    goldenTickets: 0,
+    proDays: 0,
+    streakFreezes: 1,
+  },
+};
+
+export function resolveStarsSku(skuRaw) {
+  const key = String(skuRaw || '').trim();
+  return STARS_CATALOG[key] || LEGACY_STARS_SKUS[key] || null;
+}
 
 export const STARS_CATALOG_LIST = Object.values(STARS_CATALOG);
 

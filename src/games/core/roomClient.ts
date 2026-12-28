@@ -2326,6 +2326,11 @@ function writeUserCustomizationCache(next: UserCustomizationState): void {
   } catch {
     // ignore quota errors
   }
+  try {
+    window.dispatchEvent(new CustomEvent('pa_customization_updated', { detail: next }));
+  } catch {
+    // ignore custom event failure
+  }
 }
 
 export async function getUserCustomization(): Promise<{

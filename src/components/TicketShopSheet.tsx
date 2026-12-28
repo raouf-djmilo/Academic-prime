@@ -1,20 +1,21 @@
-// Minimal Scannable Arena Tickets Sheet (v41.3 — Unified TicketIcon SVG, Compact Header Balance, Zero Clutter)
-// - Removes redundant big balance cards & comparison box; puts 1-line SVG balance cleanly in header
-// - Every task, milestone, and Telegram Stars SKU fits a crisp 1-line subtitle (4-6 words)
-import React, { useEffect, useState } from 'react';
+// Redesigned 2-Tab Arena Tickets Sheet (v41.4 — Store | Earn Silver)
+// - Clean Apple/iOS list geometry (Zero Box-in-Box nesting, 1px hairline borders, no blur filters)
+// - Official TelegramStarIcon (XTR), custom AcademicProIcon, and unified TicketIcon SVGs
+// - Scalable SILVER_TASKS architecture in dedicated Earn Silver tab
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Clock,
-  Crown,
   Flame,
+  Headphones,
   PlayCircle,
   Shield,
-  Star,
   Users,
   X,
 } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
 import {
+  DEFAULT_STARS_CATALOG,
   claimDailyTaskTicket,
   claimFreeTasteGoldenTicket,
   fetchTicketWallet,
@@ -23,6 +24,8 @@ import {
   type TicketWalletState,
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
+import { AcademicProIcon } from './icons/AcademicProIcon';
+import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketIcon } from './icons/TicketIcon';
 
 interface TicketShopSheetProps {
@@ -34,19 +37,23 @@ interface TicketShopSheetProps {
 }
 
 const SHORT_SKU_COPY: Record<StarsSkuItem['sku'], { title: string; subtitle: string }> = {
-  gold_pack_3: {
-    title: '3 Golden Tickets',
+  golden_5: {
+    title: '5 Golden Tickets',
     subtitle: '4P Squad · 6 Rounds · Pro',
   },
-  gold_pack_10: {
-    title: '10 Golden Tickets',
-    subtitle: 'Best value for squad rooms',
+  golden_15: {
+    title: '15 Golden Tickets',
+    subtitle: 'Squad matches & all accents',
+  },
+  golden_35: {
+    title: '35 Golden Tickets',
+    subtitle: 'Best value for squad hosts',
   },
   academic_pro_30d: {
     title: 'Academic PRO · 30d',
-    subtitle: 'Unlimited Golden · 1.5x · No Ads',
+    subtitle: 'Unlimited Golden · 1.5x · Ad-Free',
   },
-  streak_freeze_1: {
+  streak_freeze: {
     title: 'Streak Freeze',
     subtitle: 'Protects 1 missed day',
   },
@@ -59,6 +66,18 @@ function formatCountdown(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+interface SilverTaskItem {
+  id: string;
+  kind: 'daily_task' | 'rewarded_ad';
+  taskId?: 'solo_round' | 'invite_friend';
+  title: string;
+  subtitle: string;
+  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  state: 'claimable' | 'done' | 'locked' | 'ad_ready' | 'ad_cooldown' | 'ad_capped' | 'ad_soon';
+  actionLabel: string;
+  disabled: boolean;
+}
+
 export function TicketShopSheet({
   isOpen,
   userId,
@@ -66,6 +85,7 @@ export function TicketShopSheet({
   onWalletUpdated,
   onClose,
 }: TicketShopSheetProps) {
+  const [activeTab, setActiveTab] = useState<'store' | 'earn'>('store');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: 'teal' | 'slate' | 'amber' } | null>(null);
   const [cooldownSec, setCooldownSec] = useState(walletState.wallet.adCooldownSecLeft || 0);
@@ -101,11 +121,88 @@ export function TicketShopSheet({
     return () => window.clearInterval(id);
   }, [isOpen, cooldownSec > 0]);
 
-  if (!isOpen) return null;
-
   const { wallet, tasksProgress, freeTaste, catalog } = walletState;
   const adsReady = isLiveAdsConfigured();
   const canWatchAd = adsReady && !wallet.isPro && wallet.adsRemainingToday > 0 && cooldownSec <= 0;
+
+  // Guard against stale local cache holding pre-v41.4 SKUs before server sync completes
+  const storeCatalog = useMemo(() => {
+    const valid = (catalog || []).filter((item) => item.sku in SHORT_SKU_COPY);
+    return valid.length >= 4 ? valid : DEFAULT_STARS_CATALOG;
+  }, [catalog]);
+
+  // Extensible data-driven Silver Tasks list (supports adding future community/referral tasks cleanly)
+  const silverTasks: SilverTaskItem[] = useMemo(() => {
+    const solo = tasksProgress.solo_round;
+    const friend = tasksProgress.invite_friend;
+    return [
+      {
+        id: 'solo_round',
+        kind: 'daily_task',
+        taskId: 'solo_round',
+        title: 'Daily Solo or Lesson',
+        subtitle: solo.claimed
+          ? 'Reward claimed today'
+          : solo.completed
+          ? 'Completed — tap to claim'
+          : 'Finish 1 Solo round or lesson',
+        Icon: Headphones,
+        state: solo.claimed ? 'done' : solo.completed ? 'claimable' : 'locked',
+        actionLabel: solo.claimed ? 'Done' : solo.completed ? 'Claim +1' : '+1 Silver',
+        disabled: solo.claimed || !solo.completed,
+      },
+      {
+        id: 'invite_friend',
+        kind: 'daily_task',
+        taskId: 'invite_friend',
+        title: 'Play with a Friend',
+        subtitle: friend.claimed
+          ? 'Reward claimed today'
+          : friend.completed
+          ? 'Completed — tap to claim'
+          : 'Invite or play 1 room with a friend',
+        Icon: Users,
+        state: friend.claimed ? 'done' : friend.completed ? 'claimable' : 'locked',
+        actionLabel: friend.claimed ? 'Done' : friend.completed ? 'Claim +1' : '+1 Silver',
+        disabled: friend.claimed || !friend.completed,
+      },
+      {
+        id: 'short_ad',
+        kind: 'rewarded_ad',
+        title: 'Watch Short Ad',
+        subtitle: !adsReady
+          ? 'Rewarded ads activating soon'
+          : cooldownSec > 0
+          ? `Next ad ready in ${formatCountdown(cooldownSec)}`
+          : wallet.adsRemainingToday <= 0
+          ? 'Daily limit reached (5/5)'
+          : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`,
+        Icon: cooldownSec > 0 ? Clock : PlayCircle,
+        state: !adsReady
+          ? 'ad_soon'
+          : cooldownSec > 0
+          ? 'ad_cooldown'
+          : wallet.adsRemainingToday <= 0
+          ? 'ad_capped'
+          : 'ad_ready',
+        actionLabel: !adsReady
+          ? 'Soon'
+          : cooldownSec > 0
+          ? formatCountdown(cooldownSec)
+          : wallet.adsRemainingToday <= 0
+          ? '5/5'
+          : '+1 Silver',
+        disabled: !canWatchAd,
+      },
+    ];
+  }, [tasksProgress, adsReady, cooldownSec, wallet.adsRemainingToday, wallet.adsDailyMax, canWatchAd]);
+
+  const claimableSilverCount = useMemo(
+    () => silverTasks.filter((t) => t.state === 'claimable').length,
+    [silverTasks]
+  );
+
+  if (!isOpen) return null;
 
   const handleWatchAd = async () => {
     if (busyKey || !canWatchAd) return;
@@ -201,11 +298,11 @@ export function TicketShopSheet({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[430px] max-h-[86dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+        className="w-full max-w-[430px] max-h-[88dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Sticky Header with Single-Line Unified Ticket SVG Balance */}
-        <div className="px-4 py-3.5 bg-white border-b border-slate-200 space-y-2.5 shrink-0">
+        {/* Clean Sticky Header + Balance Pill + 2-Tab Segmented Switcher (Zero Box-in-Box) */}
+        <div className="px-4 pt-3.5 pb-3 bg-white border-b border-slate-200 space-y-3 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-[16px] font-black text-[#0F172A] leading-tight">
@@ -215,39 +312,94 @@ export function TicketShopSheet({
                 Host pays 1 · Friends free
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap('light');
-                onClose();
-              }}
-              className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 active:scale-[0.98] transition-transform shrink-0"
-              aria-label="Close tickets shop"
-            >
-              <X className="w-4 h-4" strokeWidth={1.75} />
-            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Compact Inline SVG Balance Pill */}
+              <div className="h-8 px-2.5 rounded-full bg-slate-50 border border-slate-200 inline-flex items-center gap-2 num-tabular">
+                <span className="inline-flex items-center gap-1 text-[12px] font-extrabold text-slate-800">
+                  <TicketIcon variant="silver" size={16} />
+                  <span>{wallet.isPro ? '∞' : wallet.silverTotal}</span>
+                </span>
+                <span className="w-px h-3 bg-slate-200" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 text-[12px] font-extrabold text-[#B45309]">
+                  {wallet.isPro ? (
+                    <>
+                      <AcademicProIcon size={15} />
+                      <span className="text-[#0F766E]">{wallet.proDaysLeft}d</span>
+                    </>
+                  ) : (
+                    <>
+                      <TicketIcon variant="gold" size={16} />
+                      <span>{wallet.goldenTickets}</span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  onClose();
+                }}
+                className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 active:scale-[0.98] transition-transform"
+                aria-label="Close tickets shop"
+              >
+                <X className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200/80">
-            <div className="inline-flex items-center gap-2.5 num-tabular">
-              <span className="inline-flex items-center gap-1.5 text-[12.5px] font-extrabold text-slate-800">
-                <TicketIcon variant="silver" size={18} />
-                <span>{wallet.isPro ? '∞' : wallet.silverTotal}</span>
-              </span>
-              <span className="w-px h-3.5 bg-slate-200" aria-hidden="true" />
-              <span className="inline-flex items-center gap-1.5 text-[12.5px] font-extrabold text-[#B45309]">
-                <TicketIcon variant="gold" size={18} />
-                <span>{wallet.isPro ? `PRO ${wallet.proDaysLeft}d` : wallet.goldenTickets}</span>
-              </span>
-            </div>
-            <span className="text-[10.5px] font-semibold text-slate-500 num-tabular">
-              {wallet.isPro ? 'Unlimited rooms' : 'Refills 5/day'}
-            </span>
+          {/* 2-Tab Segmented Switcher (Store | Earn Silver) matching Arena | Rooms | Friends */}
+          <div
+            role="tablist"
+            aria-label="Ticket shop sections"
+            className="liquid-glass-bar w-full grid grid-cols-2 p-1"
+            style={{ ['--active-idx' as string]: activeTab === 'store' ? 0 : 1 }}
+          >
+            <div
+              aria-hidden="true"
+              className="liquid-glass-lens pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/2)] z-[1]"
+              style={{ transform: `translateX(${activeTab === 'store' ? '0%' : '100%'})` }}
+            />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'store'}
+              onClick={() => {
+                haptics.select();
+                setActiveTab('store');
+              }}
+              className={`relative z-10 h-8 rounded-full text-[12px] flex items-center justify-center gap-1.5 ${
+                activeTab === 'store' ? 'font-extrabold text-[#0F172A]' : 'font-bold text-slate-500'
+              }`}
+            >
+              <span>Store</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'earn'}
+              onClick={() => {
+                haptics.select();
+                setActiveTab('earn');
+              }}
+              className={`relative z-10 h-8 rounded-full text-[12px] flex items-center justify-center gap-1.5 ${
+                activeTab === 'earn' ? 'font-extrabold text-[#0F172A]' : 'font-bold text-slate-500'
+              }`}
+            >
+              <span>Earn Silver</span>
+              {claimableSilverCount > 0 && (
+                <span className="min-w-[16px] h-4 px-1 rounded-full bg-[#0F8B7D] text-white text-[10px] font-bold inline-flex items-center justify-center num-tabular">
+                  {claimableSilverCount}
+                </span>
+              )}
+            </button>
           </div>
         </div>
 
-        {/* Scrollable Minimal Sections */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]">
+        {/* Scrollable Tab Body — Clean Flat Hairline Rows (Zero Box-in-Box) */}
+        <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]">
           {notice && (
             <div
               className={`rounded-2xl px-3.5 py-2 text-[12px] font-semibold border ${
@@ -262,252 +414,281 @@ export function TicketShopSheet({
             </div>
           )}
 
-          {/* Section 1: Earn Silver (Ultra-Compact Single-Line Rows) */}
-          {!wallet.isPro && (
-            <section className="rounded-[20px] bg-white border border-slate-200 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 px-0.5">
-                <TicketIcon variant="silver" size={16} />
-                <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
-                  Earn Silver
-                </h3>
-              </div>
-
-              <div className="divide-y divide-slate-100">
-                {(
-                  [
-                    {
-                      id: 'solo_round' as const,
-                      title: 'Daily Solo or Lesson',
-                      status: tasksProgress.solo_round,
-                    },
-                    {
-                      id: 'invite_friend' as const,
-                      title: 'Play with a Friend',
-                      status: tasksProgress.invite_friend,
-                    },
-                  ] as const
-                ).map((t) => (
-                  <div
-                    key={t.id}
-                    className="py-2 first:pt-1 flex items-center justify-between gap-2"
-                  >
-                    <p className="text-[12.5px] font-semibold text-slate-700 truncate">{t.title}</p>
-                    <button
-                      type="button"
-                      disabled={t.status.claimed || !t.status.completed || busyKey !== null}
-                      onClick={() => handleClaimTask(t.id)}
-                      className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
-                        t.status.claimed
-                          ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
-                          : t.status.completed
-                          ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
-                          : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
-                      }`}
-                    >
-                      {t.status.claimed ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Check className="w-3 h-3" strokeWidth={1.75} />
-                          Done
-                        </span>
-                      ) : busyKey === `task_${t.id}` ? (
-                        '...'
-                      ) : t.status.completed ? (
-                        'Claim +1'
-                      ) : (
-                        '+1'
-                      )}
-                    </button>
+          {activeTab === 'store' ? (
+            <>
+              {/* Golden Packs & Academic PRO */}
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-0.5">
+                  <div className="inline-flex items-center gap-1.5">
+                    <TicketIcon variant="gold" size={16} />
+                    <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Golden Packs &amp; PRO
+                    </h3>
                   </div>
-                ))}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+                    <TelegramStarIcon size={14} />
+                    <span>Telegram Stars</span>
+                  </span>
+                </div>
 
-                {/* Compact Single-Line Short Ad Row */}
-                <div className="pt-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {cooldownSec > 0 ? (
-                      <Clock className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.75} />
-                    ) : (
-                      <PlayCircle
-                        className={`w-4 h-4 shrink-0 ${canWatchAd ? 'text-[#0F8B7D]' : 'text-slate-400'}`}
-                        strokeWidth={1.75}
-                      />
-                    )}
-                    <p className="text-[12.5px] font-semibold text-slate-700 truncate">
-                      {!adsReady
-                        ? 'Short Ad · Activating soon'
-                        : busyKey === 'watch_ad'
-                        ? 'Loading ad...'
-                        : cooldownSec > 0
-                        ? `Short Ad · ${formatCountdown(cooldownSec)}`
-                        : wallet.adsRemainingToday <= 0
-                        ? 'Short Ad · 5/5 used'
-                        : `Short Ad · ${wallet.adsRemainingToday}/${wallet.adsDailyMax} left`}
+                <div className="space-y-2">
+                  {storeCatalog.map((item) => {
+                    const isProSku = item.proDays > 0;
+                    const isFreeze = item.streakFreezes > 0;
+                    const copy = SHORT_SKU_COPY[item.sku] || {
+                      title: item.title,
+                      subtitle: item.description,
+                    };
+                    return (
+                      <div
+                        key={item.sku}
+                        className={`rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2.5 ${
+                          isProSku
+                            ? 'bg-teal-50/45 border-teal-200/90'
+                            : 'bg-white border-slate-200/90'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div
+                            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                              isProSku
+                                ? 'bg-white border-teal-200/80'
+                                : 'bg-slate-50 border-slate-200/80'
+                            }`}
+                          >
+                            {isProSku ? (
+                              <AcademicProIcon size={22} />
+                            ) : isFreeze ? (
+                              <Shield className="w-4.5 h-4.5 text-slate-500" strokeWidth={1.75} />
+                            ) : (
+                              <TicketIcon variant="gold" size={20} />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
+                                {copy.title}
+                              </p>
+                              {item.badge && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-full border text-[9.5px] font-semibold leading-none ${
+                                    isProSku
+                                      ? 'bg-teal-50 border-teal-200/80 text-[#0F766E]'
+                                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  {item.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5">
+                              {copy.subtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() => handleBuySku(item)}
+                          className={`h-9 px-3 rounded-xl text-[12.5px] font-bold inline-flex items-center gap-1.5 shrink-0 border transition-transform active:scale-[0.98] disabled:opacity-50 ${
+                            isProSku
+                              ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
+                              : 'bg-slate-900 border-slate-900 text-white'
+                          }`}
+                        >
+                          <TelegramStarIcon size={14} />
+                          <span className="num-tabular">
+                            {busyKey === `sku_${item.sku}` ? '...' : item.starsPrice}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Compact Free Golden Milestones below Store SKUs */}
+              <section className="space-y-2 pt-1 border-t border-slate-200/70">
+                <div className="flex items-center gap-1.5 px-0.5">
+                  <TicketIcon variant="gold" size={16} />
+                  <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                    Free Golden Milestones
+                  </h3>
+                </div>
+
+                <div className="space-y-2">
+                  {(
+                    [
+                      {
+                        id: 'streak_5' as const,
+                        Icon: Flame,
+                        label: `${freeTaste.streak5.target}-Day Streak`,
+                        current: freeTaste.streak5.current,
+                        target: freeTaste.streak5.target,
+                        claimable: freeTaste.streak5.claimable,
+                      },
+                      {
+                        id: 'friends_2' as const,
+                        Icon: Users,
+                        label: `${freeTaste.friends2.target} Active Friends`,
+                        current: freeTaste.friends2.current,
+                        target: freeTaste.friends2.target,
+                        claimable: freeTaste.friends2.claimable,
+                      },
+                    ] as const
+                  ).map(({ id, Icon, label, current, target, claimable }) => {
+                    const pct = Math.min(100, Math.round((current / Math.max(1, target)) * 100));
+                    return (
+                      <div
+                        key={id}
+                        className="rounded-2xl bg-white border border-slate-200/90 px-3 py-2.5 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold text-slate-800 inline-flex items-center gap-1.5 truncate">
+                              <Icon className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />
+                              {label}
+                            </span>
+                            <span className="text-[10.5px] font-semibold text-slate-500 num-tabular shrink-0">
+                              {Math.min(current, target)}/{target}
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                claimable ? 'bg-[#0F8B7D]' : 'bg-amber-500/75'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!claimable || busyKey !== null}
+                          onClick={() => handleClaimTaste(id)}
+                          className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
+                            claimable
+                              ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
+                              : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
+                          }`}
+                        >
+                          {busyKey === `taste_${id}` ? '...' : claimable ? 'Claim +1' : '+1 Gold'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          ) : (
+            /* Tab 2: Dedicated Scalable Earn Silver Section */
+            <div className="space-y-3">
+              {/* Compact Daily Refill Status Row */}
+              <div className="rounded-2xl bg-white border border-slate-200/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <TicketIcon variant="silver" size={20} />
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
+                      Daily Refill
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-500">
+                      {wallet.isPro
+                        ? 'Unlimited rooms with PRO'
+                        : 'Refills automatically every day'}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!canWatchAd || busyKey !== null}
-                    onClick={handleWatchAd}
-                    className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
-                      canWatchAd
-                        ? 'bg-teal-50/70 border-teal-200 text-[#0F766E] active:scale-[0.98]'
-                        : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
-                    }`}
-                  >
-                    {adsReady ? '+1' : 'Soon'}
-                  </button>
                 </div>
+                <span className="px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-[11.5px] font-bold text-slate-700 num-tabular shrink-0">
+                  {wallet.isPro
+                    ? 'PRO ∞'
+                    : `${wallet.silverFreeDaily}/${wallet.dailySilverMax} Silver`}
+                </span>
               </div>
-            </section>
-          )}
 
-          {/* Section 2: Free Golden (2 Compact Rows) */}
-          <section className="rounded-[20px] bg-white border border-slate-200 p-3 space-y-2">
-            <div className="flex items-center gap-1.5 px-0.5">
-              <TicketIcon variant="gold" size={16} />
-              <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
-                Free Golden
-              </h3>
-            </div>
+              {/* Extensible Silver Tasks List */}
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-0.5">
+                  <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                    Daily Tasks
+                  </h3>
+                  {wallet.silverBonus > 0 && (
+                    <span className="text-[11px] font-semibold text-[#0F766E] num-tabular">
+                      +{wallet.silverBonus} bonus stored
+                    </span>
+                  )}
+                </div>
 
-            <div className="space-y-2">
-              {(
-                [
-                  {
-                    id: 'streak_5' as const,
-                    Icon: Flame,
-                    label: `${freeTaste.streak5.target}-Day Streak`,
-                    current: freeTaste.streak5.current,
-                    target: freeTaste.streak5.target,
-                    claimable: freeTaste.streak5.claimable,
-                  },
-                  {
-                    id: 'friends_2' as const,
-                    Icon: Users,
-                    label: `${freeTaste.friends2.target} Active Friends`,
-                    current: freeTaste.friends2.current,
-                    target: freeTaste.friends2.target,
-                    claimable: freeTaste.friends2.claimable,
-                  },
-                ] as const
-              ).map(({ id, Icon, label, current, target, claimable }) => {
-                const pct = Math.min(100, Math.round((current / Math.max(1, target)) * 100));
-                return (
-                  <div
-                    key={id}
-                    className="rounded-xl bg-slate-50/70 border border-slate-200/70 px-3 py-2 flex items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12px] font-semibold text-slate-800 inline-flex items-center gap-1.5 truncate">
-                          <Icon className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />
-                          {label}
-                        </span>
-                        <span className="text-[10.5px] font-semibold text-slate-500 num-tabular shrink-0">
-                          {Math.min(current, target)}/{target}
-                        </span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${
-                            claimable ? 'bg-[#0F8B7D]' : 'bg-amber-500/70'
+                <div className="space-y-2">
+                  {silverTasks.map((task) => {
+                    const Icon = task.Icon;
+                    const isBusy =
+                      (task.kind === 'rewarded_ad' && busyKey === 'watch_ad') ||
+                      (task.taskId && busyKey === `task_${task.taskId}`);
+                    const isClaimable = task.state === 'claimable' || task.state === 'ad_ready';
+                    const isDone = task.state === 'done';
+
+                    return (
+                      <div
+                        key={task.id}
+                        className="rounded-2xl bg-white border border-slate-200/90 px-3 py-2.5 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div
+                            className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                              isClaimable
+                                ? 'bg-teal-50/70 border-teal-200/80 text-[#0F8B7D]'
+                                : 'bg-slate-50 border-slate-200/80 text-slate-500'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" strokeWidth={1.75} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
+                              {task.title}
+                            </p>
+                            <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5">
+                              {task.subtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={task.disabled || busyKey !== null}
+                          onClick={() => {
+                            if (task.kind === 'rewarded_ad') {
+                              handleWatchAd();
+                            } else if (task.taskId) {
+                              handleClaimTask(task.taskId);
+                            }
+                          }}
+                          className={`h-8 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
+                            isDone
+                              ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
+                              : isClaimable
+                              ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
+                              : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
                           }`}
-                          style={{ width: `${pct}%` }}
-                        />
+                        >
+                          {isDone ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Check className="w-3 h-3" strokeWidth={1.75} />
+                              Done
+                            </span>
+                          ) : isBusy ? (
+                            '...'
+                          ) : (
+                            task.actionLabel
+                          )}
+                        </button>
                       </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!claimable || busyKey !== null}
-                      onClick={() => handleClaimTaste(id)}
-                      className={`h-7 px-3 rounded-full text-[11px] font-semibold shrink-0 border transition-transform ${
-                        claimable
-                          ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white active:scale-[0.98]'
-                          : 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed'
-                      }`}
-                    >
-                      {busyKey === `taste_${id}` ? '...' : claimable ? 'Claim +1' : '+1'}
-                    </button>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              </section>
             </div>
-          </section>
-
-          {/* Section 3: Golden Packs & PRO (Strictly 1-Line 4-6 Word Subtitles) */}
-          <section className="rounded-[20px] bg-white border border-slate-200 p-3 space-y-2">
-            <div className="flex items-center justify-between px-0.5">
-              <div className="inline-flex items-center gap-1.5">
-                <TicketIcon variant="gold" size={16} />
-                <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
-                  Golden Packs &amp; PRO
-                </h3>
-              </div>
-              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-500">
-                <Star className="w-3 h-3 text-[#B45309]" strokeWidth={1.75} />
-                Stars
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              {catalog.map((item) => {
-                const isProSku = item.proDays > 0;
-                const isFreeze = item.streakFreezes > 0;
-                const copy = SHORT_SKU_COPY[item.sku] || {
-                  title: item.title,
-                  subtitle: item.description,
-                };
-                return (
-                  <div
-                    key={item.sku}
-                    className={`rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2.5 ${
-                      isProSku
-                        ? 'bg-teal-50/40 border-teal-200/80'
-                        : 'bg-slate-50/70 border-slate-200/70'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="w-8 h-8 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center shrink-0">
-                        {isProSku ? (
-                          <Crown className="w-4 h-4 text-[#0F8B7D]" strokeWidth={1.75} />
-                        ) : isFreeze ? (
-                          <Shield className="w-4 h-4 text-slate-500" strokeWidth={1.75} />
-                        ) : (
-                          <TicketIcon variant="gold" size={18} />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight truncate">
-                          {copy.title}
-                        </p>
-                        <p className="text-[11px] font-medium text-slate-500 leading-tight truncate mt-0.5">
-                          {copy.subtitle}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={busyKey !== null}
-                      onClick={() => handleBuySku(item)}
-                      className={`h-8 px-3 rounded-xl text-[12px] font-bold inline-flex items-center gap-1 shrink-0 border transition-transform active:scale-[0.98] disabled:opacity-50 ${
-                        isProSku
-                          ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
-                          : 'bg-slate-900 border-slate-900 text-white'
-                      }`}
-                    >
-                      <Star
-                        className={`w-3 h-3 ${isProSku ? 'text-white/90' : 'text-amber-300'}`}
-                        strokeWidth={1.75}
-                      />
-                      <span className="num-tabular">
-                        {busyKey === `sku_${item.sku}` ? '...' : item.starsPrice}
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          )}
         </div>
       </div>
     </div>

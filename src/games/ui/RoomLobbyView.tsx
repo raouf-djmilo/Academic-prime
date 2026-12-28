@@ -9,7 +9,6 @@ import {
   ArrowLeftRight,
   Check,
   Clock,
-  Crown,
   Flame,
   Lock,
   Mic,
@@ -17,11 +16,11 @@ import {
   Plus,
   Shuffle,
   SlidersHorizontal,
-  Ticket,
   Trophy,
   UserPlus,
   UserX,
 } from 'lucide-react';
+import { TicketIcon } from '../../components/icons/TicketIcon';
 import type { RoomTier, TicketWalletSnapshot } from '../../services/ticketClient';
 import { formatDurationLabel, formatModeLabel } from '../core/registry';
 import { resolveEffectiveBundleAssets } from '../core/cardThemes';
@@ -672,7 +671,7 @@ export function RoomLobbyView({
                       : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  <Ticket className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
+                  <TicketIcon variant="silver" size={16} />
                   <span>Silver</span>
                   <span className="text-[10.5px] font-medium text-slate-500 num-tabular">
                     ({ticketWallet?.isPro ? '∞' : ticketWallet?.silverTotal ?? 5})
@@ -695,10 +694,7 @@ export function RoomLobbyView({
                       : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
                   }`}
                 >
-                  <Crown
-                    className={`w-3.5 h-3.5 ${isGoldRoom ? 'text-[#A16207]' : 'text-slate-400'}`}
-                    strokeWidth={1.75}
-                  />
+                  <TicketIcon variant="gold" size={16} />
                   <span>Golden</span>
                   <span
                     className={`text-[10.5px] font-medium num-tabular ${
@@ -714,12 +710,12 @@ export function RoomLobbyView({
                 <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
                   {isGoldRoom ? (
                     <>
-                      <Crown className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />
+                      <TicketIcon variant="gold" size={16} />
                       <span className="text-amber-800">Golden Room</span>
                     </>
                   ) : (
                     <>
-                      <Ticket className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
+                      <TicketIcon variant="silver" size={16} />
                       <span>Silver Room</span>
                     </>
                   )}
@@ -1480,7 +1476,7 @@ export function RoomLobbyView({
         )}
         {(isEchoArena || isVoxDuel) && (
           <p className="text-[10px] font-semibold text-slate-400 text-center tracking-wide pt-0.5">
-            v41.2
+            v41.3
           </p>
         )}
       </div>

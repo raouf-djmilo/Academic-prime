@@ -2,13 +2,14 @@
 // Triggered when a player tries to open/start a room with 0 Silver Tickets,
 // or taps a Golden-only customization option (4–6 rounds, Pro, US/UK, 3–4 players, Blitz).
 import React, { useState } from 'react';
-import { Clock, Crown, Headphones, PlayCircle, Star, Ticket, X } from 'lucide-react';
+import { Clock, Headphones, PlayCircle, Star, X } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
 import {
   purchaseStarsSku,
   type TicketWalletState,
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
+import { TicketIcon } from './icons/TicketIcon';
 
 interface ZeroTicketWallModalProps {
   mode: 'silver_empty' | 'gold_required' | null;
@@ -114,15 +115,11 @@ export function ZeroTicketWallModal({
           <div
             className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border ${
               isGoldWall
-                ? 'bg-[#FEFCE8]/60 border-[#EAB308]/35 text-[#A16207]'
-                : 'bg-slate-50 border-slate-200 text-slate-600'
+                ? 'bg-[#FEFCE8]/60 border-[#EAB308]/35'
+                : 'bg-slate-50 border-slate-200'
             }`}
           >
-            {isGoldWall ? (
-              <Crown className="w-5.5 h-5.5" strokeWidth={1.75} />
-            ) : (
-              <Ticket className="w-5.5 h-5.5" strokeWidth={1.75} />
-            )}
+            <TicketIcon variant={isGoldWall ? 'gold' : 'silver'} size={26} />
           </div>
 
           <div className="space-y-1">
@@ -187,7 +184,7 @@ export function ZeroTicketWallModal({
                 }}
                 className="w-full h-11 rounded-2xl bg-[#FEFCE8]/60 border border-[#EAB308]/40 text-[#854D0E] text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
               >
-                <Crown className="w-4 h-4 text-[#A16207]" strokeWidth={1.75} />
+                <TicketIcon variant="gold" size={18} />
                 <span>Open with Golden Ticket ({wallet.goldenTickets} left)</span>
               </button>
             )}

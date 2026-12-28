@@ -1862,9 +1862,9 @@ async function main(): Promise<void> {
   assert.ok(
     recomputeCheck.sc <= 55 &&
       verdictSrc.includes('tactile-25d') &&
-      !arenaTabCode.includes('tactile-25d') &&
-      arenaTabCode.includes('active:scale-[0.98]'),
-    'v41.2 must keep gibberish capped, recompute longPauses cleanly, and enforce flat minimal CTAs on ArenaTab (HEAVY_3D_HITS=0)'
+      arenaTabCode.includes('tactile-25d') &&
+      !arenaTabCode.includes('#0EA5E9'),
+    'v41.3 must keep gibberish capped, recompute longPauses cleanly, and match Home Tab tactile-25d cards/CTAs on ArenaTab without neon'
   );
 
   // Strict TOTAL_EMOJIS: 0 across all new & touched Revision 31 files

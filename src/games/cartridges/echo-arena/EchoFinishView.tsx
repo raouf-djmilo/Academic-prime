@@ -51,9 +51,11 @@ export function EchoFinishView({
   const [doubling, setDoubling] = useState(false);
   const [doubledCoins, setDoubledCoins] = useState(0);
   const [doubleNotice, setDoubleNotice] = useState<string | null>(null);
-  const walletSnap = useMemo(() => readTicketWalletCache().wallet, [doubledCoins]);
+  const walletCache = useMemo(() => readTicketWalletCache(), [doubledCoins]);
+  const walletSnap = walletCache.wallet;
+  const adsMode = walletCache.adsMode || 'off';
   const showDoubleCoinsBtn = Boolean(
-    isLiveAdsConfigured() &&
+    isLiveAdsConfigured(adsMode) &&
       !walletSnap.isPro &&
       walletSnap.adsRemainingToday > 0 &&
       walletSnap.adCooldownSecLeft <= 0 &&
@@ -73,6 +75,8 @@ export function EchoFinishView({
         userId: currentUserId,
         rewardType: 'double_coins',
         matchId,
+        adsMode,
+        isAcademicPro: walletSnap.isPro,
       });
       if (res.ok && res.coinsAdded) {
         haptics.success();

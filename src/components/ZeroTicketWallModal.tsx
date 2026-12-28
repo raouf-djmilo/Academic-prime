@@ -41,7 +41,8 @@ export function ZeroTicketWallModal({
   if (!mode) return null;
 
   const { wallet } = walletState;
-  const adsReady = isLiveAdsConfigured();
+  const adsMode = walletState.adsMode || 'off';
+  const adsReady = isLiveAdsConfigured(adsMode);
   const canWatchAd = adsReady && !wallet.isPro && wallet.adsRemainingToday > 0 && wallet.adCooldownSecLeft <= 0;
 
   const handleWatchAd = async () => {
@@ -53,6 +54,8 @@ export function ZeroTicketWallModal({
       const res = await runRewardedAdWaterfall({
         userId,
         rewardType: 'silver_ticket',
+        adsMode,
+        isAcademicPro: wallet.isPro,
       });
       if (res.state) onWalletUpdated(res.state);
       if (res.ok) {

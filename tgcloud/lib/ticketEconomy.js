@@ -23,6 +23,60 @@ export const DOUBLE_COINS_WINDOW_MS = TICKET_ECONOMY.DOUBLE_COINS_WINDOW_MS;
 export const LOBBY_GUEST_AFK_MS = TICKET_ECONOMY.LOBBY_GUEST_AFK_MS;
 export const JOIN_FAIL_LIMIT_PER_MIN = TICKET_ECONOMY.JOIN_FAIL_LIMIT_PER_MIN;
 
+// Server-controlled Ad Kill-Switch modes (defaults strictly to 'off' until publisher approval)
+export const AD_MODES = ['off', 'waterfall', 'adsgram', 'monetag'];
+
+export function normalizeAdMode(raw) {
+  const clean = String(raw ?? 'off').trim().toLowerCase();
+  return AD_MODES.includes(clean) ? clean : 'off';
+}
+
+export function isValidAdModeInput(raw) {
+  const clean = String(raw ?? '').trim().toLowerCase();
+  return AD_MODES.includes(clean);
+}
+
+/**
+ * Sanitizes Partner / Cross-Promo tasks read from tgcloud KV ('config:partner_tasks').
+ * Strictly allows https:// URLs only, clamps rewardSilver to 1..5, and caps list at 20 items.
+ */
+export function normalizePartnerTasks(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = String(raw.id || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 40);
+    const title = String(raw.title || '').trim().slice(0, 48);
+    const subtitle = String(raw.subtitle || '').trim().slice(0, 80);
+    const url = String(raw.url || '').trim().slice(0, 240);
+    if (!id || !title || !url || seen.has(id)) continue;
+    if (!/^https:\/\/[^\s]+$/i.test(url)) continue;
+    seen.add(id);
+    const rewardRaw = Number(raw.rewardSilver);
+    const rewardSilver = Number.isFinite(rewardRaw)
+      ? Math.max(1, Math.min(5, Math.round(rewardRaw)))
+      : 1;
+    out.push({
+      id,
+      title,
+      subtitle,
+      url,
+      rewardSilver,
+      enabled: Boolean(raw.enabled),
+    });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+export function getActivePartnerTasks(rawList) {
+  return normalizePartnerTasks(rawList).filter((t) => t.enabled);
+}
+
 export const ROOM_TIERS = {
   SILVER: 'silver',
   GOLD: 'gold',

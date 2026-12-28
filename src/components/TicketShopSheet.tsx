@@ -1,25 +1,29 @@
-// Redesigned 2-Tab Arena Tickets Sheet (v41.6 — Store | Earn Silver)
+// Redesigned 2-Tab Arena Tickets Sheet (v41.7 — Store | Earn Silver)
 // - Balanced optical icon weights (Streak Freeze front.webp + crisp 38x38 task containers)
 // - Zero-jump tab height stability across Store and Earn Silver
-// - Official TelegramStarIcon (XTR), custom AcademicProIcon, and unified TicketIcon SVGs
-// - Scalable SILVER_TASKS architecture with PRO Active ad-free state
+// - Server adsMode Kill-Switch + PRO Active ad-free state
+// - Scalable PARTNER TASKS section (auto-hidden when empty) with openTelegramLink + atomic Claim
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Clock,
+  ExternalLink,
   Headphones,
+  Megaphone,
   PlayCircle,
   ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
-import { haptics } from '../services/tgServerless';
+import { getTelegramWebApp, haptics } from '../services/tgServerless';
 import {
   DEFAULT_STARS_CATALOG,
   claimDailyTaskTicket,
   claimFreeTasteGoldenTicket,
+  claimPartnerTaskTicket,
   fetchTicketWallet,
   purchaseStarsSku,
+  type PartnerTaskItem,
   type StarsSkuItem,
   type TicketWalletState,
 } from '../services/ticketClient';
@@ -69,6 +73,26 @@ function formatCountdown(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+const PARTNER_OPENED_KEY = 'bandquest_partner_opened_v1';
+
+function readOpenedPartnerIds(): string[] {
+  try {
+    const raw = localStorage.getItem(PARTNER_OPENED_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOpenedPartnerIds(ids: string[]): void {
+  try {
+    localStorage.setItem(PARTNER_OPENED_KEY, JSON.stringify(ids.slice(-40)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface SilverTaskItem {
   id: string;
   kind: 'daily_task' | 'rewarded_ad';
@@ -102,6 +126,7 @@ export function TicketShopSheet({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; tone: 'teal' | 'slate' | 'amber' } | null>(null);
   const [cooldownSec, setCooldownSec] = useState(walletState.wallet.adCooldownSecLeft || 0);
+  const [openedPartnerIds, setOpenedPartnerIds] = useState<string[]>(() => readOpenedPartnerIds());
 
   const showNotice = (text: string, tone: 'teal' | 'slate' | 'amber' = 'slate') => {
     setNotice({ text, tone });
@@ -135,7 +160,9 @@ export function TicketShopSheet({
   }, [isOpen, cooldownSec > 0]);
 
   const { wallet, tasksProgress, freeTaste, catalog } = walletState;
-  const adsReady = isLiveAdsConfigured();
+  const adsMode = walletState.adsMode || 'off';
+  const partnerTasks = walletState.partnerTasks || [];
+  const adsReady = isLiveAdsConfigured(adsMode);
   const canWatchAd = adsReady && !wallet.isPro && wallet.adsRemainingToday > 0 && cooldownSec <= 0;
 
   // Guard against stale local cache holding pre-v41.4 SKUs before server sync completes
@@ -241,6 +268,8 @@ export function TicketShopSheet({
       const res = await runRewardedAdWaterfall({
         userId,
         rewardType: 'silver_ticket',
+        adsMode,
+        isAcademicPro: wallet.isPro,
       });
       if (res.state) {
         onWalletUpdated(res.state);
@@ -269,6 +298,47 @@ export function TicketShopSheet({
         showNotice('+1 Silver Ticket claimed!', 'teal');
       } else {
         showNotice(res.error || 'Complete the task first.', 'amber');
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleOpenPartnerTask = (task: PartnerTaskItem) => {
+    haptics.tap('light');
+    const tg = getTelegramWebApp();
+    const isTgLink = /^https:\/\/(t\.me|telegram\.me)\//i.test(task.url);
+    try {
+      if (isTgLink && tg?.openTelegramLink) {
+        tg.openTelegramLink(task.url);
+      } else if (tg?.openLink) {
+        tg.openLink(task.url);
+      } else {
+        window.open(task.url, '_blank', 'noopener,noreferrer');
+      }
+    } catch {
+      window.open(task.url, '_blank', 'noopener,noreferrer');
+    }
+    setOpenedPartnerIds((prev) => {
+      if (prev.includes(task.id)) return prev;
+      const next = [...prev, task.id];
+      saveOpenedPartnerIds(next);
+      return next;
+    });
+  };
+
+  const handleClaimPartnerTask = async (task: PartnerTaskItem) => {
+    if (busyKey) return;
+    haptics.tap('medium');
+    setBusyKey(`partner_${task.id}`);
+    try {
+      const res = await claimPartnerTaskTicket(task.id);
+      onWalletUpdated(res.state);
+      if (res.ok) {
+        haptics.success();
+        showNotice(`+${res.silverAdded || task.rewardSilver} Silver Ticket claimed!`, 'teal');
+      } else {
+        showNotice(res.error || 'Could not claim reward yet.', 'amber');
       }
     } finally {
       setBusyKey(null);
@@ -795,6 +865,99 @@ export function TicketShopSheet({
                   })}
                 </div>
               </section>
+
+              {/* Partner & Cross-Promo Tasks (auto-hidden when none enabled in tgcloud KV) */}
+              {partnerTasks.length > 0 && (
+                <section className="space-y-2 pt-1 border-t border-slate-200/70">
+                  <div className="flex items-center justify-between px-0.5">
+                    <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Partner Tasks
+                    </h3>
+                    <span className="text-[10.5px] font-semibold text-slate-400">
+                      Verified sponsors
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {partnerTasks.map((task) => {
+                      const isDone = Boolean(task.claimed);
+                      const isOpened = openedPartnerIds.includes(task.id);
+                      const isBusy = busyKey === `partner_${task.id}`;
+                      return (
+                        <div
+                          key={task.id}
+                          className="rounded-2xl bg-white border border-slate-200/90 px-3 py-2.5 flex items-center justify-between gap-2.5"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div
+                              className={`w-[38px] h-[38px] rounded-xl border flex items-center justify-center shrink-0 ${
+                                isDone || isOpened
+                                  ? 'bg-teal-50/75 border-teal-200/80 text-[#0F8B7D]'
+                                  : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700'
+                              }`}
+                            >
+                              <Megaphone className="w-[18px] h-[18px]" strokeWidth={1.9} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight truncate">
+                                {task.title}
+                              </p>
+                              <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 truncate">
+                                {isDone ? 'Reward claimed' : task.subtitle || `+${task.rewardSilver} Silver Ticket`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isDone || busyKey !== null}
+                            onClick={() => {
+                              if (isOpened) {
+                                handleClaimPartnerTask(task);
+                              } else {
+                                handleOpenPartnerTask(task);
+                              }
+                            }}
+                            className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 inline-flex items-center gap-1 ${
+                              isDone
+                                ? 'bg-teal-50/80 border border-teal-200 text-[#0F766E]'
+                                : isOpened
+                                ? 'tactile-25d tactile-25d-interactive'
+                                : 'bg-slate-900 border border-slate-900 text-white active:scale-[0.98] transition-transform'
+                            }`}
+                            style={
+                              isOpened && !isDone
+                                ? {
+                                    backgroundColor: '#0F8B7D',
+                                    borderColor: '#0B6B60',
+                                    color: '#FFFFFF',
+                                    ['--lip-color' as string]: '#09554C',
+                                  }
+                                : undefined
+                            }
+                          >
+                            {isDone ? (
+                              <>
+                                <Check className="w-3 h-3" strokeWidth={1.75} />
+                                <span>Done</span>
+                              </>
+                            ) : isBusy ? (
+                              <span>...</span>
+                            ) : isOpened ? (
+                              <span>Claim +{task.rewardSilver}</span>
+                            ) : (
+                              <>
+                                <span>Open</span>
+                                <ExternalLink className="w-3 h-3" strokeWidth={2} />
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </div>

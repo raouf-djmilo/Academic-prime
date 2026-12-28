@@ -9,6 +9,16 @@ import {
 import { resolveVoxAuditBaseUrl } from '../games/cartridges/vox-duel/auditContract';
 
 export type RoomTier = 'silver' | 'gold';
+export type AdsMode = 'off' | 'waterfall' | 'adsgram' | 'monetag';
+
+export interface PartnerTaskItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  url: string;
+  rewardSilver: number;
+  claimed: boolean;
+}
 
 export interface SignedAuditPass {
   v: number;
@@ -73,6 +83,8 @@ export interface TicketWalletState {
   tasksProgress: DailyTasksProgress;
   freeTaste: FreeTasteProgress;
   catalog: StarsSkuItem[];
+  adsMode: AdsMode;
+  partnerTasks: PartnerTaskItem[];
   sweptAdSilver?: number;
 }
 
@@ -167,7 +179,15 @@ export function buildDefaultWalletState(): TicketWalletState {
       friends2: { current: 0, target: 2, claimedCount: 0, claimable: false, nextCycle: 1 },
     },
     catalog: DEFAULT_STARS_CATALOG,
+    adsMode: 'off',
+    partnerTasks: [],
   };
+}
+
+function normalizeClientAdsMode(raw: unknown): AdsMode {
+  const s = String(raw || 'off').trim().toLowerCase();
+  if (s === 'waterfall' || s === 'adsgram' || s === 'monetag') return s;
+  return 'off';
 }
 
 export function readTicketWalletCache(): TicketWalletState {
@@ -182,6 +202,8 @@ export function readTicketWalletCache(): TicketWalletState {
           tasksProgress: parsed.tasksProgress || def.tasksProgress,
           freeTaste: parsed.freeTaste || def.freeTaste,
           catalog: Array.isArray(parsed.catalog) && parsed.catalog.length > 0 ? parsed.catalog : def.catalog,
+          adsMode: normalizeClientAdsMode(parsed.adsMode),
+          partnerTasks: Array.isArray(parsed.partnerTasks) ? parsed.partnerTasks : [],
         };
       }
     }
@@ -214,6 +236,8 @@ export async function fetchTicketWallet(opts?: { sweepPendingAd?: boolean }): Pr
     tasksProgress?: DailyTasksProgress;
     freeTaste?: FreeTasteProgress;
     catalog?: StarsSkuItem[];
+    adsMode?: AdsMode;
+    partnerTasks?: PartnerTaskItem[];
     sweptAdSilver?: number;
   }>('ticketWallet', {
     action: 'get',
@@ -230,6 +254,8 @@ export async function fetchTicketWallet(opts?: { sweepPendingAd?: boolean }): Pr
         Array.isArray(res.data.catalog) && res.data.catalog.length > 0
           ? res.data.catalog
           : def.catalog,
+      adsMode: normalizeClientAdsMode(res.data.adsMode),
+      partnerTasks: Array.isArray(res.data.partnerTasks) ? res.data.partnerTasks : [],
       sweptAdSilver: res.data.sweptAdSilver || 0,
     };
     writeTicketWalletCache(next);
@@ -249,6 +275,8 @@ export async function claimDailyTaskTicket(
     tasksProgress?: DailyTasksProgress;
     freeTaste?: FreeTasteProgress;
     catalog?: StarsSkuItem[];
+    adsMode?: AdsMode;
+    partnerTasks?: PartnerTaskItem[];
   }>('ticketWallet', { action: 'claim_daily_task', taskId });
 
   if (res.source === 'tgcloud') {
@@ -258,6 +286,8 @@ export async function claimDailyTaskTicket(
       tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
       freeTaste: res.data?.freeTaste || prev.freeTaste,
       catalog: res.data?.catalog || prev.catalog,
+      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
+      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
     };
     writeTicketWalletCache(next);
     return { ok: Boolean(res.data?.ok), error: res.data?.error || res.error, state: next };
@@ -285,6 +315,43 @@ export async function claimDailyTaskTicket(
   return { ok: true, state: next };
 }
 
+export async function claimPartnerTaskTicket(
+  taskId: string
+): Promise<{ ok: boolean; error?: string; silverAdded?: number; state: TicketWalletState }> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    error?: string;
+    silverAdded?: number;
+    wallet?: TicketWalletSnapshot;
+    tasksProgress?: DailyTasksProgress;
+    freeTaste?: FreeTasteProgress;
+    catalog?: StarsSkuItem[];
+    adsMode?: AdsMode;
+    partnerTasks?: PartnerTaskItem[];
+  }>('ticketWallet', { action: 'claim_partner_task', taskId });
+
+  if (res.source === 'tgcloud') {
+    const prev = readTicketWalletCache();
+    const next: TicketWalletState = {
+      wallet: res.data?.wallet || prev.wallet,
+      tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
+      freeTaste: res.data?.freeTaste || prev.freeTaste,
+      catalog: res.data?.catalog || prev.catalog,
+      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
+      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
+    };
+    writeTicketWalletCache(next);
+    return {
+      ok: Boolean(res.data?.ok),
+      error: res.data?.error || res.error,
+      silverAdded: res.data?.silverAdded,
+      state: next,
+    };
+  }
+
+  return { ok: false, error: 'Open inside Telegram to claim partner rewards.', state: readTicketWalletCache() };
+}
+
 export async function claimFreeTasteGoldenTicket(
   milestone: 'streak_5' | 'friends_2'
 ): Promise<{ ok: boolean; error?: string; state: TicketWalletState }> {
@@ -295,6 +362,8 @@ export async function claimFreeTasteGoldenTicket(
     tasksProgress?: DailyTasksProgress;
     freeTaste?: FreeTasteProgress;
     catalog?: StarsSkuItem[];
+    adsMode?: AdsMode;
+    partnerTasks?: PartnerTaskItem[];
   }>('ticketWallet', { action: 'claim_free_taste', milestone });
 
   if (res.source === 'tgcloud') {
@@ -304,6 +373,8 @@ export async function claimFreeTasteGoldenTicket(
       tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
       freeTaste: res.data?.freeTaste || prev.freeTaste,
       catalog: res.data?.catalog || prev.catalog,
+      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
+      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
     };
     writeTicketWalletCache(next);
     return { ok: Boolean(res.data?.ok), error: res.data?.error || res.error, state: next };
@@ -371,6 +442,8 @@ export async function claimVerifiedAdReward(params: {
       silverAdded?: number;
       coinsAdded?: number;
       totalCoins?: number;
+      adsMode?: AdsMode;
+      partnerTasks?: PartnerTaskItem[];
       wallet?: TicketWalletSnapshot;
       tasksProgress?: DailyTasksProgress;
       freeTaste?: FreeTasteProgress;
@@ -388,6 +461,8 @@ export async function claimVerifiedAdReward(params: {
       tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
       freeTaste: res.data?.freeTaste || prev.freeTaste,
       catalog: res.data?.catalog || prev.catalog,
+      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
+      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
     };
     writeTicketWalletCache(nextState);
 

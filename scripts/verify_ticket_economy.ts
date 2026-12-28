@@ -6,6 +6,7 @@
 // - Ad Cooldown (3 min) & Daily Cap (5/day) + Free Taste Loop Milestones
 import assert from 'node:assert/strict';
 import {
+  AD_MODES,
   DOUBLE_COINS_WINDOW_MS,
   LOBBY_GUEST_AFK_MS,
   STARS_CATALOG,
@@ -16,9 +17,13 @@ import {
   evaluateAdEligibility,
   evaluateAutoRefundEligibility,
   evaluateHostTicketDebit,
+  getActivePartnerTasks,
   getMaxSeatsForGameAndTier,
   isDoubleCoinsWindowOpen,
   isLobbyGuestAfk,
+  isValidAdModeInput,
+  normalizeAdMode,
+  normalizePartnerTasks,
   normalizeWalletSnapshot,
   resolveStarsSku,
   signAuditPass,
@@ -547,7 +552,65 @@ async function main() {
   assert.equal(isDoubleCoinsWindowOpen(now - 5 * 60_000, now), true, '2x Coins valid within 10 min');
   assert.equal(isDoubleCoinsWindowOpen(now - DOUBLE_COINS_WINDOW_MS - 5_000, now), false, '2x Coins expired after 10 min');
 
-  console.log('ALL v41.1 TICKET ECONOMY, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
+  // 14. v41.7 Server Kill-Switch (adsMode) & Partner Tasks Sanitization
+  assert.deepEqual(AD_MODES, ['off', 'waterfall', 'adsgram', 'monetag']);
+  assert.equal(normalizeAdMode(undefined), 'off', 'adsMode must default strictly to off');
+  assert.equal(normalizeAdMode(''), 'off');
+  assert.equal(normalizeAdMode('invalid_mode'), 'off');
+  assert.equal(normalizeAdMode('WATERFALL'), 'waterfall');
+  assert.equal(normalizeAdMode('adsgram'), 'adsgram');
+  assert.equal(normalizeAdMode('monetag'), 'monetag');
+  assert.equal(isValidAdModeInput('off'), true);
+  assert.equal(isValidAdModeInput('bogus'), false);
+
+  const sanitizedPartners = normalizePartnerTasks([
+    {
+      id: 'ielts_ch',
+      title: 'IELTS Daily',
+      subtitle: 'Trusted study channel',
+      url: 'https://t.me/premium_academic_bot',
+      rewardSilver: 99,
+      enabled: true,
+    },
+    {
+      id: 'ielts_ch',
+      title: 'Duplicate ID',
+      url: 'https://t.me/dup',
+      rewardSilver: 1,
+      enabled: true,
+    },
+    {
+      id: 'bad_js',
+      title: 'Malicious',
+      url: 'javascript:alert(1)',
+      rewardSilver: 1,
+      enabled: true,
+    },
+    {
+      id: 'bad_http',
+      title: 'Insecure',
+      url: 'http://example.com',
+      rewardSilver: 1,
+      enabled: true,
+    },
+    {
+      id: 'paused_partner',
+      title: 'Paused Sponsor',
+      subtitle: 'Hidden while disabled',
+      url: 'https://t.me/example',
+      rewardSilver: 0,
+      enabled: false,
+    },
+  ]);
+  assert.equal(sanitizedPartners.length, 2, 'Rejects duplicates, javascript:, and http:// URLs');
+  assert.equal(sanitizedPartners[0].rewardSilver, 5, 'Clamps rewardSilver max to 5');
+  assert.equal(sanitizedPartners[1].rewardSilver, 1, 'Clamps rewardSilver min to 1');
+  const activePartners = getActivePartnerTasks(sanitizedPartners);
+  assert.equal(activePartners.length, 1, 'getActivePartnerTasks hides disabled tasks');
+  assert.equal(activePartners[0].id, 'ielts_ch');
+  assert.deepEqual(getActivePartnerTasks([]), [], 'Empty partner list returns []');
+
+  console.log('ALL v41.7 TICKET ECONOMY, KILL-SWITCH, PARTNER TASKS, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
 }
 
 main().catch((err) => {

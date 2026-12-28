@@ -1,10 +1,17 @@
 // Rewarded Ad Waterfall Controller (Adsgram Primary -> Monetag Silent Fallback)
 // Rules:
-//  1) MUST be invoked directly inside a user onClick handler (iOS WKWebView User Activation safety).
-//  2) NEVER grants tickets client-side on .show() resolve — ALWAYS verifies via S2S Postback on tgcloud.
-//  3) NEVER grants compensation tickets on AdBlocker / No-Fill / network failure.
-//  4) Policy-compliant copy only: never encourage clicking links or registering in ads.
-import { claimVerifiedAdReward, type TicketWalletState } from './ticketClient';
+//  1) MUST respect server-side adsMode Kill-Switch ('off' | 'waterfall' | 'adsgram' | 'monetag').
+//  2) Academic PRO subscribers ALWAYS bypass all ads (never load or show an ad).
+//  3) MUST be invoked directly inside a user onClick handler (iOS WKWebView User Activation safety).
+//  4) NEVER grants tickets client-side on .show() resolve — ALWAYS verifies via S2S Postback on tgcloud.
+//  5) NEVER grants compensation tickets on AdBlocker / No-Fill / network failure.
+//  6) Policy-compliant copy only: never encourage clicking links or registering in ads.
+import {
+  claimVerifiedAdReward,
+  readTicketWalletCache,
+  type AdsMode,
+  type TicketWalletState,
+} from './ticketClient';
 
 interface AdsgramController {
   show: () => Promise<{ done?: boolean; description?: string; state?: string; error?: boolean }>;
@@ -43,15 +50,29 @@ function isAdsTestMode(): boolean {
   return String((import.meta.env?.VITE_ADS_TEST_MODE as string | undefined) || '') === '1';
 }
 
+function resolveEffectiveAdsMode(adsMode?: AdsMode): AdsMode {
+  const raw = String(adsMode ?? readTicketWalletCache().adsMode ?? 'off').trim().toLowerCase();
+  if (raw === 'waterfall' || raw === 'adsgram' || raw === 'monetag') return raw;
+  return 'off';
+}
+
 /**
- * Returns true ONLY once real publisher ad IDs (Adsgram Block ID or Monetag Zone ID)
- * or explicit dev test mode are configured. Keeps pre-approval UI calm with zero broken ad taps.
+ * Returns true ONLY when server adsMode Kill-Switch is enabled (not 'off') AND
+ * at least one active publisher ID allowed by that mode (or dev test mode) is configured.
  */
-export function isLiveAdsConfigured(): boolean {
-  return Boolean(getAdsgramBlockId() || getMonetagZoneId() || isAdsTestMode());
+export function isLiveAdsConfigured(adsMode?: AdsMode): boolean {
+  const mode = resolveEffectiveAdsMode(adsMode);
+  if (mode === 'off') return false;
+  const hasAdsgram = Boolean(getAdsgramBlockId());
+  const hasMonetag = Boolean(getMonetagZoneId());
+  const testMode = isAdsTestMode();
+  if (mode === 'adsgram') return hasAdsgram || testMode;
+  if (mode === 'monetag') return hasMonetag || testMode;
+  return hasAdsgram || hasMonetag || testMode;
 }
 
 let monetagLoadPromise: Promise<boolean> | null = null;
+let activeAdInFlight = false;
 
 function ensureMonetagScriptLoaded(zoneId: string): Promise<boolean> {
   if (!zoneId || typeof document === 'undefined') return Promise.resolve(false);
@@ -85,8 +106,14 @@ function ensureMonetagScriptLoaded(zoneId: string): Promise<boolean> {
   return monetagLoadPromise;
 }
 
-/** Pre-warm Monetag script silently in background only when VITE_MONETAG_ZONE_ID is configured. */
-export function prewarmAdNetworks(): void {
+/**
+ * Pre-warm Monetag script silently in background ONLY when server adsMode enables Monetag,
+ * the user is not Academic PRO, and VITE_MONETAG_ZONE_ID is configured.
+ */
+export function prewarmAdNetworks(adsMode?: AdsMode, isAcademicPro = false): void {
+  if (isAcademicPro) return;
+  const mode = resolveEffectiveAdsMode(adsMode);
+  if (mode !== 'monetag' && mode !== 'waterfall') return;
   const zoneId = getMonetagZoneId();
   if (zoneId) {
     ensureMonetagScriptLoaded(zoneId).catch(() => {});
@@ -133,82 +160,116 @@ async function tryMonetagShow(zoneId: string, userId: string): Promise<{ ok: boo
 }
 
 /**
- * Runs the 2-network Ad Waterfall (Adsgram -> Monetag within <500ms on No-Fill),
+ * Runs the Kill-Switch-aware Ad Waterfall (Adsgram -> Monetag within <500ms on No-Fill),
  * then verifies S2S postback receipt on tgcloud before granting ANY reward.
  */
 export async function runRewardedAdWaterfall(params: {
   userId: string;
   rewardType: 'silver_ticket' | 'double_coins';
   matchId?: string;
+  adsMode?: AdsMode;
+  isAcademicPro?: boolean;
 }): Promise<AdWaterfallResult> {
-  const adsgramBlock = getAdsgramBlockId();
-  const monetagZone = getMonetagZoneId();
-  const testMode = isAdsTestMode();
-
-  let filledProvider: 'adsgram' | 'monetag' | 'test_sandbox' | null = null;
-
-  // Step 1: Primary network — Adsgram
-  if (adsgramBlock) {
-    const ag = await tryAdsgramShow(adsgramBlock, testMode);
-    if (ag.ok) {
-      filledProvider = 'adsgram';
-    } else if (ag.cancelled) {
-      return {
-        ok: false,
-        message: 'Watch the full ad to receive your reward.',
-      };
-    }
+  const cached = readTicketWalletCache();
+  const isPro = params.isAcademicPro ?? Boolean(cached.wallet?.isPro);
+  if (isPro) {
+    return {
+      ok: false,
+      message: 'Ad-Free with Academic PRO.',
+    };
   }
 
-  // Step 2: Silent <500ms Waterfall fallback — Monetag TMA SDK
-  if (!filledProvider && monetagZone) {
-    const mt = await tryMonetagShow(monetagZone, params.userId);
-    if (mt.ok) {
-      filledProvider = 'monetag';
-    }
-  }
-
-  // Step 3: Safe Dev Test Mode ONLY when developer explicitly enabled VITE_ADS_TEST_MODE="1"
-  if (!filledProvider && testMode && !adsgramBlock && !monetagZone) {
-    await new Promise((r) => setTimeout(r, 1400));
-    filledProvider = 'test_sandbox';
-  }
-
-  // Step 4: AdBlocker / No-Fill Guard — NEVER grant a compensation ticket!
-  if (!filledProvider) {
+  const mode = resolveEffectiveAdsMode(params.adsMode);
+  if (mode === 'off') {
     return {
       ok: false,
       noFill: true,
-      message: 'No ad available right now — try again shortly.',
+      message: 'Rewarded ads are currently turned off.',
     };
   }
 
-  // Step 5: Zero-Trust S2S Postback Verification on tgcloud (never trust client completion alone)
-  const claim = await claimVerifiedAdReward({
-    rewardType: params.rewardType,
-    matchId: params.matchId,
-    testSandbox: filledProvider === 'test_sandbox',
-  });
-
-  if (!claim.ok) {
+  if (activeAdInFlight) {
     return {
       ok: false,
-      provider: filledProvider,
-      message: claim.error || 'No ad reward confirmed yet — try again shortly.',
-      state: claim.state,
+      message: 'An ad is already open.',
     };
   }
 
-  return {
-    ok: true,
-    provider: filledProvider,
-    silverAdded: claim.silverAdded,
-    coinsAdded: claim.coinsAdded,
-    totalCoins: claim.totalCoins,
-    state: claim.state,
-    message:
-      params.rewardType === 'double_coins'
-        ? `+${claim.coinsAdded || 0} Bonus Coins added!`
-        : '+1 Silver Ticket added!',
-  };
+  activeAdInFlight = true;
+  try {
+    const adsgramBlock = getAdsgramBlockId();
+    const monetagZone = getMonetagZoneId();
+    const testMode = isAdsTestMode();
+    const allowAdsgram = mode === 'waterfall' || mode === 'adsgram';
+    const allowMonetag = mode === 'waterfall' || mode === 'monetag';
+
+    let filledProvider: 'adsgram' | 'monetag' | 'test_sandbox' | null = null;
+
+    // Step 1: Primary network — Adsgram
+    if (allowAdsgram && adsgramBlock) {
+      const ag = await tryAdsgramShow(adsgramBlock, testMode);
+      if (ag.ok) {
+        filledProvider = 'adsgram';
+      } else if (ag.cancelled) {
+        return {
+          ok: false,
+          message: 'Watch the full ad to receive your reward.',
+        };
+      }
+    }
+
+    // Step 2: Silent <500ms Waterfall fallback (or Monetag-only mode) — Monetag TMA SDK
+    if (!filledProvider && allowMonetag && monetagZone) {
+      const mt = await tryMonetagShow(monetagZone, params.userId);
+      if (mt.ok) {
+        filledProvider = 'monetag';
+      }
+    }
+
+    // Step 3: Safe Dev Test Mode ONLY when developer explicitly enabled VITE_ADS_TEST_MODE="1"
+    if (!filledProvider && testMode && !adsgramBlock && !monetagZone) {
+      await new Promise((r) => setTimeout(r, 1400));
+      filledProvider = 'test_sandbox';
+    }
+
+    // Step 4: AdBlocker / No-Fill Guard — NEVER grant a compensation ticket!
+    if (!filledProvider) {
+      return {
+        ok: false,
+        noFill: true,
+        message: 'No ad available right now — try again shortly.',
+      };
+    }
+
+    // Step 5: Zero-Trust S2S Postback Verification on tgcloud (never trust client completion alone)
+    const claim = await claimVerifiedAdReward({
+      rewardType: params.rewardType,
+      matchId: params.matchId,
+      testSandbox: filledProvider === 'test_sandbox',
+    });
+
+    if (!claim.ok) {
+      return {
+        ok: false,
+        provider: filledProvider,
+        message: claim.error || 'No ad reward confirmed yet — try again shortly.',
+        state: claim.state,
+      };
+    }
+
+    return {
+      ok: true,
+      provider: filledProvider,
+      silverAdded: claim.silverAdded,
+      coinsAdded: claim.coinsAdded,
+      totalCoins: claim.totalCoins,
+      state: claim.state,
+      message:
+        params.rewardType === 'double_coins'
+          ? `+${claim.coinsAdded || 0} Bonus Coins added!`
+          : '+1 Silver Ticket added!',
+    };
+  } finally {
+    activeAdInFlight = false;
+  }
 }

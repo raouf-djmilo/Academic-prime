@@ -14,7 +14,11 @@ import {
   evaluateAdEligibility,
   evaluateAutoRefundEligibility,
   evaluateHostTicketDebit,
+  getActivePartnerTasks,
   isDoubleCoinsWindowOpen,
+  isValidAdModeInput,
+  normalizeAdMode,
+  normalizePartnerTasks,
   normalizeRoomTier,
   normalizeWalletSnapshot,
   resolveStarsSku,
@@ -74,6 +78,7 @@ export async function resolveAdPostbackConfig(ctx = {}) {
   let workerBaseUrl = String(runtimeEnv.AD_LEDGER_BASE_URL || '').trim().replace(/\/+$/, '');
   let internalSecret = String(runtimeEnv.AD_INTERNAL_SECRET || '').trim();
   let testMode = String(runtimeEnv.ADS_TEST_MODE || '') === '1';
+  let adsMode = runtimeEnv.ADS_MODE ? normalizeAdMode(runtimeEnv.ADS_MODE) : 'off';
 
   try {
     const stored = await kv.get('config:ad_postback');
@@ -87,6 +92,9 @@ export async function resolveAdPostbackConfig(ctx = {}) {
       if (typeof stored.testMode === 'boolean') {
         testMode = stored.testMode;
       }
+      if (typeof stored.adsMode === 'string') {
+        adsMode = normalizeAdMode(stored.adsMode);
+      }
     }
   } catch {
     // ignore kv unavailable
@@ -96,19 +104,48 @@ export async function resolveAdPostbackConfig(ctx = {}) {
   if (!internalSecret) {
     internalSecret = await resolveAuditSigningSecret(ctx);
   }
-  return { workerBaseUrl, internalSecret, testMode };
+  return { workerBaseUrl, internalSecret, testMode, adsMode };
 }
 
-export async function saveAdPostbackConfig({ workerBaseUrl = '', internalSecret = '', testMode = false } = {}) {
-  const cleanUrl = String(workerBaseUrl || DEFAULT_AD_LEDGER_BASE_URL).trim().replace(/\/+$/, '');
-  const cleanSecret = String(internalSecret || '').trim();
-  if (!cleanSecret || cleanSecret.length < 24) {
-    throw new Error('AD_INTERNAL_SECRET must be at least 24 characters');
+export async function saveAdPostbackConfig({
+  workerBaseUrl,
+  internalSecret,
+  testMode,
+  adsMode,
+} = {}) {
+  let existing = null;
+  try {
+    const cur = await kv.get('config:ad_postback');
+    if (cur && typeof cur === 'object') existing = cur;
+  } catch {
+    // ignore kv read miss
   }
+
+  const cleanUrl = String(
+    workerBaseUrl || existing?.workerBaseUrl || DEFAULT_AD_LEDGER_BASE_URL
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const cleanSecret = String(internalSecret || existing?.internalSecret || '').trim();
+  if (!cleanSecret || cleanSecret.length < 24) {
+    throw new Error('AD_INTERNAL_SECRET must be at least 24 characters (pass internalSecret on initial setup)');
+  }
+
+  if (adsMode !== undefined && !isValidAdModeInput(adsMode)) {
+    throw new Error("adsMode must be one of: 'off' | 'waterfall' | 'adsgram' | 'monetag'");
+  }
+  const nextAdsMode =
+    adsMode !== undefined
+      ? normalizeAdMode(adsMode)
+      : normalizeAdMode(existing?.adsMode || 'off');
+  const nextTestMode =
+    typeof testMode === 'boolean' ? testMode : Boolean(existing?.testMode);
+
   const payload = {
     workerBaseUrl: cleanUrl,
     internalSecret: cleanSecret,
-    testMode: Boolean(testMode),
+    testMode: nextTestMode,
+    adsMode: nextAdsMode,
     updatedAt: Date.now(),
   };
   await kv.set('config:ad_postback', payload);
@@ -117,7 +154,125 @@ export async function saveAdPostbackConfig({ workerBaseUrl = '', internalSecret 
     workerBaseUrl: cleanUrl,
     secretConfigured: true,
     testMode: payload.testMode,
+    adsMode: payload.adsMode,
     updatedAt: payload.updatedAt,
+  };
+}
+
+export async function resolvePartnerTasksConfig() {
+  try {
+    const stored = await kv.get('config:partner_tasks');
+    const rawList = Array.isArray(stored)
+      ? stored
+      : stored && typeof stored === 'object' && Array.isArray(stored.tasks)
+      ? stored.tasks
+      : [];
+    return getActivePartnerTasks(rawList);
+  } catch {
+    return [];
+  }
+}
+
+export async function savePartnerTasksConfig({ tasks = [] } = {}) {
+  if (!Array.isArray(tasks)) {
+    throw new Error('tasks must be an array of { id, title, subtitle, url, rewardSilver, enabled }');
+  }
+  const normalized = normalizePartnerTasks(tasks);
+  await kv.set('config:partner_tasks', {
+    tasks: normalized,
+    updatedAt: Date.now(),
+  });
+  return {
+    ok: true,
+    totalCount: normalized.length,
+    activeCount: normalized.filter((t) => t.enabled).length,
+    tasks: normalized,
+  };
+}
+
+export async function listPartnerTasksWithStatus(dbClient, userId, activeTasksOverride = null) {
+  const active = Array.isArray(activeTasksOverride)
+    ? activeTasksOverride
+    : await resolvePartnerTasksConfig();
+  if (active.length === 0) return [];
+  const uid = Number(userId);
+  const rows = await dbClient
+    .select()
+    .from(economyLedger)
+    .where(and(eq(economyLedger.userId, uid), eq(economyLedger.kind, 'partner_task')))
+    .all()
+    .catch(() => []);
+  const claimedSet = new Set((rows || []).map((r) => String(r.txId || '')));
+  return active.map((t) => ({
+    id: t.id,
+    title: t.title,
+    subtitle: t.subtitle,
+    url: t.url,
+    rewardSilver: t.rewardSilver,
+    claimed: claimedSet.has(`partner_task:${t.id}:${uid}`),
+  }));
+}
+
+export async function claimPartnerTaskReward(dbClient, userId, taskIdRaw, nowMs = Date.now()) {
+  const uid = Number(userId);
+  const cleanId = String(taskIdRaw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 40);
+  if (!cleanId) {
+    throw new EndpointError('Unknown partner task.', { code: 'INVALID_PARTNER_TASK' });
+  }
+  const active = await resolvePartnerTasksConfig();
+  const task = active.find((t) => t.id === cleanId);
+  if (!task) {
+    return {
+      ok: false,
+      errorCode: 'PARTNER_TASK_UNAVAILABLE',
+      error: 'This partner task is no longer active.',
+      wallet: (await ensureTicketWalletRow(dbClient, uid, nowMs)).snap,
+      partnerTasks: await listPartnerTasksWithStatus(dbClient, uid, active),
+    };
+  }
+
+  const txId = `partner_task:${task.id}:${uid}`;
+  const isNew = await claimLedgerKeyOnce(dbClient, {
+    txId,
+    userId: uid,
+    kind: 'partner_task',
+    silverDelta: task.rewardSilver,
+    meta: { taskId: task.id, title: task.title },
+    createdAt: nowMs,
+  });
+
+  if (!isNew) {
+    const fresh = await ensureTicketWalletRow(dbClient, uid, nowMs);
+    return {
+      ok: false,
+      errorCode: 'PARTNER_TASK_CLAIMED',
+      error: 'Reward already claimed.',
+      wallet: fresh.snap,
+      partnerTasks: await listPartnerTasksWithStatus(dbClient, uid, active),
+    };
+  }
+
+  const { snap } = await ensureTicketWalletRow(dbClient, uid, nowMs);
+  const nextSilverBonus = Math.min(TICKET_ECONOMY.MAX_SILVER_BONUS, snap.silverBonus + task.rewardSilver);
+  await dbClient
+    .update(ticketWallets)
+    .set({
+      silverBonus: nextSilverBonus,
+      updatedAt: nowMs,
+    })
+    .where(eq(ticketWallets.userId, uid))
+    .run();
+
+  const fresh = await ensureTicketWalletRow(dbClient, uid, nowMs);
+  return {
+    ok: true,
+    taskId: task.id,
+    silverAdded: task.rewardSilver,
+    wallet: fresh.snap,
+    partnerTasks: await listPartnerTasksWithStatus(dbClient, uid, active),
   };
 }
 
@@ -644,6 +799,16 @@ export async function claimVerifiedAdReward(
 ) {
   const uid = Number(userId);
   const { snap } = await ensureTicketWalletRow(dbClient, uid, nowMs);
+
+  const adCfg = await resolveAdPostbackConfig(ctx);
+  if (adCfg.adsMode === 'off' && !(testSandbox && adCfg.testMode)) {
+    return {
+      ok: false,
+      errorCode: 'ADS_DISABLED',
+      error: 'Rewarded ads are currently turned off.',
+      wallet: snap,
+    };
+  }
 
   const elig = evaluateAdEligibility(snap, nowMs);
   if (!elig.ok) {
@@ -1186,6 +1351,32 @@ export async function handleTicketWalletRequest(ctx, input = {}) {
   const uid = auth.telegramId;
   const nowMs = Date.now();
   const action = String(input.action || 'get').trim().toLowerCase();
+  const adCfg = await resolveAdPostbackConfig(ctx);
+  const adsMode = adCfg.adsMode || 'off';
+
+  const buildPayload = async (res, overridePartnerTasks = null) => {
+    const [extras, partnerTasks] = await Promise.all([
+      computeUserProgressExtras(db, uid, nowMs),
+      Array.isArray(overridePartnerTasks)
+        ? Promise.resolve(overridePartnerTasks)
+        : listPartnerTasksWithStatus(db, uid),
+    ]);
+    return {
+      ...res,
+      adsMode,
+      partnerTasks,
+      tasksProgress: {
+        solo_round: { completed: extras.soloCompletedToday, claimed: res.wallet?.dailyTasks?.solo_round || false },
+        invite_friend: { completed: extras.invitedOrPlayedFriendToday, claimed: res.wallet?.dailyTasks?.invite_friend || false },
+      },
+      freeTaste: computeFreeTasteProgress({
+        streakDays: extras.streakDays,
+        friendsCount: extras.friendsCount,
+        tasteMilestones: res.wallet?.tasteMilestones,
+      }),
+      catalog: STARS_CATALOG_LIST,
+    };
+  };
 
   if (action === 'claim_ad_reward') {
     const res = await claimVerifiedAdReward(
@@ -1199,62 +1390,28 @@ export async function handleTicketWalletRequest(ctx, input = {}) {
       ctx,
       nowMs
     );
-    const extras = await computeUserProgressExtras(db, uid, nowMs);
-    return {
-      ...res,
-      tasksProgress: {
-        solo_round: { completed: extras.soloCompletedToday, claimed: res.wallet?.dailyTasks?.solo_round || false },
-        invite_friend: { completed: extras.invitedOrPlayedFriendToday, claimed: res.wallet?.dailyTasks?.invite_friend || false },
-      },
-      freeTaste: computeFreeTasteProgress({
-        streakDays: extras.streakDays,
-        friendsCount: extras.friendsCount,
-        tasteMilestones: res.wallet?.tasteMilestones,
-      }),
-      catalog: STARS_CATALOG_LIST,
-    };
+    return buildPayload(res);
   }
 
   if (action === 'claim_daily_task') {
     const res = await claimDailyTaskReward(db, uid, input.taskId, nowMs);
-    const extras = await computeUserProgressExtras(db, uid, nowMs);
-    return {
-      ...res,
-      tasksProgress: {
-        solo_round: { completed: extras.soloCompletedToday, claimed: res.wallet?.dailyTasks?.solo_round || false },
-        invite_friend: { completed: extras.invitedOrPlayedFriendToday, claimed: res.wallet?.dailyTasks?.invite_friend || false },
-      },
-      freeTaste: computeFreeTasteProgress({
-        streakDays: extras.streakDays,
-        friendsCount: extras.friendsCount,
-        tasteMilestones: res.wallet?.tasteMilestones,
-      }),
-      catalog: STARS_CATALOG_LIST,
-    };
+    return buildPayload(res);
+  }
+
+  if (action === 'claim_partner_task') {
+    const res = await claimPartnerTaskReward(db, uid, input.taskId, nowMs);
+    return buildPayload(res, res.partnerTasks);
   }
 
   if (action === 'claim_free_taste') {
     const res = await claimFreeTasteGolden(db, uid, input.milestone, nowMs);
-    const extras = await computeUserProgressExtras(db, uid, nowMs);
-    return {
-      ...res,
-      tasksProgress: {
-        solo_round: { completed: extras.soloCompletedToday, claimed: res.wallet?.dailyTasks?.solo_round || false },
-        invite_friend: { completed: extras.invitedOrPlayedFriendToday, claimed: res.wallet?.dailyTasks?.invite_friend || false },
-      },
-      freeTaste: computeFreeTasteProgress({
-        streakDays: extras.streakDays,
-        friendsCount: extras.friendsCount,
-        tasteMilestones: res.wallet?.tasteMilestones,
-      }),
-      catalog: STARS_CATALOG_LIST,
-    };
+    return buildPayload(res);
   }
 
   // Default action === 'get': return live wallet + auto-sweep any stranded S2S ad completion
   let { snap } = await ensureTicketWalletRow(db, uid, nowMs);
   let sweptAdSilver = 0;
-  if (input.sweepPendingAd !== false && snap.canWatchRewardedAd) {
+  if (input.sweepPendingAd !== false && adsMode !== 'off' && snap.canWatchRewardedAd) {
     const swept = await claimVerifiedAdReward(
       db,
       uid,
@@ -1268,20 +1425,9 @@ export async function handleTicketWalletRequest(ctx, input = {}) {
     }
   }
 
-  const extras = await computeUserProgressExtras(db, uid, nowMs);
-  return {
+  return buildPayload({
     ok: true,
     wallet: snap,
     sweptAdSilver,
-    tasksProgress: {
-      solo_round: { completed: extras.soloCompletedToday, claimed: snap.dailyTasks.solo_round },
-      invite_friend: { completed: extras.invitedOrPlayedFriendToday, claimed: snap.dailyTasks.invite_friend },
-    },
-    freeTaste: computeFreeTasteProgress({
-      streakDays: extras.streakDays,
-      friendsCount: extras.friendsCount,
-      tasteMilestones: snap.tasteMilestones,
-    }),
-    catalog: STARS_CATALOG_LIST,
-  };
+  });
 }

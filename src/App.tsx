@@ -221,10 +221,12 @@ export default function App() {
     });
 
     let cancelled = false;
-    prewarmAdNetworks();
     fetchTicketWallet()
       .then((tw) => {
-        if (!cancelled) setTicketWalletState(tw);
+        if (!cancelled) {
+          setTicketWalletState(tw);
+          prewarmAdNetworks(tw.adsMode, tw.wallet.isPro);
+        }
       })
       .catch(() => {});
     bootstrapTelegramProfile(loadUserStateLocal(initialSeed))

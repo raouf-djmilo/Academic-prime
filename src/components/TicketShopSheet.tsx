@@ -1,13 +1,15 @@
-// Redesigned 2-Tab Arena Tickets Sheet (v41.4 — Store | Earn Silver)
-// - Clean Apple/iOS list geometry (Zero Box-in-Box nesting, 1px hairline borders, no blur filters)
+// Redesigned 2-Tab Arena Tickets Sheet (v41.6 — Store | Earn Silver)
+// - Balanced optical icon weights (Streak Freeze front.webp + crisp 38x38 task containers)
+// - Zero-jump tab height stability across Store and Earn Silver
 // - Official TelegramStarIcon (XTR), custom AcademicProIcon, and unified TicketIcon SVGs
-// - Scalable SILVER_TASKS architecture in dedicated Earn Silver tab
+// - Scalable SILVER_TASKS architecture with PRO Active ad-free state
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Clock,
   Headphones,
   PlayCircle,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -23,7 +25,7 @@ import {
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
 import { AcademicProIcon } from './icons/AcademicProIcon';
-import { StreakFlameIcon } from './icons/StreakFlameIcon';
+import { STREAK_FRONT_ASSETS, getStreakTier } from './icons/StreakFlameIcon';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketIcon, TicketPackIcon } from './icons/TicketIcon';
 
@@ -74,7 +76,15 @@ interface SilverTaskItem {
   title: string;
   subtitle: string;
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-  state: 'claimable' | 'done' | 'locked' | 'ad_ready' | 'ad_cooldown' | 'ad_capped' | 'ad_soon';
+  state:
+    | 'claimable'
+    | 'done'
+    | 'locked'
+    | 'ad_ready'
+    | 'ad_cooldown'
+    | 'ad_capped'
+    | 'ad_soon'
+    | 'pro_active';
   actionLabel: string;
   disabled: boolean;
 }
@@ -169,38 +179,53 @@ export function TicketShopSheet({
         actionLabel: friend.claimed ? 'Done' : friend.completed ? 'Claim +1' : '+1 Silver',
         disabled: friend.claimed || !friend.completed,
       },
-      {
-        id: 'short_ad',
-        kind: 'rewarded_ad',
-        title: 'Watch Short Ad',
-        subtitle: !adsReady
-          ? 'Rewarded ads activating soon'
-          : cooldownSec > 0
-          ? `Next ad ready in ${formatCountdown(cooldownSec)}`
-          : wallet.adsRemainingToday <= 0
-          ? 'Daily limit reached (5/5)'
-          : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`,
-        Icon: cooldownSec > 0 ? Clock : PlayCircle,
-        state: !adsReady
-          ? 'ad_soon'
-          : cooldownSec > 0
-          ? 'ad_cooldown'
-          : wallet.adsRemainingToday <= 0
-          ? 'ad_capped'
-          : 'ad_ready',
-        actionLabel: !adsReady
-          ? 'Soon'
-          : cooldownSec > 0
-          ? formatCountdown(cooldownSec)
-          : wallet.adsRemainingToday <= 0
-          ? '5/5'
-          : '+1 Silver',
-        disabled: !canWatchAd,
-      },
+      wallet.isPro
+        ? {
+            id: 'short_ad',
+            kind: 'rewarded_ad',
+            title: 'Watch Short Ad',
+            subtitle: 'Ad-Free with Academic PRO',
+            Icon: ShieldCheck,
+            state: 'pro_active',
+            actionLabel: 'PRO Active',
+            disabled: true,
+          }
+        : {
+            id: 'short_ad',
+            kind: 'rewarded_ad',
+            title: 'Watch Short Ad',
+            subtitle: !adsReady
+              ? 'Rewarded ads activating soon'
+              : cooldownSec > 0
+              ? `Next ad ready in ${formatCountdown(cooldownSec)}`
+              : wallet.adsRemainingToday <= 0
+              ? 'Daily limit reached (5/5)'
+              : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`,
+            Icon: cooldownSec > 0 ? Clock : PlayCircle,
+            state: !adsReady
+              ? 'ad_soon'
+              : cooldownSec > 0
+              ? 'ad_cooldown'
+              : wallet.adsRemainingToday <= 0
+              ? 'ad_capped'
+              : 'ad_ready',
+            actionLabel: !adsReady
+              ? 'Soon'
+              : cooldownSec > 0
+              ? formatCountdown(cooldownSec)
+              : wallet.adsRemainingToday <= 0
+              ? '5/5'
+              : '+1 Silver',
+            disabled: !canWatchAd,
+          },
     ];
-  }, [tasksProgress, adsReady, cooldownSec, wallet.adsRemainingToday, wallet.adsDailyMax, canWatchAd]);
+  }, [tasksProgress, adsReady, cooldownSec, wallet.isPro, wallet.adsRemainingToday, wallet.adsDailyMax, canWatchAd]);
 
   const effectiveStreak = Math.max(0, Number(streakDays ?? freeTaste.streak5.current ?? 0));
+  const activeStreakTier = useMemo(
+    () => getStreakTier(effectiveStreak, streakFrozen),
+    [effectiveStreak, streakFrozen]
+  );
   const claimableSilverCount = useMemo(
     () => silverTasks.filter((t) => t.state === 'claimable').length,
     [silverTasks]
@@ -302,7 +327,7 @@ export function TicketShopSheet({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[430px] max-h-[88dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+        className="w-full max-w-[430px] h-[min(84dvh,710px)] max-h-[88dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Clean Sticky Header + Balance Pill + 2-Tab Segmented Switcher (Zero Box-in-Box) */}
@@ -466,7 +491,21 @@ export function TicketShopSheet({
                             {isProSku ? (
                               <AcademicProIcon size={48} />
                             ) : isFreeze ? (
-                              <StreakFlameIcon streak={Math.max(14, effectiveStreak)} frozen size={36} />
+                              <img
+                                src={STREAK_FRONT_ASSETS.frozen}
+                                alt="Streak Freeze"
+                                width={48}
+                                height={48}
+                                decoding="async"
+                                draggable={false}
+                                className="shrink-0 object-contain select-none pointer-events-none"
+                                style={{
+                                  width: 48,
+                                  height: 48,
+                                  transform: 'scale(1.2)',
+                                  filter: 'drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14))',
+                                }}
+                              />
                             ) : (
                               <TicketPackIcon variant="gold" count={item.goldenTickets} size={48} />
                             )}
@@ -545,11 +584,24 @@ export function TicketShopSheet({
                         target: freeTaste.streak5.target,
                         claimable: freeTaste.streak5.claimable,
                         icon: (
-                          <StreakFlameIcon
-                            streak={effectiveStreak}
-                            frozen={streakFrozen}
-                            size={18}
-                          />
+                          <span className="w-6 h-6 flex items-center justify-center shrink-0 overflow-visible">
+                            <img
+                              src={STREAK_FRONT_ASSETS[activeStreakTier.id]}
+                              alt=""
+                              aria-hidden="true"
+                              width={24}
+                              height={24}
+                              decoding="async"
+                              draggable={false}
+                              className="shrink-0 object-contain select-none pointer-events-none"
+                              style={{
+                                width: 24,
+                                height: 24,
+                                transform: 'scale(1.16)',
+                                filter: 'drop-shadow(0 1px 2px rgba(15, 23, 42, 0.14))',
+                              }}
+                            />
+                          </span>
                         ),
                       },
                       {
@@ -558,7 +610,11 @@ export function TicketShopSheet({
                         current: freeTaste.friends2.current,
                         target: freeTaste.friends2.target,
                         claimable: freeTaste.friends2.claimable,
-                        icon: <Users className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.75} />,
+                        icon: (
+                          <span className="w-6 h-6 flex items-center justify-center shrink-0">
+                            <Users className="w-4 h-4 text-slate-600 shrink-0" strokeWidth={1.85} />
+                          </span>
+                        ),
                       },
                     ] as const
                   ).map(({ id, icon, label, current, target, claimable }) => {
@@ -619,9 +675,11 @@ export function TicketShopSheet({
             /* Tab 2: Dedicated Scalable Earn Silver Section */
             <div className="space-y-3">
               {/* Compact Daily Refill Status Row */}
-              <div className="rounded-2xl bg-white border border-slate-200/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="rounded-2xl bg-white border border-slate-200/90 px-3 py-2.5 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <TicketIcon variant="silver" size={26} />
+                  <div className="w-[38px] h-[38px] rounded-xl bg-[#F8FAFC] border border-slate-200/80 flex items-center justify-center shrink-0">
+                    <TicketIcon variant="silver" size={28} />
+                  </div>
                   <div className="min-w-0">
                     <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
                       Daily Refill
@@ -661,6 +719,7 @@ export function TicketShopSheet({
                       (task.taskId && busyKey === `task_${task.taskId}`);
                     const isClaimable = task.state === 'claimable' || task.state === 'ad_ready';
                     const isDone = task.state === 'done';
+                    const isProActive = task.state === 'pro_active';
 
                     return (
                       <div
@@ -669,11 +728,13 @@ export function TicketShopSheet({
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
-                            className={`w-10 h-10 flex items-center justify-center shrink-0 ${
-                              isClaimable ? 'text-[#0F8B7D]' : 'text-slate-500'
+                            className={`w-[38px] h-[38px] rounded-xl border flex items-center justify-center shrink-0 ${
+                              isClaimable || isDone || isProActive
+                                ? 'bg-teal-50/75 border-teal-200/80 text-[#0F8B7D]'
+                                : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700'
                             }`}
                           >
-                            <Icon className="w-5 h-5" strokeWidth={2} />
+                            <Icon className="w-[18px] h-[18px]" strokeWidth={1.9} />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
@@ -696,7 +757,7 @@ export function TicketShopSheet({
                             }
                           }}
                           className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 ${
-                            isDone
+                            isDone || isProActive
                               ? 'bg-teal-50/80 border border-teal-200 text-[#0F766E]'
                               : isClaimable
                               ? 'tactile-25d tactile-25d-interactive'
@@ -717,6 +778,11 @@ export function TicketShopSheet({
                             <span className="inline-flex items-center gap-1">
                               <Check className="w-3 h-3" strokeWidth={1.75} />
                               Done
+                            </span>
+                          ) : isProActive ? (
+                            <span className="inline-flex items-center gap-1">
+                              <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.9} />
+                              PRO Active
                             </span>
                           ) : isBusy ? (
                             '...'

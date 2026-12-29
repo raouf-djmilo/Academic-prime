@@ -1,4 +1,4 @@
-// Academic Reels Vertical Learning Feed (v44.2 — Lazy-loaded inside CoursesHub Explore)
+// Academic Reels Vertical Learning Feed (v44.3 — Adjusted height clearance after Courses header removal)
 // - Scroll-snap vertical feed mixing Band 5->8 cards, Quick Quizzes, and Free External audio/video
 // - Strictly one active YouTube Lite Video Facade iframe via IntersectionObserver (threshold 0.65); unmounts on scroll away
 // - Audio slides reuse singleton globalAudioPlayer (MP3 HTTPS only) and pause automatically on video play
@@ -688,7 +688,7 @@ export function AcademicReelsView({
       ) : (
         <div
           ref={scrollerRef}
-          className="h-[calc(100svh-310px-var(--pa-mini-player-offset,0px)-env(safe-area-inset-bottom,0px))] min-h-[340px] max-h-[540px] overflow-y-auto snap-y snap-mandatory no-scrollbar rounded-[28px] bg-slate-200/55 border border-slate-200/90"
+          className="h-[calc(100svh-264px-var(--pa-mini-player-offset,0px)-env(safe-area-inset-bottom,0px))] min-h-[340px] max-h-[580px] overflow-y-auto snap-y snap-mandatory no-scrollbar rounded-[28px] bg-slate-200/55 border border-slate-200/90"
         >
           {slides.map(renderSlide)}
         </div>

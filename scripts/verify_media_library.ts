@@ -481,7 +481,52 @@ async function main() {
   assert.equal(reelsViewSrc.includes('Free · External'), true);
   assert.equal(reelsViewSrc.includes('requestGlobalAudioPause()'), true);
 
-  console.log('ALL v44.0 + v44.1 + v44.2 MEDIA LIBRARY, MINI-PLAYER & ACADEMIC REELS TESTS PASSED!');
+  // 10. v44.3 Cleanup, same-origin live media-index.json & clean fallback verification
+  const publicIndexPath = path.resolve('public/media-index.json');
+  assert.equal(fs.existsSync(publicIndexPath), true, 'public/media-index.json must exist');
+  const publicRawText = fs.readFileSync(publicIndexPath, 'utf8');
+  assert.equal(/http:\/\//i.test(publicRawText), false, 'public/media-index.json must contain zero http:// URLs');
+  const publicSanitized = sanitizeMediaIndexPayload(JSON.parse(publicRawText));
+  assert.ok(publicSanitized, 'public/media-index.json must pass sanitizeMediaIndexPayload');
+  assert.equal(publicSanitized!.audioEpisodes.length, 48, 'public/media-index.json must have 48 audio episodes');
+  assert.equal(publicSanitized!.videoItems.length, 24, 'public/media-index.json must have 24 video items');
+  assert.equal(publicSanitized!.sha256_8, 'cd63a1cc', 'public/media-index.json sha256_8 must equal cd63a1cc');
+
+  const fallbackSrc = fs.readFileSync(path.resolve('src/services/mediaFallbackSample.ts'), 'utf8');
+  for (const banned of [
+    'Big Buck Bunny',
+    'Starter placeholder',
+    'Sample Video Player Preview',
+    'YouTube Player API Demo Reference',
+    'verify the zero-preload',
+    'aqz-KE-bpKQ',
+    'M7lc1UVf-VE',
+  ]) {
+    assert.equal(fallbackSrc.includes(banned), false, `mediaFallbackSample.ts must not contain "${banned}"`);
+  }
+
+  const mediaViewSrc = fs.readFileSync(path.resolve('src/components/MediaLibraryView.tsx'), 'utf8');
+  assert.equal(mediaViewSrc.includes('Starter Sample'), false, 'MediaLibraryView must remove top Starter Sample badge row');
+  assert.equal(mediaViewSrc.includes('Cached · Offline'), false, 'MediaLibraryView must remove top cache badge row');
+  assert.equal(mediaViewSrc.includes('RotateCw'), true, 'MediaLibraryView must use RotateCw icon button');
+  assert.equal(mediaViewSrc.includes('flex items-center gap-2'), true, 'Refresh must sit inline with search input');
+  assert.equal(mediaViewSrc.includes('Free · External'), true, 'Card-level Free · External badges must remain');
+
+  const coursesHubSrc = fs.readFileSync(path.resolve('src/components/CoursesHub.tsx'), 'utf8');
+  assert.equal(coursesHubSrc.includes('Free external podcasts & playlists'), false, 'CoursesHub subtitle must be removed');
+  assert.equal(coursesHubSrc.includes('<h1'), false, 'CoursesHub large Courses heading must be removed');
+  assert.equal(coursesHubSrc.includes("label: 'Courses'"), true);
+  assert.equal(coursesHubSrc.includes("label: 'Free Media'"), true);
+  assert.equal(coursesHubSrc.includes("label: 'Reels'"), true);
+
+  const clientSrc = fs.readFileSync(path.resolve('src/services/mediaLibraryClient.ts'), 'utf8');
+  assert.equal(clientSrc.includes("SAME_ORIGIN_MEDIA_INDEX_URL = './media-index.json'"), true);
+  assert.ok(
+    clientSrc.indexOf('getConfiguredMediaIndexUrl()') < clientSrc.indexOf('candidates.push(SAME_ORIGIN_MEDIA_INDEX_URL)'),
+    'VITE_MEDIA_INDEX_URL must take priority before ./media-index.json'
+  );
+
+  console.log('ALL v44.0 + v44.1 + v44.2 + v44.3 MEDIA LIBRARY, MINI-PLAYER & ACADEMIC REELS TESTS PASSED!');
 }
 
 main().catch((err) => {

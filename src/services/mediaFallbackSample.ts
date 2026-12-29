@@ -1,13 +1,12 @@
-// Lazy-loaded Free Media starter fallback (v44.0)
-// - Dynamically imported ONLY when VITE_MEDIA_INDEX_URL is unset or unreachable with empty cache
-// - Zero bytes in index.js and zero bytes in initial CoursesHub chunk
-// - Zero full copyrighted transcripts; official external source links only
+// Lazy-loaded offline Free Media directory fallback (v44.3)
+// - Dynamically imported ONLY when both VITE_MEDIA_INDEX_URL and ./media-index.json are unreachable with an empty cache
+// - Official educational links only: zero non-educational demo videos and zero bytes in index.js
 import type { MediaIndexPayload } from '../types/mediaLibrary';
 
 export const FALLBACK_MEDIA_INDEX: MediaIndexPayload = {
   schemaVersion: 1,
   generatedAt: '2026-12-29T00:00:00.000Z',
-  sha256_8: 'fallback',
+  sha256_8: 'offline',
   shows: [
     {
       id: 'bbc-6-min-english',
@@ -40,13 +39,13 @@ export const FALLBACK_MEDIA_INDEX: MediaIndexPayload = {
   ],
   audioEpisodes: [
     {
-      id: 'starter-bbc-6min-01',
+      id: 'offline-bbc-6min-dir',
       kind: 'audio',
       showId: 'bbc-6-min-english',
       showTitle: 'BBC 6 Minute English',
-      title: '6 Minute English · Official Feed Directory',
+      title: '6 Minute English · Official Podcast Directory',
       summary:
-        'Starter placeholder until the live R2 media-index.json is connected. Open the official BBC page for current MP3 episodes and transcripts.',
+        'You appear to be offline. Reconnect and tap refresh to load playable episodes, or open the official BBC page directly.',
       directAudioUrl: '',
       durationSec: 360,
       sourceUrl: 'https://www.bbc.co.uk/learningenglish/english/features/6-minute-english',
@@ -55,13 +54,13 @@ export const FALLBACK_MEDIA_INDEX: MediaIndexPayload = {
       isExternal: true,
     },
     {
-      id: 'starter-ielts-sp-01',
+      id: 'offline-ielts-sp-dir',
       kind: 'audio',
       showId: 'ielts-speaking-success',
       showTitle: 'IELTS Speaking for Success',
       title: 'Speaking for Success · Official Episode Library',
       summary:
-        'Starter placeholder until the weekly R2 media index is uploaded. Browse the official site directly for full audio episodes.',
+        'Reconnect and tap refresh to load playable episodes, or visit the official library for full IELTS speaking shows.',
       directAudioUrl: '',
       durationSec: 1200,
       sourceUrl: 'https://successwithielts.com/',
@@ -78,11 +77,11 @@ export const FALLBACK_MEDIA_INDEX: MediaIndexPayload = {
       level: 'B1–B2',
       category: 'listening',
       summary:
-        'Curated public YouTube playlist for short visual listening practice. Plays inside the lightweight facade only when tapped.',
+        'Curated public YouTube playlist for short visual listening practice. Reconnect to load individual lesson clips.',
       sourceUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt',
       isFree: true,
       isExternal: true,
-      videoCount: 1,
+      videoCount: 0,
     },
     {
       id: 'bbc-pronunciation-playlist',
@@ -96,37 +95,8 @@ export const FALLBACK_MEDIA_INDEX: MediaIndexPayload = {
       sourceUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-GbYhcN0KkEgSYJJv0ARqY',
       isFree: true,
       isExternal: true,
-      videoCount: 1,
+      videoCount: 0,
     },
   ],
-  videoItems: [
-    {
-      id: 'starter-yt-bbc-guide',
-      kind: 'video',
-      playlistId: 'bbc-6min-video-playlist',
-      playlistTitle: '6 Minute English Video Playlist',
-      title: 'Sample Video Player Preview (Lite Facade)',
-      summary:
-        'Verify the zero-preload YouTube facade player and local completion tracking before uploading your R2 playlist index.',
-      videoId: 'aqz-KE-bpKQ',
-      durationSec: 596,
-      sourceUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt',
-      isFree: true,
-      isExternal: true,
-    },
-    {
-      id: 'starter-yt-pron-guide',
-      kind: 'video',
-      playlistId: 'bbc-pronunciation-playlist',
-      playlistTitle: 'English Pronunciation Workshop',
-      title: 'YouTube Player API Demo Reference',
-      summary:
-        'Demonstrates single-active-player switching: tapping Play here closes any other open video facade.',
-      videoId: 'M7lc1UVf-VE',
-      durationSec: 420,
-      sourceUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-GbYhcN0KkEgSYJJv0ARqY',
-      isFree: true,
-      isExternal: true,
-    },
-  ],
+  videoItems: [],
 };

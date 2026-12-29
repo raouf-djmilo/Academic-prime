@@ -1,7 +1,9 @@
-// Free Media Library R2 Index Client & Cache Machine (v44.0)
-// - Layers: R2_FRESH (ETag / sha256_8) -> R2_STALE -> FALLBACK (dynamic import only)
-// - Reads optional VITE_MEDIA_INDEX_URL with zero required env changes
-// - Strict HTTPS validation & audio/video separation guards on loaded payloads
+// Free Media Library Index Client & Cache Machine (v44.3)
+// - Priority order:
+//   (1) VITE_MEDIA_INDEX_URL (optional R2 CDN for weekly live updates)
+//   (2) ./media-index.json (same-origin bundle in dist/, zero CORS, lazy-fetched on open)
+//   (3) mediaFallbackSample.ts (dynamic import last-resort offline directory)
+// - Strict HTTPS validation, sha256_8 sanitization & audio/video separation guards on all payloads
 import type {
   MediaAudioEpisode,
   MediaIndexPayload,
@@ -13,6 +15,9 @@ const CACHE_STORAGE_KEY = 'pa_media_index_cache_v1';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours fresh window
 const FETCH_TIMEOUT_MS = 3500;
 const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+const SAFE_SHA_RE = /^[a-zA-Z0-9_-]{0,16}$/;
+
+export const SAME_ORIGIN_MEDIA_INDEX_URL = './media-index.json';
 
 interface CachedMediaEntry {
   url: string;
@@ -106,10 +111,11 @@ export function sanitizeMediaIndexPayload(raw: unknown): MediaIndexPayload | nul
     });
   }
 
+  const rawSha = typeof obj.sha256_8 === 'string' ? obj.sha256_8.trim().slice(0, 16) : '';
   return {
     schemaVersion: 1,
     generatedAt: typeof obj.generatedAt === 'string' ? obj.generatedAt : new Date().toISOString(),
-    sha256_8: typeof obj.sha256_8 === 'string' ? obj.sha256_8.slice(0, 16) : '',
+    sha256_8: SAFE_SHA_RE.test(rawSha) ? rawSha : '',
     shows: (obj.shows as MediaIndexPayload['shows']).filter((s) => s && s.kind === 'audio'),
     audioEpisodes,
     playlists: (obj.playlists as MediaIndexPayload['playlists']).filter((p) => p && p.kind === 'video'),
@@ -161,31 +167,36 @@ async function loadLazyFallback(): Promise<MediaIndexPayload> {
 }
 
 /**
- * Fetches the isolated R2 `courses/v1/media-index.json` with strict layered resilience:
- * `R2_FRESH` (ETag / sha256_8) -> `R2_STALE` (cached snapshot) -> `FALLBACK` (dynamic import).
+ * Fetches the media index in strict priority order:
+ *   1) VITE_MEDIA_INDEX_URL (or valid HTTPS overrideUrl) — R2 weekly live updates
+ *   2) ./media-index.json (same-origin dist asset, zero CORS, zero bytes in index.js)
+ *   3) cached stale snapshot (`R2_STALE`) -> lazy `mediaFallbackSample` (`FALLBACK`)
  */
 export async function fetchMediaLibraryIndex(options?: {
   forceRefresh?: boolean;
   overrideUrl?: string;
 }): Promise<MediaLibraryFetchResult> {
-  const targetUrl =
+  const remoteUrl =
     options?.overrideUrl && isSafeMediaHttpsUrl(options.overrideUrl)
       ? options.overrideUrl
       : getConfiguredMediaIndexUrl();
+  const candidates: string[] = [];
+  if (remoteUrl) candidates.push(remoteUrl);
+  candidates.push(SAME_ORIGIN_MEDIA_INDEX_URL);
+
   const cached = readCachedEntry();
   const now = Date.now();
 
   if (
-    targetUrl &&
     cached &&
-    cached.url === targetUrl &&
+    cached.url === candidates[0] &&
     !options?.forceRefresh &&
     now - cached.cachedAt < CACHE_TTL_MS
   ) {
     return { index: cached.index, tier: 'R2_FRESH', cachedAt: cached.cachedAt };
   }
 
-  if (targetUrl) {
+  for (const targetUrl of candidates) {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
@@ -219,7 +230,7 @@ export async function fetchMediaLibraryIndex(options?: {
         }
       }
     } catch {
-      // Fall through to stale cache or lazy sample fallback
+      // Try next candidate, then fall through to stale cache or offline directory fallback
     } finally {
       window.clearTimeout(timer);
     }

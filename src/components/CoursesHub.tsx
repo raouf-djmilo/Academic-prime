@@ -1,4 +1,4 @@
-// Courses Hub (v44.2 — Tab 4 with lazy MediaLibraryView, AcademicReelsView, CourseDetailSheet & cv-auto cards)
+// Courses Hub (v44.3 — Tab 4 with clean header-free top, 3-way Explore sub-switcher & lazy Media/Reels)
 // - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
 import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -301,29 +301,6 @@ export function CoursesHub({
           : 'max-w-lg mx-auto px-4 pt-5 scroll-mt-20 pb-nav-safe space-y-3'
       }
     >
-      {/* Header */}
-      <div className="flex items-end justify-between gap-2 px-0.5">
-        <div>
-          <h1 className="text-[20px] font-black text-[#0F172A] tracking-tight leading-none">
-            Courses
-          </h1>
-          {tab !== 'words' && (
-            <p className="text-[11px] font-medium text-slate-500 mt-1">
-              {tab === 'explore' && exploreSub === 'media'
-                ? 'Free external podcasts & playlists'
-                : tab === 'explore' && exploreSub === 'reels'
-                ? 'Vertical Band 5->8 cards, quizzes & clips'
-                : 'Micro-courses synced to Words FSRS'}
-            </p>
-          )}
-        </div>
-        {effectivePro && (
-          <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold leading-none">
-            PRO Active
-          </span>
-        )}
-      </div>
-
       {/* 3-Tab Liquid Glass Segmented Switcher */}
       <div
         role="tablist"

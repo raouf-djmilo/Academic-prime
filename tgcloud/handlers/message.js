@@ -6,7 +6,6 @@ import { users, speakingSubmissions, gameRooms, gameProfiles } from '../schema.j
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
 import { fulfillStarsOrderAtomic, handleStarsRefundAtomic } from '../lib/ticketWallet.js';
-import { handleCoursesCommand, sendCourseMicroQuiz } from '../lib/courseBot.js';
 import {
   BOT_USERNAME,
   buildDrillKeyboard,
@@ -62,23 +61,12 @@ export default async function (message) {
       now
     );
     if (result.ok && result.item) {
-      const rewardLine = result.isBundle
-        ? `<b>${escapeHtml(result.bundleTitle || result.item.title || 'Course Bundle')}</b> unlocked <b>${Number(result.unlockedCount || result.courseIds?.length || 1)}</b> courses permanently${
-            Number(result.vocabAdded || 0) > 0
-              ? ` (+<b>${Number(result.vocabAdded)}</b> words added to Words FSRS).`
-              : '.'
-          }`
-        : result.isCourse
-        ? `<b>${escapeHtml(result.courseTitle || result.item.title || 'Course')}</b> is now unlocked permanently${
-            Number(result.vocabAdded || 0) > 0
-              ? ` (+<b>${Number(result.vocabAdded)}</b> words added to Words FSRS).`
-              : '.'
-          }`
-        : result.item.proDays > 0
-        ? `<b>Academic PRO · 30d</b> is now active for <b>${result.wallet?.proDaysLeft || result.item.proDays} days</b> (5 Gold/day · 10 Silver/day · 10,000 Coins · 1.5x · Ad-Free — 1,190 Stars).`
-        : result.item.goldenTickets > 0
-        ? `<b>+${result.item.goldenTickets} Golden Tickets</b> added to your wallet (Total: <b>${result.wallet?.goldenTickets ?? result.item.goldenTickets}</b>).`
-        : `<b>+${result.item.streakFreezes} Streak Freeze</b> added to protect your study streak.`;
+      const rewardLine =
+        result.item.proDays > 0
+          ? `<b>Academic PRO · 30d</b> is now active for <b>${result.wallet?.proDaysLeft || result.item.proDays} days</b> (5 Gold/day · 10 Silver/day · 10,000 Coins · 1.5x · Ad-Free — 1,190 Stars).`
+          : result.item.goldenTickets > 0
+          ? `<b>+${result.item.goldenTickets} Golden Tickets</b> added to your wallet (Total: <b>${result.wallet?.goldenTickets ?? result.item.goldenTickets}</b>).`
+          : `<b>+${result.item.streakFreezes} Streak Freeze</b> added to protect your study streak.`;
       await api
         .sendMessage({
           chat_id: chatId,
@@ -120,11 +108,7 @@ export default async function (message) {
           text: [
             `<b>Stars Refund Processed (${Number(rp.total_amount || 0)} Stars)</b>`,
             '',
-            refundRes.isBundle
-              ? 'Your Telegram Stars payment was refunded and access to all courses in this bundle has been revoked.'
-              : refundRes.isCourse
-              ? 'Your Telegram Stars payment was refunded and course access has been revoked.'
-              : 'Your Telegram Stars payment was refunded and your ticket wallet has been updated.',
+            'Your Telegram Stars payment was refunded and your ticket wallet has been updated.',
           ].join('\n'),
           parse_mode: 'HTML',
         })
@@ -407,23 +391,11 @@ export default async function (message) {
     return;
   }
 
-  // /courses — KV-backed Micro-Courses browser with in-place filter buttons
-  if (matchCommand(text, 'courses')) {
-    await handleCoursesCommand(chatId);
-    return;
-  }
-
-  // /quiz — Interactive single-question course micro-quiz (compact numeric callback_data <= 64 bytes)
-  if (matchCommand(text, 'quiz')) {
-    await sendCourseMicroQuiz(chatId, userId, now);
-    return;
-  }
-
   // Unknown slash command fallback
   if (text.startsWith('/')) {
     await api.sendMessage({
       chat_id: chatId,
-      text: 'I didn’t recognize that command. Use /courses, /quiz, /drill, /speak, /stats, /app, or /help.',
+      text: 'I didn’t recognize that command. Use /drill, /speak, /stats, /reminders, /app, or /help.',
       reply_markup: buildQuickActionKeyboard(),
     });
     return;

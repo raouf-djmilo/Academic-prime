@@ -7,12 +7,6 @@ import { recordStreakActivity } from '../lib/streakEngine.js';
 import { handleDeclineInviteCallback } from '../lib/gameInviteQueue.js';
 import { handleFriendRequestCallback } from '../lib/friendRequests.js';
 import {
-  handleCourseNudgePrefCallback,
-  handleCourseQuizAnswerCallback,
-  handleCourseSubmissionModeration,
-  handleCoursesFilterCallback,
-} from '../lib/courseBot.js';
-import {
   buildDailyReminderCopy,
   buildDrillKeyboard,
   buildLaunchRow,
@@ -364,32 +358,7 @@ export default async function (callbackQuery, ctx = {}) {
       };
       feedbackText = 'Reminders turned on';
     } else if (data === 'notif:back') {
-      // 9) Courses Hub KV Filter callbacks — cc:f:all|free|coins|pro (<= 10 bytes)
-  if (data.startsWith('cc:f:')) {
-    const filterKey = data.slice('cc:f:'.length).trim();
-    await handleCoursesFilterCallback(callbackQuery, filterKey);
-    return;
-  }
-
-  // 10) Courses Micro-Quiz callbacks — cq:start or cq:<numId>:<l>:<q>:<o> (<= 64 bytes)
-  if (data.startsWith('cq:')) {
-    await handleCourseQuizAnswerCallback(callbackQuery);
-    return;
-  }
-
-  // 11) Course Nudge Mute/Resume callbacks — cn:mute / cn:on
-  if (data === 'cn:mute' || data === 'cn:on') {
-    await handleCourseNudgePrefCallback(callbackQuery, data === 'cn:mute');
-    return;
-  }
-
-  // 12) Admin Creator Submission Moderation — cs:ok:<id> / cs:no:<id> (strict ADMIN_TG_ID check)
-  if (data.startsWith('cs:ok:') || data.startsWith('cs:no:')) {
-    await handleCourseSubmissionModeration(callbackQuery, ctx);
-    return;
-  }
-
-  await safeAnswer(callbackQuery.id);
+      await safeAnswer(callbackQuery.id);
       const reminderText = buildDailyReminderCopy(updatedRow);
       const reminderKeyboard = buildReminderInlineKeyboard();
       if (messageId) {
@@ -465,31 +434,6 @@ export default async function (callbackQuery, ctx = {}) {
     } else {
       await safeAnswer(callbackQuery.id, 'Friend request already handled or expired.');
     }
-    return;
-  }
-
-  // 9) Courses Hub KV Filter callbacks — cc:f:all|free|coins|pro (<= 10 bytes)
-  if (data.startsWith('cc:f:')) {
-    const filterKey = data.slice('cc:f:'.length).trim();
-    await handleCoursesFilterCallback(callbackQuery, filterKey);
-    return;
-  }
-
-  // 10) Courses Micro-Quiz callbacks — cq:start or cq:<numId>:<l>:<q>:<o> (<= 64 bytes)
-  if (data.startsWith('cq:')) {
-    await handleCourseQuizAnswerCallback(callbackQuery);
-    return;
-  }
-
-  // 11) Course Nudge Mute/Resume callbacks — cn:mute / cn:on
-  if (data === 'cn:mute' || data === 'cn:on') {
-    await handleCourseNudgePrefCallback(callbackQuery, data === 'cn:mute');
-    return;
-  }
-
-  // 12) Admin Creator Submission Moderation — cs:ok:<id> / cs:no:<id> (strict ADMIN_TG_ID check)
-  if (data.startsWith('cs:ok:') || data.startsWith('cs:no:')) {
-    await handleCourseSubmissionModeration(callbackQuery, ctx);
     return;
   }
 

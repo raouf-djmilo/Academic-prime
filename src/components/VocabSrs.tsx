@@ -222,11 +222,6 @@ export function VocabSrs({
     if (nowMs - lastAudioTapRef.current < 450) return;
     lastAudioTapRef.current = nowMs;
     haptics.tap('light');
-    try {
-      window.dispatchEvent(new Event('pa_podcast_pause'));
-    } catch {
-      // Ignore
-    }
     guideAudioPlayer.playWordSmart(word).catch(() => {});
   };
 
@@ -235,10 +230,10 @@ export function VocabSrs({
       className={
         embedded
           ? mode === 'review'
-            ? 'space-y-2.5 pb-[calc(94px+var(--pa-mini-player-offset,0px)+env(safe-area-inset-bottom,0px))]'
+            ? 'space-y-2.5 pb-[calc(94px+env(safe-area-inset-bottom,0px))]'
             : 'space-y-3 pb-nav-safe'
           : mode === 'review'
-          ? 'max-w-3xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(94px+var(--pa-mini-player-offset,0px)+env(safe-area-inset-bottom,0px))] space-y-2.5'
+          ? 'max-w-3xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(94px+env(safe-area-inset-bottom,0px))] space-y-2.5'
           : 'max-w-3xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-4'
       }
     >

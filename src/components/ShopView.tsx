@@ -182,7 +182,7 @@ export function ShopView({
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-1.5 pb-[calc(8.75rem+var(--pa-mini-player-offset,0px)+env(safe-area-inset-bottom,0px))] space-y-3">
+    <div className="max-w-lg mx-auto px-4 pt-1.5 pb-[calc(8.75rem+env(safe-area-inset-bottom,0px))] space-y-3">
       {/* Header + 2-Tab Segmented Switcher */}
       <div className="space-y-2.5">
         <div className="flex items-end justify-between gap-2 px-0.5">

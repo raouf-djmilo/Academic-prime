@@ -299,7 +299,6 @@ export function SpeakingArenaView({
 
     try {
       haptics.tap('medium');
-      window.dispatchEvent(new Event('pa_podcast_pause'));
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStreamRef.current = stream;
 

@@ -110,17 +110,14 @@ const LessonModal = lazy(() =>
 const GamesHub = lazy(() =>
   import('./games/ui/GamesHub').then((m) => ({ default: m.GamesHub }))
 );
-const CoursesHub = lazy(() =>
-  import('./components/CoursesHub').then((m) => ({ default: m.CoursesHub }))
+const VocabSrs = lazy(() =>
+  import('./components/VocabSrs').then((m) => ({ default: m.VocabSrs }))
 );
 const ProfileHub = lazy(() =>
   import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
 );
 const ShopView = lazy(() =>
   import('./components/ShopView').then((m) => ({ default: m.ShopView }))
-);
-const GlobalMiniPlayer = lazy(() =>
-  import('./components/GlobalMiniPlayer').then((m) => ({ default: m.GlobalMiniPlayer }))
 );
 
 export default function App() {
@@ -129,9 +126,7 @@ export default function App() {
     resolveInitialPendingDeepLink()
   );
   const [user, setUser] = useState<UserProgressState>(() => loadUserStateLocal(initialSeed));
-  const [activeTab, setActiveTab] = useState<TabId>(() =>
-    pendingDeepLink ? (pendingDeepLink.kind === 'course' ? 'vocab' : 'games') : 'learn'
-  );
+  const [activeTab, setActiveTab] = useState<TabId>(() => (pendingDeepLink ? 'games' : 'learn'));
   const [selectedUnitId, setSelectedUnitId] = useState<string>(UNIT_MODULES[0].id);
   const [activeLesson, setActiveLesson] = useState<{
     unit: UnitModule;
@@ -148,8 +143,6 @@ export default function App() {
   const [streakOpen, setStreakOpen] = useState(false);
   const [ticketShopOpen, setTicketShopOpen] = useState(false);
   const [earnTicketsOpen, setEarnTicketsOpen] = useState(false);
-  const [miniPlayerVisible, setMiniPlayerVisible] = useState(false);
-  const [openFreeMediaNonce, setOpenFreeMediaNonce] = useState(0);
   const [shopSection, setShopSection] = useState<ShopSection>('tickets');
   const openShop = (section: ShopSection) => {
     setShopSection(section);
@@ -189,15 +182,9 @@ export default function App() {
     const onCustomUpdated = (ev: Event) => {
       syncCustom((ev as CustomEvent<UserCustomizationState>).detail);
     };
-    const onPodcastVisibility = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ visible?: boolean }>).detail;
-      setMiniPlayerVisible(Boolean(detail?.visible));
-    };
     window.addEventListener('pa_customization_updated', onCustomUpdated);
-    window.addEventListener('pa_podcast_visibility', onPodcastVisibility);
     return () => {
       window.removeEventListener('pa_customization_updated', onCustomUpdated);
-      window.removeEventListener('pa_podcast_visibility', onPodcastVisibility);
     };
   }, []);
 
@@ -217,13 +204,6 @@ export default function App() {
   }, [bootstrapReady]);
   const [gamesMounted, setGamesMounted] = useState<boolean>(() => activeTab === 'games');
   const [inActiveMatch, setInActiveMatch] = useState(false);
-
-  // Auto-pause podcast on entering live voice matches (EchoArena/VoxDuel) or Speaking Clinic
-  useEffect(() => {
-    if (inActiveMatch || activeLesson?.mode === 'speaking') {
-      window.dispatchEvent(new Event('pa_podcast_pause'));
-    }
-  }, [inActiveMatch, activeLesson?.mode]);
   const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
@@ -245,7 +225,7 @@ export default function App() {
       const detected = resolveInitialPendingDeepLink();
       if (detected && !consumedDeepLinksRef.current.has(detected.key)) {
         setPendingDeepLink(detected);
-        setActiveTab(detected.kind === 'course' ? 'vocab' : 'games');
+        setActiveTab('games');
         if (detected.kind === 'friend' || detected.kind === 'friends') {
           setOpenFriendsTab(true);
         }
@@ -608,45 +588,6 @@ export default function App() {
     }).catch(() => {});
   }, []);
 
-  const srsCardsRef = useRef<SrsCard[]>(user.srsCards);
-  srsCardsRef.current = user.srsCards;
-
-  const handleSyncCourseVocab = useCallback((incomingCards: SrsCard[]): number => {
-    if (!Array.isArray(incomingCards) || incomingCards.length === 0) return 0;
-    const seen = new Set(srsCardsRef.current.map((c) => c.word.trim().toLowerCase()));
-    const fresh: SrsCard[] = [];
-    for (const c of incomingCards) {
-      const key = String(c?.word || '').trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      fresh.push(c);
-    }
-    if (fresh.length === 0) return 0;
-    setUser((prev) => {
-      const prevSeen = new Set(prev.srsCards.map((c) => c.word.trim().toLowerCase()));
-      const addNow = fresh.filter((c) => !prevSeen.has(c.word.trim().toLowerCase()));
-      if (addNow.length === 0) return prev;
-      return {
-        ...prev,
-        srsCards: [...addNow, ...prev.srsCards],
-      };
-    });
-    return fresh.length;
-  }, []);
-
-  const handleCourseXpEarned = useCallback((xpDelta: number) => {
-    if (xpDelta <= 0) return;
-    setUser((prev) => {
-      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, xpDelta);
-      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
-      return {
-        ...prev,
-        ...streakPatch,
-        xp: prev.xp + xpDelta,
-      };
-    });
-  }, []);
-
   const handleUpdatePrefs = (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => {
     setUser((prev) => ({
       ...prev,
@@ -877,7 +818,7 @@ export default function App() {
                   onOpenTicketShop={() => setTicketShopOpen(true)}
                   pendingRoomCode={pendingRoomCode}
                   pendingAcceptedRoom={pendingAcceptedRoom}
-                  pendingDeepLink={pendingDeepLink?.kind === 'course' ? null : pendingDeepLink}
+                  pendingDeepLink={pendingDeepLink}
                   authReady={bootstrapReady}
                   splashDone={splashDone}
                   consumedDeepLinks={consumedDeepLinksRef.current}
@@ -932,25 +873,12 @@ export default function App() {
         {activeTab === 'vocab' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <CoursesHub
+              <VocabSrs
                 cards={user.srsCards}
                 units={UNIT_MODULES}
-                isPro={Boolean(ticketWalletState.wallet.isPro)}
-                coins={gameHudStats.coins}
-                openFreeMediaNonce={openFreeMediaNonce}
-                pendingCourseDeepLink={pendingDeepLink?.kind === 'course' ? pendingDeepLink : null}
-                authReady={bootstrapReady}
-                splashDone={splashDone}
-                consumedDeepLinks={consumedDeepLinksRef.current}
-                onConsumeDeepLink={handleConsumeDeepLink}
                 onRateCard={handleRateSrs}
                 onSaveToSrs={handleSaveToSrs}
                 onExploreLearn={() => setActiveTab('learn')}
-                onCoinsChange={(nextCoins) =>
-                  setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
-                }
-                onXpEarned={handleCourseXpEarned}
-                onSyncCourseVocab={handleSyncCourseVocab}
               />
             </Suspense>
           </LazyErrorBoundary>
@@ -1014,17 +942,6 @@ export default function App() {
           </LazyErrorBoundary>
         )}
       </main>
-
-      {!inActiveMatch && miniPlayerVisible && (
-        <Suspense fallback={null}>
-          <GlobalMiniPlayer
-            onOpenLibrary={() => {
-              setOpenFreeMediaNonce((n) => n + 1);
-              setActiveTab('vocab');
-            }}
-          />
-        </Suspense>
-      )}
 
       {!inActiveMatch && (
         <BottomNav

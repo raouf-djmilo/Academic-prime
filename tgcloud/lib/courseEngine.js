@@ -4,6 +4,187 @@
 export const COURSE_PRO_SIGNATURE_DISCOUNT_PCT = 40;
 export const COURSE_LESSON_XP = 15;
 export const COURSE_SKU_PREFIX = 'course:';
+export const MAX_LESSON_CONTENT_BYTES = 16 * 1024; // 16 KB max serialized JSON per lesson
+export const MAX_LESSON_VOCAB_COUNT = 20; // max 20 vocab items per lesson
+export const CONVERSION_EVENTS = ['view', 'lesson1_done', 'buy_click', 'purchased'];
+export const MAX_METRIC_DAYS_RETAINED = 35;
+
+export function utf8ByteLength(str) {
+  const s = String(str ?? '');
+  let bytes = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+export function buildCourseSearchKey(course) {
+  const tags = Array.isArray(course?.tags) ? course.tags : [];
+  return [
+    course?.title || '',
+    course?.subtitle || '',
+    course?.description || '',
+    course?.category || '',
+    course?.level || '',
+    course?.accessType || '',
+    ...tags,
+  ]
+    .join(' ')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function evaluateCatalogSeedDecision({ hasSeedFlag = false, hasAnyCourseRow = false } = {}) {
+  if (hasSeedFlag) return false;
+  if (hasAnyCourseRow) return false;
+  return true;
+}
+
+export function buildCatalogSnapshotMeta(courseRows = [], lessonsByCourse = new Map()) {
+  return (courseRows || [])
+    .filter((c) => c && c.status === 'published')
+    .sort((a, b) => Number(a.sortOrder || 100) - Number(b.sortOrder || 100))
+    .map((c) => {
+      let tags = [];
+      try {
+        tags = typeof c.tagsJson === 'string' ? JSON.parse(c.tagsJson || '[]') : Array.isArray(c.tags) ? c.tags : [];
+      } catch {
+        tags = [];
+      }
+      const lessonList = (lessonsByCourse.get(c.courseId) || [])
+        .slice()
+        .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
+      const lessonIds = lessonList.map((l) => String(l.lessonId));
+      const meta = {
+        courseId: c.courseId,
+        slug: c.slug,
+        title: c.title,
+        subtitle: c.subtitle || '',
+        description: c.description || '',
+        category: c.category,
+        level: c.level,
+        accessType: c.accessType,
+        priceStars: Math.max(0, Math.round(Number(c.priceStars || 0))),
+        priceCoins: Math.max(0, Math.round(Number(c.priceCoins || 0))),
+        lessonCount: lessonIds.length || Number(c.lessonCount || 0),
+        lessonIds,
+        vocabCount: Number(c.vocabCount || 0),
+        estMinutes: Number(c.estMinutes || 15),
+        tags,
+        coverTone: c.coverTone || 'sky',
+        sortOrder: Number(c.sortOrder || 100),
+        updatedAt: Number(c.updatedAt || 0),
+      };
+      return {
+        ...meta,
+        searchKey: buildCourseSearchKey(meta),
+      };
+    });
+}
+
+export function sanitizeConversionEvent(raw) {
+  const clean = String(raw || '').trim().toLowerCase();
+  return CONVERSION_EVENTS.includes(clean) ? clean : '';
+}
+
+export function bumpConversionCounterMap(prevMap, courseId, eventName, dayKey) {
+  const ev = sanitizeConversionEvent(eventName);
+  const cid = String(courseId || '').trim().toLowerCase().slice(0, 60);
+  const day = String(dayKey || '').trim().slice(0, 10);
+  if (!ev || !cid || !day) return prevMap && typeof prevMap === 'object' ? prevMap : {};
+  const next = {};
+  if (prevMap && typeof prevMap === 'object') {
+    for (const [k, v] of Object.entries(prevMap)) {
+      if (v && typeof v === 'object') next[k] = v;
+    }
+  }
+  const dayBucket = next[day] ? { ...next[day] } : {};
+  const courseBucket = dayBucket[cid]
+    ? { ...dayBucket[cid] }
+    : { view: 0, lesson1_done: 0, buy_click: 0, purchased: 0 };
+  courseBucket[ev] = Math.max(0, Number(courseBucket[ev] || 0)) + 1;
+  dayBucket[cid] = courseBucket;
+  next[day] = dayBucket;
+
+  // Prune old days so KV stays compact
+  const keys = Object.keys(next).sort();
+  while (keys.length > MAX_METRIC_DAYS_RETAINED) {
+    const oldest = keys.shift();
+    if (oldest) delete next[oldest];
+  }
+  return next;
+}
+
+export function buildVideoEmbedInfo(rawUrl) {
+  const safeUrl = sanitizeVideoUrl(rawUrl);
+  if (!safeUrl) return null;
+  let parsed;
+  try {
+    parsed = new URL(safeUrl);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const hostLabel = extractVideoHostLabel(safeUrl);
+
+  // YouTube -> youtube-nocookie embed
+  if (host === 'youtu.be') {
+    const id = parsed.pathname.replace(/^\/+/, '').split('/')[0];
+    if (/^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+      return {
+        provider: 'youtube',
+        hostLabel,
+        safeUrl,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`,
+      };
+    }
+  }
+  if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+    const vParam = parsed.searchParams.get('v') || '';
+    const embedMatch = parsed.pathname.match(/\/embed\/([a-zA-Z0-9_-]{6,20})/);
+    const id = embedMatch ? embedMatch[1] : vParam;
+    if (/^[a-zA-Z0-9_-]{6,20}$/.test(id)) {
+      return {
+        provider: 'youtube',
+        hostLabel,
+        safeUrl,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0&modestbranding=1`,
+      };
+    }
+  }
+
+  // Vimeo -> player.vimeo.com embed
+  if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+    const vm = parsed.pathname.match(/\/(?:video\/)?(\d{4,16})/);
+    if (vm) {
+      return {
+        provider: 'vimeo',
+        hostLabel,
+        safeUrl,
+        embedUrl: `https://player.vimeo.com/video/${vm[1]}`,
+      };
+    }
+  }
+
+  // Cloudflare Stream
+  if (host === 'iframe.videodelivery.net' || host.endsWith('.cloudflarestream.com')) {
+    return {
+      provider: 'stream',
+      hostLabel,
+      safeUrl,
+      embedUrl: safeUrl,
+    };
+  }
+
+  return { provider: 'link', hostLabel, safeUrl, embedUrl: '' };
+}
 
 export const COURSE_ACCESS_TYPES = ['free', 'standard', 'signature', 'coins'];
 export const COURSE_CATEGORIES = ['ielts', 'speaking', 'writing', 'vocab'];
@@ -315,7 +496,20 @@ export function normalizeCoursePayload(raw, nowMs = Date.now()) {
         accessType === 'free' || Number(l.isFreePreview) === 1 || l.isFreePreview === true ? 1 : 0;
       const videoUrl = sanitizeVideoUrl(l.videoUrl || '');
       const content = sanitizeLessonContent(l.content || { blocks: l.blocks, quiz: l.quiz });
-      const vocab = dedupeVocabEntries(Array.isArray(l.vocab) ? l.vocab : []);
+      const rawVocab = Array.isArray(l.vocab) ? l.vocab : [];
+      if (rawVocab.length > MAX_LESSON_VOCAB_COUNT) {
+        throw new Error(
+          `Lesson "${lTitle}" (${lessonId}) has ${rawVocab.length} vocab entries (max ${MAX_LESSON_VOCAB_COUNT}).`
+        );
+      }
+      const contentJson = JSON.stringify(content);
+      const contentBytes = utf8ByteLength(contentJson);
+      if (contentBytes > MAX_LESSON_CONTENT_BYTES) {
+        throw new Error(
+          `Lesson "${lTitle}" (${lessonId}) content is ${contentBytes} bytes (max ${MAX_LESSON_CONTENT_BYTES} bytes / 16 KB).`
+        );
+      }
+      const vocab = dedupeVocabEntries(rawVocab);
       return {
         lessonId,
         courseId,
@@ -325,7 +519,7 @@ export function normalizeCoursePayload(raw, nowMs = Date.now()) {
         estMinutes,
         isFreePreview,
         videoUrl,
-        contentJson: JSON.stringify(content),
+        contentJson,
         vocabJson: JSON.stringify(vocab),
         updatedAt: nowMs,
       };

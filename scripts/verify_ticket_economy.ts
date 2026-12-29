@@ -60,17 +60,27 @@ import {
 } from '../src/services/adWaterfall.ts';
 import {
   COURSE_PRO_SIGNATURE_DISCOUNT_PCT,
+  MAX_LESSON_CONTENT_BYTES,
+  MAX_LESSON_VOCAB_COUNT,
   SEED_COURSES,
+  buildCatalogSnapshotMeta,
   buildCourseSku,
+  buildVideoEmbedInfo,
+  bumpConversionCounterMap,
   canAccessCourseLesson,
   computeCourseEffectivePrice,
   dedupeVocabEntries,
+  evaluateCatalogSeedDecision,
   isCourseOwnedForUser,
   isCourseSku,
   normalizeCoursePayload,
   parseCourseIdFromSku,
   sanitizeVideoUrl,
 } from '../tgcloud/lib/courseEngine.js';
+import {
+  MAX_LESSON_CACHE_ENTRIES,
+  recordLessonCacheLru,
+} from '../src/services/coursesClient.ts';
 
 async function main() {
   const now = Date.UTC(2026, 11, 28, 12, 0, 0);
@@ -936,6 +946,125 @@ async function main() {
   assert.equal(courseServiceJs.includes("code: 'LESSON_LOCKED'"), true, 'Locks unpaid lesson payloads server-side');
 
   console.log('ALL v43.0 MICRO-COURSES TESTS PASSED!');
+
+  // 17. v43.1 Performance & Resource Guard: Seed Flag, KV Snapshot, 16KB/20-Vocab Limits, Video Facade, Metrics & LRU
+  assert.equal(evaluateCatalogSeedDecision({ hasSeedFlag: true, hasAnyCourseRow: false }), false, 'Must NOT reseed when courses:seeded_v1 is set even if table empty/hidden');
+  assert.equal(evaluateCatalogSeedDecision({ hasSeedFlag: false, hasAnyCourseRow: true }), false, 'Must NOT reseed when rows already exist');
+  assert.equal(evaluateCatalogSeedDecision({ hasSeedFlag: false, hasAnyCourseRow: false }), true, 'Seeds only on fresh empty DB with no seed flag');
+
+  const snapMeta = buildCatalogSnapshotMeta(
+    [
+      {
+        courseId: 'pub-1',
+        slug: 'pub-1',
+        title: 'Academic Paraphrasing',
+        subtitle: 'Boost Band 7',
+        description: 'Fast drills',
+        category: 'writing',
+        level: 'B2',
+        accessType: 'standard',
+        priceStars: 149,
+        priceCoins: 0,
+        vocabCount: 6,
+        estMinutes: 12,
+        tagsJson: '["IELTS","Writing"]',
+        status: 'published',
+        sortOrder: 1,
+        updatedAt: 1000,
+      },
+      {
+        courseId: 'hid-1',
+        slug: 'hid-1',
+        title: 'Hidden Draft',
+        status: 'hidden',
+        sortOrder: 2,
+      },
+    ],
+    new Map([['pub-1', [{ lessonId: 'pub-1-l2', sortOrder: 2 }, { lessonId: 'pub-1-l1', sortOrder: 1 }]]])
+  );
+  assert.equal(snapMeta.length, 1, 'Snapshot excludes hidden/draft courses');
+  assert.deepEqual(snapMeta[0].lessonIds, ['pub-1-l1', 'pub-1-l2'], 'Lesson IDs ordered');
+  assert.equal(snapMeta[0].searchKey.includes('academic paraphrasing'), true, 'Pre-indexed lowercase searchKey present');
+  assert.equal('contentJson' in snapMeta[0], false, 'Snapshot excludes lesson bodies');
+  assert.equal('quiz' in snapMeta[0], false, 'Snapshot excludes quiz answers');
+
+  // 16 KB content limit & 20 vocab/lesson limit in upsertCourse/normalizeCoursePayload
+  assert.equal(MAX_LESSON_CONTENT_BYTES, 16 * 1024);
+  assert.equal(MAX_LESSON_VOCAB_COUNT, 20);
+  const hugeBlocks = Array.from({ length: 18 }, (_, i) => ({ kind: 'paragraph', text: `p${i}_` + 'x'.repeat(1000) }));
+  assert.throws(
+    () =>
+      normalizeCoursePayload({
+        courseId: 'too-big',
+        title: 'Oversized',
+        lessons: [{ title: 'Heavy', content: { blocks: hugeBlocks, quiz: [] } }],
+      }),
+    /16 KB/i,
+    'Rejects lesson content > 16 KB'
+  );
+  const tooManyVocab = Array.from({ length: 21 }, (_, i) => ({ word: `term${i}`, meaningEn: `Def ${i}` }));
+  assert.throws(
+    () =>
+      normalizeCoursePayload({
+        courseId: 'too-many-vocab',
+        title: 'Crowded',
+        lessons: [{ title: 'Vocab Overflow', vocab: tooManyVocab }],
+      }),
+    /20/,
+    'Rejects lesson with > 20 vocab items'
+  );
+
+  // Lite Video Facade embed info
+  const ytEmbed = buildVideoEmbedInfo('https://youtu.be/dQw4w9WgXcQ');
+  assert.equal(ytEmbed?.embedUrl, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&modestbranding=1');
+  const vmEmbed = buildVideoEmbedInfo('https://vimeo.com/123456789');
+  assert.equal(vmEmbed?.embedUrl, 'https://player.vimeo.com/video/123456789');
+  assert.equal(buildVideoEmbedInfo('javascript:alert(1)'), null);
+  assert.equal(buildVideoEmbedInfo('https://evil.example/embed/123'), null);
+
+  // Conversion metrics aggregation & retention pruning
+  let mMap: Record<string, any> = {};
+  mMap = bumpConversionCounterMap(mMap, 'ielts-task2-blueprint', 'view', '2026-12-29');
+  mMap = bumpConversionCounterMap(mMap, 'ielts-task2-blueprint', 'lesson1_done', '2026-12-29');
+  mMap = bumpConversionCounterMap(mMap, 'ielts-task2-blueprint', 'buy_click', '2026-12-29');
+  mMap = bumpConversionCounterMap(mMap, 'ielts-task2-blueprint', 'purchased', '2026-12-29');
+  mMap = bumpConversionCounterMap(mMap, 'ielts-task2-blueprint', 'bogus_event', '2026-12-29');
+  assert.equal(mMap['2026-12-29']['ielts-task2-blueprint'].view, 1);
+  assert.equal(mMap['2026-12-29']['ielts-task2-blueprint'].purchased, 1);
+  for (let d = 1; d <= 40; d += 1) {
+    mMap = bumpConversionCounterMap(mMap, 'c1', 'view', `2026-01-${String(d).padStart(2, '0')}`);
+  }
+  assert.ok(Object.keys(mMap).length <= 35, 'Retains at most 35 days of KV metrics');
+
+  // LRU 15-lesson eviction
+  assert.equal(MAX_LESSON_CACHE_ENTRIES, 15);
+  let lruKeys: string[] = [];
+  for (let i = 1; i <= 17; i += 1) {
+    const res = recordLessonCacheLru(lruKeys, `course_lesson_cache:c1:l${i}:1`);
+    lruKeys = res.kept;
+    if (i === 16) assert.deepEqual(res.evicted, ['course_lesson_cache:c1:l1:1']);
+    if (i === 17) assert.deepEqual(res.evicted, ['course_lesson_cache:c1:l2:1']);
+  }
+  assert.equal(lruKeys.length, 15);
+  assert.equal(lruKeys.includes('course_lesson_cache:c1:l1:1'), false);
+
+  // Server contract checks: unchanged:true, KV keys, detail omits contentJson, lazy video iframe
+  assert.equal(courseServiceJs.includes("const KV_SEEDED_KEY = 'courses:seeded_v1'"), true);
+  assert.equal(courseServiceJs.includes("const KV_CATALOG_VERSION_KEY = 'courses:catalog_version'"), true);
+  assert.equal(courseServiceJs.includes("const KV_CATALOG_JSON_KEY = 'courses:catalog_json'"), true);
+  assert.equal(courseServiceJs.includes('unchanged: true'), true);
+  const detailBlock = courseServiceJs.slice(
+    courseServiceJs.indexOf("if (action === 'detail')"),
+    courseServiceJs.indexOf("if (action === 'lesson')")
+  );
+  assert.equal(detailBlock.includes('contentJson'), false, 'detail response never leaks lesson bodies');
+  assert.equal(detailBlock.includes('quiz:'), false, 'detail response never leaks quiz answers');
+
+  const sheetTsx = fs.readFileSync('src/components/CourseDetailSheet.tsx', 'utf8');
+  assert.equal(sheetTsx.includes('videoActivated && videoEmbed.embedUrl'), true, 'iframe mounts strictly on Play click');
+  assert.equal(sheetTsx.includes('backdrop-blur'), false);
+
+  console.log('ALL v43.1 PERFORMANCE, KV SNAPSHOT, VALIDATOR, VIDEO FACADE & LRU TESTS PASSED!');
 }
 
 main().catch((err) => {

@@ -2,21 +2,25 @@
 // Enforces access policies, server-computed pricing (PRO free on standard, -40% on signature,
 // Coins packs strictly paid even for PRO), atomic Coins debit, Stars checkout/fulfillment/refund,
 // safe Admin upsert, and duplicate-free FSRS sync into srs_vocab.
-import { api, db, EndpointError } from 'sdk';
+import { api, db, EndpointError, kv } from 'sdk';
 import { and, eq, gte, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { recordStreakActivity } from './streakEngine.js';
 import {
   COURSE_LESSON_XP,
   SEED_COURSES,
+  buildCatalogSnapshotMeta,
   buildCourseSku,
+  bumpConversionCounterMap,
   canAccessCourseLesson,
   computeCourseEffectivePrice,
   dedupeVocabEntries,
+  evaluateCatalogSeedDecision,
   isCourseOwnedForUser,
   isCourseSku,
   normalizeCoursePayload,
   parseCourseIdFromSku,
+  sanitizeConversionEvent,
 } from './courseEngine.js';
 import {
   courseEnrollments,
@@ -108,6 +112,94 @@ async function getCoinsBalance(dbClient, userId) {
   return Math.max(0, Number(gp?.tokens || 0));
 }
 
+const KV_SEEDED_KEY = 'courses:seeded_v1';
+const KV_CATALOG_VERSION_KEY = 'courses:catalog_version';
+const KV_CATALOG_JSON_KEY = 'courses:catalog_json';
+const KV_METRICS_KEY = 'courses:metrics_daily';
+
+function utcDayKeyLocal(ms = Date.now()) {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`;
+}
+
+async function kvGetSafe(key) {
+  try {
+    return await kv.get(key);
+  } catch {
+    return null;
+  }
+}
+
+async function kvSetSafe(key, value) {
+  try {
+    await kv.set(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function recordCourseMetric(courseId, eventName, nowMs = Date.now()) {
+  const ev = sanitizeConversionEvent(eventName);
+  if (!ev || !courseId) return false;
+  const cur = await kvGetSafe(KV_METRICS_KEY);
+  const next = bumpConversionCounterMap(cur, courseId, ev, utcDayKeyLocal(nowMs));
+  return kvSetSafe(KV_METRICS_KEY, next);
+}
+
+export async function getCourseMetricsSummary() {
+  return (await kvGetSafe(KV_METRICS_KEY)) || {};
+}
+
+export async function rebuildAndSaveCatalogSnapshot(dbClient, nowMs = Date.now()) {
+  const [courseRows, allLessons, prevVersionRaw] = await Promise.all([
+    dbClient.select().from(courses).where(eq(courses.status, 'published')).all(),
+    dbClient.select().from(courseLessons).all(),
+    kvGetSafe(KV_CATALOG_VERSION_KEY),
+  ]);
+
+  const lessonsByCourse = new Map();
+  for (const l of allLessons || []) {
+    const list = lessonsByCourse.get(l.courseId) || [];
+    list.push({ lessonId: l.lessonId, sortOrder: l.sortOrder });
+    lessonsByCourse.set(l.courseId, list);
+  }
+
+  const items = buildCatalogSnapshotMeta(courseRows || [], lessonsByCourse);
+  const prevVersion = Number(
+    prevVersionRaw && typeof prevVersionRaw === 'object' ? prevVersionRaw.version : prevVersionRaw
+  );
+  const nextVersion = Number.isFinite(prevVersion) && prevVersion >= 1 ? Math.floor(prevVersion) + 1 : 1;
+
+  const snapshot = {
+    version: nextVersion,
+    updatedAt: nowMs,
+    items,
+  };
+
+  await Promise.all([
+    kvSetSafe(KV_CATALOG_JSON_KEY, snapshot),
+    kvSetSafe(KV_CATALOG_VERSION_KEY, { version: nextVersion, updatedAt: nowMs }),
+  ]);
+
+  return snapshot;
+}
+
+async function loadCatalogSnapshot(dbClient, nowMs = Date.now()) {
+  const cached = await kvGetSafe(KV_CATALOG_JSON_KEY);
+  if (
+    cached &&
+    typeof cached === 'object' &&
+    Array.isArray(cached.items) &&
+    Number(cached.version || 0) >= 1
+  ) {
+    return cached;
+  }
+  return rebuildAndSaveCatalogSnapshot(dbClient, nowMs);
+}
+
 export async function upsertCourseRecord(dbClient, rawCourse, nowMs = Date.now()) {
   const { course, lessons } = normalizeCoursePayload(rawCourse, nowMs);
   const existing = await dbClient
@@ -177,6 +269,8 @@ export async function upsertCourseRecord(dbClient, rawCourse, nowMs = Date.now()
     }
   }
 
+  const snapshot = await rebuildAndSaveCatalogSnapshot(dbClient, nowMs);
+
   return {
     ok: true,
     courseId: course.courseId,
@@ -184,6 +278,7 @@ export async function upsertCourseRecord(dbClient, rawCourse, nowMs = Date.now()
     accessType: course.accessType,
     lessonCount: course.lessonCount,
     vocabCount: course.vocabCount,
+    catalogVersion: snapshot.version,
   };
 }
 
@@ -202,7 +297,8 @@ export async function setCourseVisibility(dbClient, courseIdRaw, status, nowMs =
     .set({ status: nextStatus, updatedAt: nowMs })
     .where(eq(courses.courseId, courseId))
     .run();
-  return { ok: true, courseId, status: nextStatus };
+  const snapshot = await rebuildAndSaveCatalogSnapshot(dbClient, nowMs);
+  return { ok: true, courseId, status: nextStatus, catalogVersion: snapshot.version };
 }
 
 export async function seedDefaultCourses(dbClient, nowMs = Date.now()) {
@@ -210,12 +306,30 @@ export async function seedDefaultCourses(dbClient, nowMs = Date.now()) {
   for (const item of SEED_COURSES) {
     results.push(await upsertCourseRecord(dbClient, item, nowMs));
   }
-  return { ok: true, seededCount: results.length, courses: results };
+  await kvSetSafe(KV_SEEDED_KEY, { seeded: true, at: nowMs });
+  const snapshot = await rebuildAndSaveCatalogSnapshot(dbClient, nowMs);
+  return {
+    ok: true,
+    seededCount: results.length,
+    catalogVersion: snapshot.version,
+    courses: results,
+  };
 }
 
 export async function ensureSeedCoursesIfEmpty(dbClient, nowMs = Date.now()) {
+  const seedFlag = await kvGetSafe(KV_SEEDED_KEY);
+  if (seedFlag && (seedFlag === true || seedFlag.seeded === true)) {
+    return false;
+  }
   const existing = await dbClient.select().from(courses).get().catch(() => null);
-  if (existing) return false;
+  const shouldSeed = evaluateCatalogSeedDecision({
+    hasSeedFlag: Boolean(seedFlag && (seedFlag === true || seedFlag.seeded === true)),
+    hasAnyCourseRow: Boolean(existing),
+  });
+  if (!shouldSeed) {
+    await kvSetSafe(KV_SEEDED_KEY, { seeded: true, at: nowMs });
+    return false;
+  }
   await seedDefaultCourses(dbClient, nowMs);
   return true;
 }
@@ -470,6 +584,8 @@ export async function fulfillCourseStarsOrderAtomic(
     .where(eq(starOrders.orderId, order.orderId))
     .run();
 
+  await recordCourseMetric(courseId, 'purchased', nowMs);
+
   return {
     ok: true,
     alreadyFulfilled: false,
@@ -587,10 +703,19 @@ export async function handleCoursesRequest(ctx, input = {}) {
     getCoinsBalance(db, uid),
   ]);
 
+  if (action === 'track') {
+    const ev = sanitizeConversionEvent(input.event);
+    const cid = String(input.courseId || '').trim().toLowerCase();
+    if (!ev || !cid) {
+      return { ok: false, errorCode: 'INVALID_METRIC' };
+    }
+    await recordCourseMetric(cid, ev, nowMs);
+    return { ok: true };
+  }
+
   if (action === 'catalog') {
-    const [courseRows, allLessons, enrollRows, progressRows] = await Promise.all([
-      db.select().from(courses).where(eq(courses.status, 'published')).all(),
-      db.select().from(courseLessons).all(),
+    const [snapshot, enrollRows, progressRows] = await Promise.all([
+      loadCatalogSnapshot(db, nowMs),
       db
         .select()
         .from(courseEnrollments)
@@ -599,32 +724,77 @@ export async function handleCoursesRequest(ctx, input = {}) {
       db.select().from(courseProgress).where(eq(courseProgress.userId, uid)).all(),
     ]);
 
-    const lessonsByCourse = new Map();
-    for (const l of allLessons || []) {
-      const list = lessonsByCourse.get(l.courseId) || [];
-      list.push(l);
-      lessonsByCourse.set(l.courseId, list);
-    }
+    const catalogVersion = Number(snapshot.version || 1);
+    const clientVersion = Number(input.clientVersion || 0);
     const enrollByCourse = new Map((enrollRows || []).map((e) => [e.courseId, e]));
     const progByCourse = new Map();
     for (const p of progressRows || []) {
-      const list = progByCourse.get(p.courseId) || [];
-      list.push(p);
-      progByCourse.set(p.courseId, list);
+      if (Number(p.completed) !== 1) continue;
+      const set = progByCourse.get(p.courseId) || new Set();
+      set.add(p.lessonId);
+      progByCourse.set(p.courseId, set);
     }
 
-    const items = (courseRows || [])
-      .sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder))
-      .map((c) =>
-        formatCourseSummary(c, {
-          isPro,
-          enrollRow: enrollByCourse.get(c.courseId),
-          progressRows: progByCourse.get(c.courseId) || [],
-          lessonRows: lessonsByCourse.get(c.courseId) || [],
-        })
-      );
+    const computeUserOverlay = (meta) => {
+      const enrollRow = enrollByCourse.get(meta.courseId);
+      const hasActiveEnrollment = Boolean(enrollRow && enrollRow.status === 'active');
+      const pricing = computeCourseEffectivePrice(meta, isPro);
+      const ownership = isCourseOwnedForUser({ course: meta, hasActiveEnrollment, isPro });
+      const completedSet = progByCourse.get(meta.courseId) || new Set();
+      const ids = Array.isArray(meta.lessonIds) ? meta.lessonIds : [];
+      const completedLessons = ids.filter((id) => completedSet.has(id)).length;
+      const nextLessonId = ids.find((id) => !completedSet.has(id)) || ids[0] || null;
+      return {
+        pricing,
+        owned: ownership.owned,
+        accessSource: ownership.source,
+        completedLessons,
+        nextLessonId,
+      };
+    };
 
-    return { ok: true, isPro, coinsBalance, courses: items };
+    if (clientVersion > 0 && clientVersion === catalogVersion) {
+      const userState = {};
+      for (const meta of snapshot.items || []) {
+        userState[meta.courseId] = computeUserOverlay(meta);
+      }
+      return {
+        ok: true,
+        unchanged: true,
+        catalogVersion,
+        isPro,
+        coinsBalance,
+        userState,
+      };
+    }
+
+    const items = (snapshot.items || []).map((meta) => ({
+      courseId: meta.courseId,
+      slug: meta.slug,
+      title: meta.title,
+      subtitle: meta.subtitle,
+      description: meta.description,
+      category: meta.category,
+      level: meta.level,
+      accessType: meta.accessType,
+      lessonCount: meta.lessonCount,
+      vocabCount: meta.vocabCount,
+      estMinutes: meta.estMinutes,
+      tags: meta.tags,
+      coverTone: meta.coverTone,
+      sortOrder: meta.sortOrder,
+      searchKey: meta.searchKey,
+      ...computeUserOverlay(meta),
+    }));
+
+    return {
+      ok: true,
+      unchanged: false,
+      catalogVersion,
+      isPro,
+      coinsBalance,
+      courses: items,
+    };
   }
 
   const courseId = String(input.courseId || '').trim().toLowerCase();
@@ -679,6 +849,7 @@ export async function handleCoursesRequest(ctx, input = {}) {
           unlocked,
           completed: Boolean(p && Number(p.completed) === 1),
           quizScorePct: p ? Number(p.quizScorePct || 0) : null,
+          lessonVersion: Number(l.updatedAt || 1),
         };
       });
 
@@ -713,6 +884,7 @@ export async function handleCoursesRequest(ctx, input = {}) {
         vocab: safeJson(lesson.vocabJson, []),
         completed: Boolean(p && Number(p.completed) === 1),
         quizScorePct: p ? Number(p.quizScorePct || 0) : null,
+        lessonVersion: Number(lesson.updatedAt || 1),
       },
     };
   }
@@ -803,6 +975,7 @@ export async function handleCoursesRequest(ctx, input = {}) {
     );
     const allVocab = await collectCourseAllVocab(db, courseId);
     const srsSync = await syncVocabEntriesToSrs(db, uid, allVocab, nowMs);
+    await recordCourseMetric(courseId, 'purchased', nowMs);
     const afterCoins = await getCoinsBalance(db, uid);
 
     return {
@@ -944,6 +1117,9 @@ export async function handleCoursesRequest(ctx, input = {}) {
         timezone: input.timezone,
         nowMs,
       }).catch(() => null);
+      if (Number(lesson.sortOrder) === 1) {
+        await recordCourseMetric(courseId, 'lesson1_done', nowMs);
+      }
     }
 
     const freshProgress = await db

@@ -1,7 +1,7 @@
-// Courses Hub (v43.0 — Tab 4 replacing standalone Words while preserving full FSRS Review & Browse)
+// Courses Hub (v43.1 — Tab 4 with lazy CourseDetailSheet, deferred searchKey filtering & cv-auto cards)
 // - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -18,10 +18,29 @@ import {
   type CourseCoverTone,
   type CourseSummary,
 } from '../services/coursesClient';
-import { CourseDetailSheet } from './CourseDetailSheet';
 import { HudCoinIcon } from './icons/HudMetricIcons';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { VocabSrs } from './VocabSrs';
+
+const CourseDetailSheet = lazy(() =>
+  import('./CourseDetailSheet').then((m) => ({ default: m.CourseDetailSheet }))
+);
+
+function CourseDetailSkeleton() {
+  return (
+    <div
+      className="fixed inset-0 z-[70] bg-slate-900/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      aria-label="Loading course"
+    >
+      <div className="w-full max-w-lg rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 p-4 space-y-3">
+        <div className="h-5 w-2/3 rounded-lg bg-slate-200 animate-pulse" />
+        <div className="h-20 w-full rounded-2xl bg-white border border-slate-200 animate-pulse" />
+        <div className="h-12 w-full rounded-2xl bg-white border border-slate-200 animate-pulse" />
+        <div className="h-12 w-full rounded-2xl bg-white border border-slate-200 animate-pulse" />
+      </div>
+    </div>
+  );
+}
 
 type HubTab = 'explore' | 'my' | 'words';
 type CourseFilter = 'all' | 'free' | 'coins' | 'pro' | 'ielts' | 'speaking' | 'writing' | 'vocab';
@@ -85,6 +104,7 @@ export function CoursesHub({
   const [loading, setLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<CourseFilter>('all');
   const [selected, setSelected] = useState<{
     courseId: string;
@@ -127,7 +147,7 @@ export function CoursesHub({
   );
 
   const filteredCourses = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return courses.filter((c) => {
       if (filter === 'free' && c.accessType !== 'free') return false;
       if (filter === 'coins' && c.accessType !== 'coins') return false;
@@ -140,6 +160,7 @@ export function CoursesHub({
         return false;
       }
       if (!q) return true;
+      if (c.searchKey) return c.searchKey.includes(q);
       return (
         c.title.toLowerCase().includes(q) ||
         c.subtitle.toLowerCase().includes(q) ||
@@ -149,7 +170,7 @@ export function CoursesHub({
         c.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [courses, query, filter]);
+  }, [courses, deferredQuery, filter]);
 
   const activeIdx = tab === 'explore' ? 0 : tab === 'my' ? 1 : 2;
 
@@ -305,7 +326,7 @@ export function CoursesHub({
                       haptics.tap('light');
                       setSelected({ courseId: course.courseId });
                     }}
-                    className="w-full text-left tactile-25d tactile-25d-interactive rounded-2xl bg-white p-3.5 space-y-2.5"
+                    className="w-full text-left tactile-25d tactile-25d-interactive rounded-2xl bg-white p-3.5 space-y-2.5 cv-auto"
                     style={{ ['--lip-color' as string]: '#CBD5E1' }}
                   >
                     <div className="flex items-start justify-between gap-2.5">
@@ -428,7 +449,7 @@ export function CoursesHub({
               return (
                 <div
                   key={course.courseId}
-                  className="tactile-25d rounded-2xl bg-white p-3.5 space-y-2.5"
+                  className="tactile-25d rounded-2xl bg-white p-3.5 space-y-2.5 cv-auto"
                   style={{ ['--lip-color' as string]: '#CBD5E1' }}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -487,17 +508,19 @@ export function CoursesHub({
       )}
 
       {selected && (
-        <CourseDetailSheet
-          courseId={selected.courseId}
-          initialLessonId={selected.lessonId}
-          isPro={effectivePro}
-          coins={effectiveCoins}
-          onClose={() => setSelected(null)}
-          onCatalogMutated={loadCatalog}
-          onCoinsChange={onCoinsChange}
-          onXpEarned={onXpEarned}
-          onSyncCourseVocab={onSyncCourseVocab}
-        />
+        <Suspense fallback={<CourseDetailSkeleton />}>
+          <CourseDetailSheet
+            courseId={selected.courseId}
+            initialLessonId={selected.lessonId}
+            isPro={effectivePro}
+            coins={effectiveCoins}
+            onClose={() => setSelected(null)}
+            onCatalogMutated={loadCatalog}
+            onCoinsChange={onCoinsChange}
+            onXpEarned={onXpEarned}
+            onSyncCourseVocab={onSyncCourseVocab}
+          />
+        </Suspense>
       )}
     </div>
   );

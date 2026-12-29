@@ -21,10 +21,11 @@ import {
   enrollFreeCourse,
   fetchCourseDetail,
   fetchCourseLesson,
-  getSafeVideoLabel,
+  getVideoEmbedInfo,
   openSafeVideoUrl,
   purchaseCourseWithCoins,
   purchaseCourseWithStars,
+  trackCourseEvent,
   type CourseLessonDetail,
   type CourseLessonSyllabusItem,
   type CourseSummary,
@@ -73,6 +74,7 @@ export function CourseDetailSheet({
   const [busyAction, setBusyAction] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'teal' | 'amber' } | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+  const [videoActivated, setVideoActivated] = useState(false);
   const [didAutoOpen, setDidAutoOpen] = useState(false);
 
   const showArabic = getActiveUserPrefs().glossLang !== 'en';
@@ -99,14 +101,16 @@ export function CourseDetailSheet({
   };
 
   useEffect(() => {
+    trackCourseEvent(courseId, 'view');
     loadDetail();
   }, [courseId, isPro]);
 
-  const openLesson = async (lessonId: string) => {
+  const openLesson = async (lessonId: string, lessonVersion?: number) => {
     setLessonLoading(true);
     setQuizAnswers({});
+    setVideoActivated(false);
     try {
-      const res = await fetchCourseLesson(courseId, lessonId, isPro);
+      const res = await fetchCourseLesson(courseId, lessonId, isPro, lessonVersion);
       if (res.ok && res.lesson) {
         setActiveLesson(res.lesson);
       } else {
@@ -122,7 +126,7 @@ export function CourseDetailSheet({
       const target = lessons.find((l) => l.lessonId === initialLessonId);
       if (target && target.unlocked) {
         setDidAutoOpen(true);
-        openLesson(target.lessonId);
+        openLesson(target.lessonId, target.lessonVersion);
       }
     }
   }, [loading, didAutoOpen, initialLessonId, lessons]);
@@ -150,6 +154,7 @@ export function CourseDetailSheet({
       }
 
       if (course.accessType === 'coins') {
+        trackCourseEvent(course.courseId, 'buy_click');
         const res = await purchaseCourseWithCoins(course.courseId);
         if (typeof res.coinsBalance === 'number') onCoinsChange?.(res.coinsBalance);
         if (res.ok) {
@@ -167,6 +172,7 @@ export function CourseDetailSheet({
         return;
       }
 
+      trackCourseEvent(course.courseId, 'buy_click');
       const res = await purchaseCourseWithStars(course.courseId);
       if (res.ok) {
         const synced = onSyncCourseVocab?.(res.syncedVocabCards) ?? res.addedVocabCount;
@@ -229,7 +235,7 @@ export function CourseDetailSheet({
   const quizQuestions = activeLesson?.content?.quiz || [];
   const allQuizAnswered =
     quizQuestions.length === 0 || quizQuestions.every((q) => quizAnswers[q.id] !== undefined);
-  const videoHostLabel = activeLesson?.videoUrl ? getSafeVideoLabel(activeLesson.videoUrl) : '';
+  const videoEmbed = activeLesson?.videoUrl ? getVideoEmbedInfo(activeLesson.videoUrl) : null;
   const progressPct =
     course && course.lessonCount > 0
       ? Math.round((course.completedLessons / course.lessonCount) * 100)
@@ -311,27 +317,64 @@ export function CourseDetailSheet({
           ) : activeLesson ? (
             /* ================= INTERACTIVE MICRO-LESSON READER ================= */
             <div className="space-y-3">
-              {videoHostLabel && activeLesson.videoUrl && (
-                <button
-                  type="button"
-                  onClick={() => openSafeVideoUrl(activeLesson.videoUrl)}
-                  className="w-full tactile-25d tactile-25d-interactive rounded-2xl bg-white px-3.5 py-3 flex items-center justify-between gap-2 text-left"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#E0F2FE] border border-[#BAE6FD] text-[#0284C7] flex items-center justify-center shrink-0">
-                      <Play className="w-4 h-4" />
+              {videoEmbed && (
+                <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                  {videoActivated && videoEmbed.embedUrl ? (
+                    <div className="aspect-video w-full bg-slate-950">
+                      <iframe
+                        src={videoEmbed.embedUrl}
+                        title={activeLesson.title}
+                        loading="lazy"
+                        sandbox="allow-scripts allow-same-origin allow-presentation"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allow="encrypted-media; picture-in-picture"
+                        allowFullScreen
+                        className="w-full h-full border-0"
+                      />
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[12.5px] font-black text-[#0F172A] truncate">
-                        Optional Lesson Video ({videoHostLabel})
-                      </p>
-                      <p className="text-[11px] font-medium text-slate-500 truncate">
-                        Opens safely in external viewer
-                      </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        if (videoEmbed.embedUrl) {
+                          setVideoActivated(true);
+                        } else {
+                          openSafeVideoUrl(videoEmbed.safeUrl);
+                        }
+                      }}
+                      className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left active:bg-slate-50"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-[#E0F2FE] border border-[#BAE6FD] text-[#0284C7] flex items-center justify-center shrink-0">
+                          <Play className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[12.5px] font-black text-[#0F172A] truncate">
+                            Play Optional Video ({videoEmbed.hostLabel})
+                          </p>
+                          <p className="text-[11px] font-medium text-slate-500 truncate">
+                            {videoEmbed.embedUrl ? 'Loads only when you tap Play' : 'Opens safely in external viewer'}
+                          </p>
+                        </div>
+                      </div>
+                      <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  )}
+                  {videoActivated && (
+                    <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                      <span>Playing from {videoEmbed.hostLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => openSafeVideoUrl(videoEmbed.safeUrl)}
+                        className="text-[#0284C7] font-bold inline-flex items-center gap-1"
+                      >
+                        <span>Open external</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
                     </div>
-                  </div>
-                  <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
-                </button>
+                  )}
+                </div>
               )}
 
               {/* Content Blocks */}
@@ -635,7 +678,7 @@ export function CourseDetailSheet({
                     disabled={!l.unlocked}
                     onClick={() => {
                       haptics.tap('light');
-                      openLesson(l.lessonId);
+                      openLesson(l.lessonId, l.lessonVersion);
                     }}
                     className={`w-full rounded-2xl px-3.5 py-2.5 border text-left flex items-center justify-between gap-2.5 transition-colors ${
                       l.unlocked

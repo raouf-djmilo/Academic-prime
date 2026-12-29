@@ -7,6 +7,8 @@
 //   npx @tgcloud/cli run tasks/upsertCourse '{"course":{"courseId":"my-course","title":"...","accessType":"standard","priceStars":199,"lessons":[...]}}'
 import { db } from 'sdk';
 import {
+  getCourseMetricsSummary,
+  rebuildAndSaveCatalogSnapshot,
   seedDefaultCourses,
   setCourseVisibility,
   upsertCourseRecord,
@@ -18,6 +20,13 @@ export default async function (input = {}) {
     return seedDefaultCourses(db, nowMs);
   }
   const action = String(input.action || '').trim().toLowerCase();
+  if (action === 'rebuild_catalog') {
+    const snap = await rebuildAndSaveCatalogSnapshot(db, nowMs);
+    return { ok: true, catalogVersion: snap.version, count: snap.items.length };
+  }
+  if (action === 'metrics') {
+    return { ok: true, metrics: await getCourseMetricsSummary() };
+  }
   if (action === 'hide' || action === 'publish' || action === 'draft') {
     const status = action === 'hide' ? 'hidden' : action === 'draft' ? 'draft' : 'published';
     return setCourseVisibility(db, input.courseId, status, nowMs);

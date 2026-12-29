@@ -54,7 +54,31 @@ jobs:
           esac
 
       - name: TypeScript Check & Build
+        env:
+          VITE_VOX_AUDIT_URL: ${{ vars.VITE_VOX_AUDIT_URL }}
+          VITE_VOICE_HUB_WS_URL: ${{ vars.VITE_VOICE_HUB_WS_URL }}
+          VITE_ADSGRAM_BLOCK_ID: ${{ vars.VITE_ADSGRAM_BLOCK_ID }}
+          VITE_MONETAG_ZONE_ID: ${{ vars.VITE_MONETAG_ZONE_ID }}
+          VITE_ECHO_AUDIO_BASE_URL: ${{ vars.VITE_ECHO_AUDIO_BASE_URL }}
+          VITE_BOT_USERNAME: ${{ vars.VITE_BOT_USERNAME }}
         run: |
+          missing=""
+          for key in VITE_VOX_AUDIT_URL VITE_VOICE_HUB_WS_URL VITE_ADSGRAM_BLOCK_ID VITE_MONETAG_ZONE_ID; do
+            val="$(printenv "$key" || true)"
+            if [ -z "$val" ]; then
+              missing="${missing} ${key}"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required GitHub Actions Variables:${missing}. Add them under Settings -> Secrets and variables -> Actions -> Variables."
+            exit 1
+          fi
+          for key in VITE_ECHO_AUDIO_BASE_URL VITE_BOT_USERNAME; do
+            val="$(printenv "$key" || true)"
+            if [ -z "$val" ]; then
+              echo "::warning::Optional GitHub Actions Variable ${key} is not set."
+            fi
+          done
           bun run lint
           npm run build
 

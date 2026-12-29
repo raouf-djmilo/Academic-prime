@@ -114,14 +114,18 @@ export function estimateMatchDurationMinutes(
 }
 
 export function formatScheduleSummary(
-  config: Pick<VoxDuelMatchConfig, 'totalRounds' | 'paceMode'>
+  config: Pick<VoxDuelMatchConfig, 'totalRounds' | 'paceMode'>,
+  opts?: { compact?: boolean }
 ): string {
   const n = config.totalRounds;
+  const mins = estimateMatchDurationMinutes(n, config.paceMode);
+  const minsText = Number.isInteger(mins) ? `${mins}` : mins.toFixed(1);
+  if (opts?.compact) {
+    return `${n}R · ~${minsText} min`;
+  }
   const rLabel = n === 1 ? '1 Round' : `${n} Rounds`;
   const qLabel = n === 1 ? '1 Question' : `${n} Questions`;
   const aLabel = n === 1 ? '1 Answer' : `${n} Answers`;
-  const mins = estimateMatchDurationMinutes(n, config.paceMode);
-  const minsText = Number.isInteger(mins) ? `${mins}` : mins.toFixed(1);
   return `${rLabel} · ${qLabel} + ${aLabel} · ~${minsText} min`;
 }
 

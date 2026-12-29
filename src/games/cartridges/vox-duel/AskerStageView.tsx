@@ -77,6 +77,7 @@ interface AskerStageViewProps {
   onLockQuestion: () => void;
   onToggleRecord: () => void;
   onCancelRecord?: () => void;
+  onSkipSpeakTextOnly?: () => void;
   onCompleteTurn: () => void;
 }
 
@@ -142,6 +143,7 @@ export function AskerStageView({
   onLockQuestion,
   onToggleRecord,
   onCancelRecord,
+  onSkipSpeakTextOnly,
   onCompleteTurn,
 }: AskerStageViewProps) {
   const [showAngleHint, setShowAngleHint] = useState(false);
@@ -679,9 +681,20 @@ export function AskerStageView({
               )}
 
               {micError && (
-                <div className="rounded-2xl bg-[#FEF2F2] px-3 py-2 flex items-center gap-2 text-[12px] font-medium text-[#DC2626]">
-                  <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.8} />
-                  <span>{micError}</span>
+                <div className="rounded-2xl bg-[#FEF2F2] px-3 py-2.5 space-y-2 text-[12px] font-medium text-[#DC2626]">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+                    <span>{micError}</span>
+                  </div>
+                  {onSkipSpeakTextOnly && (
+                    <button
+                      type="button"
+                      onClick={onSkipSpeakTextOnly}
+                      className="w-full h-8 rounded-xl bg-white border border-[#FECACA] text-[#B91C1C] text-[11.5px] font-bold hover:bg-[#FFF5F5] active:scale-[0.98] transition-colors"
+                    >
+                      Continue without voice (text only)
+                    </button>
+                  )}
                 </div>
               )}
             </section>

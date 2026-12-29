@@ -21,7 +21,6 @@ import {
   roundIeltsBand,
   saveUserStateLocal,
   scheduleDebouncedProfileSync,
-  scheduleSrsCard,
   setHapticsEnabled,
   syncProfileNow,
 } from './services/tgServerless';
@@ -110,8 +109,8 @@ const LessonModal = lazy(() =>
 const GamesHub = lazy(() =>
   import('./games/ui/GamesHub').then((m) => ({ default: m.GamesHub }))
 );
-const VocabSrs = lazy(() =>
-  import('./components/VocabSrs').then((m) => ({ default: m.VocabSrs }))
+const RankHub = lazy(() =>
+  import('./components/RankHub').then((m) => ({ default: m.RankHub }))
 );
 const ProfileHub = lazy(() =>
   import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
@@ -531,25 +530,6 @@ export default function App() {
     triggerCelebration();
   };
 
-  const handleRateSrs = (cardId: string, rating: 'again' | 'good' | 'easy') => {
-    const xpDelta = rating === 'again' ? 2 : 5;
-    setUser((prev) => {
-      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, xpDelta);
-      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
-      return {
-        ...prev,
-        ...streakPatch,
-        xp: prev.xp + xpDelta,
-        srsCards: prev.srsCards.map((c) => (c.id === cardId ? scheduleSrsCard(c, rating) : c)),
-      };
-    });
-    callServerlessEndpoint('reviewSrsCard', {
-      cardId,
-      rating,
-      timezone: user.timezone || getBrowserTimeZone(),
-    }).catch(() => {});
-  };
-
   const userTimezoneRef = useRef(user.timezone || getBrowserTimeZone());
   userTimezoneRef.current = user.timezone || getBrowserTimeZone();
 
@@ -751,7 +731,6 @@ export default function App() {
     }
   }, []);
 
-  const dueVocabCount = user.srsCards.filter((c) => c.dueAt <= Date.now()).length;
   const flameState = computeStreakFlameState(user);
 
   const openLesson = (lesson: {
@@ -870,16 +849,10 @@ export default function App() {
           </LazyErrorBoundary>
         )}
 
-        {activeTab === 'vocab' && (
+        {activeTab === 'rank' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <VocabSrs
-                cards={user.srsCards}
-                units={UNIT_MODULES}
-                onRateCard={handleRateSrs}
-                onSaveToSrs={handleSaveToSrs}
-                onExploreLearn={() => setActiveTab('learn')}
-              />
+              <RankHub />
             </Suspense>
           </LazyErrorBoundary>
         )}
@@ -947,7 +920,6 @@ export default function App() {
         <BottomNav
           activeTab={activeTab}
           onSelectTab={setActiveTab}
-          dueVocabCount={dueVocabCount}
           pendingGamesCount={pendingGamesCount}
         />
       )}

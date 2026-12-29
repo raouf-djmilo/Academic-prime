@@ -1,6 +1,6 @@
 export type SkillId = 'listening' | 'reading' | 'writing' | 'speaking';
 
-export type TabId = 'learn' | 'games' | 'shop' | 'vocab' | 'profile';
+export type TabId = 'learn' | 'games' | 'shop' | 'rank' | 'profile';
 
 export type NativeLang = 'ar' | 'en' | 'fr';
 export type TargetTrack = 'en-ielts' | 'fr-tcf' | 'es-dele';

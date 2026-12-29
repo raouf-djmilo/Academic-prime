@@ -34,6 +34,7 @@ export interface RecorderStartOptions {
   maxDurationSec: number;
   hardMaxDurationSec?: number;
   preferMp4?: boolean;
+  preferCleanFreshMic?: boolean;
   cloneLocalMicTrack: () => MediaStreamTrack | null;
   setListeningClipActive: (active: boolean) => void;
   suspendLocalMicForCapture: () => Promise<void>;
@@ -59,6 +60,10 @@ function getErrorCode(err: unknown): string {
   }
   return '';
 }
+
+// Sticky device latch: if a cloned WebRTC track yields dead/silent bytes once,
+// always use the clean EchoArena-style suspend + fresh getUserMedia() path afterwards.
+let deviceNeedsCleanFreshMic = false;
 
 export function createVoxRecorderEngine(): VoxRecorderEngine {
   let phase: RecorderEnginePhase = 'idle';
@@ -155,8 +160,15 @@ export function createVoxRecorderEngine(): VoxRecorderEngine {
     stateChangeFn = opts.onStateChange || null;
     emitState();
 
-    // Synchronously clone live WebRTC mic track INSIDE the tap gesture BEFORE muting P2P TX!
-    const preClonedTrack = !opts.isSolo ? opts.cloneLocalMicTrack() : null;
+    const useCleanFreshMic =
+      !opts.isSolo && Boolean(opts.preferCleanFreshMic || deviceNeedsCleanFreshMic);
+
+    // Dual-Path Capture:
+    // - EchoArena-style clean path (VoxDuel 1v1 default): suspend WebRTC mic & sharedCtx
+    //   first so iOS AVAudioSession hands MediaRecorder a clean, uncontended input route.
+    // - Legacy clone path: only used when caller explicitly opts out of clean fresh mic.
+    const preClonedTrack =
+      !opts.isSolo && !useCleanFreshMic ? opts.cloneLocalMicTrack() : null;
     if (!opts.isSolo) {
       opts.setListeningClipActive(true);
     }
@@ -165,7 +177,11 @@ export function createVoxRecorderEngine(): VoxRecorderEngine {
     }
 
     const canUseClone = Boolean(
-      preClonedTrack && preClonedTrack.readyState === 'live' && !preClonedTrack.muted
+      !useCleanFreshMic &&
+        preClonedTrack &&
+        preClonedTrack.readyState === 'live' &&
+        preClonedTrack.enabled &&
+        !preClonedTrack.muted
     );
 
     const attempt = (track: MediaStreamTrack | null, fresh: boolean) =>
@@ -173,7 +189,7 @@ export function createVoxRecorderEngine(): VoxRecorderEngine {
         cloneLocalMicTrack: () => null,
         preClonedTrack: track,
         preferFreshMic: fresh,
-        preferMp4: opts.preferMp4,
+        preferMp4: opts.preferMp4 ?? true,
         enablePcmFallback: true,
         maxDurationSec,
         hardMaxDurationSec: opts.hardMaxDurationSec,
@@ -202,28 +218,40 @@ export function createVoxRecorderEngine(): VoxRecorderEngine {
 
     try {
       let ctrl: VoiceCaptureController;
-      try {
-        capturePath = canUseClone ? 'clone' : 'fresh';
-        ctrl = await attempt(canUseClone ? preClonedTrack : null, !canUseClone);
-      } catch (firstErr) {
-        if (mySession !== sessionId) return false;
-        const code = getErrorCode(firstErr);
-        const shouldRetryWithSuspend =
-          !opts.isSolo &&
-          code !== 'MIC_DENIED' &&
-          (canUseClone ||
-            code === 'MIC_BUSY' ||
-            code === 'MIC_TIMEOUT' ||
-            code === 'REC_NOT_RECORDING');
-        if (!shouldRetryWithSuspend) throw firstErr;
+      if (useCleanFreshMic) {
         suspendedWebRtc = true;
         capturePath = 'fresh';
         await opts.suspendLocalMicForCapture().catch(() => {});
-        if (mySession !== sessionId) {
+        if (mySession !== sessionId || phase !== 'starting') {
           restoreWebRtcIfNeeded();
           return false;
         }
         ctrl = await attempt(null, true);
+      } else {
+        try {
+          capturePath = canUseClone ? 'clone' : 'fresh';
+          ctrl = await attempt(canUseClone ? preClonedTrack : null, !canUseClone);
+        } catch (firstErr) {
+          if (mySession !== sessionId) return false;
+          const code = getErrorCode(firstErr);
+          const shouldRetryWithSuspend =
+            !opts.isSolo &&
+            code !== 'MIC_DENIED' &&
+            (canUseClone ||
+              code === 'MIC_BUSY' ||
+              code === 'MIC_TIMEOUT' ||
+              code === 'REC_NOT_RECORDING');
+          if (!shouldRetryWithSuspend) throw firstErr;
+          deviceNeedsCleanFreshMic = true;
+          suspendedWebRtc = true;
+          capturePath = 'fresh';
+          await opts.suspendLocalMicForCapture().catch(() => {});
+          if (mySession !== sessionId) {
+            restoreWebRtcIfNeeded();
+            return false;
+          }
+          ctrl = await attempt(null, true);
+        }
       }
 
       // If caller cancelled while mic was starting, tear down cleanly immediately!
@@ -276,8 +304,23 @@ export function createVoxRecorderEngine(): VoxRecorderEngine {
       if (result) {
         captureBackend = result.captureBackend || null;
         capturePath = result.capturePath || capturePath;
+        if (
+          !activeIsSolo &&
+          capturePath === 'clone' &&
+          ((result.audioBlob?.size ?? 0) === 0 ||
+            !result.sawAnySampleDelta ||
+            (result.pcmMaxAbs ?? 0) <= 0.0005)
+        ) {
+          deviceNeedsCleanFreshMic = true;
+        }
       }
     } finally {
+      if (suspendedWebRtc) {
+        // Brief iOS AVAudioSession settle wait (matching EchoArena) before re-attaching WebRTC
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 250);
+        });
+      }
       restoreWebRtcIfNeeded();
       phase = 'idle';
       elapsedSec = result?.metrics.durationSec ?? 0;

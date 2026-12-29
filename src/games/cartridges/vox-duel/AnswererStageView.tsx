@@ -85,6 +85,7 @@ interface AnswererStageViewProps {
   onLockAnswer: () => void;
   onToggleRecord: () => void;
   onCancelRecord?: () => void;
+  onSkipSpeakTextOnly?: () => void;
   onCompleteTurn: () => void;
 }
 
@@ -171,6 +172,7 @@ export function AnswererStageView({
   onLockAnswer,
   onToggleRecord,
   onCancelRecord,
+  onSkipSpeakTextOnly,
   onCompleteTurn,
 }: AnswererStageViewProps) {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -844,9 +846,20 @@ export function AnswererStageView({
               )}
 
               {micError && (
-                <div className="rounded-2xl bg-[#FEF2F2] px-3 py-2 flex items-center gap-2 text-[12px] font-medium text-[#DC2626]">
-                  <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.8} />
-                  <span>{micError}</span>
+                <div className="rounded-2xl bg-[#FEF2F2] px-3 py-2.5 space-y-2 text-[12px] font-medium text-[#DC2626]">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+                    <span>{micError}</span>
+                  </div>
+                  {onSkipSpeakTextOnly && (
+                    <button
+                      type="button"
+                      onClick={onSkipSpeakTextOnly}
+                      className="w-full h-8 rounded-xl bg-white border border-[#FECACA] text-[#B91C1C] text-[11.5px] font-bold hover:bg-[#FFF5F5] active:scale-[0.98] transition-colors"
+                    >
+                      Continue without voice (text only)
+                    </button>
+                  )}
                 </div>
               )}
             </section>
@@ -931,7 +944,10 @@ export function AnswererStageView({
               <button
                 type="button"
                 disabled={isStartingMic}
-                onClick={onToggleRecord}
+                onClick={() => {
+                  stopQuestionAudio();
+                  onToggleRecord();
+                }}
                 className={`tactile-25d tactile-25d-interactive w-full h-[50px] rounded-2xl text-white text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
                   isStartingMic ? 'bg-[#34D399] border-[#10B981] cursor-wait' : 'bg-[#22C55E] border-[#16A34A]'
                 }`}

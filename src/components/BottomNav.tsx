@@ -1,12 +1,11 @@
 import React from 'react';
-import { BookOpen, Gamepad2, Home, ShoppingBag, UserCircle } from 'lucide-react';
+import { Gamepad2, Home, ShoppingBag, Trophy, UserCircle } from 'lucide-react';
 import { TabId } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 
 interface BottomNavProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
-  dueVocabCount: number;
   pendingGamesCount?: number;
 }
 
@@ -18,14 +17,13 @@ const NAV_ITEMS: {
   { id: 'learn', label: 'Learn', icon: Home },
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'shop', label: 'Shop', icon: ShoppingBag },
-  { id: 'vocab', label: 'Words', icon: BookOpen },
+  { id: 'rank', label: 'Rank', icon: Trophy },
   { id: 'profile', label: 'Profile', icon: UserCircle },
 ];
 
 export function BottomNav({
   activeTab,
   onSelectTab,
-  dueVocabCount,
   pendingGamesCount = 0,
 }: BottomNavProps) {
   const activeIdx = Math.max(0, NAV_ITEMS.findIndex((item) => item.id === activeTab));
@@ -77,11 +75,6 @@ export function BottomNav({
                   {item.id === 'games' && pendingGamesCount > 0 && (
                     <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#10B981] text-white text-[9.5px] font-black flex items-center justify-center border-[1.5px] border-white leading-none num-tabular">
                       {pendingGamesCount > 9 ? '9+' : pendingGamesCount}
-                    </span>
-                  )}
-                  {item.id === 'vocab' && dueVocabCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#FF4B4B] text-white text-[9.5px] font-black flex items-center justify-center border-[1.5px] border-white leading-none num-tabular">
-                      {dueVocabCount}
                     </span>
                   )}
                 </span>

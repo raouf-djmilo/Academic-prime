@@ -262,7 +262,7 @@ export class WebRtcVoiceEngine {
    */
   public cloneLocalMicTrack(): MediaStreamTrack | null {
     const track = this.localStream?.getAudioTracks?.()[0];
-    if (!track || track.readyState !== 'live') return null;
+    if (!track || track.readyState !== 'live' || !track.enabled || track.muted) return null;
     try {
       return track.clone();
     } catch {

@@ -828,14 +828,21 @@ export async function startVoxVoiceCapture(params: {
       } else {
         silenceMs += VOX_VAD_SAMPLE_MS;
       }
-    } else {
-      // Gentle minimal pulse while WebKit AudioContext resumes — never blocks recording timer or triggers false silence alert
-      liveLevel = 0.22 + 0.14 * Math.abs(Math.sin(elapsedSec * 5.2));
-      isSpeaking = true;
+    } else if (elapsedSec < 1.0) {
+      // Subtle low shimmer while WebKit AudioContext initializes — never impersonates live speech
+      liveLevel = 0.08 + 0.03 * Math.abs(Math.sin(elapsedSec * 3.5));
+      isSpeaking = false;
       silenceMs = 0;
+    } else {
+      // Stop fake animation if no real audio samples arrived after 1.0s so dead mic is obvious
+      liveLevel = 0.02;
+      isSpeaking = false;
+      silenceMs += VOX_VAD_SAMPLE_MS;
     }
 
-    const silenceAlert = meterHealthy && silenceMs >= VOX_SILENCE_ALERT_MS;
+    const silenceAlert =
+      (meterHealthy && silenceMs >= VOX_SILENCE_ALERT_MS) ||
+      (!meterHealthy && elapsedSec >= 1.5);
     const shownVoicedMs = pcmHealthy ? Math.round(pcmVoicedMs) : voicedMs;
 
     // Throttle React setState to ~150ms OR immediately on speaking/alert flip so timer always moves smoothly

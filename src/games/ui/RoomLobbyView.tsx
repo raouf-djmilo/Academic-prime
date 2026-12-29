@@ -232,7 +232,13 @@ export function RoomLobbyView({
       : Math.min(1.6, 1 + 0.15 * (matchConfig.totalRounds - 2));
   const mPacePreview = matchConfig.paceMode === 'blitz' ? 1.15 : 1.0;
   const estWinTokens = Math.round(45 * mRoundsPreview * mPacePreview);
-  const scheduleSummary = formatScheduleSummary(matchConfig);
+  const scheduleSummary = formatScheduleSummary(matchConfig, { compact: true });
+  const lobbyLadderTag =
+    matchConfig.ladderMode === 'pro'
+      ? 'Pro'
+      : matchConfig.ladderMode === 'relaxed'
+        ? 'Relaxed'
+        : 'Standard';
 
   const isMicOff = snapshot.mode === 'muted';
   const hasLinkedAudio = snapshot.peerConnectedCount > 0;
@@ -891,7 +897,7 @@ export function RoomLobbyView({
 
         {/* Match Setup Controls (Luminous Slate flat hairline card w/ clean rows) */}
         {isVoxDuel && (
-          <section className="rounded-3xl bg-white border border-slate-200 p-4 space-y-2.5">
+          <section className="rounded-3xl bg-white border border-slate-200 p-3.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0F172A]">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.75} />
@@ -1010,8 +1016,8 @@ export function RoomLobbyView({
                   <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-slate-100 border border-slate-200">
                     {(
                       [
-                        { id: 'classic', label: 'Classic 45s' },
-                        { id: 'blitz', label: 'Blitz +15%' },
+                        { id: 'classic', label: 'Classic 45/20s' },
+                        { id: 'blitz', label: 'Blitz 30s +15%' },
                       ] as const
                     ).map((opt) => {
                       const active = matchConfig.paceMode === opt.id;
@@ -1064,7 +1070,7 @@ export function RoomLobbyView({
                       <Clock className="w-3 h-3" strokeWidth={1.75} />
                     )}
                     <span>
-                      {matchConfig.paceMode === 'blitz' ? 'Blitz +15%' : 'Classic 45s'}
+                      {matchConfig.paceMode === 'blitz' ? 'Blitz 30s +15%' : 'Classic 45/20s'}
                     </span>
                   </span>
                 )}
@@ -1123,22 +1129,26 @@ export function RoomLobbyView({
               )}
             </div>
 
-            {/* Topics Domain Row (300 Academic Topics across 10 domains + All) */}
+            {/* Topics Domain Row (300 Academic Topics across 10 domains + All — all visible, zero hidden clip) */}
             <div
-              className={`rounded-2xl px-1.5 py-1 space-y-1 transition-all duration-300 ${rowHighlightClass(
+              className={`rounded-2xl px-1.5 py-0.5 space-y-1 transition-all duration-300 ${rowHighlightClass(
                 'topicCategory'
               )}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-slate-600 shrink-0">Topics</span>
-                {!isHost && (
+                {isHost ? (
+                  <span className="text-[10px] font-medium text-slate-400 num-tabular">
+                    10 domains
+                  </span>
+                ) : (
                   <span className="h-6 px-2.5 rounded-full bg-slate-50 border border-slate-200 text-[10.5px] font-semibold text-slate-800 inline-flex items-center">
                     {TOPIC_CATEGORY_OPTIONS.find((c) => c.id === (matchConfig.topicCategory || 'all'))?.label || 'All'}
                   </span>
                 )}
               </div>
               {isHost && (
-                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+                <div className="flex flex-wrap items-center gap-1">
                   {TOPIC_CATEGORY_OPTIONS.map((opt) => {
                     const active = (matchConfig.topicCategory || 'all') === opt.id;
                     return (
@@ -1146,7 +1156,7 @@ export function RoomLobbyView({
                         key={opt.id}
                         type="button"
                         onClick={() => onUpdateConfig?.({ topicCategory: opt.id })}
-                        className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${active
+                        className={`h-[26px] px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${active
                             ? 'bg-teal-50/70 text-[#0F766E] border-teal-200'
                             : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
                           }`}
@@ -1194,10 +1204,10 @@ export function RoomLobbyView({
               </p>
             ) : null}
 
-            {/* 1-Line Live Schedule Summary */}
+            {/* 1-Line Live Schedule Summary (never truncates at 375px) */}
             <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] min-w-0">
-              <span className="font-semibold text-slate-700 num-tabular truncate min-w-0 flex-1">
-                {scheduleSummary} · {matchConfig.ladderMode === 'pro' ? 'Pro T2-T5' : matchConfig.ladderMode === 'relaxed' ? 'Relaxed T1-T3' : 'Ladder T1-T5'}
+              <span className="font-semibold text-slate-700 num-tabular whitespace-nowrap shrink-0">
+                {scheduleSummary} · {lobbyLadderTag}
               </span>
               <span className="font-medium text-slate-500 shrink-0 whitespace-nowrap">{voiceModeLabel}</span>
             </div>

@@ -102,7 +102,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     [matchConfig.paceMode]
   );
   const writeTotalSec = paceDurations.writeSec;
-  const speakTotalSec = paceDurations.speakSec;
+  const askerSpeakTotalSec = paceDurations.askerSpeakSec;
+  const answererSpeakTotalSec = paceDurations.answererSpeakSec;
   const effectiveTotalRounds =
     isSolo && !sdk.room.config?.soloConfigured ? 1 : matchConfig.totalRounds;
 
@@ -221,6 +222,51 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     phase === 'ANSWERER_SPEAK' ||
     phase === 'ANSWERER_AUDIT' ||
     phase === 'ANSWERER_VERDICT';
+
+  const speakTotalSec = isAnswererPhase ? answererSpeakTotalSec : askerSpeakTotalSec;
+
+  const draftKey = useCallback(
+    (rNum: number, role: 'asker' | 'answerer') =>
+      `pa_vox_draft_${sdk.room.roomCode}_r${rNum}_${role}`,
+    [sdk.room.roomCode]
+  );
+
+  const clearDraft = useCallback(
+    (rNum: number, role: 'asker' | 'answerer') => {
+      try {
+        window.sessionStorage?.removeItem(draftKey(rNum, role));
+      } catch {
+        // ignore storage restrictions
+      }
+    },
+    [draftKey]
+  );
+
+  const readDraft = useCallback(
+    (rNum: number, role: 'asker' | 'answerer'): string => {
+      try {
+        return window.sessionStorage?.getItem(draftKey(rNum, role)) || '';
+      } catch {
+        return '';
+      }
+    },
+    [draftKey]
+  );
+
+  const writeDraft = useCallback(
+    (rNum: number, role: 'asker' | 'answerer', text: string) => {
+      try {
+        if (!text) window.sessionStorage?.removeItem(draftKey(rNum, role));
+        else window.sessionStorage?.setItem(draftKey(rNum, role), text);
+      } catch {
+        // ignore storage restrictions
+      }
+    },
+    [draftKey]
+  );
+
+  const lockInFlightRef = useRef(false);
+  const auditInFlightRef = useRef(false);
 
   const isActiveActor = isAnswererPhase ? isMyAnswererTurn : isMyAskerTurn;
   const activeUserId = useMemo(
@@ -740,6 +786,20 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     };
   }, [matchConfig.customIdea, matchConfig.topicCategory, matchConfig.ladderMode, matchManifest, sdk.room.seed]);
 
+  // Restore in-progress draft text on accidental refresh during active write phases
+  useEffect(() => {
+    if (phase === 'ASKER_WRITE' && isMyAskerTurn && !questionTextRef.current) {
+      const saved = readDraft(round, 'asker');
+      if (saved) setQuestionText(saved);
+    } else if (phase === 'ANSWERER_WRITE' && isMyAnswererTurn && !answerTextRef.current) {
+      const saved = readDraft(round, 'answerer');
+      if (saved) setAnswerText(saved);
+    }
+    if (phase !== 'ASKER_WRITE' && phase !== 'ANSWERER_WRITE') {
+      lockInFlightRef.current = false;
+    }
+  }, [phase, round, isMyAskerTurn, isMyAnswererTurn, readDraft]);
+
   // Reset stage scroll smoothly on phase transition (prevents cropped topic headers in 2 Speak / 3 Results!)
   useEffect(() => {
     window.dispatchEvent(new Event('pa_stage_scroll_top'));
@@ -768,6 +828,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       audioBlob: Blob | null = null,
       audioMimeType = ''
     ) => {
+      if (auditInFlightRef.current) return;
+      auditInFlightRef.current = true;
       setAuditError(null);
       setAuditErrorCode(null);
       pendingAuditRef.current = {
@@ -777,105 +839,110 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         transcript: finalTranscript,
         metrics,
       };
-      totalActiveMsRef.current += Math.round(Math.max(0, metrics.durationSec) * 1000);
-      const startedAt = Date.now();
-      const res = await auditTurnAsync({
-        contractVersion: '1.0',
-        lang: 'en',
-        role: 'asker',
-        topic,
-        roomLadder: matchConfig.ladderMode || 'standard',
-        challenge: activeChallenge,
-        taskSpec: activeTaskSpecRef.current,
-        writtenText: questionTextRef.current,
-        spokenText: finalTranscript,
-        audioBlob,
-        audioMimeType,
-        roomCode: sdk.room.roomCode,
-        round,
-        auditPass: sdk.room.config?.auditPass,
-        acoustics: metrics,
-        writeRemainingSec: writeRemainingOnLockRef.current,
-        writeTotalSec,
-      });
-      if (!res.ok || res.networkError || !res.rawAskerAudit) {
-        setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
-        setAuditErrorCode(res.errorCode || 'ERR_NET');
-        return;
-      }
-      const elapsed = Date.now() - startedAt;
-      if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
-      pendingAuditRef.current = null;
-      const turnSkills = extractTurnSkillSignals(res);
-      const verdict: AskerAuditResult = {
-        ...res.rawAskerAudit,
-        engine: res.engine,
-        coherenceProbability: res.coherenceProbability,
-        turnSkills,
-      };
-      const holdEndsAt = Date.now() + VERDICT_HOLD_MS;
-      const nextEpoch = matchEpochRef.current + 1;
-      matchEpochRef.current = nextEpoch;
-      askerAuditRef.current = verdict;
-      setAskerAudit(verdict);
-      setPhaseEndsAt(holdEndsAt);
-      setPhase('ASKER_VERDICT');
-      if (!isSolo) {
-        const origWritten = askerOriginalTextRef.current || questionTextRef.current;
-        const lockedQ = verdict.writing.suggestedUpgrade || verdict.writing.correctedText || origWritten;
-        sendPacket({
-          t: 'vox_verdict',
+      try {
+        totalActiveMsRef.current += Math.round(Math.max(0, metrics.durationSec) * 1000);
+        const startedAt = Date.now();
+        const res = await auditTurnAsync({
+          contractVersion: '1.0',
+          lang: 'en',
+          role: 'asker',
+          topic,
+          roomLadder: matchConfig.ladderMode || 'standard',
+          challenge: activeChallenge,
+          taskSpec: activeTaskSpecRef.current,
+          writtenText: questionTextRef.current,
+          spokenText: finalTranscript,
+          audioBlob,
+          audioMimeType,
+          roomCode: sdk.room.roomCode,
           round,
-          questionText: lockedQ,
-          verdict,
-          ts: Date.now(),
+          auditPass: sdk.room.config?.auditPass,
+          acoustics: metrics,
+          writeRemainingSec: writeRemainingOnLockRef.current,
+          writeTotalSec,
         });
-        if (localSeqRef.current > 0) {
-          sendMatchAction({
-            roomCode: sdk.room.roomCode,
-            action: 'submit_turn',
-            expectedSeq: localSeqRef.current,
-            role: 'asker',
-            lockedQuestion: lockedQ,
-            turn: {
-              role: 'asker',
-              overallScore: verdict.overallScore,
-              writeScore: verdict.writing.score,
-              speakScore: verdict.acoustic.score,
-              topicScore: verdict.topic.score,
-              voiceMatchPct: verdict.voiceMatchPct,
-              wpm: verdict.acoustic.wpm,
-              qualityLevel: verdict.qualityLevel || 2,
-              transcript: verdict.transcriptUsed || '',
-              suggestedUpgrade: verdict.writing.suggestedUpgrade || '',
-              writtenText: origWritten,
-              note: verdict.tip || '',
-              audit: verdict as unknown as Record<string, unknown>,
-            },
-          })
-            .then((msRes) => {
-              if (msRes.ok && msRes.matchState) applyServerMatchState(msRes.matchState);
-            })
-            .catch(() => {});
-        } else {
-          syncGameTurnState({
-            roomCode: sdk.room.roomCode,
-            matchEpoch: nextEpoch,
-            round,
-            phase: 'ASKER_VERDICT',
-            activeUserId: activeAskerId,
-            topicId: topic.id,
-            askerUserId: activeAskerId,
-            answererUserId: activeAnswererId,
-            questionText: lockedQ,
-            phaseEndsAt: holdEndsAt,
-            askerScore: verdict.overallScore,
-          }).catch(() => {});
+        if (!res.ok || res.networkError || !res.rawAskerAudit) {
+          setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
+          setAuditErrorCode(res.errorCode || 'ERR_NET');
+          return;
         }
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
+        pendingAuditRef.current = null;
+        clearDraft(round, 'asker');
+        const turnSkills = extractTurnSkillSignals(res);
+        const verdict: AskerAuditResult = {
+          ...res.rawAskerAudit,
+          engine: res.engine,
+          coherenceProbability: res.coherenceProbability,
+          turnSkills,
+        };
+        const holdEndsAt = Date.now() + VERDICT_HOLD_MS;
+        const nextEpoch = matchEpochRef.current + 1;
+        matchEpochRef.current = nextEpoch;
+        askerAuditRef.current = verdict;
+        setAskerAudit(verdict);
+        setPhaseEndsAt(holdEndsAt);
+        setPhase('ASKER_VERDICT');
+        if (!isSolo) {
+          const origWritten = askerOriginalTextRef.current || questionTextRef.current;
+          const lockedQ = verdict.writing.suggestedUpgrade || verdict.writing.correctedText || origWritten;
+          sendPacket({
+            t: 'vox_verdict',
+            round,
+            questionText: lockedQ,
+            verdict,
+            ts: Date.now(),
+          });
+          if (localSeqRef.current > 0) {
+            sendMatchAction({
+              roomCode: sdk.room.roomCode,
+              action: 'submit_turn',
+              expectedSeq: localSeqRef.current,
+              role: 'asker',
+              lockedQuestion: lockedQ,
+              turn: {
+                role: 'asker',
+                overallScore: verdict.overallScore,
+                writeScore: verdict.writing.score,
+                speakScore: verdict.acoustic.score,
+                topicScore: verdict.topic.score,
+                voiceMatchPct: verdict.voiceMatchPct,
+                wpm: verdict.acoustic.wpm,
+                qualityLevel: verdict.qualityLevel || 2,
+                transcript: verdict.transcriptUsed || '',
+                suggestedUpgrade: verdict.writing.suggestedUpgrade || '',
+                writtenText: origWritten,
+                note: verdict.tip || '',
+                audit: verdict as unknown as Record<string, unknown>,
+              },
+            })
+              .then((msRes) => {
+                if (msRes.ok && msRes.matchState) applyServerMatchState(msRes.matchState);
+              })
+              .catch(() => {});
+          } else {
+            syncGameTurnState({
+              roomCode: sdk.room.roomCode,
+              matchEpoch: nextEpoch,
+              round,
+              phase: 'ASKER_VERDICT',
+              activeUserId: activeAskerId,
+              topicId: topic.id,
+              askerUserId: activeAskerId,
+              answererUserId: activeAnswererId,
+              questionText: lockedQ,
+              phaseEndsAt: holdEndsAt,
+              askerScore: verdict.overallScore,
+            }).catch(() => {});
+          }
+        }
+        sdk.audio.playTone(verdict.overallScore >= 70 ? 660 : 390, 110);
+      } finally {
+        auditInFlightRef.current = false;
       }
-      sdk.audio.playTone(verdict.overallScore >= 70 ? 660 : 390, 110);
     },
-    [topic, activeChallenge, writeTotalSec, isSolo, sendPacket, round, sdk.audio, sdk.room.roomCode, activeAskerId, activeAnswererId, applyServerMatchState]
+    [topic, activeChallenge, writeTotalSec, isSolo, sendPacket, round, sdk.audio, sdk.room.roomCode, activeAskerId, activeAnswererId, applyServerMatchState, clearDraft]
   );
 
   const runAnswererAudit = useCallback(
@@ -885,6 +952,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       audioBlob: Blob | null = null,
       audioMimeType = ''
     ) => {
+      if (auditInFlightRef.current) return;
+      auditInFlightRef.current = true;
       setAuditError(null);
       setAuditErrorCode(null);
       pendingAuditRef.current = {
@@ -894,106 +963,111 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         transcript: finalTranscript,
         metrics,
       };
-      totalActiveMsRef.current += Math.round(Math.max(0, metrics.durationSec) * 1000);
-      const startedAt = Date.now();
-      const res = await auditTurnAsync({
-        contractVersion: '1.0',
-        lang: 'en',
-        role: 'answerer',
-        topic,
-        roomLadder: matchConfig.ladderMode || 'standard',
-        challenge: activeChallenge,
-        taskSpec: activeTaskSpecRef.current,
-        questionContext: questionForAnswerer,
-        writtenText: answerTextRef.current,
-        spokenText: finalTranscript,
-        audioBlob,
-        audioMimeType,
-        roomCode: sdk.room.roomCode,
-        round,
-        auditPass: sdk.room.config?.auditPass,
-        acoustics: metrics,
-        writeRemainingSec: writeRemainingOnLockRef.current,
-        writeTotalSec,
-      });
-      if (!res.ok || res.networkError || !res.rawAnswerAudit) {
-        setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
-        setAuditErrorCode(res.errorCode || 'ERR_NET');
-        return;
-      }
-      const elapsed = Date.now() - startedAt;
-      if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
-      pendingAuditRef.current = null;
-      const turnSkills = extractTurnSkillSignals(res);
-      const verdict: AnswerAuditResult = {
-        ...res.rawAnswerAudit,
-        engine: res.engine,
-        coherenceProbability: res.coherenceProbability,
-        turnSkills,
-      };
-      const holdEndsAt = Date.now() + VERDICT_HOLD_MS;
-      const nextEpoch = matchEpochRef.current + 1;
-      matchEpochRef.current = nextEpoch;
-      answerAuditRef.current = verdict;
-      setAnswerAudit(verdict);
-      recordRoundSnapshot(verdict, answerTextRef.current);
-      setPhaseEndsAt(holdEndsAt);
-      setPhase('ANSWERER_VERDICT');
-      if (!isSolo) {
-        sendPacket({
-          t: 'vox_answer_verdict',
+      try {
+        totalActiveMsRef.current += Math.round(Math.max(0, metrics.durationSec) * 1000);
+        const startedAt = Date.now();
+        const res = await auditTurnAsync({
+          contractVersion: '1.0',
+          lang: 'en',
+          role: 'answerer',
+          topic,
+          roomLadder: matchConfig.ladderMode || 'standard',
+          challenge: activeChallenge,
+          taskSpec: activeTaskSpecRef.current,
+          questionContext: questionForAnswerer,
+          writtenText: answerTextRef.current,
+          spokenText: finalTranscript,
+          audioBlob,
+          audioMimeType,
+          roomCode: sdk.room.roomCode,
           round,
-          answerText: answerTextRef.current,
-          verdict,
-          ts: Date.now(),
+          auditPass: sdk.room.config?.auditPass,
+          acoustics: metrics,
+          writeRemainingSec: writeRemainingOnLockRef.current,
+          writeTotalSec,
         });
-        if (localSeqRef.current > 0) {
-          sendMatchAction({
-            roomCode: sdk.room.roomCode,
-            action: 'submit_turn',
-            expectedSeq: localSeqRef.current,
-            role: 'answerer',
-            turn: {
-              role: 'answerer',
-              overallScore: verdict.overallScore,
-              writeScore: verdict.writing.score,
-              speakScore: verdict.acoustic.score,
-              qaMatchScore: verdict.qaMatchScore,
-              voiceMatchPct: verdict.voiceMatchPct,
-              wpm: verdict.acoustic.wpm,
-              qualityLevel: verdict.qualityLevel || 2,
-              transcript: verdict.transcriptUsed || '',
-              suggestedUpgrade: verdict.writing.suggestedUpgrade || '',
-              writtenText: answerTextRef.current,
-              note: verdict.tip || '',
-              audit: verdict as unknown as Record<string, unknown>,
-            },
-          })
-            .then((msRes) => {
-              if (msRes.ok && msRes.matchState) applyServerMatchState(msRes.matchState);
-            })
-            .catch(() => {});
-        } else {
-          syncGameTurnState({
-            roomCode: sdk.room.roomCode,
-            matchEpoch: nextEpoch,
-            round,
-            phase: 'ANSWERER_VERDICT',
-            activeUserId: activeAnswererId,
-            topicId: topic.id,
-            askerUserId: activeAskerId,
-            answererUserId: activeAnswererId,
-            questionText: questionForAnswerer,
-            answerText: answerTextRef.current,
-            phaseEndsAt: holdEndsAt,
-            askerScore: askerAuditRef.current?.overallScore ?? 0,
-            answererScore: verdict.overallScore,
-          }).catch(() => {});
+        if (!res.ok || res.networkError || !res.rawAnswerAudit) {
+          setAuditError(res.errorMessage || 'Grading service temporarily unavailable — tap Retry.');
+          setAuditErrorCode(res.errorCode || 'ERR_NET');
+          return;
         }
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
+        pendingAuditRef.current = null;
+        clearDraft(round, 'answerer');
+        const turnSkills = extractTurnSkillSignals(res);
+        const verdict: AnswerAuditResult = {
+          ...res.rawAnswerAudit,
+          engine: res.engine,
+          coherenceProbability: res.coherenceProbability,
+          turnSkills,
+        };
+        const holdEndsAt = Date.now() + VERDICT_HOLD_MS;
+        const nextEpoch = matchEpochRef.current + 1;
+        matchEpochRef.current = nextEpoch;
+        answerAuditRef.current = verdict;
+        setAnswerAudit(verdict);
+        recordRoundSnapshot(verdict, answerTextRef.current);
+        setPhaseEndsAt(holdEndsAt);
+        setPhase('ANSWERER_VERDICT');
+        if (!isSolo) {
+          sendPacket({
+            t: 'vox_answer_verdict',
+            round,
+            answerText: answerTextRef.current,
+            verdict,
+            ts: Date.now(),
+          });
+          if (localSeqRef.current > 0) {
+            sendMatchAction({
+              roomCode: sdk.room.roomCode,
+              action: 'submit_turn',
+              expectedSeq: localSeqRef.current,
+              role: 'answerer',
+              turn: {
+                role: 'answerer',
+                overallScore: verdict.overallScore,
+                writeScore: verdict.writing.score,
+                speakScore: verdict.acoustic.score,
+                qaMatchScore: verdict.qaMatchScore,
+                voiceMatchPct: verdict.voiceMatchPct,
+                wpm: verdict.acoustic.wpm,
+                qualityLevel: verdict.qualityLevel || 2,
+                transcript: verdict.transcriptUsed || '',
+                suggestedUpgrade: verdict.writing.suggestedUpgrade || '',
+                writtenText: answerTextRef.current,
+                note: verdict.tip || '',
+                audit: verdict as unknown as Record<string, unknown>,
+              },
+            })
+              .then((msRes) => {
+                if (msRes.ok && msRes.matchState) applyServerMatchState(msRes.matchState);
+              })
+              .catch(() => {});
+          } else {
+            syncGameTurnState({
+              roomCode: sdk.room.roomCode,
+              matchEpoch: nextEpoch,
+              round,
+              phase: 'ANSWERER_VERDICT',
+              activeUserId: activeAnswererId,
+              topicId: topic.id,
+              askerUserId: activeAskerId,
+              answererUserId: activeAnswererId,
+              questionText: questionForAnswerer,
+              answerText: answerTextRef.current,
+              phaseEndsAt: holdEndsAt,
+              askerScore: askerAuditRef.current?.overallScore ?? 0,
+              answererScore: verdict.overallScore,
+            }).catch(() => {});
+          }
+        }
+        sdk.audio.playTone(verdict.overallScore >= 70 ? 680 : 400, 110);
+      } finally {
+        auditInFlightRef.current = false;
       }
-      sdk.audio.playTone(verdict.overallScore >= 70 ? 680 : 400, 110);
     },
-    [topic, activeChallenge, questionForAnswerer, writeTotalSec, isSolo, sendPacket, round, recordRoundSnapshot, sdk.audio, sdk.room.roomCode, activeAskerId, activeAnswererId, applyServerMatchState]
+    [topic, activeChallenge, questionForAnswerer, writeTotalSec, isSolo, sendPacket, round, recordRoundSnapshot, sdk.audio, sdk.room.roomCode, activeAskerId, activeAnswererId, applyServerMatchState, clearDraft]
   );
 
   const flashPasteWarning = useCallback((msg: string) => {
@@ -1002,11 +1076,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   }, []);
 
   const lockActiveWrite = useCallback(() => {
+    if (lockInFlightRef.current) return;
+    lockInFlightRef.current = true;
     const role: 'asker' | 'answerer' = phase === 'ANSWERER_WRITE' ? 'answerer' : 'asker';
     const currentText = role === 'answerer' ? answerTextRef.current : questionTextRef.current;
     const words = tokenizeWords(currentText);
     const normalizedQ = words.join(' ');
     if (role === 'asker' && words.length >= 3 && previousQuestionsRef.current.has(normalizedQ)) {
+      lockInFlightRef.current = false;
       flashPasteWarning('Write a new question instead of repeating an earlier round.');
       return;
     }
@@ -1023,6 +1100,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     setRecordElapsedSec(0);
     setSilenceAlert(false);
     setMicError(null);
+    clearDraft(round, role);
 
     if (!isSolo) {
       sendTypingThrottled({
@@ -1042,8 +1120,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       return;
     }
 
-    const speakEnds = Date.now() + speakTotalSec * 1000;
-    setTimeLeftSec(speakTotalSec);
+    const nextSpeakSec = role === 'answerer' ? answererSpeakTotalSec : askerSpeakTotalSec;
+    const speakEnds = Date.now() + nextSpeakSec * 1000;
+    setTimeLeftSec(nextSpeakSec);
     broadcastPhase(role === 'asker' ? 'ASKER_SPEAK' : 'ANSWERER_SPEAK', speakEnds, {
       q: questionTextRef.current,
       a: answerTextRef.current,
@@ -1059,10 +1138,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   }, [
     phase,
     phaseEndsAt,
-    speakTotalSec,
+    askerSpeakTotalSec,
+    answererSpeakTotalSec,
     isSolo,
     sendTypingThrottled,
     round,
+    clearDraft,
     runAskerAudit,
     runAnswererAudit,
     broadcastPhase,
@@ -1070,7 +1151,39 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     sdk.audio,
   ]);
 
-  const stopAndScoreRecording = useCallback(async () => {
+  const handleSkipSpeakTextOnly = useCallback(() => {
+    const role: 'asker' | 'answerer' = phase === 'ANSWERER_SPEAK' ? 'answerer' : 'asker';
+    const auditPhase: VoxPhase = role === 'asker' ? 'ASKER_AUDIT' : 'ANSWERER_AUDIT';
+    recordStartedAtRef.current = 0;
+    isRecordingRef.current = false;
+    recorderRef.current?.cancel('skip_text_only');
+    setIsRecording(false);
+    setIsStartingMic(false);
+    setSilenceAlert(false);
+    setMicError(null);
+    setRecordElapsedSec(0);
+    if (!isSolo) {
+      setListeningClipActive(false);
+      sendPacket({
+        t: 'vox_speak',
+        round,
+        role,
+        recording: false,
+        previewTranscript: '',
+        liveLevel: 0,
+        elapsedSec: 0,
+        ts: Date.now(),
+      });
+    }
+    broadcastPhase(auditPhase, Date.now() + 8500, {
+      q: questionTextRef.current,
+      a: answerTextRef.current,
+    });
+    if (role === 'asker') runAskerAudit('', EMPTY_ACOUSTIC);
+    else runAnswererAudit('', EMPTY_ACOUSTIC);
+  }, [phase, isSolo, setListeningClipActive, sendPacket, round, broadcastPhase, runAskerAudit, runAnswererAudit]);
+
+  const stopAndScoreRecording = useCallback(async (forceTextFallbackOnEmpty = false) => {
     const role: 'asker' | 'answerer' = phase === 'ANSWERER_SPEAK' ? 'answerer' : 'asker';
     const auditPhase: VoxPhase = role === 'asker' ? 'ASKER_AUDIT' : 'ANSWERER_AUDIT';
     const engine = recorderRef.current;
@@ -1096,6 +1209,10 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     setSilenceAlert(false);
     const captured = await engine.stop();
     if (!captured) {
+      if (forceTextFallbackOnEmpty) {
+        handleSkipSpeakTextOnly();
+        return;
+      }
       setMicError('No audio captured — tap to record again. (REC_EMPTY)');
       setRecordElapsedSec(0);
       return;
@@ -1115,6 +1232,10 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     // Pre-Upload Audio Integrity Gate (0 tokens on silent or too-short clip!)
     const audioGate = isCapturedAudioValid(captured);
     if (!audioGate.ok) {
+      if (forceTextFallbackOnEmpty) {
+        handleSkipSpeakTextOnly();
+        return;
+      }
       setMicError(audioGate.reason || 'No voice captured — tap to record again. (REC_EMPTY)');
       setRecordElapsedSec(0);
       return;
@@ -1130,6 +1251,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     phase,
     runAskerAudit,
     runAnswererAudit,
+    handleSkipSpeakTextOnly,
     setListeningClipActive,
     broadcastPhase,
     isSolo,
@@ -1485,7 +1607,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         cb.lockActiveWrite();
       } else if ((phase === 'ASKER_SPEAK' || phase === 'ANSWERER_SPEAK') && cb.isActiveActor) {
         handledAutoEpochRef.current = epochKey;
-        cb.stopAndScoreRecording();
+        cb.stopAndScoreRecording(true);
       } else if (!isSolo && phase === 'ASKER_VERDICT' && cb.isMyAskerTurn) {
         handledAutoEpochRef.current = epochKey;
         cb.startAnswererTurn();
@@ -1542,6 +1664,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       lastInputLenRef.current = capped.length;
       if (role === 'answerer') setAnswerText(capped);
       else setQuestionText(capped);
+      writeDraft(round, role, capped);
 
       if (!isSolo) {
         sendTypingThrottled({
@@ -1555,7 +1678,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         });
       }
     },
-    [flashPasteWarning, isSolo, sendTypingThrottled, round]
+    [flashPasteWarning, isSolo, sendTypingThrottled, round, writeDraft]
   );
 
   const handleToggleRecord = useCallback(async () => {
@@ -1575,8 +1698,18 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     recordStartedAtRef.current = 0;
 
     try {
+      // Stop any active TTS before capturing hardware mic (matches EchoArena stopAudioSafely)
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore WebKit TTS cancel error
+        }
+      }
       const started = await engine.start({
         isSolo,
+        preferMp4: true,
+        preferCleanFreshMic: true,
         maxDurationSec: speakTotalSec,
         cloneLocalMicTrack,
         setListeningClipActive,
@@ -1783,6 +1916,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   useEffect(() => {
     if (phase !== 'MATCH_SUMMARY' || settleStartedRef.current) return;
     settleStartedRef.current = true;
+    clearDraft(round, 'asker');
+    clearDraft(round, 'answerer');
     recorderRef.current?.cancel('match_summary');
     recordStartedAtRef.current = 0;
     isRecordingRef.current = false;
@@ -2004,6 +2139,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             onLockAnswer={lockActiveWrite}
             onToggleRecord={handleToggleRecord}
             onCancelRecord={handleCancelRecord}
+            onSkipSpeakTextOnly={handleSkipSpeakTextOnly}
             onCompleteTurn={handleAfterAnswererVerdict}
           />
         );
@@ -2095,6 +2231,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           onLockQuestion={lockActiveWrite}
           onToggleRecord={handleToggleRecord}
           onCancelRecord={handleCancelRecord}
+          onSkipSpeakTextOnly={handleSkipSpeakTextOnly}
           onCompleteTurn={startAnswererTurn}
         />
       );

@@ -1,14 +1,18 @@
-// Vox Duel v2 — Zero-Friction Luminous Slate Answerer Stage View
-// - Harmonized Unified Dynamic Mission Strip matching AskerStageView (zero T3 clutter, zero TRY/Avoid clash)
-// - Case-insensitive word-boundary + inflection matching via challengeEngine.textContainsWordOrStem
-// - Telegram WebView (375px) visualViewport keyboard adaptation keeps Confirm Answer visible
-// - Pure Lucide icons only (TOTAL_EMOJIS: 0, BLUR_CLASS_HITS: 0), zero autoFocus
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+// Vox Duel v2.1 — Duolingo-Clean Luminous Slate Answerer Stage View
+// - Zero 4x repetition of the 6-word rule: dynamic CTA ("Write X more words" -> "Confirm Answer")
+// - Clear opponent question card with dual Listen + 0.8x Slow controls (audio URL or TTS, no autoplay)
+// - ONE Unified Mission Strip merging intent/tense or active challenge + clickable helper chips
+// - Ladder-calibrated "?" sentence starter templates (Relaxed / Standard / Pro)
+// - Telegram WebView (375px) visualViewport keyboard sync hides bottom Voice Dock while typing
+// - Pure Lucide icons only (TOTAL_EMOJIS: 0, BLUR_CLASS_HITS: 0), zero autoFocus, zero Ghost leftovers
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   Ban,
   Check,
+  HelpCircle,
+  Lightbulb,
   Lock,
   Mic,
   Plus,
@@ -42,6 +46,7 @@ interface AnswererStageViewProps {
   topic: TopicCard;
   challenge?: ChallengeSpec | null;
   questionToAnswer: string;
+  questionAudioUrl?: string | null;
   askerLabel: string;
   askerUserId?: string;
   askerAvatarUrl?: string;
@@ -85,9 +90,7 @@ interface AnswererStageViewProps {
 
 function cleanAskerDisplayLabel(rawLabel: string): string {
   const s = String(rawLabel || 'Opponent')
-    .replace(/\s*\(ghost\)\s*/gi, ' ')
-    .replace(/ghost's\s+ghost/gi, 'Ghost')
-    .replace(/\bghost\s+ghost\b/gi, 'Ghost')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return s || 'Opponent';
@@ -100,30 +103,46 @@ const STAGE_STEPS = [
 ] as const;
 
 const SHORT_ANSWERER_DIRECTIVES: Record<string, string> = {
-  open_wh: 'Answer directly with at least 6 words',
-  personal_angle: 'Include a personal angle (I / my / for me)',
-  everyday_habit: 'Use always, usually, often, or sometimes',
-  past_memory: 'Reply in Past Simple about a past moment',
-  future_plan: 'Reply in Future tense (will / going to)',
-  give_reason: 'Explain clearly using because, since, or so that',
-  add_example: 'Support with "for example", "such as", or "like"',
-  compare_two: 'Compare two options and pick your side',
-  advice_mode: 'Give advice using should, shouldn\'t, or better to',
-  hypothetical_if: 'Answer the scenario using "would" or "could"',
-  two_sides: 'Balance two sides (although / however / but)',
-  cause_effect: 'Connect cause and result clearly',
-  boss_if_reason: 'Use would / could AND give a reason with because',
-  boss_precision_sprint: 'Target 80%+ accuracy at 100-165 WPM',
+  personal_angle: 'Personal angle (I / my)',
+  everyday_habit: 'Habit word (usually / often)',
+  past_memory: 'Past Simple tense',
+  future_plan: 'Future (will / going to)',
+  give_reason: 'Reason (because / since)',
+  add_example: 'Example (for example / like)',
+  compare_two: 'Compare two options',
+  advice_mode: 'Advice (should / better to)',
+  hypothetical_if: 'Hypothetical (would / could)',
+  two_sides: 'Two sides (although / however)',
+  cause_effect: 'Cause & result',
+  boss_if_reason: 'Would + because',
+  boss_precision_sprint: '80%+ · 100-165 WPM',
+};
+
+const LADDER_STARTER_TEMPLATES: Record<LadderMode, string[]> = {
+  relaxed: [
+    'I think ... because ...',
+    'Yes, I usually ... in my daily life.',
+  ],
+  standard: [
+    'From my view, ... because ... For example, ...',
+    'I prefer ... rather than ..., since ...',
+  ],
+  pro: [
+    'While some argue ..., I believe ... as it leads to ...',
+    'In the long run, ... outweighs ... because ...',
+  ],
 };
 
 export function AnswererStageView({
   round,
   totalRounds = 2,
+  ladderMode,
   scoreboard = null,
   phase,
   topic,
   challenge = null,
   questionToAnswer,
+  questionAudioUrl = null,
   askerLabel,
   askerUserId = 'asker',
   askerAvatarUrl,
@@ -155,7 +174,46 @@ export function AnswererStageView({
   onCompleteTurn,
 }: AnswererStageViewProps) {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [showStarterHint, setShowStarterHint] = useState(false);
+  const [playingMode, setPlayingMode] = useState<'normal' | 'slow' | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
   const prefersReducedMotion = Boolean(useReducedMotion());
+
+  const resolvedLadder: LadderMode = ladderMode || topic.ladder || 'standard';
+
+  const stopQuestionAudio = useCallback(() => {
+    if (audioElRef.current) {
+      try {
+        audioElRef.current.pause();
+        audioElRef.current.currentTime = 0;
+      } catch {
+        // ignore audio reset error
+      }
+      audioElRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore TTS cancel restrictions
+      }
+    }
+    setPlayingMode(null);
+  }, []);
+
+  // Auto-stop playback on unmount, phase change, or question change
+  useEffect(() => {
+    if (phase !== 'ANSWERER_WRITE' && phase !== 'ANSWERER_SPEAK') {
+      stopQuestionAudio();
+    }
+  }, [phase, stopQuestionAudio]);
+
+  useEffect(() => {
+    stopQuestionAudio();
+    return () => {
+      stopQuestionAudio();
+    };
+  }, [questionToAnswer, questionAudioUrl, stopQuestionAudio]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.visualViewport) return;
@@ -171,6 +229,16 @@ export function AnswererStageView({
       vv.removeEventListener('resize', onResize);
     };
   }, []);
+
+  // Hide bottom Voice Dock only while keyboard is open during Answerer writing
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const compact = phase === 'ANSWERER_WRITE' && keyboardOpen;
+    window.dispatchEvent(new CustomEvent('pa_vox_write_keyboard', { detail: { compact } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent('pa_vox_write_keyboard', { detail: { compact: false } }));
+    };
+  }, [phase, keyboardOpen]);
 
   const oppShortLabel = useMemo(() => {
     const raw = (scoreboard?.oppLabel || watcherName || 'Opp').trim().split(/\s+/)[0] || 'Opp';
@@ -196,6 +264,9 @@ export function AnswererStageView({
     [questionToAnswer]
   );
   const canLock = wordCount >= 6 && wordCount <= 35;
+  const wordsRemaining = Math.max(0, 6 - wordCount);
+  const wordsOver = Math.max(0, wordCount - 35);
+
   const liveChallengeEval = useMemo(
     () =>
       challenge
@@ -207,11 +278,16 @@ export function AnswererStageView({
     () => (challenge ? resolveChallengeDisplayWords(challenge, topic) : { forbiddenWords: [], requiredWords: [] }),
     [challenge, topic]
   );
-  const cleanClassicHelpers = useMemo(() => {
+  const helperChips = useMemo(() => {
     if (topic.isCustomIdea) return [];
     const list = topic.helperWords || (topic.targetWords ? topic.targetWords.slice(0, 2) : []);
     return list.filter((w): w is string => Boolean(w && w.trim())).slice(0, 2);
   }, [topic]);
+
+  const shortTurnCue = useMemo(
+    () => turnContext.hintPillLabel.replace(/^Answer with:\s*/i, '').trim(),
+    [turnContext.hintPillLabel]
+  );
 
   const stageMotion = prefersReducedMotion
     ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
@@ -224,20 +300,50 @@ export function AnswererStageView({
     ? { duration: 0.14 }
     : { type: 'spring' as const, stiffness: 400, damping: 32 };
 
-  const handleReplayQuestionTts = useCallback(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window) || !questionToAnswer) {
-      return;
-    }
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(questionToAnswer);
-      utter.lang = 'en-US';
-      utter.rate = 0.96;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      // Ignore WebView TTS restrictions safely
-    }
-  }, [questionToAnswer]);
+  const handlePlayQuestion = useCallback(
+    (mode: 'normal' | 'slow') => {
+      if (playingMode === mode) {
+        stopQuestionAudio();
+        return;
+      }
+      stopQuestionAudio();
+      const rate = mode === 'slow' ? 0.8 : 0.98;
+
+      if (questionAudioUrl && typeof Audio !== 'undefined') {
+        try {
+          const el = new Audio(questionAudioUrl);
+          el.playbackRate = mode === 'slow' ? 0.8 : 1.0;
+          el.onended = () => setPlayingMode(null);
+          el.onerror = () => setPlayingMode(null);
+          audioElRef.current = el;
+          setPlayingMode(mode);
+          const playPromise = el.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(() => setPlayingMode(null));
+          }
+          return;
+        } catch {
+          setPlayingMode(null);
+        }
+      }
+
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !questionToAnswer) {
+        return;
+      }
+      try {
+        const utter = new SpeechSynthesisUtterance(questionToAnswer);
+        utter.lang = 'en-US';
+        utter.rate = rate;
+        utter.onend = () => setPlayingMode(null);
+        utter.onerror = () => setPlayingMode(null);
+        setPlayingMode(mode);
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setPlayingMode(null);
+      }
+    },
+    [playingMode, questionAudioUrl, questionToAnswer, stopQuestionAudio]
+  );
 
   const activeStepIndex =
     phase === 'ANSWERER_SPEAK'
@@ -255,52 +361,64 @@ export function AnswererStageView({
 
   const capturePct = Math.max(0, Math.min(100, (recordElapsedSec / VOX_MAX_RECORD_SEC) * 100));
 
-  const disabledHint =
-    wordCount > 35
-      ? 'Keep it concise — 35 words maximum.'
-      : 'Write at least 6 words for a complete answer.';
-
   const insertWordIntoAnswer = (word: string) => {
     if (textContainsWordOrStem(answerText, word)) return;
     const trimmed = answerText.trimEnd();
     onChangeAnswer(trimmed ? `${trimmed} ${word}` : word);
   };
 
+  // Single Unified Mission Strip merging intent/tense OR real challenge + clickable helper chips
   const renderUnifiedMissionStrip = () => {
-    if (!challenge || challenge.id === 'clean_classic') {
-      if (cleanClassicHelpers.length === 0) return null;
+    const hasRealChallenge = Boolean(
+      challenge &&
+        challenge.id !== 'clean_classic' &&
+        challenge.id !== 'open_wh' &&
+        !(challenge.id === 'power_word' && resolvedWords.requiredWords.length === 0)
+    );
+
+    if (!hasRealChallenge) {
+      if (!shortTurnCue && helperChips.length === 0) return null;
       return (
-        <div className="flex items-center gap-1.5 flex-wrap px-0.5">
-          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#94A3B8]">
-            Ideas:
-          </span>
-          {cleanClassicHelpers.map((word) => {
-            const used = textContainsWordOrStem(answerText, word);
-            return (
-              <button
-                key={word}
-                type="button"
-                onClick={() => insertWordIntoAnswer(word)}
-                className={`h-6 px-2.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 transition-colors active:scale-95 ${
-                  used
-                    ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
-                    : 'bg-white border-[#E2E8F0] text-[#047857] hover:border-[#6EE7B7]'
-                }`}
-              >
-                {used ? (
-                  <Check className="w-3 h-3" strokeWidth={2.5} />
-                ) : (
-                  <Plus className="w-3 h-3" strokeWidth={2.2} />
-                )}
-                <span>{word}</span>
-              </button>
-            );
-          })}
+        <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-6 h-6 rounded-lg bg-white border border-[#E2E8F0] text-[#059669] flex items-center justify-center shrink-0">
+              <Target className="w-3.5 h-3.5" strokeWidth={2.2} />
+            </span>
+            <span className="text-[11.5px] font-bold text-[#334155] leading-snug whitespace-normal break-words">
+              {shortTurnCue || 'Direct reply'}
+            </span>
+          </div>
+          {helperChips.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {helperChips.map((word) => {
+                const used = textContainsWordOrStem(answerText, word);
+                return (
+                  <button
+                    key={word}
+                    type="button"
+                    onClick={() => insertWordIntoAnswer(word)}
+                    className={`h-6 px-2.5 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 transition-colors active:scale-95 ${
+                      used
+                        ? 'bg-[#D1FAE5] border-[#6EE7B7] text-[#047857]'
+                        : 'bg-white border-[#E2E8F0] text-[#047857] hover:border-[#6EE7B7]'
+                    }`}
+                  >
+                    {used ? (
+                      <Check className="w-3 h-3" strokeWidth={2.5} />
+                    ) : (
+                      <Plus className="w-3 h-3" strokeWidth={2.2} />
+                    )}
+                    <span>{word}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       );
     }
 
-    if (!liveChallengeEval) return null;
+    if (!challenge || !liveChallengeEval) return null;
 
     const isTaboo =
       challenge.id === 'taboo_single' ||
@@ -309,10 +427,6 @@ export function AnswererStageView({
     const isPower = challenge.id === 'power_word' || challenge.id === 'boss_future_power';
     const isPass = liveChallengeEval.status === 'pass';
     const isFail = liveChallengeEval.status === 'fail';
-
-    if (isPower && resolvedWords.requiredWords.length === 0 && challenge.id === 'power_word') {
-      return null;
-    }
 
     return (
       <div
@@ -396,7 +510,7 @@ export function AnswererStageView({
             </div>
           ) : (
             <p className="text-[11.5px] font-bold text-[#0F172A] leading-snug min-w-0 flex-1 whitespace-normal break-words">
-              {SHORT_ANSWERER_DIRECTIVES[challenge.id] || liveChallengeEval.detail}
+              {SHORT_ANSWERER_DIRECTIVES[challenge.id] || shortTurnCue || liveChallengeEval.detail}
             </p>
           )}
         </div>
@@ -421,6 +535,15 @@ export function AnswererStageView({
       </div>
     );
   };
+
+  const primaryCtaLabel =
+    wordsRemaining > 0
+      ? `Write ${wordsRemaining} more ${wordsRemaining === 1 ? 'word' : 'words'}`
+      : wordsOver > 0
+      ? `Remove ${wordsOver} ${wordsOver === 1 ? 'word' : 'words'}`
+      : 'Confirm Answer';
+
+  const starterLines = LADDER_STARTER_TEMPLATES[resolvedLadder] || LADDER_STARTER_TEMPLATES.standard;
 
   return (
     <div className={`flex flex-col ${keyboardOpen ? 'gap-2 pb-2' : 'gap-2.5 pb-3'}`}>
@@ -500,50 +623,71 @@ export function AnswererStageView({
         </div>
       )}
 
-      {/* Calm Pinned Question Banner */}
+      {/* Zone 1: Clean Opponent Question Hero Card w/ Listen + 0.8x Slow Controls */}
       {(phase === 'ANSWERER_WRITE' || phase === 'ANSWERER_SPEAK') && (
         <section
           className={`rounded-3xl bg-[#F0FDF4]/85 border border-[#BBF7D0] ${
-            keyboardOpen ? 'px-3.5 py-2.5 space-y-1' : 'px-4 py-3 space-y-1.5'
+            keyboardOpen ? 'px-3.5 py-2.5 space-y-2' : 'px-4 py-3.5 space-y-2.5'
           }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <div className="w-5 h-5 shrink-0 flex items-center justify-center">
-                <div className="scale-[0.76] origin-center flex items-center justify-center">
-                  <PlayerAvatar
-                    userId={askerUserId}
-                    displayName={askerLabel}
-                    avatarUrl={askerAvatarUrl}
-                    isOnline={true}
-                    presenceStatus="in_room"
-                    size="xs"
-                    showPresenceDot={false}
-                  />
-                </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 shrink-0 flex items-center justify-center">
+              <div className="scale-[0.82] origin-center flex items-center justify-center">
+                <PlayerAvatar
+                  userId={askerUserId}
+                  displayName={askerLabel}
+                  avatarUrl={askerAvatarUrl}
+                  isOnline={true}
+                  presenceStatus="in_room"
+                  size="xs"
+                  showPresenceDot={false}
+                />
               </div>
-              <span className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#047857] leading-snug whitespace-normal break-words">
-                {cleanAskerDisplayLabel(askerLabel)} · {topic.title}
-              </span>
             </div>
-            <button
-              type="button"
-              onClick={handleReplayQuestionTts}
-              className="w-7 h-7 rounded-full bg-white text-[#047857] border border-[#BBF7D0] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
-              title="Hear question"
-              aria-label="Hear question aloud"
-            >
-              <Volume2 className="w-3.5 h-3.5" strokeWidth={1.9} />
-            </button>
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-[#047857] leading-snug truncate">
+              {cleanAskerDisplayLabel(askerLabel)} · {topic.domain || topic.category}
+            </span>
           </div>
-          <p className="text-[15.5px] font-semibold text-[#0F172A] leading-snug">
+
+          <p className="text-[16px] font-semibold text-[#0F172A] leading-snug">
             &ldquo;{questionToAnswer}&rdquo;
           </p>
-          {!keyboardOpen && (
-            <p className="text-[11px] font-medium text-[#047857]">
-              {turnContext.hintPillLabel}
-            </p>
-          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handlePlayQuestion('normal')}
+              className={`h-8 px-3 rounded-full border text-[11.5px] font-bold inline-flex items-center gap-1.5 transition-colors active:scale-95 ${
+                playingMode === 'normal'
+                  ? 'bg-[#059669] border-[#047857] text-white'
+                  : 'bg-white border-[#BBF7D0] text-[#047857] hover:border-[#6EE7B7]'
+              }`}
+              aria-label={playingMode === 'normal' ? 'Stop question audio' : 'Listen to question'}
+            >
+              {playingMode === 'normal' ? (
+                <Square className="w-3 h-3 fill-current" strokeWidth={1.9} />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5" strokeWidth={2} />
+              )}
+              <span>{playingMode === 'normal' ? 'Stop' : 'Listen'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handlePlayQuestion('slow')}
+              className={`h-8 px-3 rounded-full border text-[11.5px] font-bold inline-flex items-center gap-1 transition-colors active:scale-95 num-tabular ${
+                playingMode === 'slow'
+                  ? 'bg-[#059669] border-[#047857] text-white'
+                  : 'bg-white border-[#BBF7D0] text-[#047857] hover:border-[#6EE7B7]'
+              }`}
+              aria-label={playingMode === 'slow' ? 'Stop slow audio' : 'Listen to question at 0.8x speed'}
+            >
+              {playingMode === 'slow' && (
+                <Square className="w-2.5 h-2.5 fill-current" strokeWidth={1.9} />
+              )}
+              <span>{playingMode === 'slow' ? 'Stop' : '0.8x Slow'}</span>
+            </button>
+          </div>
         </section>
       )}
 
@@ -558,8 +702,10 @@ export function AnswererStageView({
             transition={stageTransition}
             className={`flex flex-col ${keyboardOpen ? 'gap-2' : 'gap-2.5'}`}
           >
+            {/* Zone 2: Single Unified Mission Strip */}
             {renderUnifiedMissionStrip()}
 
+            {/* Zone 3: Calm Writing Sheet (No "One clear sentence", no placeholder repetition) */}
             <div
               className={`rounded-[22px] bg-white border border-[#E2E8F0] focus-within:border-[#10B981] shadow-[0_4px_14px_rgba(15,23,42,0.03)] flex flex-col justify-between transition-colors ${
                 keyboardOpen ? 'p-3 min-h-[104px]' : 'p-3.5 min-h-[136px]'
@@ -570,7 +716,7 @@ export function AnswererStageView({
                 rows={keyboardOpen ? 3 : 4}
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="Type your direct answer (6–35 words)..."
+                placeholder="Write your answer..."
                 onChange={(e) => onChangeAnswer(e.target.value)}
                 onPaste={(e) => {
                   e.preventDefault();
@@ -584,6 +730,17 @@ export function AnswererStageView({
               />
 
               <div className="space-y-2 pt-2">
+                {showStarterHint && (
+                  <div className="pt-2 border-t border-[#F1F5F9] space-y-1 text-[11.5px] font-medium text-[#047857]">
+                    {starterLines.map((line) => (
+                      <div key={line} className="flex items-start gap-1.5">
+                        <Lightbulb className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#059669]" strokeWidth={1.8} />
+                        <span>{line}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {pasteWarning && (
                   <div className="rounded-xl bg-[#FFFBEB] px-3 py-1.5 flex items-center gap-2 text-[11.5px] font-medium text-[#B45309]">
                     <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.8} />
@@ -592,9 +749,19 @@ export function AnswererStageView({
                 )}
 
                 <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-normal text-[#94A3B8]">
-                    One clear sentence
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowStarterHint((prev) => !prev)}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors active:scale-95 ${
+                      showStarterHint
+                        ? 'bg-[#ECFDF5] text-[#059669]'
+                        : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A]'
+                    }`}
+                    aria-label="Toggle sentence starter hint"
+                    title="Need a starter?"
+                  >
+                    <HelpCircle className="w-4 h-4" strokeWidth={1.8} />
+                  </button>
                   <span
                     className={`text-[12.5px] font-medium num-tabular ${
                       wordCount > 35
@@ -712,35 +879,28 @@ export function AnswererStageView({
         )}
       </AnimatePresence>
 
-      {/* Primary Action Controls */}
+      {/* Primary Action Controls — Single dynamic CTA with zero duplicate helper line */}
       {(phase === 'ANSWERER_WRITE' || phase === 'ANSWERER_SPEAK') && (
         <div
-          className={`space-y-1 pt-0.5 ${
+          className={`pt-0.5 ${
             phase === 'ANSWERER_WRITE' && keyboardOpen ? 'sticky bottom-1 z-20 bg-[#F8FAFC] pt-1' : ''
           }`}
         >
           {phase === 'ANSWERER_WRITE' && (
-            <>
-              <button
-                type="button"
-                disabled={!canLock}
-                onClick={onLockAnswer}
-                className={`w-full h-[48px] rounded-2xl text-[14px] font-black uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
-                  canLock
-                    ? 'tactile-25d tactile-25d-interactive bg-[#22C55E] border-[#16A34A] text-white'
-                    : 'bg-[#E2E8F0] text-[#94A3B8] cursor-not-allowed'
-                }`}
-                style={canLock ? { ['--lip-color' as string]: '#16A34A' } : undefined}
-              >
-                <Lock className="w-4 h-4" strokeWidth={2.2} />
-                <span>Confirm Answer</span>
-              </button>
-              {!canLock && !keyboardOpen && (
-                <p className="text-[11px] font-normal text-[#64748B] text-center">
-                  {disabledHint}
-                </p>
-              )}
-            </>
+            <button
+              type="button"
+              disabled={!canLock}
+              onClick={onLockAnswer}
+              className={`w-full h-[48px] rounded-2xl text-[14px] font-black tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
+                canLock
+                  ? 'tactile-25d tactile-25d-interactive bg-[#22C55E] border-[#16A34A] text-white uppercase'
+                  : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+              }`}
+              style={canLock ? { ['--lip-color' as string]: '#16A34A' } : undefined}
+            >
+              {canLock && <Lock className="w-4 h-4" strokeWidth={2.2} />}
+              <span>{primaryCtaLabel}</span>
+            </button>
           )}
 
           {phase === 'ANSWERER_SPEAK' && (

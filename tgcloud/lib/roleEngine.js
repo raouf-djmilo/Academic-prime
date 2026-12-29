@@ -233,7 +233,7 @@ export function pickFlowZoneTopics({
 }) {
   const n = Math.max(1, Number(count || 2));
   if (Array.isArray(customTopicIds) && customTopicIds.length > 0 && customTopicIds !== VOX_TOPIC_IDS) {
-    return seededShuffle(customTopicIds, seed ^ 0x517cc1b7).slice(0, n);
+    return seededShuffle(Array.from(new Set(customTopicIds)), seed ^ 0x517cc1b7).slice(0, n);
   }
 
   const cleanLadder = ladderMode === 'relaxed' || ladderMode === 'pro' ? ladderMode : 'standard';

@@ -499,6 +499,7 @@ const AUDIT_SYSTEM_INSTRUCTION =
   'Incomplete answers (<6 words for answerer): wr<=50, ql=1, include incomplete_sentence. ' +
   'If challenge line is given, up (Model Question/Answer) MUST strictly satisfy the challenge rule (e.g., include usually/often/every day for frequency, start with Wh- for open question, use Past Simple for past memory, include the exact target power word, or avoid the exact taboo words). Check it strictly on text: set ch=1 if satisfied else ch=0, and cn (<=10 specific actionable words if ch=0, e.g. "Add usually, often, or every day.", else ""). ' +
   'When room_ladder is given (relaxed|standard|pro), calibrate ql expectations and up register: relaxed=clear everyday A2-B1 phrasing, standard=structured B1-B1+ phrasing with reason/comparison, pro=analytical B2-C1 phrasing with nuanced vocabulary. When domain/angle are given, grade tp (Topic Relevance) against both topic and angle. ' +
+  'Role rubric: for role=asker, grade question quality, clarity, and relevance strictly against topic+angle; for role=answerer, grade directness and coherence strictly against the opponent actual question (penalize canned off-question replies). ' +
   'When tier is given (1..5), calibrate feedback depth: Tier 1-2 focus on clear basic accuracy; Tier 3 expect structured clause linking; Tier 4-5 expect developed academic phrasing and steady pace (if long_pauses>=2 and grammar/pronunciation are clean, note pacing concisely with nc="pace"). ' +
   'If no challenge line is given, set ch=1, cn="". ' +
   'If no audio attached (audio:none), set tr="", sp=0, vm=0, pw=[], AND STILL grade wr, tp, qa, ql, fx, up, nt, nc, er honestly based strictly on the written English text (NEVER return wr=0 or tp=0 for a readable English sentence just because audio is missing!). ' +
@@ -556,6 +557,54 @@ export function sanitizePromptField(raw: unknown, maxLen = 80): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen);
+}
+
+/**
+ * Pure canonical Edge Cache key builder for Vox Duel /audit-turn.
+ * Guarantees that for role='answerer', identical replies to DIFFERENT opponent
+ * questions ALWAYS produce distinct Edge Cache keys (zero cross-question collision).
+ */
+export function buildAuditCacheKeyParts(params: {
+  engineTier: 'silver' | 'gold';
+  role: 'asker' | 'answerer';
+  roomLadder?: string;
+  topicDomain?: string;
+  topicCefr?: string;
+  topicId?: string;
+  topicTitle: string;
+  topicAngle?: string;
+  writtenText: string;
+  questionContext?: string;
+  chId?: string;
+  chResolvedWords?: string;
+  chLocalPass?: boolean;
+  roomCode?: string;
+  round?: string;
+  audioBytes?: Uint8Array | null;
+}): Array<string | Uint8Array> {
+  const normWritten = sanitizePromptField(params.writtenText, 320).toLowerCase();
+  const normQuestion =
+    params.role === 'answerer'
+      ? sanitizePromptField(params.questionContext || '', 300).toLowerCase()
+      : '';
+  return [
+    'v2.1:audit-v42',
+    params.engineTier,
+    params.role,
+    params.roomLadder || '',
+    params.topicDomain || '',
+    params.topicCefr || '',
+    params.topicId || sanitizePromptField(params.topicTitle, 120).toLowerCase(),
+    params.topicAngle || '',
+    normWritten,
+    `qctx:${normQuestion}`,
+    params.chId || '',
+    params.chResolvedWords || '',
+    params.chLocalPass ? '1' : '0',
+    params.roomCode || '',
+    params.round || '',
+    params.audioBytes || new Uint8Array(0),
+  ];
 }
 
 export function buildAuditRequestBody(params: {
@@ -1142,6 +1191,7 @@ const AUDIT_TEXT_ONLY_SYSTEM_INSTRUCTION =
   'Step 2 — evaluate spelling/grammar strictly on text vs up. Score vm (0..100 written-vs-spoken match) and sp (0..100 clarity/accuracy from heard_transcript vs up) honestly without penalizing spelling typos that were spoken right in heard_transcript. Set pw to 0..2 target English words from up that were dropped or misspoken in heard_transcript (empty [] if spoken cleanly; NEVER put wrong words from fx in pw!). ' +
   'Step 3 — fx (max 6 "wrong->fix" pairs, supports "word->(remove)") lists all significant text errors. Set ql (1..4), nc (grammar|spelling|pronunciation|task|pace|praise), er (max 2 enum keys), nt (<=14 specific words naming the mistake), ch (1 if challenge satisfied else 0), cn (<=10 actionable words if ch=0 else ""). ' +
   'When room_ladder is given (relaxed|standard|pro), calibrate ql and up register (relaxed=clear A2-B1, standard=structured B1-B1+, pro=analytical B2-C1). When domain/angle are given, grade tp against both topic and angle. ' +
+  'Role rubric: for role=asker, grade question quality, clarity, and relevance strictly against topic+angle; for role=answerer, grade directness and coherence strictly against the opponent actual question (penalize canned off-question replies). ' +
   'Penalize echo (qa<=25), incomplete answerer (<6 words: wr<=50, ql=1, incomplete_sentence), and enforce tense match. Keep up natural, capitalized, challenge-compliant (using any exact target word or avoiding taboo words; end asker with "?").';
 
 export function buildTextOnlyAuditRequestBody(params: {

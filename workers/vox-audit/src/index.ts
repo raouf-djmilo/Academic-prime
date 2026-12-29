@@ -7,12 +7,14 @@
 import type { VoxAuditEnv } from './env';
 import {
   DEFAULT_GEMINI_MODEL,
+  buildAuditCacheKeyParts,
   buildDeterministicMatchSummary,
   runGeminiEchoAudit,
   runGeminiMatchSummary,
   runGeminiShadowArenaAudit,
   runGeminiShadowCheck,
   runGeminiTurnAudit,
+  sanitizePromptField,
 } from './gemini';
 import echoClipsPrivateJson from './echoClipsPrivate.json';
 
@@ -595,17 +597,17 @@ export default {
     // Standard turn audit mode (<= 360 output tokens, deterministic overall & density caps)
     const role = String(form.get('role') || 'asker').trim().toLowerCase() === 'answerer' ? 'answerer' : 'asker';
     const topicId = String(form.get('topicId') || '').trim().slice(0, 80);
-    const topicTitle = String(form.get('topicTitle') || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+    const topicTitle = sanitizePromptField(form.get('topicTitle'), 120);
     const rawLadder = String(form.get('roomLadder') || '').trim().toLowerCase();
     const roomLadder: 'relaxed' | 'standard' | 'pro' | undefined =
       rawLadder === 'relaxed' || rawLadder === 'standard' || rawLadder === 'pro' ? rawLadder : undefined;
-    const topicDomain = String(form.get('topicDomain') || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40) || undefined;
+    const topicDomain = sanitizePromptField(form.get('topicDomain'), 40) || undefined;
     const rawCefr = String(form.get('topicCefr') || '').trim().toUpperCase();
     const topicCefr = /^(A2|B1|B2|C1)$/.test(rawCefr) ? rawCefr : undefined;
-    const topicAngle = String(form.get('topicAngle') || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80) || undefined;
-    const chResolvedWords = String(form.get('chResolvedWords') || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 64) || undefined;
-    const writtenText = String(form.get('writtenText') || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 320);
-    const questionContext = String(form.get('questionContext') || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 320);
+    const topicAngle = sanitizePromptField(form.get('topicAngle'), 80) || undefined;
+    const chResolvedWords = sanitizePromptField(form.get('chResolvedWords'), 64) || undefined;
+    const writtenText = sanitizePromptField(form.get('writtenText'), 320);
+    const questionContext = sanitizePromptField(form.get('questionContext'), 300);
     const wpm = Math.max(0, Math.min(350, Math.round(Number(form.get('wpm') || 0))));
     const activeSecRaw = form.get('activeSec');
     const longPausesRaw = form.get('longPauses');
@@ -657,26 +659,28 @@ export default {
         }
       : null;
 
-    const digest = await sha256Hex([
-      'v2:audit-v42',
-      engineTier,
-      role,
-      roomLadder || '',
-      topicDomain || '',
-      topicCefr || '',
-      topicId || topicTitle.toLowerCase(),
-      topicAngle || '',
-      writtenText.toLowerCase(),
-      questionContext.toLowerCase(),
-      chId,
-      chResolvedWords || '',
-      chLocalPass ? '1' : '0',
-      roomCode,
-      round,
-      audioBytes || new Uint8Array(0),
-    ]);
+    const digest = await sha256Hex(
+      buildAuditCacheKeyParts({
+        engineTier,
+        role,
+        roomLadder,
+        topicDomain,
+        topicCefr,
+        topicId,
+        topicTitle,
+        topicAngle,
+        writtenText,
+        questionContext,
+        chId,
+        chResolvedWords,
+        chLocalPass,
+        roomCode,
+        round,
+        audioBytes,
+      })
+    );
     const cache = caches.default;
-    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v42/audit/${digest}`, { method: 'GET' });
+    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v42_1/audit/${digest}`, { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
       const body = await cached.text();

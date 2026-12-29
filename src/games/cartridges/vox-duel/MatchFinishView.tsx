@@ -2,7 +2,7 @@
 // - Full avatarDeco skin parity (w-16 h-16 safe zones) matching RoundIntroView, RoundClashView & VoiceGlassDock
 // - Authentic 4-point GeminiStarIcon + tactile 2.5D safe-area footer CTAs (Rematch & Back to Arena)
 // - 3 flat white hairline sheets (#FFFFFF, 1px #E2E8F0, divide-x / divide-y — zero nested bordered boxes!)
-// - Decisive outcome header (Victory / Draw / {Name} Wins) + clean Ghost icon badge & deduped name
+// - Decisive outcome header (Victory / Draw / {Name} Wins) + clean neutral opponent label
 // - Unambiguous 3-column stat strip + richer academic Round Breakdown (Accuracy, WPM, Asker/Answerer scores)
 import React, { useMemo } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
@@ -12,7 +12,6 @@ import {
   Coins,
   Crown,
   Flame,
-  Ghost,
   Home,
   RotateCcw,
   Target,
@@ -34,7 +33,6 @@ function GeminiStarIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
 
 interface MatchFinishViewProps {
   isSolo: boolean;
-  isGhost?: boolean;
   challengeTotalTurns?: number;
   currentUserId: string;
   myParticipant: GameParticipant | null;
@@ -55,25 +53,20 @@ interface MatchFinishViewProps {
   onBackToArena: () => void;
 }
 
-function cleanOpponentDisplayName(rawName: string | undefined, isGhost: boolean): string {
-  const base = String(rawName || (isGhost ? 'Academy Ghost' : 'Friend'))
-    .replace(/\s*\(ghost\)\s*/gi, ' ')
+function cleanOpponentDisplayName(rawName: string | undefined): string {
+  const base = String(rawName || 'Friend')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!base) return isGhost ? 'Academy Ghost' : 'Friend';
-  if (isGhost && !/\bghost\b/i.test(base)) return `${base} Ghost`;
-  return base;
+  return base || 'Friend';
 }
 
 function cleanTopicLabel(rawTopic: string | undefined): string {
-  return String(rawTopic || 'Discussion')
-    .replace(/\s*\(vs\s+ghost\)\s*/gi, '')
-    .trim();
+  return String(rawTopic || 'Discussion').trim();
 }
 
 export function MatchFinishView({
   isSolo,
-  isGhost = false,
   challengeTotalTurns,
   currentUserId,
   myParticipant,
@@ -93,8 +86,7 @@ export function MatchFinishView({
   onBackToArena,
 }: MatchFinishViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
-  const isGhostMatch = isGhost || /\bghost\b/i.test(String(opponent?.displayName || ''));
-  const oppName = cleanOpponentDisplayName(opponent?.displayName, isGhostMatch);
+  const oppName = cleanOpponentDisplayName(opponent?.displayName);
 
   const isWin = !isSolo && myTotal > oppTotal;
   const isDraw = !isSolo && myTotal === oppTotal;
@@ -123,8 +115,7 @@ export function MatchFinishView({
   const computedChTotal =
     typeof challengeTotalTurns === 'number'
       ? Math.max(0, challengeTotalTurns)
-      : roundScores.filter((r) => Boolean(r.challengeId)).length *
-        (isSolo || isGhostMatch ? 2 : 1);
+      : roundScores.filter((r) => Boolean(r.challengeId)).length * (isSolo ? 2 : 1);
   const rawChCleared = roundScores.reduce(
     (sum, r) => sum + Math.max(0, Number(r.challengeClearedCount || 0)),
     0
@@ -132,7 +123,6 @@ export function MatchFinishView({
   const chCleared = computedChTotal > 0 ? Math.min(rawChCleared, computedChTotal) : 0;
 
   const oppAvatarUrl = opponent?.avatarUrl || opponent?.photoUrl;
-  const showGhostIconAvatar = isGhostMatch && !(oppAvatarUrl && oppAvatarUrl.trim());
   const myDeco = useMemo(
     () =>
       myParticipant
@@ -142,17 +132,15 @@ export function MatchFinishView({
   );
   const oppDeco = useMemo(
     () =>
-      opponent && !showGhostIconAvatar
+      opponent
         ? resolveEffectiveBundleAssets(opponent.profileCardTheme, opponent.cardSlots)?.avatarDeco
         : undefined,
-    [opponent, showGhostIconAvatar]
+    [opponent]
   );
   const anySkinned = Boolean(myDeco || oppDeco);
 
   const rulesLabel = isSolo
     ? `${totalRoundsCount}R · Solo · ${config.paceMode === 'blitz' ? 'Blitz' : 'Classic'}`
-    : isGhostMatch
-    ? `${totalRoundsCount}R · ${config.paceMode === 'blitz' ? 'Blitz' : 'Classic'}`
     : `${totalRoundsCount}R · ${config.roleMode === 'random' ? 'Random' : '1-by-1 Swap'} · ${
         config.paceMode === 'blitz' ? 'Blitz' : 'Classic'
       }`;
@@ -180,8 +168,6 @@ export function MatchFinishView({
               >
                 {isWin ? (
                   <Crown className="w-5 h-5" strokeWidth={1.8} />
-                ) : isGhostMatch && !isDraw ? (
-                  <Ghost className="w-5 h-5 text-[#0284C7]" strokeWidth={1.8} />
                 ) : (
                   <Trophy className="w-5 h-5" strokeWidth={1.8} />
                 )}
@@ -260,22 +246,16 @@ export function MatchFinishView({
                       anySkinned ? 'w-16 h-16' : 'w-14 h-14'
                     }`}
                   >
-                    {showGhostIconAvatar ? (
-                      <div className="w-11 h-11 rounded-full bg-[#EFF6FF] border border-[#DBEAFE] flex items-center justify-center text-[#0284C7] shrink-0">
-                        <Ghost className="w-5 h-5" strokeWidth={1.8} />
-                      </div>
-                    ) : (
-                      <PlayerAvatar
-                        userId={opponent?.userId || 'opponent'}
-                        displayName={oppName}
-                        avatarUrl={oppAvatarUrl}
-                        decorationUrl={oppDeco}
-                        isOnline={true}
-                        presenceStatus="in_room"
-                        size="md"
-                        showPresenceDot={false}
-                      />
-                    )}
+                    <PlayerAvatar
+                      userId={opponent?.userId || 'opponent'}
+                      displayName={oppName}
+                      avatarUrl={oppAvatarUrl}
+                      decorationUrl={oppDeco}
+                      isOnline={true}
+                      presenceStatus="in_room"
+                      size="md"
+                      showPresenceDot={false}
+                    />
                   </div>
                   <p className="text-[12.5px] font-black text-[#0F172A] truncate w-full mt-1">
                     {oppName}
@@ -400,19 +380,15 @@ export function MatchFinishView({
               <span>
                 {isSolo
                   ? `Solo Sessions: ${Math.max(1, profile?.soloSessions ?? 1)}`
-                  : isGhostMatch
-                  ? `Rounds Played: ${Math.max(1, profile?.roundsPlayed ?? 1)}`
                   : `Matches Played: ${Math.max(1, profile?.matchesPlayed ?? 1)}`}
               </span>
-              {!isSolo && !isGhostMatch ? (
+              {!isSolo ? (
                 <span className="inline-flex items-center gap-1 text-[#B45309] font-medium">
                   <Flame className="w-3.5 h-3.5" strokeWidth={1.9} />
                   <span>Streak: {profile?.winStreak ?? 0}</span>
                 </span>
               ) : (
-                <span className="text-[#94A3B8]">
-                  {isGhostMatch ? 'Sparring Mode' : 'Training Mode'}
-                </span>
+                <span className="text-[#94A3B8]">Training Mode</span>
               )}
             </div>
           </div>

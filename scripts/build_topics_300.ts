@@ -125,7 +125,7 @@ const BANK: Record<VoxDomainV2, Record<VoxLadderV2, readonly RawTopicTuple[]>> =
       ['customer-service', 'Customer Service', 'Polite human support vs. fast automated menus.', 'polite', 'helpful', 'service', 'wait', 'How do you usually react when...'],
       ['first-job', 'First Job Lessons', 'Part-time entry jobs vs. waiting for internships.', 'experience', 'practical', 'first', 'pay', 'What practical lesson did a first...'],
       ['office-dress', 'Office Dress Codes', 'Formal suits for respect vs. casual daily comfort.', 'comfort', 'formal', 'clothes', 'wear', 'Does dressing formally change how...'],
-      ['work-friends', 'Workplace Friends', 'Close friends at work vs. keeping clear boundaries.', 'friendly', 'boundary', 'friend', 'office', 'Should coworkers stay strictly formal or...'],
+      ['work-friends', 'Workplace Friends', 'Close friends at work vs. keeping clear boundaries.', 'rapport', 'boundary', 'friend', 'office', 'Should coworkers stay strictly formal or...'],
       ['morning-meetings', 'Team Meetings', 'Short daily stand-ups vs. long weekly meetings.', 'brief', 'update', 'meet', 'talk', 'When do workplace meetings feel truly...'],
       ['desk-setup', 'Workspace Setup', 'Minimal clean desks vs. cozy personalized spaces.', 'tidy', 'ergonomic', 'desk', 'chair', 'How does your workspace affect your...'],
     ],
@@ -420,7 +420,7 @@ const BANK: Record<VoxDomainV2, Record<VoxLadderV2, readonly RawTopicTuple[]>> =
       ['pets-animals', 'Pets & Animals', 'Raising pets in apartments vs. waiting for a garden.', 'companion', 'responsible', 'dog', 'cat', 'What responsibility surprises first-time pet...'],
       ['camping-nature', 'Camping Outdoors', 'Sleeping in a simple tent vs. cozy glamping cabins.', 'wilderness', 'comfort', 'tent', 'sleep', 'How much comfort are you willing...'],
       ['plastic-bans', 'Plastic Bag Bans', 'Charging for bags vs. redesigning factory packaging.', 'reusable', 'policy', 'plastic', 'bag', 'Do small bag fees truly reduce...'],
-      ['home-plants', 'Indoor Plants', 'Bringing greenery indoors vs. keeping rooms clutter-free.', 'greenery', 'nurture', 'plant', 'green', 'Why do indoor plants change how...'],
+      ['home-plants', 'Indoor Plants', 'Bringing greenery indoors vs. keeping rooms clutter-free.', 'nurture', 'calm', 'plant', 'green', 'Why do indoor plants change how...'],
       ['stargazing', 'Night Skies', 'Escaping city light pollution to see real stars.', 'horizon', 'wonder', 'star', 'dark', 'When was the last time you...'],
     ],
     standard: [
@@ -579,6 +579,14 @@ function compileAndValidate(): CompiledTopicNodeV2[] {
         if (tb1 === tb2) errors.push(`tabooWords duplicate (${id}): ${tb1}`);
         if (pw === tb1 || pw === tb2) errors.push(`powerWord collides with tabooWords (${id}): ${pw}`);
         if (hw2 === tb1 || hw2 === tb2) errors.push(`secondHelper collides with tabooWords (${id}): ${hw2}`);
+        for (const tb of [tb1, tb2]) {
+          if (tb.length >= 4 && (pw.startsWith(tb) || tb.startsWith(pw))) {
+            errors.push(`powerWord stem collides with taboo (${id}): ${pw} ~ ${tb}`);
+          }
+          if (tb.length >= 4 && (hw2.startsWith(tb) || tb.startsWith(hw2))) {
+            errors.push(`secondHelper stem collides with taboo (${id}): ${hw2} ~ ${tb}`);
+          }
+        }
 
         if (ladder === 'relaxed' && (beta < -0.7 || beta > -0.15)) errors.push(`Beta out of relaxed range (${id}): ${beta}`);
         if (ladder === 'standard' && (beta < -0.1 || beta > 0.35)) errors.push(`Beta out of standard range (${id}): ${beta}`);

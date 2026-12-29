@@ -124,6 +124,7 @@ export function GameStageShell({
   >([]);
   const [guestNeedsReconfirm, setGuestNeedsReconfirm] = useState(false);
   const [soloPracticeActive, setSoloPracticeActive] = useState(false);
+  const [writeKeyboardOpen, setWriteKeyboardOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lastConfigVersionRef = useRef<number>(Math.max(1, Number(initialRoom.config?.configVersion || 1)));
   const lastSeenConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
@@ -205,6 +206,15 @@ export function GameStageShell({
     };
     window.addEventListener('pa_stage_scroll_top', onStageScrollTop);
     return () => window.removeEventListener('pa_stage_scroll_top', onStageScrollTop);
+  }, []);
+
+  useEffect(() => {
+    const onWriteKb = (ev: Event) => {
+      const compact = Boolean((ev as CustomEvent<{ compact?: boolean }>).detail?.compact);
+      setWriteKeyboardOpen(compact);
+    };
+    window.addEventListener('pa_vox_write_keyboard', onWriteKb);
+    return () => window.removeEventListener('pa_vox_write_keyboard', onWriteKb);
   }, []);
 
   useEffect(() => {
@@ -985,8 +995,8 @@ export function GameStageShell({
         </div>
       </div>
 
-      {/* Persistent Continuous Minimal Liquid Glass Voice Pill (hidden in Solo & EchoArena to prevent 4-way WebRTC heat/echo) */}
-      {!isSoloPractice && room.gameId !== 'echo-arena' && (
+      {/* Persistent Continuous Minimal Liquid Glass Voice Pill (hidden in Solo, EchoArena, or while mobile keyboard is open in write stage) */}
+      {!isSoloPractice && room.gameId !== 'echo-arena' && !writeKeyboardOpen && (
         <VoiceGlassDock
           peerNames={peerNames}
           currentUserId={currentUser.telegramId}

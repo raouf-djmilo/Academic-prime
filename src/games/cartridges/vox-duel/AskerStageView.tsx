@@ -164,6 +164,16 @@ export function AskerStageView({
     };
   }, []);
 
+  // Hide bottom Voice Dock only while keyboard is open during Asker writing (keeps WebRTC call live)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const compact = phase === 'ASKER_WRITE' && keyboardOpen;
+    window.dispatchEvent(new CustomEvent('pa_vox_write_keyboard', { detail: { compact } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent('pa_vox_write_keyboard', { detail: { compact: false } }));
+    };
+  }, [phase, keyboardOpen]);
+
   const oppShortLabel = useMemo(() => {
     const raw = (scoreboard?.oppLabel || opponentName || 'Opp').trim().split(/\s+/)[0] || 'Opp';
     return raw.length > 8 ? `${raw.slice(0, 7)}...` : raw;

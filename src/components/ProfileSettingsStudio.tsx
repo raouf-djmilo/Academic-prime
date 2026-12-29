@@ -1,13 +1,10 @@
-// Light Liquid Glass Theme Shop (Revision 30.4 — R2 Assets + Mix & Match)
-// - 100% aligned with Light Liquid Glass app identity (zero heavy dark shop box!)
-// - Zero bundled images in dist/ — all theme art loads from Cloudflare R2 immutable Edge Cache
-// - All themes Free Launch right now (Telegram Stars pricing structure ready for future launch)
-// - Clean All | Themes | Skins | Mix filter tabs (independent 3-Slot Mix & Match!)
-// - Keeps tilted -4deg Card Skins showcase tiles with user's REAL avatar
+// Profile Settings Studio (v42.0 — Clean Identity Control + Owned Skins Equip Only)
+// - Full Theme Shop moved to dedicated Shop -> Skins tab (ThemeShopPanel mode='shop')
+// - Keeps Bot Away DMs, Equipped Look / Owned Skins (w/ "Get More in Shop"), and Account Data Backup
+// - No blur filters, zero emojis
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
-  Check,
   ChevronDown,
   ChevronUp,
   Download,
@@ -16,24 +13,15 @@ import {
   Trash2,
 } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
-import {
-  ART_BUNDLE_THEMES,
-  CARD_THEMES,
-  isDarkTheme,
-  resolveEffectiveBundleAssets,
-  type CardSlotsConfig,
-  type CardThemeSpec,
-  type UserCustomizationState,
-} from '../games/core/cardThemes';
+import type { UserCustomizationState } from '../games/core/cardThemes';
 import { requestTelegramWriteAccess } from '../games/core/inviteClient';
 import {
-  equipCardCustomization,
   getUserCustomization,
   readUserCustomizationCache,
   saveNotificationPrefs,
 } from '../games/core/roomClient';
 import type { UserProgressState } from '../types/ielts';
-import { BundleInspectorSheet } from './BundleInspectorSheet';
+import { ThemeShopPanel } from './ThemeShopPanel';
 
 interface ProfileSettingsStudioProps {
   user: UserProgressState;
@@ -41,53 +29,11 @@ interface ProfileSettingsStudioProps {
   arcadeXp?: number;
   appVersionLabel: string;
   onCoinsChange?: (nextCoins: number) => void;
+  onOpenShopSkins?: () => void;
   onSyncNow: () => Promise<boolean>;
   onExportDownload: () => Promise<void>;
   onCopyExportJson: () => Promise<void>;
   onResetProgress: () => Promise<boolean>;
-}
-
-const RARITY_STYLES: Record<CardThemeSpec['rarity'], { label: string; className: string }> = {
-  starter: { label: 'Starter', className: 'bg-[#F0F9FF] text-[#0369A1] border-[#BAE6FD]' },
-  rare: { label: 'Rare', className: 'bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE]' },
-  epic: { label: 'Epic', className: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]' },
-  legendary: { label: 'Legendary', className: 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]' },
-};
-
-function getInitials(name: string): string {
-  const parts = String(name || 'P').trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return String(name || 'P').slice(0, 2).toUpperCase();
-}
-
-function getShowcasePatternStyle(theme: CardThemeSpec): React.CSSProperties {
-  const c = theme.palette.accentPrimary;
-  const c2 = theme.palette.accentSecondary;
-  if (theme.pattern === 'grid') {
-    return {
-      backgroundImage: `linear-gradient(${c}22 1px, transparent 1px), linear-gradient(90deg, ${c}22 1px, transparent 1px)`,
-      backgroundSize: '18px 18px',
-    };
-  }
-  if (theme.pattern === 'aurora') {
-    return {
-      backgroundImage: `radial-gradient(circle at 18% 18%, ${c}44 0%, transparent 50%), radial-gradient(circle at 86% 86%, ${c2}3d 0%, transparent 52%)`,
-    };
-  }
-  if (theme.pattern === 'diagonal_waves') {
-    return {
-      backgroundImage: `repeating-linear-gradient(-25deg, transparent 0 12px, ${c}1e 12px 15px)`,
-    };
-  }
-  if (theme.pattern === 'hex_mesh') {
-    return {
-      backgroundImage: `radial-gradient(circle at 15% 22%, ${c2}4a 0%, transparent 46%), radial-gradient(circle at 84% 78%, ${c}44 0%, transparent 48%)`,
-    };
-  }
-  return {
-    backgroundImage: `radial-gradient(${c}35 1.2px, transparent 1.2px)`,
-    backgroundSize: '12px 12px',
-  };
 }
 
 export function ProfileSettingsStudio({
@@ -95,6 +41,7 @@ export function ProfileSettingsStudio({
   coins: coinsProp,
   arcadeXp,
   onCoinsChange,
+  onOpenShopSkins,
   onSyncNow,
   onExportDownload,
   onCopyExportJson,
@@ -107,15 +54,7 @@ export function ProfileSettingsStudio({
       coins: typeof coinsProp === 'number' && coinsProp > cached.coins ? coinsProp : cached.coins,
     };
   });
-  const [shopFilter, setShopFilter] = useState<'all' | 'themes' | 'skins' | 'mix'>('all');
-  const [inspectTheme, setInspectTheme] = useState<CardThemeSpec | null>(null);
-  const [selectedFrameId, setSelectedFrameId] = useState<string>(
-    () => readUserCustomizationCache().avatarFrame || 'clean_ring'
-  );
-  const [busy, setBusy] = useState(false);
-  const [avatarBroken, setAvatarBroken] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'sky' | 'emerald' | 'rose' } | null>(null);
-
   const [dataOpen, setDataOpen] = useState(false);
   const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'done' | 'offline'>('idle');
   const [resetStep, setResetStep] = useState<0 | 1 | 2>(0);
@@ -131,47 +70,14 @@ export function ProfileSettingsStudio({
     getUserCustomization()
       .then((res) => {
         if (cancelled) return;
-        const next = res.customization;
-        setState(next);
-        setSelectedFrameId(next.avatarFrame);
-        onCoinsChange?.(next.coins);
+        setState(res.customization);
+        onCoinsChange?.(res.customization.coins);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    setAvatarBroken(false);
-  }, [user.photoUrl]);
-
-  const effectiveCoins =
-    typeof coinsProp === 'number' && state.coins === 0 ? coinsProp : state.coins;
-  const featuredThemes = useMemo(() => CARD_THEMES.filter((t) => t.hasArtBundle), []);
-  const skinThemes = useMemo(() => CARD_THEMES.filter((t) => !t.hasArtBundle), []);
-  const showThemes = shopFilter === 'all' || shopFilter === 'themes';
-  const showSkins = shopFilter === 'all' || shopFilter === 'skins';
-  const showMix = shopFilter === 'mix';
-  const mixedAssets = useMemo(
-    () => resolveEffectiveBundleAssets(state.profileCardTheme, state.cardSlots),
-    [state.profileCardTheme, state.cardSlots]
-  );
-  const handleSelectSlot = async (slot: keyof CardSlotsConfig, value: string) => {
-    haptics.select();
-    const nextSlots: CardSlotsConfig = {
-      ...state.cardSlots,
-      [slot]: value,
-    };
-    const res = await equipCardCustomization({ cardSlots: nextSlots });
-    setState(res.customization);
-    if (res.ok) {
-      showNotice('Custom mix saved.', 'emerald');
-    } else {
-      showNotice(res.error || 'Could not save mix.', 'rose');
-    }
-  };
-  const showPhoto = Boolean(user.photoUrl && !avatarBroken);
 
   const dmStatus = useMemo(() => {
     if (!state.botDmEnabled) {
@@ -246,33 +152,6 @@ export function ProfileSettingsStudio({
     setState(res.customization);
   };
 
-  const handleApplyTheme = async (theme: CardThemeSpec, target: 'both' | 'profile' | 'room') => {
-    if (busy) return;
-    haptics.tap('medium');
-    setBusy(true);
-    try {
-      const frameToApply = theme.hasArtBundle ? theme.avatarFrame : selectedFrameId;
-      const patch =
-        target === 'both'
-          ? { profileCardTheme: theme.id, roomCardTheme: theme.id, avatarFrame: frameToApply }
-          : target === 'profile'
-          ? { profileCardTheme: theme.id, avatarFrame: frameToApply }
-          : { roomCardTheme: theme.id, avatarFrame: frameToApply };
-
-      const eqRes = await equipCardCustomization(patch);
-      setState(eqRes.customization);
-      if (eqRes.ok) {
-        setSelectedFrameId(frameToApply);
-        haptics.success();
-        showNotice(`Applied ${theme.name}.`, 'emerald');
-      } else {
-        showNotice(eqRes.error || 'Could not apply theme.', 'rose');
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSyncNow = async () => {
     haptics.tap('light');
     setSyncState('syncing');
@@ -293,15 +172,22 @@ export function ProfileSettingsStudio({
 
   return (
     <div className="space-y-3.5 pb-32">
-      {/* ================= CARD 1: BOT NOTIFICATIONS (AWAY DMs) ================= */}
-      <section
-        className="tactile-25d rounded-3xl bg-white p-4 space-y-3"
-        style={{ ['--lip-color' as string]: '#CBD5E1' }}
-      >
+      {/* Owned Skins & Equipped Look Only (Full Theme Shop lives in Shop -> Skins) */}
+      <ThemeShopPanel
+        mode="owned"
+        user={user}
+        coins={coinsProp}
+        arcadeXp={arcadeXp}
+        onCoinsChange={onCoinsChange}
+        onOpenShopSkins={onOpenShopSkins}
+      />
+
+      {/* Bot Notifications (Away DMs) */}
+      <section className="rounded-3xl bg-white border border-slate-200 p-4 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] flex items-center justify-center text-[#0284C7] shrink-0">
-              <Bell className="w-4 h-4" strokeWidth={2.3} />
+              <Bell className="w-4 h-4" strokeWidth={2.2} />
             </div>
             <div className="min-w-0">
               <p className="eyebrow-track text-[#0284C7]">BOT NOTIFICATIONS</p>
@@ -390,354 +276,6 @@ export function ProfileSettingsStudio({
             );
           })}
         </div>
-      </section>
-
-      {/* ================= CARD 2: THEME SHOP (LIGHT LIQUID GLASS) ================= */}
-      <section
-        className="tactile-25d rounded-3xl bg-white/95 backdrop-blur-xl border border-slate-900/[0.06] p-4 space-y-3.5"
-        style={{ ['--lip-color' as string]: '#CBD5E1' }}
-      >
-        <div className="flex items-end justify-between gap-2">
-          <div>
-            <h2 className="text-[19px] font-black text-[#0F172A] tracking-tight leading-none">
-              Theme Shop
-            </h2>
-            <p className="text-[11px] font-semibold text-[#64748B] mt-1">
-              Themes &amp; Card Skins
-            </p>
-          </div>
-          <span className="px-2.5 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[10px] font-black">
-            All Free Now
-          </span>
-        </div>
-
-        {/* Light Liquid Glass Filter Tabs */}
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-[#F1F5F9] border border-[#E2E8F0]">
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'themes', label: 'Themes' },
-              { id: 'skins', label: 'Skins' },
-              { id: 'mix', label: 'Mix' },
-            ] as const
-          ).map((f) => {
-            const active = shopFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  haptics.select();
-                  setShopFilter(f.id);
-                }}
-                className={`h-7 rounded-xl text-[11px] font-black transition-all ${
-                  active
-                    ? 'bg-white text-[#0284C7] shadow-sm border border-[#BAE6FD]'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
-                }`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Featured Themes (Artwork Stage stays rich dark inside light card frame) */}
-        {showThemes && (
-          <div className="space-y-2.5">
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B]">
-              Featured Themes
-            </p>
-            {featuredThemes.map((bundle) => {
-              const equipped =
-                state.profileCardTheme === bundle.id || state.roomCardTheme === bundle.id;
-              return (
-                <button
-                  key={bundle.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.tap('light');
-                    setInspectTheme(bundle);
-                  }}
-                  className={`w-full rounded-2xl overflow-hidden text-left border transition-transform active:scale-[0.985] shadow-[0_8px_22px_rgba(15,23,42,0.10)] ${
-                    equipped ? 'border-[#0EA5E9] ring-2 ring-[#0EA5E9]/20' : 'border-[#E2E8F0]'
-                  }`}
-                >
-                  <div className="relative aspect-[52/31] w-full overflow-hidden bg-[#14161E]">
-                    {bundle.assets?.bundleThumb && (
-                      <img
-                        src={bundle.assets.bundleThumb}
-                        alt={bundle.name}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/35 to-transparent" />
-
-                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                      {bundle.isLimited && (
-                        <span className="px-2 py-0.5 rounded-full bg-white text-[#0F172A] text-[9px] font-black uppercase tracking-wider shadow">
-                          Limited
-                        </span>
-                      )}
-                    </div>
-
-                    {equipped && (
-                      <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-[#10B981] text-white text-[9px] font-black inline-flex items-center gap-0.5 shadow">
-                        <Check className="w-3 h-3" strokeWidth={3} />
-                        Equipped
-                      </span>
-                    )}
-
-                    <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-[16px] font-black text-white leading-tight truncate drop-shadow">
-                          {bundle.name}
-                        </p>
-                        <p className="text-[10.5px] font-semibold text-white/80 mt-0.5">
-                          Avatar Frame · Profile Banner · Share Cards
-                        </p>
-                      </div>
-                      {!equipped && (
-                        <span className="px-2.5 py-1 rounded-xl bg-white/95 text-[#047857] text-[10.5px] font-black shrink-0 shadow">
-                          Free
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Light Liquid Glass Showcase Tiles w/ tilted -4deg Mini Card Mockups */}
-        {showSkins && (
-          <div className="space-y-2 pt-0.5">
-            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B]">
-              Card Skins
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              {skinThemes.map((theme) => {
-                const equipped =
-                  state.profileCardTheme === theme.id || state.roomCardTheme === theme.id;
-                const dark = isDarkTheme(theme);
-                const rarity = RARITY_STYLES[theme.rarity];
-                return (
-                  <button
-                    key={theme.id}
-                    type="button"
-                    onClick={() => {
-                      haptics.select();
-                      setInspectTheme(theme);
-                    }}
-                    className={`rounded-2xl overflow-hidden text-left border transition-all active:scale-[0.975] bg-white ${
-                      equipped
-                        ? 'border-[#0EA5E9] ring-2 ring-[#0EA5E9]/20 shadow-[0_6px_18px_rgba(14,165,233,0.14)]'
-                        : 'border-[#E2E8F0] hover:border-[#CBD5E1] shadow-[0_4px_12px_rgba(15,23,42,0.04)]'
-                    }`}
-                  >
-                    <div
-                      className="relative h-[86px] w-full overflow-hidden flex items-center justify-center p-2.5"
-                      style={{
-                        background: `linear-gradient(135deg, ${theme.palette.bgGradient[0]}, ${theme.palette.bgGradient[1]}, ${theme.palette.bgGradient[2]})`,
-                      }}
-                    >
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 pointer-events-none"
-                        style={getShowcasePatternStyle(theme)}
-                      />
-
-                      <div
-                        className="relative w-[108px] h-[54px] rounded-xl border px-2 py-1.5 flex items-center gap-1.5 shadow-[0_8px_18px_rgba(0,0,0,0.22)]"
-                        style={{
-                          transform: 'rotate(-4deg)',
-                          backgroundColor: theme.palette.cardSurface,
-                          borderColor: theme.palette.borderGlow,
-                        }}
-                      >
-                        <div
-                          className="w-7 h-7 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-[9px] font-black"
-                          style={{
-                            border: `2px solid ${theme.palette.accentPrimary}`,
-                            boxShadow: `0 0 10px ${theme.palette.borderGlow}80`,
-                            backgroundColor: theme.palette.accentPrimary,
-                            color: dark ? '#0B1020' : '#FFFFFF',
-                          }}
-                        >
-                          {showPhoto ? (
-                            <img
-                              src={user.photoUrl}
-                              alt={user.displayName}
-                              className="w-full h-full object-cover"
-                              onError={() => setAvatarBroken(true)}
-                            />
-                          ) : (
-                            getInitials(user.displayName)
-                          )}
-                        </div>
-                        <div className="flex-1 space-y-1 min-w-0">
-                          <div
-                            className="h-1.5 rounded-full w-4/5"
-                            style={{ backgroundColor: theme.palette.textPrimary, opacity: 0.78 }}
-                          />
-                          <div
-                            className="h-1 rounded-full w-3/5"
-                            style={{ backgroundColor: theme.palette.accentPrimary, opacity: 0.65 }}
-                          />
-                        </div>
-                      </div>
-
-                      {equipped && (
-                        <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#10B981] text-white flex items-center justify-center shadow">
-                          <Check className="w-3 h-3" strokeWidth={3} />
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="px-2.5 py-2 space-y-1.5 bg-[#F8FAFC]/80">
-                      <p className="text-[11.5px] font-black text-[#0F172A] truncate leading-tight">
-                        {theme.name}
-                      </p>
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md border text-[8.5px] font-black leading-none ${rarity.className}`}
-                        >
-                          {rarity.label}
-                        </span>
-                        <span
-                          className={`text-[9.5px] font-black ${
-                            equipped ? 'text-[#059669]' : 'text-[#0284C7]'
-                          }`}
-                        >
-                          {equipped ? 'Equipped' : 'Free'}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Independent 3-Slot Mix & Match Composer (Avatar Frame · Profile Banner · Card Effect) */}
-        {showMix && (
-          <div className="space-y-3 pt-1">
-            {/* Live Mixed Preview */}
-            <div className="relative rounded-2xl bg-[#110B20] p-3 pt-8 overflow-visible shadow-[0_10px_26px_rgba(15,23,42,0.18)]">
-              {mixedAssets.cardBackdrop && (
-                <img
-                  src={mixedAssets.cardBackdrop}
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover rounded-2xl opacity-75 pointer-events-none"
-                />
-              )}
-              {mixedAssets.cardCrown && (
-                <img
-                  src={mixedAssets.cardCrown}
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute left-1/2 -translate-x-1/2 -top-3.5 w-[98%] max-w-none h-auto pointer-events-none z-20"
-                  style={{ filter: 'drop-shadow(0 6px 12px rgba(0,0,0,0.65))' }}
-                />
-              )}
-              <div className="relative z-10 rounded-xl bg-[#130D24]/92 overflow-hidden p-3 flex items-center gap-3">
-                {mixedAssets.nameplate && (
-                  <img
-                    src={mixedAssets.nameplate}
-                    alt=""
-                    aria-hidden="true"
-                    className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
-                    style={{
-                      WebkitMaskImage:
-                        'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.5) 20%, black 48%, black 76%, rgba(0,0,0,0.35) 100%)',
-                      maskImage:
-                        'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.5) 20%, black 48%, black 76%, rgba(0,0,0,0.35) 100%)',
-                    }}
-                  />
-                )}
-                <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
-                  <div className="w-10 h-10 rounded-full overflow-hidden bg-[#1E293B] flex items-center justify-center text-white font-black text-xs">
-                    {showPhoto ? (
-                      <img
-                        src={user.photoUrl || ''}
-                        alt={user.displayName}
-                        className="w-full h-full object-cover"
-                        onError={() => setAvatarBroken(true)}
-                      />
-                    ) : (
-                      <span>{getInitials(user.displayName)}</span>
-                    )}
-                  </div>
-                  {mixedAssets.avatarDeco && (
-                    <img
-                      src={mixedAssets.avatarDeco}
-                      alt=""
-                      aria-hidden="true"
-                      className="absolute inset-0 w-full h-full object-contain pointer-events-none scale-[1.22]"
-                    />
-                  )}
-                </div>
-                <div className="relative z-10 min-w-0 flex-1">
-                  <p className="text-[13.5px] font-black text-white truncate">{user.displayName}</p>
-                  <p className="text-[10.5px] font-bold text-[#CBD5E1] truncate">
-                    Live Mix &amp; Match Preview
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* 3 Independent Slot Pickers */}
-            {(
-              [
-                { key: 'avatarDeco', label: 'Avatar Frame' },
-                { key: 'nameplate', label: 'Profile Banner' },
-                { key: 'cardCrown', label: 'Card Effect' },
-              ] as const
-            ).map((slotDef) => {
-              const currentVal = state.cardSlots[slotDef.key] || 'none';
-              return (
-                <div key={slotDef.key} className="space-y-1.5">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] px-0.5">
-                    {slotDef.label}
-                  </p>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSlot(slotDef.key, 'none')}
-                      className={`h-8 rounded-xl border text-[10.5px] font-black transition-all ${
-                        currentVal === 'none'
-                          ? 'bg-[#E0F2FE] border-[#7DD3FC] text-[#0369A1]'
-                          : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B]'
-                      }`}
-                    >
-                      None
-                    </button>
-                    {ART_BUNDLE_THEMES.map((t) => {
-                      const active = currentVal === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => handleSelectSlot(slotDef.key, t.id)}
-                          className={`h-8 px-1.5 rounded-xl border text-[10px] font-black truncate transition-all ${
-                            active
-                              ? 'bg-[#E0F2FE] border-[#0EA5E9] text-[#0369A1] shadow-sm'
-                              : 'bg-white border-[#E2E8F0] text-[#334155]'
-                          }`}
-                        >
-                          {t.name.split(' ').slice(0, 2).join(' ')}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
 
         {notice && (
           <p
@@ -754,7 +292,7 @@ export function ProfileSettingsStudio({
         )}
       </section>
 
-      {/* ================= CLEAN COLLAPSIBLE ACCOUNT & DATA BACKUP ================= */}
+      {/* Clean Collapsible Account & Data Backup */}
       <section className="rounded-2xl bg-white border border-[#E2E8F0] px-3.5 py-2.5">
         <button
           type="button"
@@ -860,23 +398,6 @@ export function ProfileSettingsStudio({
           </div>
         )}
       </section>
-
-      {inspectTheme && (
-        <BundleInspectorSheet
-          theme={inspectTheme}
-          user={user}
-          coins={effectiveCoins}
-          arcadeXp={arcadeXp}
-          equippedProfile={state.profileCardTheme === inspectTheme.id}
-          equippedRoom={state.roomCardTheme === inspectTheme.id}
-          selectedFrameId={selectedFrameId}
-          busy={busy}
-          onSelectFrame={setSelectedFrameId}
-          onApply={handleApplyTheme}
-          onClose={() => setInspectTheme(null)}
-          onNotice={showNotice}
-        />
-      )}
     </div>
   );
 }

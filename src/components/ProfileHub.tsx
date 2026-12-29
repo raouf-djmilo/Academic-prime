@@ -38,6 +38,7 @@ interface ProfileHubProps {
   autoExpandRadar?: boolean;
   onRadarAutoExpanded?: () => void;
   onCoinsChange?: (nextCoins: number) => void;
+  onOpenShopSkins?: () => void;
   onUpdateSettings?: (patch: Partial<UserProgressState>) => void;
   onUpdatePrefs?: (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => void;
   onSyncNow: () => Promise<boolean>;
@@ -78,6 +79,7 @@ export function ProfileHub({
   autoExpandRadar = false,
   onRadarAutoExpanded,
   onCoinsChange,
+  onOpenShopSkins,
   onSyncNow,
   onResetProgress,
   onPracticeListeningTrap,
@@ -502,6 +504,7 @@ export function ProfileHub({
           arcadeXp={arcadeXp}
           appVersionLabel={APP_VERSION_LABEL}
           onCoinsChange={onCoinsChange}
+          onOpenShopSkins={onOpenShopSkins}
           onSyncNow={onSyncNow}
           onExportDownload={handleExportDownload}
           onCopyExportJson={handleCopyExportJson}

@@ -86,7 +86,9 @@ import type { FriendRequestItem, GameInvite, GameRoomRecord } from './games/core
 import { isTelegramServerlessLive } from './services/tgServerless';
 import { InviteGlassModal } from './games/ui/InviteGlassModal';
 import { StreakSheet } from './components/StreakSheet';
+import { EarnTicketsSheet } from './components/EarnTicketsSheet';
 import { TicketShopSheet } from './components/TicketShopSheet';
+import type { ShopSection } from './components/ShopView';
 import {
   fetchTicketWallet,
   readTicketWalletCache,
@@ -105,6 +107,9 @@ const VocabSrs = lazy(() =>
 );
 const ProfileHub = lazy(() =>
   import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
+);
+const ShopView = lazy(() =>
+  import('./components/ShopView').then((m) => ({ default: m.ShopView }))
 );
 
 export default function App() {
@@ -131,6 +136,12 @@ export default function App() {
   const [confettiBurst, setConfettiBurst] = useState(false);
   const [streakOpen, setStreakOpen] = useState(false);
   const [ticketShopOpen, setTicketShopOpen] = useState(false);
+  const [earnTicketsOpen, setEarnTicketsOpen] = useState(false);
+  const [shopSection, setShopSection] = useState<ShopSection>('tickets');
+  const openShop = (section: ShopSection) => {
+    setShopSection(section);
+    setActiveTab('shop');
+  };
   const [ticketWalletState, setTicketWalletState] = useState<TicketWalletState>(() =>
     readTicketWalletCache()
   );
@@ -724,6 +735,9 @@ export default function App() {
           onOpenStreak={() => setStreakOpen(true)}
           onOpenArena={() => setActiveTab('games')}
           onOpenTicketShop={() => setTicketShopOpen(true)}
+          onOpenEarnTickets={() => setEarnTicketsOpen(true)}
+          onOpenShopTickets={() => openShop('tickets')}
+          onOpenShopSkins={() => openShop('skins')}
         />
       )}
 
@@ -773,6 +787,25 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'shop' && (
+          <LazyErrorBoundary>
+            <Suspense fallback={<LazyLoadingFallback />}>
+              <ShopView
+                user={user}
+                section={shopSection}
+                onSelectSection={setShopSection}
+                coins={gameHudStats.coins}
+                arcadeXp={gameHudStats.arcadeXp}
+                walletState={ticketWalletState}
+                onWalletUpdated={setTicketWalletState}
+                onCoinsChange={(nextCoins) =>
+                  setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
+                }
+              />
+            </Suspense>
+          </LazyErrorBoundary>
+        )}
+
         {activeTab === 'vocab' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
@@ -799,6 +832,7 @@ export default function App() {
                 onCoinsChange={(nextCoins) =>
                   setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
                 }
+                onOpenShopSkins={() => openShop('skins')}
                 autoExpandRadar={autoExpandRadar}
                 onRadarAutoExpanded={() => setAutoExpandRadar(false)}
                 onUpdateSettings={(patch) => setUser((prev) => ({ ...prev, ...patch }))}
@@ -921,6 +955,16 @@ export default function App() {
           }
         />
       )}
+
+      <EarnTicketsSheet
+        isOpen={earnTicketsOpen}
+        userId={user.telegramUserId || 'local-learner'}
+        streakDays={user.streakDays}
+        streakFrozen={isStreakProtectedByFreeze(user)}
+        walletState={ticketWalletState}
+        onWalletUpdated={setTicketWalletState}
+        onClose={() => setEarnTicketsOpen(false)}
+      />
 
       <TicketShopSheet
         isOpen={ticketShopOpen}

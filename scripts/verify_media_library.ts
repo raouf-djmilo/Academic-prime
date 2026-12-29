@@ -7,10 +7,12 @@ import path from 'node:path';
 import {
   buildOfflineSampleIndex,
   computeSha256_8,
+  isEphemeralSignedUrl,
   parseRssFeedXml,
   parseYouTubeAtomXml,
   probeAudioUrl,
   stripHtmlAndTruncate,
+  upgradePodcastEnclosureToHttps,
   validateSafeHttpsUrl,
   MAX_SUMMARY_CHARS,
 } from './build_media_index.mjs';
@@ -143,6 +145,51 @@ async function main() {
     throw new Error('must not fetch http');
   });
   assert.equal(resHttp.ok, false, 'http URL must fail before fetch');
+
+  // 4b. Expanded 400/406 Range fallback, BBC /proto/http/ -> /proto/https/, ephemeral signed URL preservation, YT link fallback
+  const res406 = await probeAudioUrl('https://cdn.example.com/c.mp3', async (_url: URL | RequestInfo, init?: RequestInit) => {
+    if (init?.method === 'HEAD') return { ok: false, status: 406, url: 'https://cdn.example.com/c.mp3', headers: new Headers() } as Response;
+    return { ok: true, status: 206, url: 'https://dcs.example.com/c.mp3?Expires=123456&Signature=abc', headers: new Headers() } as Response;
+  });
+  assert.equal(res406.ok, true, '406 HEAD must fall back to GET Range');
+  assert.equal(res406.method, 'GET_RANGE');
+  assert.equal(
+    res406.stableUrl,
+    'https://cdn.example.com/c.mp3',
+    'ephemeral signed CDN redirect must NOT replace canonical stable URL'
+  );
+  const longSignedRedirect = `https://bbc.pdn.tritondigital.com/v1/variant/ep.mp3?Expires=123456&Signature=${'a'.repeat(1650)}`;
+  const resLongSigned = await probeAudioUrl('https://open.live.bbc.co.uk/mediaselector/6/redir/proto/https/vpid/p0pvfnw7.mp3', async () => {
+    return { ok: true, status: 200, url: longSignedRedirect, headers: new Headers() } as Response;
+  });
+  assert.equal(resLongSigned.ok, true, '>1200-char signed HTTPS redirect must be accepted during probe');
+  assert.equal(
+    resLongSigned.stableUrl,
+    'https://open.live.bbc.co.uk/mediaselector/6/redir/proto/https/vpid/p0pvfnw7.mp3',
+    'stored URL must stay the short canonical redirect URL'
+  );
+  assert.equal(isEphemeralSignedUrl('https://cdn.example.com/a.mp3?timetoken=999'), true);
+  assert.equal(isEphemeralSignedUrl('https://sphinx.acast.com/media.mp3'), false);
+  assert.equal(
+    upgradePodcastEnclosureToHttps('http://open.live.bbc.co.uk/mediaselector/6/redir/proto/http/vpid/p0pvfnw7.mp3'),
+    'https://open.live.bbc.co.uk/mediaselector/6/redir/proto/https/vpid/p0pvfnw7.mp3'
+  );
+  assert.equal(upgradePodcastEnclosureToHttps('http://127.0.0.1/local.mp3'), null, 'SSRF still blocked after HTTPS upgrade');
+  const bbcUpgraded = parseRssFeedXml(
+    sampleRss.replace('http://insecure.example.com/ep1.mp3', 'http://open.live.bbc.co.uk/mediaselector/6/redir/proto/http/vpid/p0pvfnw7.mp3'),
+    { id: 'bbc-test', title: 'BBC Test', publisher: 'BBC', sourceUrl: 'https://www.bbc.co.uk' },
+    12,
+    { allowHttpsUpgrade: true }
+  );
+  assert.equal(bbcUpgraded.episodes.length, 2);
+  assert.equal(bbcUpgraded.episodes[0].directAudioUrl.startsWith('https://open.live.bbc.co.uk/'), true);
+  const atomLinkFallback = parseYouTubeAtomXml(
+    '<feed><entry><link rel="alternate" href="https://www.youtube.com/watch?v=M7lc1UVf-VE"/><title>Fallback</title></entry></feed>',
+    { id: 'yt-fb', title: 'YT FB', publisher: 'BBC', sourceUrl: 'https://www.youtube.com' },
+    12
+  );
+  assert.equal(atomLinkFallback.videos.length, 1);
+  assert.equal(atomLinkFallback.videos[0].videoId, 'M7lc1UVf-VE');
 
   // 5. Offline sample index sha256_8, size bound & client sanitization
   const sample = buildOfflineSampleIndex('2026-12-29T00:00:00.000Z');

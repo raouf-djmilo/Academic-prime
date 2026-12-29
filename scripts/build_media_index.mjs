@@ -16,9 +16,16 @@ export const MEDIA_INDEX_SCHEMA_VERSION = 1;
 export const DEFAULT_MAX_ITEMS_PER_SOURCE = 12;
 export const HARD_MAX_ITEMS_PER_SOURCE = 15;
 export const MAX_SUMMARY_CHARS = 280;
-export const MAX_FEED_BYTES = 4 * 1024 * 1024;
-export const DEFAULT_TIMEOUT_MS = 7000;
+export const MAX_FEED_BYTES = 12 * 1024 * 1024;
+export const RSS_PREFIX_BYTES = 1536 * 1024; // 1.5 MB prefix captures latest ~100+ items on giant feeds (e.g. TED 8.8 MB)
+export const DEFAULT_TIMEOUT_MS = 12000;
+// Standard mobile WebView UA (without "compatible;" bot token) so BBC mediaselector returns HTTPS redirects matching real phones
+const INDEXER_USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36';
 const YOUTUBE_VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+const RANGE_FALLBACK_STATUSES = new Set([400, 403, 405, 406, 501]);
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const EPHEMERAL_URL_PARAM_RE = /(?:^|[?&])(Expires|Signature|Key-Pair-Id|timetoken|hdnea|X-Amz-Signature|Policy)=/i;
 
 // Official curated English learning sources (zero unofficial scraping)
 export const CURATED_PODCAST_SOURCES = [
@@ -76,13 +83,13 @@ export const CURATED_YOUTUBE_PLAYLISTS = [
     sourceUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt',
   },
   {
-    id: 'bbc-pronunciation-playlist',
-    title: 'English Pronunciation Workshop',
+    id: 'bbc-latest-lessons-playlist',
+    title: 'BBC Learning English · Latest Lessons',
     publisher: 'BBC Learning English',
-    level: 'A2–B2',
+    level: 'A2–C1',
     category: 'speaking',
-    playlistId: 'PLcetZ6gSk96-GbYhcN0KkEgSYJJv0ARqY',
-    sourceUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-GbYhcN0KkEgSYJJv0ARqY',
+    playlistId: 'UUHaHD477h-FeBbVh9Sh7syA',
+    sourceUrl: 'https://www.youtube.com/channel/UCHaHD477h-FeBbVh9Sh7syA',
   },
 ];
 
@@ -131,10 +138,10 @@ function isPrivateOrForbiddenHost(hostname) {
 /**
  * Strict HTTPS URL validator. Rejects http://, credentials, non-443 ports, and private/loopback hosts.
  */
-export function validateSafeHttpsUrl(raw) {
+export function validateSafeHttpsUrl(raw, maxLen = 1200) {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 1200) return null;
+  if (!trimmed || trimmed.length > maxLen) return null;
   let parsed;
   try {
     parsed = new URL(trimmed);
@@ -146,6 +153,29 @@ export function validateSafeHttpsUrl(raw) {
   if (parsed.port && parsed.port !== '443') return null;
   if (isPrivateOrForbiddenHost(parsed.hostname)) return null;
   return parsed.toString();
+}
+
+/**
+ * Safely upgrades an `http://` podcast enclosure to `https://` for live probing (including BBC `/proto/http/`).
+ * Returns null if the resulting URL fails strict HTTPS/SSRF validation.
+ */
+export function upgradePodcastEnclosureToHttps(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let candidate = raw.trim();
+  if (candidate.startsWith('http://')) {
+    candidate = `https://${candidate.slice('http://'.length)}`;
+  }
+  if (/open\.live\.bbc\.co\.uk\/.*\/proto\/http\//i.test(candidate)) {
+    candidate = candidate.replace(/\/proto\/http\//i, '/proto/https/');
+  }
+  return validateSafeHttpsUrl(candidate);
+}
+
+/**
+ * Detects short-lived CDN signed URLs so weekly R2 snapshots retain canonical stable redirect URLs.
+ */
+export function isEphemeralSignedUrl(raw) {
+  return typeof raw === 'string' && EPHEMERAL_URL_PARAM_RE.test(raw);
 }
 
 export function decodeXmlEntities(input) {
@@ -218,29 +248,38 @@ function stableItemId(prefix, seed) {
 
 /**
  * Pure RSS XML parser for audio podcasts (`kind: 'audio'`).
- * Enforces HTTPS-only `directAudioUrl`, short description cap, and zero full transcript bodies.
+ * Strict by default (`allowHttpsUpgrade: false` drops `http://` enclosures).
+ * When `allowHttpsUpgrade: true` (used during live build + mandatory HTTPS probe), upgrades `http://` -> `https://`
+ * (including BBC `/proto/http/` -> `/proto/https/`) before probing.
  */
-export function parseRssFeedXml(xml, showMeta, maxItems = DEFAULT_MAX_ITEMS_PER_SOURCE) {
+export function parseRssFeedXml(xml, showMeta, maxItems = DEFAULT_MAX_ITEMS_PER_SOURCE, options = {}) {
   const cap = Math.max(1, Math.min(HARD_MAX_ITEMS_PER_SOURCE, Number(maxItems) || DEFAULT_MAX_ITEMS_PER_SOURCE));
+  const allowHttpsUpgrade = Boolean(options?.allowHttpsUpgrade);
   const safeXml = String(xml || '');
   const itemMatches = safeXml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
 
-  const channelDesc = stripHtmlAndTruncate(readTag(safeXml.split(/<item\b/i)[0] || '', 'description'), 220);
-  const channelTitle = stripHtmlAndTruncate(readTag(safeXml.split(/<item\b/i)[0] || '', 'title'), 100);
+  const headerXml = safeXml.split(/<item\b/i)[0] || '';
+  const channelDesc = stripHtmlAndTruncate(readTag(headerXml, 'description'), 220);
+  const channelTitle = stripHtmlAndTruncate(readTag(headerXml, 'title'), 100);
   const imageUrl =
-    validateSafeHttpsUrl(readAttr(safeXml.split(/<item\b/i)[0] || '', 'itunes:image', 'href')) ||
-    validateSafeHttpsUrl(readTag(safeXml.split(/<item\b/i)[0] || '', 'url')) ||
+    validateSafeHttpsUrl(readAttr(headerXml, 'itunes:image', 'href')) ||
+    validateSafeHttpsUrl(readTag(headerXml, 'url')) ||
     undefined;
 
   const episodes = [];
   const seenUrls = new Set();
+  let droppedInvalid = 0;
 
   for (const itemXml of itemMatches) {
     if (episodes.length >= cap) break;
     const rawEnclosureUrl = readAttr(itemXml, 'enclosure', 'url');
-    const safeAudioUrl = validateSafeHttpsUrl(rawEnclosureUrl);
-    // Reject non-HTTPS, missing, or invalid audio URLs immediately
-    if (!safeAudioUrl || seenUrls.has(safeAudioUrl)) continue;
+    const safeAudioUrl = allowHttpsUpgrade
+      ? upgradePodcastEnclosureToHttps(rawEnclosureUrl)
+      : validateSafeHttpsUrl(rawEnclosureUrl);
+    if (!safeAudioUrl || seenUrls.has(safeAudioUrl)) {
+      droppedInvalid += 1;
+      continue;
+    }
     seenUrls.add(safeAudioUrl);
 
     const title = stripHtmlAndTruncate(readTag(itemXml, 'title'), 120) || 'Untitled Episode';
@@ -288,7 +327,28 @@ export function parseRssFeedXml(xml, showMeta, maxItems = DEFAULT_MAX_ITEMS_PER_
       episodeCount: episodes.length,
     },
     episodes,
+    rawCount: itemMatches.length,
+    droppedInvalid,
   };
+}
+
+function extractYouTubeVideoId(entryXml) {
+  const byTag = readTag(entryXml, 'yt:videoId').trim();
+  if (YOUTUBE_VIDEO_ID_RE.test(byTag)) return byTag;
+  const byAtomId = readTag(entryXml, 'id').trim();
+  const atomMatch = /^yt:video:([a-zA-Z0-9_-]{11})$/.exec(byAtomId);
+  if (atomMatch) return atomMatch[1];
+  const altHref = readAttr(entryXml, 'link', 'href');
+  if (altHref) {
+    try {
+      const u = new URL(altHref);
+      const v = u.searchParams.get('v') || '';
+      if (YOUTUBE_VIDEO_ID_RE.test(v)) return v;
+    } catch {
+      // Ignore malformed href
+    }
+  }
+  return '';
 }
 
 /**
@@ -300,15 +360,23 @@ export function parseYouTubeAtomXml(xml, playlistMeta, maxItems = DEFAULT_MAX_IT
   const entries = safeXml.match(/<entry\b[\s\S]*?<\/entry>/gi) || [];
   const videos = [];
   const seenIds = new Set();
+  let droppedInvalid = 0;
 
   for (const entryXml of entries) {
     if (videos.length >= cap) break;
-    const videoId = readTag(entryXml, 'yt:videoId');
-    if (!YOUTUBE_VIDEO_ID_RE.test(videoId) || seenIds.has(videoId)) continue;
+    const videoId = extractYouTubeVideoId(entryXml);
+    if (!videoId || seenIds.has(videoId)) {
+      droppedInvalid += 1;
+      continue;
+    }
     seenIds.add(videoId);
 
     const title = stripHtmlAndTruncate(readTag(entryXml, 'title'), 120) || 'Lesson Video';
-    const summary = stripHtmlAndTruncate(readTag(entryXml, 'media:description'), 220);
+    const mediaGroup = readTag(entryXml, 'media:group') || entryXml;
+    const summary = stripHtmlAndTruncate(
+      readTag(mediaGroup, 'media:description') || readTag(entryXml, 'media:description'),
+      MAX_SUMMARY_CHARS
+    );
     const pubRaw = readTag(entryXml, 'published');
     const parsedTime = pubRaw ? Date.parse(pubRaw) : NaN;
     const publishedAt = Number.isFinite(parsedTime) ? new Date(parsedTime).toISOString() : undefined;
@@ -344,17 +412,20 @@ export function parseYouTubeAtomXml(xml, playlistMeta, maxItems = DEFAULT_MAX_IT
       videoCount: videos.length,
     },
     videos,
+    rawCount: entries.length,
+    droppedInvalid,
   };
 }
 
 /**
- * Probes an audio URL with HEAD first; if server rejects HEAD with 403/405/501,
+ * Probes an audio URL with HEAD first; if server rejects HEAD (400/403/405/406/501) or times out,
  * falls back automatically to GET with `Range: bytes=0-0`.
+ * Never returns an ephemeral signed CDN redirect URL as `stableUrl`.
  */
 export async function probeAudioUrl(rawUrl, fetchImpl = fetch, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const safeUrl = validateSafeHttpsUrl(rawUrl);
   if (!safeUrl) {
-    return { ok: false, method: 'INVALID', status: 0, finalUrl: null };
+    return { ok: false, method: 'INVALID', status: 0, finalUrl: null, stableUrl: null };
   }
 
   const runProbe = async (method, extraHeaders = {}) => {
@@ -366,11 +437,11 @@ export async function probeAudioUrl(rawUrl, fetchImpl = fetch, timeoutMs = DEFAU
         redirect: 'follow',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'PremiumAcademicMediaIndexer/1.0',
+          'User-Agent': INDEXER_USER_AGENT,
           ...extraHeaders,
         },
       });
-      const finalUrl = res.url ? validateSafeHttpsUrl(res.url) : safeUrl;
+      const finalUrl = res.url ? validateSafeHttpsUrl(res.url, 4096) : safeUrl;
       if (res.body && typeof res.body.cancel === 'function') {
         try {
           await res.body.cancel();
@@ -393,23 +464,28 @@ export async function probeAudioUrl(rawUrl, fetchImpl = fetch, timeoutMs = DEFAU
 
   const headRes = await runProbe('HEAD');
   if (headRes.ok) {
-    return { ok: true, method: 'HEAD', status: headRes.status, finalUrl: headRes.finalUrl };
+    const stableUrl =
+      headRes.finalUrl && !isEphemeralSignedUrl(headRes.finalUrl) ? headRes.finalUrl : safeUrl;
+    return { ok: true, method: 'HEAD', status: headRes.status, finalUrl: headRes.finalUrl, stableUrl };
   }
 
-  // Fallback for podcast CDNs that reject HEAD (403, 405, 501)
-  if (headRes.status === 403 || headRes.status === 405 || headRes.status === 501) {
+  // Fallback for podcast CDNs that reject HEAD (400/403/405/406/501) or drop HEAD connections (0)
+  if (RANGE_FALLBACK_STATUSES.has(headRes.status) || headRes.status === 0) {
     const rangeRes = await runProbe('GET', { Range: 'bytes=0-0' });
     const accepted =
       rangeRes.ok || rangeRes.status === 206 || (rangeRes.status >= 200 && rangeRes.status < 300);
+    const stableUrl =
+      rangeRes.finalUrl && !isEphemeralSignedUrl(rangeRes.finalUrl) ? rangeRes.finalUrl : safeUrl;
     return {
       ok: Boolean(accepted && rangeRes.finalUrl),
       method: 'GET_RANGE',
       status: rangeRes.status,
       finalUrl: rangeRes.finalUrl,
+      stableUrl,
     };
   }
 
-  return { ok: false, method: 'HEAD', status: headRes.status, finalUrl: headRes.finalUrl };
+  return { ok: false, method: 'HEAD', status: headRes.status, finalUrl: headRes.finalUrl, stableUrl: null };
 }
 
 function canonicalStringifyForHash(payload) {
@@ -448,32 +524,114 @@ async function resolveItunesRssUrl(itunesId, fetchImpl = fetch) {
   }
 }
 
-async function fetchBoundedText(url, fetchImpl = fetch) {
+async function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchBoundedText(url, fetchImpl = fetch, options = {}) {
   const safeUrl = validateSafeHttpsUrl(url);
-  if (!safeUrl) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-  try {
-    const res = await fetchImpl(safeUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'PremiumAcademicMediaIndexer/1.0',
-        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
-      },
-    });
-    if (!res.ok) return null;
-    if (res.url && !validateSafeHttpsUrl(res.url)) return null;
-    const len = Number(res.headers?.get?.('content-length') || '0');
-    if (len > MAX_FEED_BYTES) return null;
-    const txt = await res.text();
-    return txt.length <= MAX_FEED_BYTES ? txt : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  if (!safeUrl) return { ok: false, status: 0, text: null, reason: 'INVALID_URL' };
+  const maxBytes = Number(options.maxBytes) || MAX_FEED_BYTES;
+  const allowPrefixTruncate = Boolean(options.allowPrefixTruncate);
+  const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS;
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(safeUrl, {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': INDEXER_USER_AGENT,
+          Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      if (!res.ok) {
+        if (attempt < 2 && RETRYABLE_HTTP_STATUSES.has(res.status)) {
+          await sleepMs((attempt + 1) * 1000 + Math.floor(Math.random() * 400));
+          continue;
+        }
+        return { ok: false, status: res.status, text: null, reason: `HTTP_${res.status}` };
+      }
+      if (res.url && !validateSafeHttpsUrl(res.url)) {
+        return { ok: false, status: res.status, text: null, reason: 'UNSAFE_REDIRECT' };
+      }
+
+      const len = Number(res.headers?.get?.('content-length') || '0');
+      if (!allowPrefixTruncate && len > maxBytes) {
+        return { ok: false, status: res.status, text: null, reason: `OVERSIZED_${len}` };
+      }
+
+      if (!res.body || typeof res.body.getReader !== 'function') {
+        const txt = await res.text();
+        if (txt.length > maxBytes) {
+          return allowPrefixTruncate
+            ? { ok: true, status: res.status, text: txt.slice(0, maxBytes), reason: 'PREFIX_TRUNCATED' }
+            : { ok: false, status: res.status, text: null, reason: `OVERSIZED_${txt.length}` };
+        }
+        return { ok: true, status: res.status, text: txt, reason: 'OK' };
+      }
+
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      let truncated = false;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        if (total + value.byteLength > maxBytes) {
+          if (allowPrefixTruncate) {
+            const remaining = Math.max(0, maxBytes - total);
+            if (remaining > 0) {
+              chunks.push(value.subarray(0, remaining));
+              total += remaining;
+            }
+            truncated = true;
+            try {
+              await reader.cancel();
+            } catch {
+              // Ignore cancel errors
+            }
+            break;
+          }
+          try {
+            await reader.cancel();
+          } catch {
+            // Ignore
+          }
+          return { ok: false, status: res.status, text: null, reason: `OVERSIZED_STREAM` };
+        }
+        total += value.byteLength;
+        chunks.push(value);
+      }
+
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+      }
+      let text = new TextDecoder('utf-8', { fatal: false }).decode(merged);
+      if (truncated) {
+        const lastEndItem = text.lastIndexOf('</item>');
+        if (lastEndItem > 0) text = text.slice(0, lastEndItem + '</item>'.length);
+      }
+      return { ok: true, status: res.status, text, reason: truncated ? 'PREFIX_TRUNCATED' : 'OK' };
+    } catch (err) {
+      if (attempt < 2) {
+        await sleepMs((attempt + 1) * 1000 + Math.floor(Math.random() * 400));
+        continue;
+      }
+      return { ok: false, status: 0, text: null, reason: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERR' };
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return { ok: false, status: 0, text: null, reason: 'RETRY_EXHAUSTED' };
 }
 
 /**
@@ -635,6 +793,8 @@ export async function buildLiveMediaIndex(options = {}) {
     playlistsFailed: 0,
   };
 
+  const diagnostics = [];
+
   for (const src of CURATED_PODCAST_SOURCES) {
     let rssUrl = validateSafeHttpsUrl(src.rssUrl);
     if (!rssUrl && src.itunesId) {
@@ -642,27 +802,63 @@ export async function buildLiveMediaIndex(options = {}) {
     }
     if (!rssUrl) {
       stats.feedsFailed += 1;
+      diagnostics.push({
+        id: src.id,
+        kind: 'audio',
+        httpStatus: 0,
+        rawCount: 0,
+        acceptedCount: 0,
+        reason: 'ITUNES_LOOKUP_FAILED',
+      });
       continue;
     }
-    const xml = await fetchBoundedText(rssUrl, fetchImpl);
-    if (!xml) {
+    const fetched = await fetchBoundedText(rssUrl, fetchImpl, {
+      maxBytes: RSS_PREFIX_BYTES,
+      allowPrefixTruncate: true,
+    });
+    if (!fetched.ok || !fetched.text) {
       stats.feedsFailed += 1;
+      diagnostics.push({
+        id: src.id,
+        kind: 'audio',
+        httpStatus: fetched.status,
+        rawCount: 0,
+        acceptedCount: 0,
+        reason: fetched.reason,
+      });
       continue;
     }
-    const parsed = parseRssFeedXml(xml, src, maxItems);
+    const parsed = parseRssFeedXml(fetched.text, src, maxItems, { allowHttpsUpgrade: true });
     const verified = [];
-    for (const ep of parsed.episodes) {
-      if (skipProbe) {
-        verified.push(ep);
-        continue;
+    let headOk = 0;
+    let rangeOk = 0;
+    let probeDropped = 0;
+    const probeResults = [];
+    if (skipProbe) {
+      verified.push(...parsed.episodes);
+    } else {
+      for (let i = 0; i < parsed.episodes.length; i += 4) {
+        const batch = parsed.episodes.slice(i, i + 4);
+        const batchRes = await Promise.all(
+          batch.map(async (ep) => ({ ep, probe: await probeAudioUrl(ep.directAudioUrl, fetchImpl) }))
+        );
+        probeResults.push(...batchRes);
       }
-      const probe = await probeAudioUrl(ep.directAudioUrl, fetchImpl);
-      if (probe.ok) {
-        if (probe.method === 'HEAD') stats.probedHeadOk += 1;
-        if (probe.method === 'GET_RANGE') stats.probedRangeFallbackOk += 1;
-        verified.push({ ...ep, directAudioUrl: probe.finalUrl || ep.directAudioUrl });
-      } else {
-        stats.droppedAudioBroken += 1;
+      for (const { ep, probe } of probeResults) {
+        if (probe.ok) {
+          if (probe.method === 'HEAD') {
+            stats.probedHeadOk += 1;
+            headOk += 1;
+          }
+          if (probe.method === 'GET_RANGE') {
+            stats.probedRangeFallbackOk += 1;
+            rangeOk += 1;
+          }
+          verified.push({ ...ep, directAudioUrl: probe.stableUrl || ep.directAudioUrl });
+        } else {
+          stats.droppedAudioBroken += 1;
+          probeDropped += 1;
+        }
       }
     }
     if (verified.length > 0) {
@@ -672,16 +868,37 @@ export async function buildLiveMediaIndex(options = {}) {
     } else {
       stats.feedsFailed += 1;
     }
+    diagnostics.push({
+      id: src.id,
+      kind: 'audio',
+      httpStatus: fetched.status,
+      rawCount: parsed.rawCount,
+      acceptedCount: verified.length,
+      reason:
+        verified.length > 0
+          ? `OK (head=${headOk}, range=${rangeOk}, dropped=${probeDropped + parsed.droppedInvalid}${fetched.reason === 'PREFIX_TRUNCATED' ? ', prefix' : ''})`
+          : `ALL_DROPPED (invalid=${parsed.droppedInvalid}, probe=${probeDropped})`,
+    });
   }
 
-  for (const pl of CURATED_YOUTUBE_PLAYLISTS) {
+  for (let pi = 0; pi < CURATED_YOUTUBE_PLAYLISTS.length; pi += 1) {
+    const pl = CURATED_YOUTUBE_PLAYLISTS[pi];
+    if (pi > 0) await sleepMs(700);
     const atomUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(pl.playlistId)}`;
-    const xml = await fetchBoundedText(atomUrl, fetchImpl);
-    if (!xml) {
+    const fetched = await fetchBoundedText(atomUrl, fetchImpl);
+    if (!fetched.ok || !fetched.text) {
       stats.playlistsFailed += 1;
+      diagnostics.push({
+        id: pl.id,
+        kind: 'video',
+        httpStatus: fetched.status,
+        rawCount: 0,
+        acceptedCount: 0,
+        reason: fetched.reason,
+      });
       continue;
     }
-    const parsed = parseYouTubeAtomXml(xml, pl, maxItems);
+    const parsed = parseYouTubeAtomXml(fetched.text, pl, maxItems);
     if (parsed.videos.length > 0) {
       stats.playlistsOk += 1;
       playlists.push(parsed.playlist);
@@ -689,6 +906,17 @@ export async function buildLiveMediaIndex(options = {}) {
     } else {
       stats.playlistsFailed += 1;
     }
+    diagnostics.push({
+      id: pl.id,
+      kind: 'video',
+      httpStatus: fetched.status,
+      rawCount: parsed.rawCount,
+      acceptedCount: parsed.videos.length,
+      reason:
+        parsed.videos.length > 0
+          ? `OK (dropped=${parsed.droppedInvalid})`
+          : `NO_VALID_VIDEO_IDS (raw=${parsed.rawCount})`,
+    });
   }
 
   const base = {
@@ -702,12 +930,14 @@ export async function buildLiveMediaIndex(options = {}) {
   return {
     index: { ...base, sha256_8: computeSha256_8(base) },
     stats,
+    diagnostics,
   };
 }
 
 function parseCliArgs(argv) {
   const args = {
     dryRun: false,
+    verbose: false,
     offlineSample: false,
     outPath: path.resolve('out', 'media-index.json'),
     maxItems: DEFAULT_MAX_ITEMS_PER_SOURCE,
@@ -715,6 +945,7 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i];
     if (tok === '--dry-run') args.dryRun = true;
+    else if (tok === '--verbose') args.verbose = true;
     else if (tok === '--offline-sample') args.offlineSample = true;
     else if (tok === '--out' && argv[i + 1]) {
       args.outPath = path.resolve(argv[i + 1]);
@@ -727,10 +958,21 @@ function parseCliArgs(argv) {
   return args;
 }
 
+function printDiagnosticsTable(diagnostics) {
+  if (!Array.isArray(diagnostics) || diagnostics.length === 0) return;
+  console.log('--- SOURCE DIAGNOSTICS ---');
+  for (const d of diagnostics) {
+    console.log(
+      `${d.id} | ${d.kind} | HTTP ${d.httpStatus} | raw=${d.rawCount} | accepted=${d.acceptedCount} | ${d.reason}`
+    );
+  }
+}
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   let index;
   let stats = null;
+  let diagnostics = [];
 
   if (args.offlineSample) {
     index = buildOfflineSampleIndex();
@@ -738,10 +980,15 @@ async function main() {
     const res = await buildLiveMediaIndex({ maxItems: args.maxItems });
     index = res.index;
     stats = res.stats;
+    diagnostics = res.diagnostics;
   }
 
   const serialized = JSON.stringify(index, null, 2);
   const bytes = Buffer.byteLength(serialized, 'utf8');
+
+  if ((args.dryRun || args.verbose) && diagnostics.length > 0) {
+    printDiagnosticsTable(diagnostics);
+  }
 
   console.log(
     JSON.stringify({

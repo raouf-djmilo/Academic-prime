@@ -526,7 +526,37 @@ async function main() {
     'VITE_MEDIA_INDEX_URL must take priority before ./media-index.json'
   );
 
-  console.log('ALL v44.0 + v44.1 + v44.2 + v44.3 MEDIA LIBRARY, MINI-PLAYER & ACADEMIC REELS TESTS PASSED!');
+  // 11. v44.4 Reels Focus Mode, Full-Width Cards, Real YT Thumbnails, Emoji Scrub & Zero Inner Scroll
+  const deckSrc = fs.readFileSync(path.resolve('src/data/academicReelsDeck.ts'), 'utf8');
+  assert.equal(deckSrc.includes('contend that'), true, 'Quiz deck must spell "contend that"');
+  assert.equal(deckSrc.includes('content that'), false, 'Quiz deck must not misspell "content that"');
+
+  assert.equal(reelsViewSrc.includes('Lite facade · unmounts on scroll'), false, 'Dev text must be removed');
+  assert.equal(reelsViewSrc.includes('https://i.ytimg.com/vi/'), true, 'Video cards must show real YT thumbnails');
+  assert.equal(reelsViewSrc.includes('hqdefault.jpg'), true, 'Video thumbnails must use hqdefault.jpg');
+  assert.equal(reelsViewSrc.includes('stripExternalEmojis'), true, 'External titles/summaries must be emoji-scrubbed');
+  assert.equal(reelsViewSrc.includes('264px'), false, 'Reels must use flexbox instead of hardcoded 264px calc');
+  assert.equal(reelsViewSrc.includes('max-h-[580px]'), false, 'Reels must not hard-cap height at 580px');
+  assert.equal(reelsViewSrc.includes('no-scrollbar'), true, 'Reels scroller must hide scrollbar');
+  assert.equal(reelsViewSrc.includes('ArrowLeft'), true, 'Reels compact top bar must include back button');
+  assert.equal(reelsViewSrc.includes('absolute top-2 inset-x-3 z-30'), true, 'Toast must float without layout shift');
+  // Strictly 1 overflow-y-auto in AcademicReelsView (the outer snap scroller ONLY — zero inner card scroll!)
+  const overflowAutoCount = (reelsViewSrc.match(/overflow-y-auto/g) || []).length;
+  assert.equal(overflowAutoCount, 1, `AcademicReelsView must have exactly 1 overflow-y-auto (got ${overflowAutoCount})`);
+  assert.equal(coursesHubSrc.includes('isReelsFocus'), true, 'CoursesHub must enable Reels focus mode');
+  assert.equal(coursesHubSrc.includes("document.body.style.overflow = 'hidden'"), true, 'Reels focus mode must lock body scroll');
+  assert.equal(coursesHubSrc.includes('prevExploreSub'), true, 'CoursesHub must return to previous Explore tab on back');
+
+  // Verify emoji stripper clears real BBC YouTube emoji sequences cleanly
+  const emojiRe = /(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3)/gu;
+  const scrubbedTitle = 'Do you meet up? 👨‍👨‍👦💖 | Real Easy English ⏲️❄️✨'
+    .replace(emojiRe, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s|·\-–—:]+|[\s|·\-–—:]+$/g, '')
+    .trim();
+  assert.equal(scrubbedTitle, 'Do you meet up? | Real Easy English');
+
+  console.log('ALL v44.0 + v44.1 + v44.2 + v44.3 + v44.4 MEDIA LIBRARY, MINI-PLAYER & ACADEMIC REELS TESTS PASSED!');
 }
 
 main().catch((err) => {

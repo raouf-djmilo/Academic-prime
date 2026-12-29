@@ -1,10 +1,12 @@
-// Academic Reels Vertical Learning Feed (v44.3 — Adjusted height clearance after Courses header removal)
-// - Scroll-snap vertical feed mixing Band 5->8 cards, Quick Quizzes, and Free External audio/video
-// - Strictly one active YouTube Lite Video Facade iframe via IntersectionObserver (threshold 0.65); unmounts on scroll away
-// - Audio slides reuse singleton globalAudioPlayer (MP3 HTTPS only) and pause automatically on video play
-// - Flat clean surfaces (no blur filters, no neon borders, no emojis); zero Stars/Coins buttons on Free External media
+// Academic Reels Vertical Learning Feed (v44.4 — True Focus Mode, Full-Width Cards & Real YT Thumbnails)
+// - Single compact top bar (<- Back + filter pills); true flexbox height filling between header and BottomNav/MiniPlayer
+// - Scroll-snap vertical feed with zero inner card scrollbars, hidden outer scrollbar & floating zero-CLS toast
+// - Full-width card layout with integrated bottom action bar; zero side circular rail
+// - Strictly one active YouTube Lite Video Facade iframe via IntersectionObserver (threshold: [0.65])
+// - Strips emojis from external YouTube/RSS titles & summaries at display time; zero Stars/Coins on Free External media
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  ArrowLeft,
   ArrowUpRight,
   Bookmark,
   Check,
@@ -19,7 +21,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { SrsCard, UnitModule } from '../types/ielts';
-import type { MediaCacheTier, MediaIndexPayload, MediaProgressRecord } from '../types/mediaLibrary';
+import type { MediaIndexPayload, MediaProgressRecord } from '../types/mediaLibrary';
 import { haptics } from '../services/tgServerless';
 import {
   buildYoutubeNoCookieEmbedUrl,
@@ -48,10 +50,24 @@ const REEL_FILTERS: { id: ReelFilter; label: string }[] = [
 ];
 
 const BOT_PLAY_URL = 'https://t.me/premium_academic_bot/play';
+const OPTION_LETTERS = ['A', 'B', 'C'] as const;
 
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec || 0));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Strips emoji pictographs, ZWJ joiners, and variation selectors from external YouTube/RSS text. */
+export function stripExternalEmojis(raw: string): string {
+  return String(raw || '')
+    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3)/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s|·\-–—:]+|[\s|·\-–—:]+$/g, '')
+    .trim();
+}
+
+function buildYoutubeThumbUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${encodeURIComponent(videoId.trim())}/hqdefault.jpg`;
 }
 
 function openExternalSafe(url?: string): void {
@@ -97,6 +113,7 @@ function shareReelLink(url: string, text: string, onCopied: () => void): void {
 
 interface AcademicReelsViewProps {
   cards: SrsCard[];
+  onBack: () => void;
   onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
   onOpenCourseSlug: (slug: string) => void;
   onOpenFreeMedia: () => void;
@@ -104,6 +121,7 @@ interface AcademicReelsViewProps {
 
 export function AcademicReelsView({
   cards,
+  onBack,
   onSaveToSrs,
   onOpenCourseSlug,
   onOpenFreeMedia,
@@ -117,10 +135,10 @@ export function AcademicReelsView({
   );
 
   const [mediaIndex, setMediaIndex] = useState<MediaIndexPayload | null>(null);
-  const [tier, setTier] = useState<MediaCacheTier>('FALLBACK');
   const [filter, setFilter] = useState<ReelFilter>('mix');
   const [activeSlideId, setActiveSlideId] = useState<string | null>(null);
   const [playingVideoSlideId, setPlayingVideoSlideId] = useState<string | null>(null);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, MediaProgressRecord>>({});
@@ -128,11 +146,22 @@ export function AcademicReelsView({
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
 
   const flashToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2000);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 1800);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -145,7 +174,6 @@ export function AcademicReelsView({
       .then((res) => {
         if (!active) return;
         setMediaIndex(res.index);
-        setTier(res.tier);
       })
       .catch(() => {});
     return () => {
@@ -153,10 +181,7 @@ export function AcademicReelsView({
     };
   }, [store]);
 
-  const slides = useMemo(
-    () => buildAcademicReelsDeck(mediaIndex, filter),
-    [mediaIndex, filter]
-  );
+  const slides = useMemo(() => buildAcademicReelsDeck(mediaIndex, filter), [mediaIndex, filter]);
 
   const savedMediaSet = useMemo(() => new Set(savedIds), [savedIds]);
   const savedWordsSet = useMemo(
@@ -164,7 +189,7 @@ export function AcademicReelsView({
     [cards]
   );
 
-  // Reset scroll position and unmount any video iframe when filter changes
+  // Reset scroll position and unmount any active video iframe when filter changes
   useEffect(() => {
     setPlayingVideoSlideId(null);
     setActiveSlideId(slides[0]?.id || null);
@@ -192,11 +217,6 @@ export function AcademicReelsView({
     slideRefs.current.forEach((el) => io.observe(el));
     return () => io.disconnect();
   }, [slides]);
-
-  const activeIdx = Math.max(
-    0,
-    slides.findIndex((s) => s.id === activeSlideId)
-  );
 
   const handleAddVocab = (vocab?: ReelVocabPayload) => {
     if (!vocab || !onSaveToSrs) return;
@@ -226,7 +246,7 @@ export function AcademicReelsView({
     flashToast(next.includes(mediaId) ? 'Saved to Free Media' : 'Removed from Saved');
   };
 
-  const renderSlide = (slide: AcademicReelSlide) => {
+  const renderSlide = (slide: AcademicReelSlide, idx: number) => {
     const isMedia = slide.kind === 'audio' || slide.kind === 'video';
     const mediaId =
       slide.kind === 'audio' ? slide.episode.id : slide.kind === 'video' ? slide.video.id : '';
@@ -234,6 +254,13 @@ export function AcademicReelsView({
       slide.kind === 'band_upgrade' ? slide.vocab : slide.kind === 'quiz' ? slide.vocab : undefined;
     const wordAdded = vocab ? savedWordsSet.has(vocab.word.trim().toLowerCase()) : false;
     const mediaSaved = isMedia ? savedMediaSet.has(mediaId) : false;
+
+    const cleanTitle =
+      slide.kind === 'audio'
+        ? stripExternalEmojis(slide.episode.title)
+        : slide.kind === 'video'
+        ? stripExternalEmojis(slide.video.title)
+        : '';
 
     const shareUrl =
       slide.kind === 'band_upgrade' || slide.kind === 'quiz'
@@ -247,9 +274,7 @@ export function AcademicReelsView({
         ? `${slide.vocab.word} (${slide.vocab.bandLevel}) — ${slide.strong}`
         : slide.kind === 'quiz'
         ? `Quick IELTS check: ${slide.prompt}`
-        : slide.kind === 'audio'
-        ? slide.episode.title
-        : slide.video.title;
+        : cleanTitle;
 
     return (
       <article
@@ -259,15 +284,15 @@ export function AcademicReelsView({
           if (el) slideRefs.current.set(slide.id, el);
           else slideRefs.current.delete(slide.id);
         }}
-        className="snap-start snap-always h-full shrink-0 p-3 flex items-stretch gap-2.5"
+        className="snap-start snap-always h-full w-full shrink-0 py-1 flex flex-col overflow-hidden"
       >
-        {/* Main Reel Card Body */}
-        <div className="flex-1 min-w-0 rounded-[24px] bg-white border border-slate-200 shadow-[0_3px_0_#CBD5E1] p-4 flex flex-col justify-between gap-2.5 overflow-y-auto">
+        {/* Full-width single-frame card (zero inner scrolling, zero side button rail) */}
+        <div className="flex-1 min-h-0 w-full rounded-[24px] bg-white border border-slate-200 shadow-[0_3px_0_#CBD5E1] p-3.5 flex flex-col overflow-hidden">
           {/* Card Header Badges */}
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center justify-between gap-2 shrink-0 mb-2.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <span
-                className={`px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold uppercase leading-none ${
+                className={`px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold uppercase leading-none shrink-0 ${
                   slide.kind === 'band_upgrade'
                     ? 'bg-sky-50 border-sky-200 text-[#0284C7]'
                     : slide.kind === 'quiz'
@@ -286,365 +311,403 @@ export function AcademicReelsView({
                   : 'Playlist · Video'}
               </span>
               {isMedia && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9.5px] font-extrabold leading-none">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9.5px] font-extrabold leading-none shrink-0">
                   Free · External
                 </span>
               )}
             </div>
-            <span className="text-[10px] font-bold text-slate-400 num-tabular shrink-0">
-              {slides.findIndex((s) => s.id === slide.id) + 1}/{slides.length}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {idx === 0 && slides.length > 1 && (
+                <span className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-slate-400">
+                  <span>Swipe</span>
+                  <ChevronDown className="w-3 h-3" />
+                </span>
+              )}
+              <span className="text-[10px] font-bold text-slate-400 num-tabular">
+                {idx + 1}/{slides.length}
+              </span>
+            </div>
           </div>
 
-          {/* Slide Content by Kind */}
-          {slide.kind === 'band_upgrade' && (
-            <div className="space-y-2.5 my-auto">
-              <h3 className="text-[15px] font-black text-[#0F172A] leading-snug">
-                {slide.hook}
-              </h3>
-
-              <div className="rounded-2xl bg-rose-50/85 border border-rose-200 px-3 py-2 space-y-0.5">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-rose-700">
-                  Weak (Band 5)
-                </p>
-                <p className="text-[12.5px] font-normal text-rose-950 leading-relaxed">
-                  {slide.weak}
-                </p>
-              </div>
-
-              <div className="rounded-2xl bg-emerald-50/85 border border-emerald-200 px-3 py-2 space-y-0.5">
-                <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700">
-                  Strong (Band 8)
-                </p>
-                <p className="text-[12.5px] font-normal text-emerald-950 leading-relaxed">
-                  {slide.strong}
-                </p>
-              </div>
-
-              <p className="text-[12px] font-normal text-[#334155] leading-relaxed">
-                {slide.why}
-              </p>
-
-              <div className="rounded-xl bg-sky-50/75 border border-sky-200 px-3 py-2 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[12.5px] font-black text-[#0F172A] truncate">
-                    {slide.vocab.word}{' '}
-                    <span className="text-[10.5px] font-semibold text-slate-500">
-                      {slide.vocab.ipa}
-                    </span>
-                  </p>
-                  <p className="text-[11px] font-normal text-[#334155] truncate">
-                    {slide.vocab.meaningEn}
-                  </p>
-                </div>
-                <span className="px-1.5 py-0.5 rounded-full bg-white border border-sky-200 text-[#0284C7] text-[9px] font-extrabold shrink-0">
-                  {slide.vocab.bandLevel}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {slide.kind === 'quiz' && (() => {
-            const picked = quizAnswers[slide.id];
-            const answered = picked !== undefined;
-            return (
-              <div className="space-y-2.5 my-auto">
-                <h3 className="text-[14.5px] font-black text-[#0F172A] leading-snug">
-                  {slide.prompt}
+          {/* Card Body — vertically centered & strictly bounded inside flex-1 */}
+          <div className="flex-1 min-h-0 flex flex-col justify-center gap-2 overflow-hidden">
+            {slide.kind === 'band_upgrade' && (
+              <>
+                <h3 className="text-[14.5px] font-black text-[#0F172A] leading-snug line-clamp-2">
+                  {slide.hook}
                 </h3>
-                <div className="space-y-1.5">
-                  {slide.options.map((opt, idx) => {
-                    const isPicked = picked === idx;
-                    const isCorrect = idx === slide.correctIndex;
-                    let cls = 'bg-slate-50 border-slate-200 text-slate-800';
-                    if (answered) {
-                      if (isCorrect) cls = 'bg-emerald-50 border-emerald-400 text-emerald-950';
-                      else if (isPicked) cls = 'bg-rose-50 border-rose-400 text-rose-950';
-                      else cls = 'bg-slate-50 border-slate-200 text-slate-400';
-                    }
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          if (isCorrect) haptics.success();
-                          else haptics.error();
-                          setQuizAnswers((prev) => ({ ...prev, [slide.id]: idx }));
-                        }}
-                        className={`w-full text-left rounded-xl border px-3 py-2 text-[12px] font-semibold leading-snug transition-colors ${cls}`}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
-                </div>
-                {answered && (
-                  <p className="text-[12px] font-normal text-[#334155] bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 leading-relaxed">
-                    {slide.explanation}
-                  </p>
-                )}
-              </div>
-            );
-          })()}
 
-          {slide.kind === 'audio' && (() => {
-            const ep = slide.episode;
-            const isCurrent = playerSnap.activeTrack?.id === ep.id;
-            const isPlaying = isCurrent && playerSnap.isPlaying;
-            const resumeSec = getMediaResumeSeconds(progressMap[ep.id]);
-            const shownTime = isCurrent ? playerSnap.currentTime : resumeSec;
-            const dur = isCurrent && playerSnap.duration > 0 ? playerSnap.duration : ep.durationSec;
-            const pct = dur > 0 ? Math.min(100, Math.max(0, (shownTime / dur) * 100)) : 0;
-
-            return (
-              <div className="space-y-3 my-auto">
-                <div className="w-11 h-11 rounded-2xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center">
-                  <Headphones className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
-                    {ep.showTitle}
+                <div className="rounded-xl bg-rose-50/85 border border-rose-200 px-3 py-1.5 space-y-0.5">
+                  <p className="text-[9px] font-extrabold uppercase tracking-wider text-rose-700">
+                    Weak (Band 5)
                   </p>
-                  <h3 className="text-[15px] font-black text-[#0F172A] leading-snug">
-                    {ep.title}
+                  <p className="text-[12px] font-normal text-rose-950 leading-snug line-clamp-2">
+                    {slide.weak}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-emerald-50/85 border border-emerald-200 px-3 py-1.5 space-y-0.5">
+                  <p className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-700">
+                    Strong (Band 8)
+                  </p>
+                  <p className="text-[12px] font-normal text-emerald-950 leading-snug line-clamp-3">
+                    {slide.strong}
+                  </p>
+                </div>
+
+                <p className="text-[11.5px] font-normal text-[#334155] leading-snug line-clamp-2">
+                  {slide.why}
+                </p>
+
+                <div className="rounded-xl bg-sky-50/75 border border-sky-200 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[12.5px] font-black text-[#0F172A] truncate">
+                        {slide.vocab.word}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-white border border-sky-200 text-[#0284C7] text-[9px] font-extrabold leading-none shrink-0">
+                        {slide.vocab.bandLevel}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] font-normal text-[#334155] truncate">
+                      {slide.vocab.meaningEn}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAddVocab(slide.vocab)}
+                    aria-label={wordAdded ? 'Added to Words FSRS' : `Add ${slide.vocab.word} to Words FSRS`}
+                    className={`h-7 px-2.5 rounded-lg border text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0 outline-none focus:outline-none focus-visible:outline-none ${
+                      wordAdded
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                        : 'bg-white border-sky-300 text-[#0284C7]'
+                    }`}
+                  >
+                    {wordAdded ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                    <span>{wordAdded ? 'Added' : 'FSRS'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {slide.kind === 'quiz' && (() => {
+              const picked = quizAnswers[slide.id];
+              const answered = picked !== undefined;
+              return (
+                <>
+                  <h3 className="text-[14px] font-black text-[#0F172A] leading-snug line-clamp-3">
+                    {slide.prompt}
                   </h3>
-                  {ep.summary && (
-                    <p className="text-[12px] font-normal text-[#334155] leading-relaxed line-clamp-4">
-                      {ep.summary}
+                  <div className="space-y-1.5">
+                    {slide.options.map((opt, optIdx) => {
+                      const isPicked = picked === optIdx;
+                      const isCorrect = optIdx === slide.correctIndex;
+                      let cls = 'bg-slate-50 border-slate-200 text-slate-800';
+                      if (answered) {
+                        if (isCorrect) cls = 'bg-emerald-50 border-emerald-400 text-emerald-950';
+                        else if (isPicked) cls = 'bg-rose-50 border-rose-400 text-rose-950';
+                        else cls = 'bg-slate-50 border-slate-200 text-slate-400';
+                      }
+                      return (
+                        <button
+                          key={optIdx}
+                          type="button"
+                          onClick={() => {
+                            if (isCorrect) haptics.success();
+                            else haptics.error();
+                            setQuizAnswers((prev) => ({ ...prev, [slide.id]: optIdx }));
+                          }}
+                          className={`w-full text-left rounded-xl border py-2.5 px-3 text-[12px] font-semibold leading-snug flex items-start gap-2 transition-colors outline-none focus:outline-none focus-visible:outline-none ${cls}`}
+                        >
+                          <span className="font-black opacity-65 shrink-0">
+                            {OPTION_LETTERS[optIdx]}.
+                          </span>
+                          <span className="min-w-0 flex-1">{opt}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {answered && (
+                    <p className="text-[11.5px] font-normal text-[#334155] bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 leading-snug line-clamp-2">
+                      {slide.explanation}
                     </p>
                   )}
-                </div>
+                </>
+              );
+            })()}
 
-                <div className="space-y-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tap('light');
-                      setPlayingVideoSlideId(null);
-                      const track = episodeToAudioTrack(ep);
-                      if (track) audioPlayer.playTrack(track, { resumeSec });
-                    }}
-                    className="w-full h-10 px-3 rounded-xl text-white text-[12px] font-black inline-flex items-center justify-between gap-2 active:scale-[0.99] transition-transform"
-                    style={{
-                      background: 'linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)',
-                    }}
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      {isPlaying ? (
-                        <Pause className="w-3.5 h-3.5 fill-current" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 fill-current" />
+            {slide.kind === 'audio' && (() => {
+              const ep = slide.episode;
+              const isCurrent = playerSnap.activeTrack?.id === ep.id;
+              const isPlaying = isCurrent && playerSnap.isPlaying;
+              const resumeSec = getMediaResumeSeconds(progressMap[ep.id]);
+              const shownTime = isCurrent ? playerSnap.currentTime : resumeSec;
+              const liveDur = isCurrent && playerSnap.duration > 0 ? playerSnap.duration : ep.durationSec;
+              const pct = liveDur > 0 ? Math.min(100, Math.max(0, (shownTime / liveDur) * 100)) : 0;
+              const cleanShow = stripExternalEmojis(ep.showTitle);
+              const cleanSummary = stripExternalEmojis(ep.summary);
+              const durLabel = isCurrent
+                ? `${formatClock(shownTime)} / ${formatClock(liveDur)}`
+                : ep.durationSec > 0
+                ? `~${formatClock(ep.durationSec)}`
+                : '';
+
+              return (
+                <>
+                  <div className="flex items-center gap-3">
+                    <div className="w-[52px] h-[52px] rounded-2xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                      <Headphones className="w-6 h-6" />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 truncate">
+                        {cleanShow}
+                      </p>
+                      <h3 className="text-[14px] font-black text-[#0F172A] leading-snug line-clamp-2">
+                        {cleanTitle}
+                      </h3>
+                    </div>
+                  </div>
+
+                  {cleanSummary && (
+                    <p className="text-[12px] font-normal text-[#334155] leading-relaxed line-clamp-3">
+                      {cleanSummary}
+                    </p>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        setPlayingVideoSlideId(null);
+                        const track = episodeToAudioTrack(ep);
+                        if (track) audioPlayer.playTrack(track, { resumeSec });
+                      }}
+                      className="w-full h-10 px-3 rounded-xl text-white text-[12px] font-black inline-flex items-center justify-between gap-2 active:scale-[0.99] transition-transform"
+                      style={{
+                        background: 'linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)',
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        {isPlaying ? (
+                          <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {isPlaying
+                            ? 'Playing in Mini-Player'
+                            : resumeSec >= 5
+                            ? `Resume ${formatClock(resumeSec)}`
+                            : 'Play Podcast'}
+                        </span>
+                      </span>
+                      {durLabel && (
+                        <span className="text-[10.5px] font-extrabold opacity-90 num-tabular min-w-[46px] text-right shrink-0">
+                          {durLabel}
+                        </span>
                       )}
-                      <span>
-                        {isPlaying
-                          ? 'Playing in Mini-Player'
-                          : resumeSec >= 5
-                          ? `Resume from ${formatClock(resumeSec)}`
-                          : 'Play Podcast'}
-                      </span>
-                    </span>
-                    {dur > 0 && (
-                      <span className="text-[10.5px] font-extrabold opacity-90 num-tabular">
-                        {formatClock(shownTime)} / {formatClock(dur)}
-                      </span>
+                    </button>
+                    {liveDur > 0 && shownTime > 0 && (
+                      <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#0284C7] transition-[width] duration-200"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     )}
-                  </button>
-                  {dur > 0 && shownTime > 0 && (
-                    <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#0284C7]"
-                        style={{ width: `${pct}%` }}
+                  </div>
+
+                  {ep.sourceUrl && (
+                    <button
+                      type="button"
+                      onClick={() => openExternalSafe(ep.sourceUrl)}
+                      className="self-start text-[11px] font-bold text-[#0284C7] inline-flex items-center gap-1"
+                    >
+                      <span>Official Source</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+
+            {slide.kind === 'video' && (() => {
+              const vid = slide.video;
+              const embedUrl = buildYoutubeNoCookieEmbedUrl(vid.videoId);
+              const isPlayingHere =
+                playingVideoSlideId === slide.id && activeSlideId === slide.id && Boolean(embedUrl);
+              const cleanPlaylist = stripExternalEmojis(vid.playlistTitle);
+              const cleanSummary = stripExternalEmojis(vid.summary);
+              const thumbBroken = Boolean(brokenThumbs[vid.videoId]);
+
+              return (
+                <>
+                  <div className="space-y-0.5">
+                    <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 truncate">
+                      {cleanPlaylist}
+                    </p>
+                    <h3 className="text-[13.5px] font-black text-[#0F172A] leading-snug line-clamp-2">
+                      {cleanTitle}
+                    </h3>
+                  </div>
+
+                  {isPlayingHere && embedUrl ? (
+                    <div className="rounded-2xl overflow-hidden bg-slate-950 aspect-video max-h-[210px] w-full border border-slate-300 mx-auto">
+                      <iframe
+                        src={embedUrl}
+                        title={cleanTitle}
+                        loading="lazy"
+                        sandbox="allow-scripts allow-same-origin allow-presentation"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allow="encrypted-media; picture-in-picture"
+                        allowFullScreen
+                        className="w-full h-full border-0"
                       />
                     </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        requestGlobalAudioPause();
+                        setPlayingVideoSlideId(slide.id);
+                      }}
+                      aria-label={`Play video: ${cleanTitle}`}
+                      className="relative rounded-2xl overflow-hidden bg-slate-900 aspect-video max-h-[210px] w-full border border-slate-200 mx-auto flex items-center justify-center group"
+                    >
+                      {!thumbBroken ? (
+                        <img
+                          src={buildYoutubeThumbUrl(vid.videoId)}
+                          alt={cleanTitle}
+                          loading="lazy"
+                          decoding="async"
+                          onError={() =>
+                            setBrokenThumbs((prev) => ({ ...prev, [vid.videoId]: true }))
+                          }
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="absolute inset-0 bg-slate-100 flex items-center justify-center text-slate-400">
+                          <Video className="w-10 h-10" />
+                        </div>
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-slate-950/25"
+                      />
+                      <span className="relative z-10 w-12 h-12 rounded-full bg-white text-[#0284C7] shadow-md flex items-center justify-center group-active:scale-95 transition-transform">
+                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      </span>
+                      {vid.durationSec > 0 && (
+                        <span className="absolute bottom-2 right-2 z-10 px-1.5 py-0.5 rounded-md bg-slate-950/80 text-white text-[10px] font-extrabold num-tabular leading-none">
+                          {formatClock(vid.durationSec)}
+                        </span>
+                      )}
+                    </button>
                   )}
-                </div>
 
-                {ep.sourceUrl && (
-                  <button
-                    type="button"
-                    onClick={() => openExternalSafe(ep.sourceUrl)}
-                    className="text-[11px] font-bold text-[#0284C7] inline-flex items-center gap-1"
-                  >
-                    <span>Official Source</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })()}
-
-          {slide.kind === 'video' && (() => {
-            const vid = slide.video;
-            const embedUrl = buildYoutubeNoCookieEmbedUrl(vid.videoId);
-            const isPlayingHere =
-              playingVideoSlideId === slide.id && activeSlideId === slide.id && Boolean(embedUrl);
-
-            return (
-              <div className="space-y-2.5 my-auto">
-                <div className="space-y-0.5">
-                  <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
-                    {vid.playlistTitle}
-                  </p>
-                  <h3 className="text-[14.5px] font-black text-[#0F172A] leading-snug line-clamp-2">
-                    {vid.title}
-                  </h3>
-                </div>
-
-                {isPlayingHere && embedUrl ? (
-                  <div className="rounded-2xl overflow-hidden bg-slate-950 aspect-video w-full border border-slate-300">
-                    <iframe
-                      src={embedUrl}
-                      title={vid.title}
-                      loading="lazy"
-                      sandbox="allow-scripts allow-same-origin allow-presentation"
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      allow="encrypted-media; picture-in-picture"
-                      allowFullScreen
-                      className="w-full h-full border-0"
-                    />
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tap('light');
-                      requestGlobalAudioPause();
-                      setPlayingVideoSlideId(slide.id);
-                    }}
-                    className="w-full rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-5 flex flex-col items-center justify-center gap-1.5 text-center active:bg-slate-100"
-                  >
-                    <span className="w-11 h-11 rounded-2xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center">
-                      <Play className="w-5 h-5 fill-current ml-0.5" />
-                    </span>
-                    <span className="text-[12.5px] font-black text-[#0F172A]">Tap to Play Video</span>
-                    <span className="text-[10.5px] font-normal text-slate-500">
-                      Lite facade · unmounts on scroll
-                    </span>
-                  </button>
-                )}
-
-                {vid.summary && (
-                  <p className="text-[11.5px] font-normal text-[#334155] leading-relaxed line-clamp-2">
-                    {vid.summary}
-                  </p>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Footer link cue */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[10.5px] font-semibold text-slate-500">
-            <span className="truncate">
-              {slide.kind === 'band_upgrade' || slide.kind === 'quiz'
-                ? slide.courseTitle
-                : 'Tap Open for full library'}
-            </span>
-            {activeIdx < slides.length - 1 && (
-              <span className="inline-flex items-center gap-0.5 shrink-0 text-slate-400">
-                <span>Swipe</span>
-                <ChevronDown className="w-3 h-3" />
-              </span>
-            )}
+                  {cleanSummary && (
+                    <p className="text-[11.5px] font-normal text-[#334155] leading-snug line-clamp-2">
+                      {cleanSummary}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
           </div>
-        </div>
 
-        {/* Right Vertical Action Rail (Clean Lucide icons, zero emoji/blur) */}
-        <div className="w-[50px] shrink-0 flex flex-col items-center justify-end gap-2.5 pb-1">
-          {!isMedia && vocab && (
+          {/* Integrated Bottom Action Bar inside Card (zero overlap with BottomNav or GlobalMiniPlayer) */}
+          <div className="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => handleAddVocab(vocab)}
-              aria-label={wordAdded ? 'Added to Words FSRS' : `Add ${vocab.word} to Words FSRS`}
-              className="flex flex-col items-center gap-1 outline-none focus:outline-none focus-visible:outline-none"
+              onClick={() => {
+                haptics.tap('light');
+                if (slide.kind === 'band_upgrade' || slide.kind === 'quiz') {
+                  onOpenCourseSlug(slide.courseSlug);
+                } else {
+                  onOpenFreeMedia();
+                }
+              }}
+              className="h-8 px-3 rounded-xl bg-sky-50 border border-sky-200 text-[#0284C7] text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 active:scale-95 transition-transform outline-none focus:outline-none focus-visible:outline-none"
             >
-              <span
-                className={`w-10 h-10 rounded-full border flex items-center justify-center shadow-[0_2px_0_#CBD5E1] ${
-                  wordAdded
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                    : 'bg-white border-slate-200 text-[#0284C7]'
-                }`}
-              >
-                {wordAdded ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>
+                {slide.kind === 'band_upgrade' || slide.kind === 'quiz'
+                  ? 'Open Course'
+                  : 'All Episodes'}
               </span>
-              <span className="text-[9.5px] font-extrabold text-slate-600 leading-none">
-                {wordAdded ? 'Added' : '+ FSRS'}
-              </span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
-          )}
 
-          {isMedia && (
-            <button
-              type="button"
-              onClick={() => handleToggleMediaSave(mediaId)}
-              aria-label={mediaSaved ? 'Remove saved item' : 'Save media item'}
-              className="flex flex-col items-center gap-1 outline-none focus:outline-none focus-visible:outline-none"
-            >
-              <span
-                className={`w-10 h-10 rounded-full border flex items-center justify-center shadow-[0_2px_0_#CBD5E1] ${
-                  mediaSaved
-                    ? 'bg-amber-50 border-amber-300 text-amber-700'
-                    : 'bg-white border-slate-200 text-slate-700'
-                }`}
-              >
-                <Bookmark className={`w-4 h-4 ${mediaSaved ? 'fill-current' : ''}`} />
-              </span>
-              <span className="text-[9.5px] font-extrabold text-slate-600 leading-none">
-                {mediaSaved ? 'Saved' : 'Save'}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              haptics.tap('light');
-              if (slide.kind === 'band_upgrade' || slide.kind === 'quiz') {
-                onOpenCourseSlug(slide.courseSlug);
-              } else {
-                onOpenFreeMedia();
-              }
-            }}
-            aria-label={isMedia ? 'Open Free Media library' : 'Open linked course'}
-            className="flex flex-col items-center gap-1 outline-none focus:outline-none focus-visible:outline-none"
-          >
-            <span className="w-10 h-10 rounded-full bg-white border border-slate-200 text-[#0284C7] flex items-center justify-center shadow-[0_2px_0_#CBD5E1]">
-              {isMedia ? (
-                slide.kind === 'audio' ? (
-                  <Headphones className="w-4 h-4" />
-                ) : (
-                  <Video className="w-4 h-4" />
-                )
-              ) : (
-                <ArrowUpRight className="w-4 h-4" />
+            <div className="flex items-center gap-1.5 shrink-0">
+              {slide.kind === 'quiz' && vocab && (
+                <button
+                  type="button"
+                  onClick={() => handleAddVocab(vocab)}
+                  aria-label={wordAdded ? 'Added to Words FSRS' : `Add ${vocab.word} to Words FSRS`}
+                  className={`h-8 px-2.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 outline-none focus:outline-none focus-visible:outline-none ${
+                    wordAdded
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                      : 'bg-slate-50 border-slate-200 text-[#0284C7]'
+                  }`}
+                >
+                  {wordAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span>{wordAdded ? 'Added' : 'FSRS'}</span>
+                </button>
               )}
-            </span>
-            <span className="text-[9.5px] font-extrabold text-slate-600 leading-none">Open</span>
-          </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              haptics.tap('light');
-              shareReelLink(shareUrl, shareText, () => flashToast('Link copied'));
-            }}
-            aria-label="Share reel"
-            className="flex flex-col items-center gap-1 outline-none focus:outline-none focus-visible:outline-none"
-          >
-            <span className="w-10 h-10 rounded-full bg-white border border-slate-200 text-slate-700 flex items-center justify-center shadow-[0_2px_0_#CBD5E1]">
-              <Share2 className="w-4 h-4" />
-            </span>
-            <span className="text-[9.5px] font-extrabold text-slate-600 leading-none">Share</span>
-          </button>
+              {isMedia && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleMediaSave(mediaId)}
+                  aria-label={mediaSaved ? 'Remove saved item' : 'Save media item'}
+                  className={`h-8 px-2.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1 outline-none focus:outline-none focus-visible:outline-none ${
+                    mediaSaved
+                      ? 'bg-amber-50 border-amber-300 text-amber-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <Bookmark className={`w-3.5 h-3.5 ${mediaSaved ? 'fill-current' : ''}`} />
+                  <span>{mediaSaved ? 'Saved' : 'Save'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  shareReelLink(shareUrl, shareText, () => flashToast('Link copied'));
+                }}
+                aria-label="Share reel"
+                className="w-8 h-8 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 flex items-center justify-center active:scale-95 transition-transform outline-none focus:outline-none focus-visible:outline-none"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </article>
     );
   };
 
   return (
-    <div className="space-y-2 pb-1">
-      {/* Filter Pills + Status */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+    <div className="flex-1 min-h-0 flex flex-col gap-1.5 overflow-hidden">
+      {/* Single Compact Top Bar (~42px): Back button + inline filter pills */}
+      <div className="h-[42px] shrink-0 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            haptics.tap('light');
+            setPlayingVideoSlideId(null);
+            onBack();
+          }}
+          aria-label="Back to Courses"
+          className="w-8 h-8 rounded-full bg-white border border-slate-200 text-[#0F172A] shadow-[0_1px_0_#CBD5E1] flex items-center justify-center shrink-0 active:scale-95 transition-transform outline-none focus:outline-none focus-visible:outline-none"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+
+        <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
           {REEL_FILTERS.map((f) => {
             const active = filter === f.id;
             return (
@@ -666,33 +729,32 @@ export function AcademicReelsView({
             );
           })}
         </div>
-        {tier !== 'R2_FRESH' && (
-          <span className="text-[9.5px] font-bold text-slate-500 shrink-0">
-            {tier === 'R2_STALE' ? 'Cached' : 'Starter'}
-          </span>
-        )}
       </div>
 
-      {toast && (
-        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] font-bold text-emerald-800 flex items-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-          <span>{toast}</span>
-        </div>
-      )}
+      {/* Flex Viewport Scroller + Floating Zero-CLS Toast */}
+      <div className="relative flex-1 min-h-0">
+        {toast && (
+          <div className="pointer-events-none absolute top-2 inset-x-3 z-30 flex justify-center">
+            <div className="rounded-full bg-emerald-600 text-white px-3 py-1.5 text-[11px] font-extrabold shadow-md inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{toast}</span>
+            </div>
+          </div>
+        )}
 
-      {/* Vertical Scroll-Snap Reels Deck (clears BottomNav + optional GlobalMiniPlayer) */}
-      {slides.length === 0 ? (
-        <div className="tactile-25d rounded-2xl bg-white p-6 text-center text-xs font-bold text-slate-500">
-          No reels available for this filter yet.
-        </div>
-      ) : (
-        <div
-          ref={scrollerRef}
-          className="h-[calc(100svh-264px-var(--pa-mini-player-offset,0px)-env(safe-area-inset-bottom,0px))] min-h-[340px] max-h-[580px] overflow-y-auto snap-y snap-mandatory no-scrollbar rounded-[28px] bg-slate-200/55 border border-slate-200/90"
-        >
-          {slides.map(renderSlide)}
-        </div>
-      )}
+        {slides.length === 0 ? (
+          <div className="h-full rounded-[24px] bg-white border border-slate-200 p-6 flex items-center justify-center text-center text-xs font-bold text-slate-500">
+            No reels available for this filter yet.
+          </div>
+        ) : (
+          <div
+            ref={scrollerRef}
+            className="h-full overflow-y-auto snap-y snap-mandatory no-scrollbar"
+          >
+            {slides.map((slide, idx) => renderSlide(slide, idx))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

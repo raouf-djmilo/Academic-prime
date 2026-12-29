@@ -1,4 +1,4 @@
-// Courses Hub (v44.3 — Tab 4 with clean header-free top, 3-way Explore sub-switcher & lazy Media/Reels)
+// Courses Hub (v44.4 — Reels focus mode, header-free top, 3-way Explore sub-switcher & lazy Media/Reels)
 // - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
 import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -46,9 +46,9 @@ const AcademicReelsView = lazy(() =>
 
 function AcademicReelsSkeleton() {
   return (
-    <div className="space-y-2.5" aria-label="Loading academic reels">
-      <div className="h-7 w-2/3 rounded-full bg-slate-200 animate-pulse" />
-      <div className="h-[360px] w-full rounded-[28px] bg-white border border-slate-200 animate-pulse" />
+    <div className="flex-1 min-h-0 flex flex-col gap-2" aria-label="Loading academic reels">
+      <div className="h-[42px] shrink-0 rounded-full bg-slate-200 animate-pulse" />
+      <div className="flex-1 min-h-0 w-full rounded-[24px] bg-white border border-slate-200 animate-pulse" />
     </div>
   );
 }
@@ -148,13 +148,27 @@ export function CoursesHub({
 }: CoursesHubProps) {
   const [tab, setTab] = useState<HubTab>('explore');
   const [exploreSub, setExploreSub] = useState<'courses' | 'media' | 'reels'>('courses');
+  const [prevExploreSub, setPrevExploreSub] = useState<'courses' | 'media'>('courses');
+  const isReelsFocus = tab === 'explore' && exploreSub === 'reels';
 
   useEffect(() => {
     if (openFreeMediaNonce > 0) {
       setTab('explore');
+      setPrevExploreSub('media');
       setExploreSub('media');
     }
   }, [openFreeMediaNonce]);
+
+  // Lock outer body scroll in Reels focus mode so headers never slide behind TopHud
+  useEffect(() => {
+    if (!isReelsFocus) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.scrollTo(0, 0);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isReelsFocus]);
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [bundles, setBundles] = useState<CourseBundleItem[]>([]);
   const [catalogPro, setCatalogPro] = useState(isPro);
@@ -296,12 +310,23 @@ export function CoursesHub({
   return (
     <div
       className={
-        tab === 'words'
+        isReelsFocus
+          ? 'fixed inset-x-0 bottom-0 top-[calc(66px+env(safe-area-inset-top,0px))] z-20 max-w-lg mx-auto px-3 pt-1.5 flex flex-col overflow-hidden bg-[#F2F4F8]'
+          : tab === 'words'
           ? 'max-w-lg mx-auto px-4 pt-4 scroll-mt-20 space-y-2.5'
           : 'max-w-lg mx-auto px-4 pt-5 scroll-mt-20 pb-nav-safe space-y-3'
       }
+      style={
+        isReelsFocus
+          ? {
+              paddingBottom:
+                'calc(80px + var(--pa-mini-player-offset, 0px) + env(safe-area-inset-bottom, 0px))',
+            }
+          : undefined
+      }
     >
-      {/* 3-Tab Liquid Glass Segmented Switcher */}
+      {/* 3-Tab Liquid Glass Segmented Switcher (hidden during Reels focus mode) */}
+      {!isReelsFocus && (
       <div
         role="tablist"
         aria-label="Courses sections"
@@ -340,11 +365,13 @@ export function CoursesHub({
           );
         })}
       </div>
+      )}
 
       {/* ================= TAB 1: EXPLORE ================= */}
       {tab === 'explore' && (
-        <div className="space-y-2.5">
-          {/* Lightweight 3-way Sub-Switcher keeping the 3-tab glass bar uncluttered on 375px */}
+        <div className={isReelsFocus ? 'flex-1 min-h-0 flex flex-col' : 'space-y-2.5'}>
+          {/* Lightweight 3-way Sub-Switcher (hidden during Reels focus mode) */}
+          {!isReelsFocus && (
           <div
             role="tablist"
             aria-label="Explore content type"
@@ -366,6 +393,11 @@ export function CoursesHub({
                   aria-selected={active}
                   onClick={() => {
                     haptics.select();
+                    if (sub.id === 'reels' && exploreSub !== 'reels') {
+                      setPrevExploreSub(exploreSub);
+                    } else if (sub.id !== 'reels') {
+                      setPrevExploreSub(sub.id);
+                    }
                     setExploreSub(sub.id);
                   }}
                   className={`h-8 rounded-xl text-[11.5px] whitespace-nowrap transition-colors outline-none focus:outline-none focus-visible:outline-none ${
@@ -379,6 +411,7 @@ export function CoursesHub({
               );
             })}
           </div>
+          )}
 
           {exploreSub === 'media' ? (
             <Suspense fallback={<MediaLibrarySkeleton />}>
@@ -388,18 +421,23 @@ export function CoursesHub({
             <Suspense fallback={<AcademicReelsSkeleton />}>
               <AcademicReelsView
                 cards={cards}
+                onBack={() => setExploreSub(prevExploreSub)}
                 onSaveToSrs={onSaveToSrs}
                 onOpenCourseSlug={(slug) => {
                   const target = courses.find(
                     (c) => c.slug.toLowerCase() === slug.toLowerCase()
                   );
                   if (target) {
+                    setExploreSub('courses');
                     setSelected({ courseId: target.courseId });
                   } else {
                     setExploreSub('courses');
                   }
                 }}
-                onOpenFreeMedia={() => setExploreSub('media')}
+                onOpenFreeMedia={() => {
+                  setPrevExploreSub('media');
+                  setExploreSub('media');
+                }}
               />
             </Suspense>
           ) : (

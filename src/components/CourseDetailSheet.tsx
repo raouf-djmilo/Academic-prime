@@ -2,7 +2,7 @@
 // - Clean Apple/iOS flat tactile surfaces (no blur filters, no neon borders, no emojis)
 // - Blue Sky Stars button (#0EA5E9 -> #0284C7), Coins pack button, Free/PRO unlock
 // - Interactive reading blocks + optional safe https:// video link + MCQ quiz + FSRS vocab sync
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -82,6 +82,7 @@ export function CourseDetailSheet({
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [videoActivated, setVideoActivated] = useState(false);
   const [audioActivated, setAudioActivated] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [didAutoOpen, setDidAutoOpen] = useState(false);
 
   const showArabic = getActiveUserPrefs().glossLang !== 'en';
@@ -255,6 +256,14 @@ export function CourseDetailSheet({
     quizQuestions.length === 0 || quizQuestions.every((q) => quizAnswers[q.id] !== undefined);
   const videoEmbed = activeLesson?.videoUrl ? getVideoEmbedInfo(activeLesson.videoUrl) : null;
   const safeAudioUrl = getSafeAudioUrl(activeLesson?.content?.audioUrl);
+
+  useEffect(() => {
+    if (audioActivated && audioRef.current) {
+      audioRef.current.play().catch(() => {
+        // WebView blocked autoplay — native controls remain visible for one manual tap
+      });
+    }
+  }, [audioActivated, safeAudioUrl]);
   const progressPct =
     course && course.lessonCount > 0
       ? Math.round((course.completedLessons / course.lessonCount) * 100)
@@ -396,11 +405,12 @@ export function CourseDetailSheet({
                 </div>
               )}
 
-              {/* Optional Click-to-Load Lesson Audio (0 bytes fetched until user taps) */}
+              {/* Optional Click-to-Load Lesson Audio (0 bytes fetched until user taps; attempts immediate play) */}
               {safeAudioUrl && (
                 <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
                   {audioActivated ? (
                     <audio
+                      ref={audioRef}
                       controls
                       preload="none"
                       src={safeAudioUrl}
@@ -421,10 +431,10 @@ export function CourseDetailSheet({
                         </div>
                         <div className="min-w-0">
                           <p className="text-[12px] font-black text-[#0F172A] truncate">
-                            Load Lesson Audio
+                            Load &amp; Play Audio
                           </p>
                           <p className="text-[10.5px] font-medium text-slate-500 truncate">
-                            Tap to load on demand (saves mobile data)
+                            Tap once to stream (zero preload until tapped)
                           </p>
                         </div>
                       </div>

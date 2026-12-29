@@ -15,8 +15,10 @@ import type { SrsCard, UnitModule } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 import {
   buildClientCourseRecommendations,
+  fetchCourseBundles,
   fetchCoursesCatalog,
   saveCourseReferral,
+  type CourseBundleItem,
   type CourseCoverTone,
   type CourseSummary,
 } from '../services/coursesClient';
@@ -118,6 +120,7 @@ export function CoursesHub({
 }: CoursesHubProps) {
   const [tab, setTab] = useState<HubTab>('explore');
   const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [bundles, setBundles] = useState<CourseBundleItem[]>([]);
   const [catalogPro, setCatalogPro] = useState(isPro);
   const [catalogCoins, setCatalogCoins] = useState(coins);
   const [loading, setLoading] = useState(true);
@@ -144,9 +147,13 @@ export function CoursesHub({
     setLoading(true);
     setCatalogError(null);
     try {
-      const res = await fetchCoursesCatalog(isPro, coins);
+      const [res, bList] = await Promise.all([
+        fetchCoursesCatalog(isPro, coins),
+        fetchCourseBundles(),
+      ]);
       if (res.ok) {
         setCourses(res.courses || []);
+        setBundles(bList || []);
         setCatalogPro(res.isPro);
         setCatalogCoins(res.coinsBalance);
         if (typeof res.coinsBalance === 'number') onCoinsChange?.(res.coinsBalance);
@@ -391,6 +398,74 @@ export function CoursesHub({
                         {course.lessonCount} lessons · {course.vocabCount}w
                       </span>
                     </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Compact KV Bundles Strip (strictly hidden when courses:bundles_json is empty) */}
+          {!loading && !catalogError && !deferredQuery.trim() && filter === 'all' && bundles.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 px-0.5">
+                Course Bundles
+              </p>
+              <div className="space-y-2">
+                {bundles.map((bundle) => {
+                  const up = bundle.userPricing;
+                  const canBuy = up ? up.purchasable : true;
+                  const price = up ? up.priceStars : bundle.priceStars;
+                  const base = up ? up.baseRemainingStars : bundle.baseTotalStars;
+                  const disc = up ? up.discountPct : bundle.discountPct;
+                  const targetCourseId =
+                    (up?.remainingCourseIds && up.remainingCourseIds[0]) || bundle.courseIds[0];
+                  return (
+                    <div
+                      key={bundle.bundleId}
+                      className="tactile-25d rounded-2xl bg-white p-3 flex items-center justify-between gap-2.5 cv-auto"
+                      style={{ ['--lip-color' as string]: '#CBD5E1' }}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[13px] font-black text-[#0F172A] truncate">
+                            {bundle.title}
+                          </span>
+                          {canBuy && disc > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-extrabold leading-none">
+                              -{disc}%
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-medium text-slate-500 truncate">
+                          {up?.reason === 'already_owned_or_pro'
+                            ? 'All included courses already unlocked'
+                            : up?.reason === 'prorated'
+                            ? `Prorated for ${up.remainingCourseIds.length} remaining course(s)`
+                            : bundle.description || `${bundle.courseIds.length} courses included`}
+                        </p>
+                      </div>
+                      {canBuy && targetCourseId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.tap('light');
+                            setSelected({ courseId: targetCourseId });
+                          }}
+                          className="h-8 px-2.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center gap-1 shrink-0 num-tabular"
+                          style={BLUE_SKY_PILL_STYLE}
+                        >
+                          <TelegramStarIcon size={15} />
+                          {base > price && (
+                            <span className="text-[10px] line-through opacity-75">{base}</span>
+                          )}
+                          <span>{price}</span>
+                        </button>
+                      ) : (
+                        <span className="h-8 px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10.5px] font-black inline-flex items-center shrink-0">
+                          Included
+                        </span>
+                      )}
+                    </div>
                   );
                 })}
               </div>

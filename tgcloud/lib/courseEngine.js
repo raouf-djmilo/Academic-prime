@@ -18,6 +18,130 @@ export const INLINE_CACHE_TIME_SEC = 300;
 export const INLINE_MAX_RESULTS = 8;
 export const SUBMISSION_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 1 submission per 24h per user
 export const REFERRAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7-day attribution window
+export const REFERRAL_HOLD_DAYS = 28;
+export const REFERRAL_HOLD_MS = REFERRAL_HOLD_DAYS * 24 * 60 * 60 * 1000;
+
+/**
+ * Pure referral payout aggregator (0 extra tables):
+ * Reads economy_ledger course_purchase & course_refund rows, deducts refunded orders automatically,
+ * and splits net Stars into pending_hold (<28 days) vs eligible (>=28 days).
+ */
+export function computeReferralReport(ledgerRows = [], nowMs = Date.now(), holdDays = REFERRAL_HOLD_DAYS) {
+  const holdMs = Math.max(1, Number(holdDays || REFERRAL_HOLD_DAYS)) * 24 * 60 * 60 * 1000;
+  const refundedOrderIds = new Set();
+  const refundedChargeIds = new Set();
+
+  const parseMeta = (raw) => {
+    try {
+      return typeof raw === 'string' ? JSON.parse(raw || '{}') : raw && typeof raw === 'object' ? raw : {};
+    } catch {
+      return {};
+    }
+  };
+
+  for (const row of ledgerRows || []) {
+    if (!row || row.kind !== 'course_refund') continue;
+    const meta = parseMeta(row.metaJson);
+    if (meta.orderId) refundedOrderIds.add(String(meta.orderId));
+    if (meta.chargeId) refundedChargeIds.add(String(meta.chargeId));
+  }
+
+  const byReferrer = {};
+  for (const row of ledgerRows || []) {
+    if (!row || row.kind !== 'course_purchase') continue;
+    const meta = parseMeta(row.metaJson);
+    const refId = String(meta.referrerId || '').trim();
+    if (!refId || !/^\d{3,15}$/.test(refId)) continue;
+
+    const stars = Math.max(0, Math.round(Number(row.starsAmount || 0)));
+    const isRefunded =
+      (meta.orderId && refundedOrderIds.has(String(meta.orderId))) ||
+      (meta.chargeId && refundedChargeIds.has(String(meta.chargeId)));
+
+    if (!byReferrer[refId]) {
+      byReferrer[refId] = {
+        referrerId: refId,
+        grossOrders: 0,
+        refundedOrders: 0,
+        netOrders: 0,
+        grossStars: 0,
+        refundedStars: 0,
+        pendingHoldStars: 0,
+        eligibleStars: 0,
+      };
+    }
+
+    const bucket = byReferrer[refId];
+    bucket.grossOrders += 1;
+    bucket.grossStars += stars;
+
+    if (isRefunded) {
+      bucket.refundedOrders += 1;
+      bucket.refundedStars += stars;
+    } else {
+      bucket.netOrders += 1;
+      const ageMs = nowMs - Math.max(0, Number(row.createdAt || 0));
+      if (ageMs >= holdMs) bucket.eligibleStars += stars;
+      else bucket.pendingHoldStars += stars;
+    }
+  }
+
+  return {
+    holdDays: Math.max(1, Number(holdDays || REFERRAL_HOLD_DAYS)),
+    generatedAt: nowMs,
+    referrers: Object.values(byReferrer).sort((a, b) => b.eligibleStars + b.pendingHoldStars - (a.eligibleStars + a.pendingHoldStars)),
+  };
+}
+
+/**
+ * Excludes courses the user already owns AND standard courses free to active PRO members.
+ * Prevents double-paying or charging PRO members for included standard courses.
+ */
+export function evaluateUserBundlePricing(
+  bundle,
+  { ownedCourseIds = new Set(), isPro = false, catalogById = new Map() } = {}
+) {
+  const owned = ownedCourseIds instanceof Set ? ownedCourseIds : new Set(ownedCourseIds || []);
+  const ids = Array.isArray(bundle?.courseIds) ? bundle.courseIds : [];
+  const remainingCourseIds = [];
+  let baseRemainingStars = 0;
+
+  for (const cid of ids) {
+    if (owned.has(cid)) continue;
+    const meta = catalogById instanceof Map ? catalogById.get(cid) : catalogById?.[cid];
+    if (!meta) continue;
+    if (meta.accessType === 'free') continue;
+    const eff = computeCourseEffectivePrice(meta, isPro);
+    if (eff.unlockedByPro || eff.priceStars <= 0) continue;
+    remainingCourseIds.push(cid);
+    baseRemainingStars += eff.priceStars;
+  }
+
+  if (remainingCourseIds.length === 0 || baseRemainingStars <= 0) {
+    return {
+      purchasable: false,
+      reason: 'already_owned_or_pro',
+      remainingCourseIds: [],
+      baseRemainingStars: 0,
+      discountPct: 0,
+      priceStars: 0,
+    };
+  }
+
+  // Apply bundle discount when >= 2 paid courses remain; if only 1 remains, charge its single effective price
+  const rawDiscount = Math.max(0, Math.min(60, Math.round(Number(bundle?.discountPct || 20))));
+  const appliedDiscountPct = remainingCourseIds.length >= 2 ? rawDiscount : 0;
+  const priceStars = Math.max(1, Math.round((baseRemainingStars * (100 - appliedDiscountPct)) / 100));
+
+  return {
+    purchasable: true,
+    reason: remainingCourseIds.length < ids.length ? 'prorated' : 'full',
+    remainingCourseIds,
+    baseRemainingStars,
+    discountPct: appliedDiscountPct,
+    priceStars,
+  };
+}
 
 export function isAdminUser(actorId, adminTgId) {
   const actor = String(actorId ?? '').trim();
@@ -402,25 +526,51 @@ export function evaluateCatalogSeedDecision({ hasSeedFlag = false, hasAnyCourseR
   return true;
 }
 
-export function buildCatalogSnapshotMeta(courseRows = [], lessonsByCourse = new Map()) {
+export function buildCatalogSnapshotMeta(
+  courseRows = [],
+  lessonsByCourse = new Map(),
+  prevNumIdMap = new Map()
+) {
+  const prevMap =
+    prevNumIdMap instanceof Map ? prevNumIdMap : new Map(Object.entries(prevNumIdMap || {}));
+  let maxNumId = 0;
+  for (const val of prevMap.values()) {
+    const n = Math.floor(Number(val || 0));
+    if (Number.isFinite(n) && n > maxNumId) maxNumId = n;
+  }
+
   const sorted = (courseRows || [])
     .filter((c) => c && c.status === 'published')
     .sort((a, b) => Number(a.sortOrder || 100) - Number(b.sortOrder || 100));
-  return sorted.map((c, idx) => {
-      let tags = [];
-      try {
-        tags = typeof c.tagsJson === 'string' ? JSON.parse(c.tagsJson || '[]') : Array.isArray(c.tags) ? c.tags : [];
-      } catch {
-        tags = [];
-      }
-      const lessonList = (lessonsByCourse.get(c.courseId) || [])
-        .slice()
-        .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
-      const lessonIds = lessonList.map((l) => String(l.lessonId));
-      const meta = {
-        numId: idx + 1,
-        courseId: c.courseId,
-        slug: c.slug,
+
+  return sorted.map((c) => {
+    const existingNum = Math.floor(Number(prevMap.get(c.courseId) || 0));
+    let numId;
+    if (Number.isFinite(existingNum) && existingNum >= 1) {
+      numId = existingNum;
+    } else {
+      maxNumId += 1;
+      numId = maxNumId;
+    }
+    let tags = [];
+    try {
+      tags =
+        typeof c.tagsJson === 'string'
+          ? JSON.parse(c.tagsJson || '[]')
+          : Array.isArray(c.tags)
+          ? c.tags
+          : [];
+    } catch {
+      tags = [];
+    }
+    const lessonList = (lessonsByCourse.get(c.courseId) || [])
+      .slice()
+      .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
+    const lessonIds = lessonList.map((l) => String(l.lessonId));
+    const meta = {
+      numId,
+      courseId: c.courseId,
+      slug: c.slug,
         title: c.title,
         subtitle: c.subtitle || '',
         description: c.description || '',

@@ -80,10 +80,12 @@ import {
   canAccessCourseLesson,
   computeBundleEffectivePrice,
   computeCourseEffectivePrice,
+  computeReferralReport,
   dedupeVocabEntries,
   evaluateCatalogSeedDecision,
   evaluateNudgeEligibility,
   evaluateSubmissionRateLimit,
+  evaluateUserBundlePricing,
   filterCoursesSnapshot,
   formatCourseStartParam,
   isAdminUser,
@@ -1363,6 +1365,95 @@ async function main() {
   assert.equal(appTsx.includes('requestIdleCallback'), true);
 
   console.log('ALL v43.4 SIGNATURE SHOWCASE, CREATOR MODERATION, REFERRAL, BUNDLES & PREFETCH TESTS PASSED!');
+
+  // 21. v43.5 Stable numId, Referral Report (28d hold + refund deduction), Prorated Bundle Guards & 1-Tap Audio
+  const stableSnap = buildCatalogSnapshotMeta(
+    [
+      { courseId: 'brand-new', slug: 'brand-new', title: 'New Top Course', status: 'published', sortOrder: 1 },
+      { courseId: 'ielts-task2-blueprint', slug: 'ielts-task2-blueprint', title: 'Task 2', status: 'published', sortOrder: 10 },
+      { courseId: 'speaking-fluency-pack', slug: 'speaking-fluency-pack', title: 'Speaking', status: 'published', sortOrder: 20 },
+    ],
+    new Map(),
+    new Map([
+      ['ielts-task2-blueprint', 1],
+      ['speaking-fluency-pack', 2],
+    ])
+  );
+  const numMap = new Map(stableSnap.map((s) => [s.courseId, s.numId]));
+  assert.equal(numMap.get('ielts-task2-blueprint'), 1, 'Existing course keeps numId=1 even when lower sortOrder course inserted');
+  assert.equal(numMap.get('speaking-fluency-pack'), 2, 'Existing course keeps numId=2');
+  assert.equal(numMap.get('brand-new'), 3, 'New course receives max+1 without shifting existing numIds');
+
+  // Referral report: deducts refunded_payment automatically & splits <28d pendingHold vs >=28d eligible
+  const dayMs = 24 * 60 * 60 * 1000;
+  const rep = computeReferralReport(
+    [
+      {
+        kind: 'course_purchase',
+        starsAmount: 149,
+        createdAt: now - 35 * dayMs, // >= 28d -> eligible
+        metaJson: JSON.stringify({ orderId: 'o1', chargeId: 'ch1', referrerId: '888001' }),
+      },
+      {
+        kind: 'course_purchase',
+        starsAmount: 399,
+        createdAt: now - 10 * dayMs, // < 28d -> pending_hold
+        metaJson: JSON.stringify({ orderId: 'o2', chargeId: 'ch2', referrerId: '888001' }),
+      },
+      {
+        kind: 'course_purchase',
+        starsAmount: 239,
+        createdAt: now - 40 * dayMs, // refunded -> excluded from eligible & pending
+        metaJson: JSON.stringify({ orderId: 'o3', chargeId: 'ch3', referrerId: '888001' }),
+      },
+      {
+        kind: 'course_refund',
+        starsAmount: -239,
+        createdAt: now - 30 * dayMs,
+        metaJson: JSON.stringify({ orderId: 'o3', chargeId: 'ch3' }),
+      },
+    ],
+    now,
+    28
+  );
+  assert.equal(rep.referrers.length, 1);
+  assert.equal(rep.referrers[0].grossOrders, 3);
+  assert.equal(rep.referrers[0].refundedOrders, 1);
+  assert.equal(rep.referrers[0].netOrders, 2);
+  assert.equal(rep.referrers[0].eligibleStars, 149);
+  assert.equal(rep.referrers[0].pendingHoldStars, 399);
+  assert.equal(rep.referrers[0].refundedStars, 239);
+
+  // Bundle protection against double-paying & charging PRO for free standard courses
+  const bCatalog = new Map([
+    ['std-1', { courseId: 'std-1', accessType: 'standard', priceStars: 149 }],
+    ['sig-1', { courseId: 'sig-1', accessType: 'signature', priceStars: 399 }],
+  ]);
+  const testBundle = { bundleId: 'combo', courseIds: ['std-1', 'sig-1'], discountPct: 20 };
+  const bFull = evaluateUserBundlePricing(testBundle, { ownedCourseIds: new Set(), isPro: false, catalogById: bCatalog });
+  assert.equal(bFull.purchasable, true);
+  assert.equal(bFull.reason, 'full');
+  assert.equal(bFull.priceStars, 438); // (149 + 399) * 0.8 = 438.4 -> 438
+
+  const bPro = evaluateUserBundlePricing(testBundle, { ownedCourseIds: new Set(), isPro: true, catalogById: bCatalog });
+  assert.equal(bPro.purchasable, true);
+  assert.equal(bPro.reason, 'prorated', 'Excludes standard course free to PRO');
+  assert.deepEqual(bPro.remainingCourseIds, ['sig-1']);
+  assert.equal(bPro.priceStars, 239, 'Only charges PRO 40% discounted signature price (239)');
+
+  const bAllOwned = evaluateUserBundlePricing(testBundle, { ownedCourseIds: new Set(['sig-1']), isPro: true, catalogById: bCatalog });
+  assert.equal(bAllOwned.purchasable, false);
+  assert.equal(bAllOwned.reason, 'already_owned_or_pro');
+
+  // Contract checks
+  const upsertTaskJs = fs.readFileSync('tgcloud/tasks/upsertCourse.js', 'utf8');
+  assert.equal(upsertTaskJs.includes("action === 'referral_report'"), true);
+  const hubTsx = fs.readFileSync('src/components/CoursesHub.tsx', 'utf8');
+  assert.equal(hubTsx.includes('bundles.length > 0'), true);
+  const detailAudioRef = fs.readFileSync('src/components/CourseDetailSheet.tsx', 'utf8');
+  assert.equal(detailAudioRef.includes('audioRef.current.play()'), true);
+
+  console.log('ALL v43.5 STABLE NUMID, REFERRAL REPORT, BUNDLE PRORATION & 1-TAP AUDIO TESTS PASSED!');
 }
 
 main().catch((err) => {

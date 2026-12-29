@@ -211,6 +211,36 @@ export function readCourseReferral(courseSlug: string): string {
   }
 }
 
+export interface CourseBundleItem {
+  bundleId: string;
+  title: string;
+  description: string;
+  courseIds: string[];
+  baseTotalStars: number;
+  discountPct: number;
+  priceStars: number;
+  userPricing?: {
+    purchasable: boolean;
+    reason: 'full' | 'prorated' | 'already_owned_or_pro';
+    remainingCourseIds: string[];
+    baseRemainingStars: number;
+    discountPct: number;
+    priceStars: number;
+  };
+}
+
+export async function fetchCourseBundles(): Promise<CourseBundleItem[]> {
+  if (!isTelegramServerlessLive()) return [];
+  const res = await callServerlessEndpoint<{ ok?: boolean; bundles?: CourseBundleItem[] }>(
+    'coursesApi',
+    { action: 'bundles' }
+  );
+  if (res.ok && res.data?.ok && Array.isArray(res.data.bundles)) {
+    return res.data.bundles;
+  }
+  return [];
+}
+
 export async function submitCourseProposal(payload: {
   title: string;
   level: CourseLevel;

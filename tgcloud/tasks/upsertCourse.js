@@ -8,6 +8,7 @@
 import { db } from 'sdk';
 import {
   getCourseMetricsSummary,
+  getCourseReferralReport,
   loadCourseBundlesForUser,
   rebuildAndSaveCatalogSnapshot,
   saveCourseBundlesConfig,
@@ -34,7 +35,10 @@ export default async function (input = {}) {
     return saveCourseBundlesConfig(db, input.bundles, nowMs);
   }
   if (action === 'bundles') {
-    return { ok: true, bundles: await loadCourseBundlesForUser(false) };
+    return { ok: true, bundles: await loadCourseBundlesForUser(db, 0, false) };
+  }
+  if (action === 'referral_report') {
+    return { ok: true, report: await getCourseReferralReport(db, nowMs) };
   }
   if (action === 'set_admin') {
     return saveCourseAdminTgId(input.adminTgId);

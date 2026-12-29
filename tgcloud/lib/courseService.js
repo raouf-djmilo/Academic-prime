@@ -15,9 +15,11 @@ import {
   canAccessCourseLesson,
   computeBundleEffectivePrice,
   computeCourseEffectivePrice,
+  computeReferralReport,
   dedupeVocabEntries,
   evaluateCatalogSeedDecision,
   evaluateSubmissionRateLimit,
+  evaluateUserBundlePricing,
   isCourseOwnedForUser,
   isCourseSku,
   normalizeBundleList,
@@ -140,16 +142,36 @@ export async function saveCourseBundlesConfig(dbClient, rawBundles = [], nowMs =
   return { ok: true, count: normalized.length, bundles: normalized };
 }
 
-export async function loadCourseBundlesForUser(isPro = false) {
+export async function getCourseReferralReport(dbClient, nowMs = Date.now()) {
+  const rows = await dbClient.select().from(economyLedger).all().catch(() => []);
+  return computeReferralReport(rows || [], nowMs);
+}
+
+export async function loadCourseBundlesForUser(dbClient, userId = 0, isPro = false) {
   const stored = await kvGetSafe(KV_BUNDLES_JSON_KEY);
   const raw =
     stored && typeof stored === 'object' && Array.isArray(stored.bundles) ? stored.bundles : [];
-  return raw
-    .filter((b) => b && b.enabled !== false)
-    .map((b) => ({
-      ...b,
-      pricing: computeBundleEffectivePrice(b, isPro),
-    }));
+  const enabled = raw.filter((b) => b && b.enabled !== false);
+  if (enabled.length === 0) return [];
+
+  const snapshot = await loadCatalogSnapshot(dbClient);
+  const catalogById = new Map((snapshot.items || []).map((c) => [c.courseId, c]));
+  let ownedCourseIds = new Set();
+  if (Number(userId || 0) > 0) {
+    const enrollRows = await dbClient
+      .select()
+      .from(courseEnrollments)
+      .where(and(eq(courseEnrollments.userId, Number(userId)), eq(courseEnrollments.status, 'active')))
+      .all()
+      .catch(() => []);
+    ownedCourseIds = new Set((enrollRows || []).map((e) => e.courseId));
+  }
+
+  return enabled.map((b) => ({
+    ...b,
+    pricing: computeBundleEffectivePrice(b, isPro),
+    userPricing: evaluateUserBundlePricing(b, { ownedCourseIds, isPro, catalogById }),
+  }));
 }
 
 function utcDayKeyLocal(ms = Date.now()) {
@@ -189,11 +211,21 @@ export async function getCourseMetricsSummary() {
 }
 
 export async function rebuildAndSaveCatalogSnapshot(dbClient, nowMs = Date.now()) {
-  const [courseRows, allLessons, prevVersionRaw] = await Promise.all([
+  const [courseRows, allLessons, prevVersionRaw, prevSnapshot] = await Promise.all([
     dbClient.select().from(courses).where(eq(courses.status, 'published')).all(),
     dbClient.select().from(courseLessons).all(),
     kvGetSafe(KV_CATALOG_VERSION_KEY),
+    kvGetSafe(KV_CATALOG_JSON_KEY),
   ]);
+
+  const prevNumIdMap = new Map();
+  if (prevSnapshot && typeof prevSnapshot === 'object' && Array.isArray(prevSnapshot.items)) {
+    for (const item of prevSnapshot.items) {
+      if (item && item.courseId && Number(item.numId) >= 1) {
+        prevNumIdMap.set(item.courseId, Number(item.numId));
+      }
+    }
+  }
 
   const lessonsByCourse = new Map();
   for (const l of allLessons || []) {
@@ -202,7 +234,7 @@ export async function rebuildAndSaveCatalogSnapshot(dbClient, nowMs = Date.now()
     lessonsByCourse.set(l.courseId, list);
   }
 
-  const items = buildCatalogSnapshotMeta(courseRows || [], lessonsByCourse);
+  const items = buildCatalogSnapshotMeta(courseRows || [], lessonsByCourse, prevNumIdMap);
   const prevVersion = Number(
     prevVersionRaw && typeof prevVersionRaw === 'object' ? prevVersionRaw.version : prevVersionRaw
   );
@@ -756,7 +788,7 @@ export async function handleCoursesRequest(ctx, input = {}) {
   }
 
   if (action === 'bundles') {
-    const bundles = await loadCourseBundlesForUser(isPro);
+    const bundles = await loadCourseBundlesForUser(db, uid, isPro);
     return { ok: true, isPro, bundles };
   }
 

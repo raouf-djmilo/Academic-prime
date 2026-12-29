@@ -91,15 +91,17 @@ function ensureMonetagScriptLoaded(zoneId: string): Promise<boolean> {
     script.async = true;
     script.setAttribute('data-zone', zoneId);
     script.setAttribute('data-sdk', fnName);
-    const timeout = window.setTimeout(() => resolve(typeof window[fnName] === 'function'), 3500);
-    script.onload = () => {
+    const finish = (ok: boolean) => {
       window.clearTimeout(timeout);
-      resolve(typeof window[fnName] === 'function');
+      if (!ok) {
+        monetagLoadPromise = null;
+        script.remove();
+      }
+      resolve(ok);
     };
-    script.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(false);
-    };
+    const timeout = window.setTimeout(() => finish(typeof window[fnName] === 'function'), 3500);
+    script.onload = () => finish(typeof window[fnName] === 'function');
+    script.onerror = () => finish(false);
     document.head.appendChild(script);
   });
 
@@ -121,13 +123,19 @@ export function prewarmAdNetworks(adsMode?: AdsMode, isAcademicPro = false): voi
 }
 
 async function tryAdsgramShow(blockId: string, debug: boolean): Promise<{ ok: boolean; cancelled?: boolean }> {
-  if (!blockId || typeof window === 'undefined' || !window.Adsgram?.init) {
+  const cleanBlockId = String(blockId || '').trim();
+  if (!cleanBlockId || typeof window === 'undefined' || !window.Adsgram?.init) {
     return { ok: false };
   }
   try {
-    const ctrl = window.Adsgram.init({ blockId, debug });
+    // AdsGram TMA SDK expects blockId as string and reads Telegram userId natively for [userId] S2S Reward URL
+    const ctrl = window.Adsgram.init({ blockId: cleanBlockId, debug });
     const res = await ctrl.show();
-    if (res && res.error === true) {
+    if (res && (res.error === true || res.done === false)) {
+      const desc = String(res.description || '').toLowerCase();
+      if (desc.includes('skip') || desc.includes('close') || desc.includes('abort')) {
+        return { ok: false, cancelled: true };
+      }
       return { ok: false };
     }
     return { ok: true };
@@ -142,16 +150,19 @@ async function tryAdsgramShow(blockId: string, debug: boolean): Promise<{ ok: bo
 }
 
 async function tryMonetagShow(zoneId: string, userId: string): Promise<{ ok: boolean }> {
-  if (!zoneId) return { ok: false };
-  const loaded = await ensureMonetagScriptLoaded(zoneId);
+  const cleanZone = String(zoneId || '').trim();
+  if (!cleanZone) return { ok: false };
+  const loaded = await ensureMonetagScriptLoaded(cleanZone);
   if (!loaded) return { ok: false };
-  const fn = window[`show_${zoneId}`];
+  const fn = window[`show_${cleanZone}`];
   if (typeof fn !== 'function') return { ok: false };
   try {
-    // Pass Telegram userId via ymid/subid so Monetag S2S Postback carries the verified userId
+    // Monetag TMA SDK inserts ymid/requestVar without URL-encoding; keep strictly [a-zA-Z0-9_.-]
+    // Telegram userId is also auto-populated into {telegram_id} -> subid={telegram_id} in S2S Postback
+    const safeUid = String(userId || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 32) || 'u';
     await (fn as (opts?: Record<string, unknown>) => Promise<unknown>)({
-      ymid: `${userId}_${Date.now().toString(36)}`,
-      requestVar: userId,
+      ymid: `${safeUid}_${Date.now().toString(36)}`,
+      requestVar: safeUid,
     });
     return { ok: true };
   } catch {

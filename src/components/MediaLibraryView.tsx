@@ -1,8 +1,8 @@
-// Free Media Library View (v44.0 — Lazy-loaded inside CoursesHub Explore tab)
-// - Strict audio/video separation: MP3 Podcasts (audio) vs YouTube Playlists (video Lite Facade)
+// Free Media Library View (v44.1 — Connected to singleton globalAudioPlayer for MP3 Podcasts)
+// - Strict audio/video separation: MP3 Podcasts -> Global Mini-Player; YouTube -> Lite Video Facade
 // - Zero Stars/Coins purchase buttons; every external item clearly marked "Free · External"
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); local IndexedDB progress
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   Bookmark,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
   ChevronUp,
   ExternalLink,
   Headphones,
+  Pause,
   Play,
   RefreshCw,
   Search,
@@ -17,6 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
+import {
+  episodeToAudioTrack,
+  getGlobalAudioPlayer,
+  type GlobalAudioSnapshot,
+} from '../services/globalAudioPlayer';
 import {
   buildYoutubeNoCookieEmbedUrl,
   fetchMediaLibraryIndex,
@@ -69,32 +75,34 @@ function openExternalSafe(url?: string): void {
 interface AudioEpisodeRowProps {
   episode: MediaAudioEpisode;
   progress: MediaProgressRecord | null;
+  playerSnap: GlobalAudioSnapshot;
   saved: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
   onToggleSave: () => void;
   onMarkDone: () => void;
-  onProgressUpdate: (posSec: number, durSec: number, force: boolean) => void;
+  onPlayGlobal: () => void;
 }
 
 function AudioEpisodeRow({
   episode,
   progress,
+  playerSnap,
   saved,
   expanded,
   onToggleExpand,
   onToggleSave,
   onMarkDone,
-  onProgressUpdate,
+  onPlayGlobal,
 }: AudioEpisodeRowProps) {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const seekedRef = useRef(false);
   const resumeSec = getMediaResumeSeconds(progress);
-  const hasPlayableAudio = Boolean(episode.directAudioUrl && isSafeMediaHttpsUrl(episode.directAudioUrl));
-
-  useEffect(() => {
-    if (!expanded) seekedRef.current = false;
-  }, [expanded]);
+  const track = episodeToAudioTrack(episode);
+  const hasPlayableAudio = Boolean(track);
+  const isCurrent = playerSnap.activeTrack?.id === episode.id;
+  const isPlayingCurrent = isCurrent && playerSnap.isPlaying;
+  const shownTime = isCurrent ? playerSnap.currentTime : resumeSec;
+  const shownDur = isCurrent && playerSnap.duration > 0 ? playerSnap.duration : episode.durationSec;
+  const pct = shownDur > 0 ? Math.min(100, Math.max(0, (shownTime / shownDur) * 100)) : 0;
 
   return (
     <div className="rounded-xl bg-slate-50/90 border border-slate-200 p-2.5 space-y-2">
@@ -169,36 +177,51 @@ function AudioEpisodeRow({
           )}
 
           {hasPlayableAudio ? (
-            <audio
-              ref={audioRef}
-              controls
-              preload="none"
-              src={episode.directAudioUrl}
-              className="w-full h-9"
-              onLoadedMetadata={(e) => {
-                const el = e.currentTarget;
-                if (!seekedRef.current && resumeSec > 0 && el.duration > resumeSec + 4) {
-                  try {
-                    el.currentTime = resumeSec;
-                  } catch {
-                    // Ignore seek restriction
-                  }
-                  seekedRef.current = true;
-                }
-              }}
-              onTimeUpdate={(e) => {
-                const el = e.currentTarget;
-                onProgressUpdate(el.currentTime || 0, el.duration || episode.durationSec || 0, false);
-              }}
-              onPause={(e) => {
-                const el = e.currentTarget;
-                onProgressUpdate(el.currentTime || 0, el.duration || episode.durationSec || 0, true);
-              }}
-              onEnded={(e) => {
-                const el = e.currentTarget;
-                onProgressUpdate(el.duration || episode.durationSec || 0, el.duration || episode.durationSec || 0, true);
-              }}
-            />
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  onPlayGlobal();
+                }}
+                className="w-full h-9 px-3 rounded-xl text-white text-[11.5px] font-black inline-flex items-center justify-between gap-2 active:scale-[0.99] transition-transform"
+                style={{
+                  background: isCurrent
+                    ? 'linear-gradient(135deg, #0284C7 0%, #0369A1 100%)'
+                    : 'linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)',
+                }}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {isPlayingCurrent ? (
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                  )}
+                  <span>
+                    {isPlayingCurrent
+                      ? 'Playing in Mini-Player'
+                      : isCurrent
+                      ? 'Resume Episode'
+                      : resumeSec >= 5
+                      ? `Resume from ${formatClock(resumeSec)}`
+                      : 'Play Episode'}
+                  </span>
+                </span>
+                {shownDur > 0 && (
+                  <span className="text-[10.5px] font-extrabold opacity-90 num-tabular">
+                    {formatClock(shownTime)} / {formatClock(shownDur)}
+                  </span>
+                )}
+              </button>
+              {shownTime > 0 && shownDur > 0 && (
+                <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#0284C7] transition-[width] duration-200"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              )}
+            </div>
           ) : (
             <button
               type="button"
@@ -392,6 +415,12 @@ function VideoItemRow({
 
 export function MediaLibraryView() {
   const store = useMemo(() => getMediaProgressStore(), []);
+  const audioPlayer = useMemo(() => getGlobalAudioPlayer(), []);
+  const playerSnap = useSyncExternalStore(
+    audioPlayer.subscribe,
+    audioPlayer.getSnapshot,
+    audioPlayer.getSnapshot
+  );
   const [index, setIndex] = useState<MediaIndexPayload | null>(null);
   const [tier, setTier] = useState<MediaCacheTier>('FALLBACK');
   const [loading, setLoading] = useState(true);
@@ -438,25 +467,20 @@ export function MediaLibraryView() {
     setSavedIds(next);
   };
 
-  const handleAudioProgress = (
-    ep: MediaAudioEpisode,
-    posSec: number,
-    durSec: number,
-    force: boolean
-  ) => {
-    const res = store.saveProgress(
-      {
-        itemId: ep.id,
-        kind: 'audio',
-        title: ep.title,
-        collectionTitle: ep.showTitle,
-        positionSec: posSec,
-        durationSec: durSec,
-      },
-      force
-    );
-    if (res.wrote && res.record) {
-      setProgressMap((prev) => ({ ...prev, [res.record!.itemId]: res.record! }));
+  // Refresh local progress view when global player pauses/closes/advances
+  useEffect(() => {
+    setProgressMap(store.getAllProgress());
+  }, [store, playerSnap.isPlaying, playerSnap.isVisible, playerSnap.activeTrack?.id]);
+
+  const handlePlayAudioGlobal = (ep: MediaAudioEpisode) => {
+    const track = episodeToAudioTrack(ep);
+    if (!track) return;
+    setActiveVideoId(null); // Stop any open YouTube iframe when switching to podcast audio
+    const ok = audioPlayer.playTrack(track, {
+      resumeSec: getMediaResumeSeconds(progressMap[ep.id]),
+    });
+    if (ok) {
+      setProgressMap(store.getAllProgress());
     }
   };
 
@@ -472,6 +496,7 @@ export function MediaLibraryView() {
   };
 
   const handleActivateVideo = (video: MediaVideoItem) => {
+    audioPlayer.pause('youtube-video');
     setActiveVideoId(video.id);
     const res = store.saveProgress(
       {
@@ -711,6 +736,7 @@ export function MediaLibraryView() {
                         key={ep.id}
                         episode={ep}
                         progress={progressMap[ep.id] || null}
+                        playerSnap={playerSnap}
                         saved={savedSet.has(ep.id)}
                         expanded={expandedEpisodeId === ep.id || episodes.length === 1}
                         onToggleExpand={() =>
@@ -718,7 +744,7 @@ export function MediaLibraryView() {
                         }
                         onToggleSave={() => handleToggleSave(ep.id)}
                         onMarkDone={() => handleMarkDone(ep)}
-                        onProgressUpdate={(pos, dur, force) => handleAudioProgress(ep, pos, dur, force)}
+                        onPlayGlobal={() => handlePlayAudioGlobal(ep)}
                       />
                     ))}
                   </div>

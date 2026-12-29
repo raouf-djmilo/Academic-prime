@@ -1450,7 +1450,7 @@ export function RoomLobbyView({
         )}
         {(isEchoArena || isVoxDuel) && (
           <p className="text-[10px] font-semibold text-slate-400 text-center tracking-wide pt-0.5">
-            v44.0
+            v44.1
           </p>
         )}
       </div>

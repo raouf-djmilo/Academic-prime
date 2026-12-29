@@ -25,6 +25,12 @@ import {
   getContinueListeningItems,
   getMediaResumeSeconds,
 } from '../src/services/mediaProgressStore';
+import {
+  MINI_PLAYER_OFFSET_PX,
+  createGlobalAudioController,
+  isSafeGlobalAudioUrl,
+  type AudioElementLike,
+} from '../src/services/globalAudioPlayer';
 
 async function main() {
   // 1. HTTPS / SSRF guard checks
@@ -246,7 +252,123 @@ async function main() {
   const hydrated = await store2.hydrate();
   assert.equal(hydrated.progress['ep-1']?.positionSec, 88);
 
-  console.log('ALL v44.0 MEDIA LIBRARY TESTS PASSED!');
+  // 8. v44.1 Global Audio Player tests
+  assert.equal(isSafeGlobalAudioUrl('http://cdn.example.com/a.mp3'), false);
+  assert.equal(isSafeGlobalAudioUrl('https://localhost/a.mp3'), false);
+  assert.equal(isSafeGlobalAudioUrl('https://10.0.0.1/a.mp3'), false);
+  assert.equal(isSafeGlobalAudioUrl('https://cdn.example.com/a.mp3'), true);
+
+  let cssOffset = '0px';
+  const visEvents: boolean[] = [];
+  const fakeListeners = new Map<string, Set<EventListener>>();
+  const emitFake = (type: string) => {
+    fakeListeners.get(type)?.forEach((fn) => fn({ type } as Event));
+  };
+  const fakeAudio: AudioElementLike = {
+    src: '',
+    preload: 'none',
+    currentTime: 0,
+    duration: 300,
+    playbackRate: 1,
+    paused: true,
+    load() {},
+    async play() {
+      this.paused = false;
+      emitFake('play');
+    },
+    pause() {
+      this.paused = true;
+      emitFake('pause');
+    },
+    addEventListener(type, listener) {
+      if (!fakeListeners.has(type)) fakeListeners.set(type, new Set());
+      fakeListeners.get(type)!.add(listener);
+    },
+    removeEventListener(type, listener) {
+      fakeListeners.get(type)?.delete(listener);
+    },
+  };
+
+  let playerClock = 50000;
+  const memP = new Map<string, string>();
+  const pStore = createMediaProgressStore({
+    nowFn: () => playerClock,
+    throttleMs: PROGRESS_THROTTLE_MS,
+    useIndexedDb: false,
+    storage: {
+      getItem: (k) => memP.get(k) ?? null,
+      setItem: (k, v) => {
+        memP.set(k, v);
+      },
+    },
+  });
+  const player = createGlobalAudioController({
+    createAudio: () => fakeAudio,
+    progressStore: pStore,
+    setCssOffset: (v) => {
+      cssOffset = v;
+    },
+    onVisibilityChange: (visible) => visEvents.push(visible),
+  });
+
+  // Reject http & video items strictly
+  assert.equal(
+    player.playTrack({ id: 'v1', kind: 'video', title: 'Video', showTitle: 'YT', videoId: 'aqz-KE-bpKQ', directAudioUrl: 'https://cdn.example.com/v.mp3' }),
+    false,
+    'video items must be rejected by Global Audio Player'
+  );
+  assert.equal(
+    player.playTrack({ id: 'a-http', kind: 'audio', title: 'Bad', showTitle: 'Pod', directAudioUrl: 'http://cdn.example.com/a.mp3', durationSec: 120 }),
+    false,
+    'http audio URLs must be rejected'
+  );
+  assert.equal(cssOffset, '0px');
+
+  // Play valid HTTPS audio with saved resume position + single-shot seek guard
+  assert.equal(
+    player.playTrack(
+      { id: 'pod-1', kind: 'audio', title: 'Ep 1', showTitle: 'BBC 6 Min', directAudioUrl: 'https://cdn.example.com/ep1.mp3', durationSec: 300 },
+      { resumeSec: 75 }
+    ),
+    true
+  );
+  assert.equal(cssOffset, MINI_PLAYER_OFFSET_PX, '--pa-mini-player-offset must equal 66px when visible');
+  emitFake('loadedmetadata');
+  assert.equal(fakeAudio.currentTime, 75, 'initial loadedmetadata must seek to saved resume position');
+  fakeAudio.currentTime = 110;
+  emitFake('loadedmetadata');
+  assert.equal(fakeAudio.currentTime, 110, 'subsequent loadedmetadata/buffering must NOT re-seek back to 75');
+
+  // Playback rate cycling: 1 -> 1.25 -> 1.5 -> 1
+  assert.equal(player.cyclePlaybackRate(), 1.25);
+  assert.equal(fakeAudio.playbackRate, 1.25);
+  assert.equal(player.cyclePlaybackRate(), 1.5);
+  assert.equal(player.cyclePlaybackRate(), 1);
+
+  // Skip +15s and clamp to duration
+  player.skipSeconds(15);
+  assert.equal(fakeAudio.currentTime, 125);
+  player.skipSeconds(500);
+  assert.equal(fakeAudio.currentTime, 300);
+
+  // Auto-pause on video interrupt saves progress (force=true)
+  fakeAudio.currentTime = 140;
+  player.pause('youtube-video');
+  assert.equal(player.getSnapshot().isPlaying, false);
+  assert.equal(pStore.getProgress('pod-1')?.positionSec, 140);
+
+  // Switching track force-saves previous track, closing resets offset to 0px
+  playerClock += 1000;
+  player.playTrack({ id: 'pod-2', kind: 'audio', title: 'Ep 2', showTitle: 'BBC 6 Min', directAudioUrl: 'https://cdn.example.com/ep2.mp3', durationSec: 240 });
+  fakeAudio.currentTime = 42;
+  player.close();
+  assert.equal(player.getSnapshot().isVisible, false);
+  assert.equal(player.getSnapshot().activeTrack, null);
+  assert.equal(cssOffset, '0px', 'closing mini-player must reset --pa-mini-player-offset to 0px');
+  assert.equal(pStore.getProgress('pod-2')?.positionSec, 42);
+  assert.deepEqual(visEvents, [true, false]);
+
+  console.log('ALL v44.0 + v44.1 MEDIA LIBRARY & GLOBAL MINI-PLAYER TESTS PASSED!');
 }
 
 main().catch((err) => {

@@ -35,6 +35,9 @@
 
   /* Motion */
   --spring-curve: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Global Audio Mini-Player bottom clearance (0px when closed, 66px when active) */
+  --pa-mini-player-offset: 0px;
 }
 
 @keyframes voxWaveBar {
@@ -213,7 +216,7 @@ body {
 }
 
 .pb-nav-safe {
-  padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(148px + var(--pa-mini-player-offset, 0px) + env(safe-area-inset-bottom, 0px));
 }
 
 /* GPU-safe playing equalizer bars for Guidebook Audio Player */

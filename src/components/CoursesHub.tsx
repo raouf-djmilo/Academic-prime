@@ -75,6 +75,7 @@ interface CoursesHubProps {
   units?: UnitModule[];
   isPro: boolean;
   coins: number;
+  openFreeMediaNonce?: number;
   pendingCourseDeepLink?: PendingDeepLink | null;
   authReady?: boolean;
   splashDone?: boolean;
@@ -120,6 +121,7 @@ export function CoursesHub({
   units = [],
   isPro,
   coins,
+  openFreeMediaNonce = 0,
   pendingCourseDeepLink = null,
   authReady = true,
   splashDone = true,
@@ -134,6 +136,13 @@ export function CoursesHub({
 }: CoursesHubProps) {
   const [tab, setTab] = useState<HubTab>('explore');
   const [exploreSub, setExploreSub] = useState<'courses' | 'media'>('courses');
+
+  useEffect(() => {
+    if (openFreeMediaNonce > 0) {
+      setTab('explore');
+      setExploreSub('media');
+    }
+  }, [openFreeMediaNonce]);
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [bundles, setBundles] = useState<CourseBundleItem[]>([]);
   const [catalogPro, setCatalogPro] = useState(isPro);

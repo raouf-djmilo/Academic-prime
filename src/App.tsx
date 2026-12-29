@@ -119,6 +119,9 @@ const ProfileHub = lazy(() =>
 const ShopView = lazy(() =>
   import('./components/ShopView').then((m) => ({ default: m.ShopView }))
 );
+const GlobalMiniPlayer = lazy(() =>
+  import('./components/GlobalMiniPlayer').then((m) => ({ default: m.GlobalMiniPlayer }))
+);
 
 export default function App() {
   const initialSeed = isDemoPreviewEnabled() ? DEMO_USER_STATE : DEFAULT_USER_STATE;
@@ -145,6 +148,8 @@ export default function App() {
   const [streakOpen, setStreakOpen] = useState(false);
   const [ticketShopOpen, setTicketShopOpen] = useState(false);
   const [earnTicketsOpen, setEarnTicketsOpen] = useState(false);
+  const [miniPlayerVisible, setMiniPlayerVisible] = useState(false);
+  const [openFreeMediaNonce, setOpenFreeMediaNonce] = useState(0);
   const [shopSection, setShopSection] = useState<ShopSection>('tickets');
   const openShop = (section: ShopSection) => {
     setShopSection(section);
@@ -184,8 +189,16 @@ export default function App() {
     const onCustomUpdated = (ev: Event) => {
       syncCustom((ev as CustomEvent<UserCustomizationState>).detail);
     };
+    const onPodcastVisibility = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ visible?: boolean }>).detail;
+      setMiniPlayerVisible(Boolean(detail?.visible));
+    };
     window.addEventListener('pa_customization_updated', onCustomUpdated);
-    return () => window.removeEventListener('pa_customization_updated', onCustomUpdated);
+    window.addEventListener('pa_podcast_visibility', onPodcastVisibility);
+    return () => {
+      window.removeEventListener('pa_customization_updated', onCustomUpdated);
+      window.removeEventListener('pa_podcast_visibility', onPodcastVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -204,6 +217,13 @@ export default function App() {
   }, [bootstrapReady]);
   const [gamesMounted, setGamesMounted] = useState<boolean>(() => activeTab === 'games');
   const [inActiveMatch, setInActiveMatch] = useState(false);
+
+  // Auto-pause podcast on entering live voice matches (EchoArena/VoxDuel) or Speaking Clinic
+  useEffect(() => {
+    if (inActiveMatch || activeLesson?.mode === 'speaking') {
+      window.dispatchEvent(new Event('pa_podcast_pause'));
+    }
+  }, [inActiveMatch, activeLesson?.mode]);
   const [friendsRefreshNonce, setFriendsRefreshNonce] = useState(0);
   const [inviteBusy, setInviteBusy] = useState(false);
   const skipFirstSyncRef = useRef(true);
@@ -917,6 +937,7 @@ export default function App() {
                 units={UNIT_MODULES}
                 isPro={Boolean(ticketWalletState.wallet.isPro)}
                 coins={gameHudStats.coins}
+                openFreeMediaNonce={openFreeMediaNonce}
                 pendingCourseDeepLink={pendingDeepLink?.kind === 'course' ? pendingDeepLink : null}
                 authReady={bootstrapReady}
                 splashDone={splashDone}
@@ -993,6 +1014,17 @@ export default function App() {
           </LazyErrorBoundary>
         )}
       </main>
+
+      {!inActiveMatch && miniPlayerVisible && (
+        <Suspense fallback={null}>
+          <GlobalMiniPlayer
+            onOpenLibrary={() => {
+              setOpenFreeMediaNonce((n) => n + 1);
+              setActiveTab('vocab');
+            }}
+          />
+        </Suspense>
+      )}
 
       {!inActiveMatch && (
         <BottomNav

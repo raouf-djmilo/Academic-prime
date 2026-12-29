@@ -373,6 +373,7 @@ export function CourseDetailSheet({
                       type="button"
                       onClick={() => {
                         haptics.tap('light');
+                        window.dispatchEvent(new Event('pa_podcast_pause'));
                         if (videoEmbed.embedUrl) {
                           setVideoActivated(true);
                         } else {
@@ -427,6 +428,7 @@ export function CourseDetailSheet({
                       type="button"
                       onClick={() => {
                         haptics.tap('light');
+                        window.dispatchEvent(new Event('pa_podcast_pause'));
                         const el = audioRef.current;
                         setAudioActivated(true);
                         if (el) {

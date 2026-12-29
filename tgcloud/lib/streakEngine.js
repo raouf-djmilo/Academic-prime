@@ -108,7 +108,21 @@ export async function evaluateStreakDrift(userRow, nowMs = Date.now(), preferred
 
   if (streakDays > 0 && lastCompleted && lastCompleted !== today && lastCompleted !== yesterday) {
     const missedDays = diffLocalDays(today, lastCompleted);
+    const dayBeforeYesterday = shiftDateStr(today, -2);
     if (missedDays === 2 && !frozenDates.includes(yesterday) && streakFreezes > 0) {
+      streakFreezes -= 1;
+      frozenDates.push(yesterday);
+      dirty = true;
+    } else if (
+      missedDays === 3 &&
+      !frozenDates.includes(yesterday) &&
+      !frozenDates.includes(dayBeforeYesterday) &&
+      streakFreezes >= 2
+    ) {
+      streakFreezes -= 2;
+      frozenDates.push(dayBeforeYesterday, yesterday);
+      dirty = true;
+    } else if (missedDays === 3 && frozenDates.includes(dayBeforeYesterday) && !frozenDates.includes(yesterday) && streakFreezes > 0) {
       streakFreezes -= 1;
       frozenDates.push(yesterday);
       dirty = true;

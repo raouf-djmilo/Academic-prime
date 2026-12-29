@@ -17,18 +17,22 @@ import {
 } from 'lucide-react';
 import { getTelegramWebApp, haptics } from '../services/tgServerless';
 import {
+  DEFAULT_COINS_CATALOG,
   DEFAULT_STARS_CATALOG,
   claimDailyTaskTicket,
   claimFreeTasteGoldenTicket,
   claimPartnerTaskTicket,
   fetchTicketWallet,
+  purchaseCoinsPack,
   purchaseStarsSku,
+  type CoinsSkuItem,
   type PartnerTaskItem,
   type StarsSkuItem,
   type TicketWalletState,
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
 import { AcademicProIcon } from './icons/AcademicProIcon';
+import { HudCoinIcon } from './icons/HudMetricIcons';
 import { STREAK_FRONT_ASSETS, getStreakTier } from './icons/StreakFlameIcon';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketIcon, TicketPackIcon } from './icons/TicketIcon';
@@ -37,14 +41,22 @@ import { TicketRewardBurst, type TicketRewardBurstEvent } from './TicketRewardBu
 interface TicketShopSheetProps {
   isOpen: boolean;
   userId: string;
+  coins?: number;
   streakDays?: number;
+  streakFreezes?: number;
   streakFrozen?: boolean;
   walletState: TicketWalletState;
   onWalletUpdated: (next: TicketWalletState) => void;
+  onCoinsChange?: (nextCoins: number) => void;
+  onStreakFreezesChange?: (nextFreezes: number) => void;
   onClose: () => void;
 }
 
 const SHORT_SKU_COPY: Record<StarsSkuItem['sku'], { title: string; subtitle: string }> = {
+  academic_pro_30d: {
+    title: 'PRO · 30d',
+    subtitle: '5 Gold/day · 10 Silver/day · 10k Coins · 1.5x · Ad-Free',
+  },
   golden_5: {
     title: '5 Golden Tickets',
     subtitle: '4P Squad · 6 Rounds',
@@ -55,11 +67,15 @@ const SHORT_SKU_COPY: Record<StarsSkuItem['sku'], { title: string; subtitle: str
   },
   golden_35: {
     title: '35 Golden Tickets',
-    subtitle: 'Lowest cost per ticket',
+    subtitle: 'Full squad pack',
   },
-  academic_pro_30d: {
-    title: 'PRO · 30d',
-    subtitle: 'Unlimited · 1.5x · Ad-Free',
+  golden_79: {
+    title: '79 Golden Tickets',
+    subtitle: 'Tournament host pack',
+  },
+  golden_109: {
+    title: '109 Golden Tickets',
+    subtitle: 'Lowest cost per ticket',
   },
   streak_freeze: {
     title: 'Streak Freeze',
@@ -117,10 +133,14 @@ interface SilverTaskItem {
 export function TicketShopSheet({
   isOpen,
   userId,
+  coins,
   streakDays,
+  streakFreezes,
   streakFrozen = false,
   walletState,
   onWalletUpdated,
+  onCoinsChange,
+  onStreakFreezesChange,
   onClose,
 }: TicketShopSheetProps) {
   const [activeTab, setActiveTab] = useState<'store' | 'earn'>('store');
@@ -171,17 +191,40 @@ export function TicketShopSheet({
     return () => window.clearInterval(id);
   }, [isOpen, cooldownSec > 0]);
 
-  const { wallet, tasksProgress, freeTaste, catalog } = walletState;
+  const { wallet, tasksProgress, freeTaste, catalog, coinsCatalog } = walletState;
+  const effectiveCoins = Math.max(
+    0,
+    typeof coins === 'number'
+      ? coins
+      : typeof walletState.coinsBalance === 'number'
+      ? walletState.coinsBalance
+      : 0
+  );
+  const effectiveFreezes = Math.max(
+    0,
+    typeof walletState.streakFreezes === 'number'
+      ? walletState.streakFreezes
+      : Number(streakFreezes ?? 0)
+  );
+  const isFreezeFull = effectiveFreezes >= 2;
   const adsMode = walletState.adsMode || 'off';
   const partnerTasks = walletState.partnerTasks || [];
   const adsReady = isLiveAdsConfigured(adsMode);
   const canWatchAd = adsReady && !wallet.isPro && wallet.adsRemainingToday > 0 && cooldownSec <= 0;
 
-  // Guard against stale local cache holding pre-v41.4 SKUs before server sync completes
-  const storeCatalog = useMemo(() => {
+  // Guard against stale local cache holding pre-v42.2 SKUs before server sync completes
+  const { proItem, regularCatalog } = useMemo(() => {
     const valid = (catalog || []).filter((item) => item.sku in SHORT_SKU_COPY);
-    return valid.length >= 4 ? valid : DEFAULT_STARS_CATALOG;
+    const list = valid.length >= 6 ? valid : DEFAULT_STARS_CATALOG;
+    const pro = list.find((i) => i.proDays > 0) || DEFAULT_STARS_CATALOG[0];
+    return { proItem: pro, regularCatalog: list.filter((i) => i.proDays <= 0) };
   }, [catalog]);
+
+  const activeCoinsCatalog = useMemo(() => {
+    return Array.isArray(coinsCatalog) && coinsCatalog.length > 0
+      ? coinsCatalog
+      : DEFAULT_COINS_CATALOG;
+  }, [coinsCatalog]);
 
   // Extensible data-driven Silver Tasks list (supports adding future community/referral tasks cleanly)
   const silverTasks: SilverTaskItem[] = useMemo(() => {
@@ -377,16 +420,23 @@ export function TicketShopSheet({
 
   const handleBuySku = async (item: StarsSkuItem) => {
     if (busyKey) return;
+    if (item.streakFreezes > 0 && isFreezeFull) {
+      showNotice('Streak Freeze inventory is full (2/2).', 'amber');
+      return;
+    }
     haptics.tap('medium');
     setBusyKey(`sku_${item.sku}`);
     try {
-      const res = await purchaseStarsSku(item.sku);
+      const res = await purchaseStarsSku(item.sku, { currentStreakFreezes: effectiveFreezes });
       onWalletUpdated(res.state);
+      if (typeof res.coinsBalance === 'number') onCoinsChange?.(res.coinsBalance);
+      if (typeof res.streakFreezes === 'number') onStreakFreezesChange?.(res.streakFreezes);
       if (res.ok) {
         haptics.success();
+        if (item.goldenTickets > 0) triggerTicketBurst('gold', item.goldenTickets);
         showNotice(
           item.proDays > 0
-            ? 'Academic PRO activated!'
+            ? 'PRO · 30d activated (+10,000 Coins)!'
             : item.goldenTickets > 0
             ? `+${item.goldenTickets} Golden Tickets added!`
             : 'Streak Freeze added!',
@@ -394,6 +444,27 @@ export function TicketShopSheet({
         );
       } else if (res.status !== 'cancelled') {
         showNotice(res.error || 'Checkout could not be completed.', 'amber');
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBuyCoinsPack = async (item: CoinsSkuItem) => {
+    if (busyKey || effectiveCoins < item.coinsPrice) return;
+    haptics.tap('medium');
+    setBusyKey(`coins_${item.sku}`);
+    try {
+      const res = await purchaseCoinsPack(item.sku);
+      onWalletUpdated(res.state);
+      if (typeof res.coinsBalance === 'number') onCoinsChange?.(res.coinsBalance);
+      if (typeof res.streakFreezes === 'number') onStreakFreezesChange?.(res.streakFreezes);
+      if (res.ok) {
+        haptics.success();
+        triggerTicketBurst('gold', res.goldenAdded || item.goldenTickets);
+        showNotice(`+${res.goldenAdded || item.goldenTickets} Golden Tickets exchanged!`, 'teal');
+      } else {
+        showNotice(res.error || 'Could not exchange Coins.', 'amber');
       }
     } finally {
       setBusyKey(null);
@@ -531,13 +602,66 @@ export function TicketShopSheet({
 
           {activeTab === 'store' ? (
             <>
-              {/* Golden Packs & Academic PRO */}
+              {/* PRO · 30d Hero Card */}
+              <div className="rounded-2xl bg-gradient-to-br from-[#0F172A] to-[#1E293B] border border-slate-700/80 px-3.5 py-3 shadow-[0_6px_18px_rgba(15,23,42,0.14)]">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
+                      <AcademicProIcon size={48} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                        <p className="text-[14.5px] font-black text-white leading-tight whitespace-nowrap">
+                          PRO · 30d
+                        </p>
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/25 text-amber-200 text-[9px] font-bold leading-none whitespace-nowrap shrink-0">
+                          {wallet.isPro ? `${wallet.proDaysLeft}d left` : 'VIP'}
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] font-medium text-slate-300 leading-snug mt-0.5">
+                        5 Gold/day · 10 Silver/day · 10k Coins · 1.5x · Ad-Free
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => handleBuySku(proItem)}
+                    className="tactile-25d tactile-25d-interactive h-9 px-3 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                    style={{
+                      backgroundColor: '#0F8B7D',
+                      borderColor: '#0B6B60',
+                      color: '#FFFFFF',
+                      ['--lip-color' as string]: '#09554C',
+                    }}
+                  >
+                    <TelegramStarIcon size={17} />
+                    <span className="num-tabular">
+                      {busyKey === `sku_${proItem.sku}` ? '...' : proItem.starsPrice.toLocaleString()}
+                    </span>
+                  </button>
+                </div>
+
+                {wallet.isPro && (
+                  <div className="mt-2 pt-2 border-t border-slate-700/70 flex items-center justify-between text-[11px] font-semibold text-teal-300 num-tabular">
+                    <span>
+                      Today: {wallet.proDailyGoldRemaining ?? 5}/{wallet.proDailyGoldMax ?? 5} Gold
+                    </span>
+                    <span>
+                      {wallet.proDailySilverRemaining ?? 10}/{wallet.proDailySilverMax ?? 10} Silver left
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Golden Packs & Streak Freeze */}
               <section className="space-y-2">
                 <div className="flex items-center justify-between px-0.5">
                   <div className="inline-flex items-center gap-1.5">
                     <TicketIcon variant="gold" size={20} />
                     <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-                      Golden Packs &amp; PRO
+                      Golden Packs
                     </h3>
                   </div>
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
@@ -547,9 +671,9 @@ export function TicketShopSheet({
                 </div>
 
                 <div className="space-y-2">
-                  {storeCatalog.map((item) => {
-                    const isProSku = item.proDays > 0;
+                  {regularCatalog.map((item) => {
                     const isFreeze = item.streakFreezes > 0;
+                    const disabledFreeze = isFreeze && isFreezeFull;
                     const copy = SHORT_SKU_COPY[item.sku] || {
                       title: item.title,
                       subtitle: item.description,
@@ -566,9 +690,7 @@ export function TicketShopSheet({
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
-                            {isProSku ? (
-                              <AcademicProIcon size={48} />
-                            ) : isFreeze ? (
+                            {isFreeze ? (
                               <img
                                 src={STREAK_FRONT_ASSETS.frozen}
                                 alt="Streak Freeze"
@@ -600,35 +722,115 @@ export function TicketShopSheet({
                               )}
                             </div>
                             <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 whitespace-nowrap truncate">
-                              {copy.subtitle}
+                              {isFreeze
+                                ? `${copy.subtitle} · ${effectiveFreezes}/2`
+                                : copy.subtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        {disabledFreeze ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="h-9 px-3 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-400 shrink-0 whitespace-nowrap cursor-not-allowed"
+                          >
+                            Max 2/2
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={() => handleBuySku(item)}
+                            className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                            style={{
+                              backgroundColor: '#0F172A',
+                              borderColor: '#1E293B',
+                              color: '#FFFFFF',
+                              ['--lip-color' as string]: '#020617',
+                            }}
+                          >
+                            <TelegramStarIcon size={18} />
+                            <span className="num-tabular">
+                              {busyKey === `sku_${item.sku}` ? '...' : item.starsPrice}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Exchange Earned Coins for Golden Tickets */}
+              <section className="space-y-2 pt-1 border-t border-slate-200/70">
+                <div className="flex items-center justify-between px-0.5">
+                  <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                    Exchange Coins
+                  </h3>
+                  <span className="inline-flex items-center gap-1 text-[11.5px] font-bold text-slate-700 num-tabular">
+                    <HudCoinIcon size={16} />
+                    <span>{effectiveCoins.toLocaleString()}</span>
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {activeCoinsCatalog.map((item) => {
+                    const canAfford = effectiveCoins >= item.coinsPrice;
+                    return (
+                      <div
+                        key={item.sku}
+                        className="tactile-25d rounded-2xl px-3 py-2 flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: '#FFFFFF',
+                          borderColor: '#E2E8F0',
+                          ['--lip-color' as string]: '#CBD5E1',
+                        }}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
+                            <TicketPackIcon variant="gold" count={item.goldenTickets} size={48} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                              <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight whitespace-nowrap truncate">
+                                {item.title}
+                              </p>
+                              {item.badge && (
+                                <span className="px-1.5 py-0.5 rounded-full border border-slate-200/90 bg-slate-50 text-slate-600 text-[9px] font-semibold leading-none whitespace-nowrap shrink-0">
+                                  {item.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 whitespace-nowrap truncate">
+                              {item.description}
                             </p>
                           </div>
                         </div>
 
                         <button
                           type="button"
-                          disabled={busyKey !== null}
-                          onClick={() => handleBuySku(item)}
-                          className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                          disabled={!canAfford || busyKey !== null}
+                          onClick={() => handleBuyCoinsPack(item)}
+                          className={`h-9 px-3 rounded-xl text-[12px] font-extrabold inline-flex items-center gap-1 shrink-0 ${
+                            canAfford
+                              ? 'tactile-25d tactile-25d-interactive disabled:opacity-50'
+                              : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+                          }`}
                           style={
-                            isProSku
+                            canAfford
                               ? {
-                                  backgroundColor: '#0F8B7D',
-                                  borderColor: '#0B6B60',
-                                  color: '#FFFFFF',
-                                  ['--lip-color' as string]: '#09554C',
+                                  backgroundColor: '#FFFFFF',
+                                  borderColor: '#CBD5E1',
+                                  color: '#0F172A',
+                                  ['--lip-color' as string]: '#CBD5E1',
                                 }
-                              : {
-                                  backgroundColor: '#0F172A',
-                                  borderColor: '#1E293B',
-                                  color: '#FFFFFF',
-                                  ['--lip-color' as string]: '#020617',
-                                }
+                              : undefined
                           }
                         >
-                          <TelegramStarIcon size={18} />
+                          <HudCoinIcon size={16} />
                           <span className="num-tabular">
-                            {busyKey === `sku_${item.sku}` ? '...' : item.starsPrice}
+                            {busyKey === `coins_${item.sku}` ? '...' : item.coinsPrice.toLocaleString()}
                           </span>
                         </button>
                       </div>

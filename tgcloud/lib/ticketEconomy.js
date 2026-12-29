@@ -12,6 +12,10 @@ export const TICKET_ECONOMY = {
   AUDIT_PASS_TTL_MS: 25 * 60 * 1000, // 25 minutes per match
   PRO_DURATION_MS: 30 * 24 * 60 * 60 * 1000, // 30 days
   PRO_COINS_MULTIPLIER: 1.5,
+  PRO_DAILY_GOLD_LIMIT: 5, // Non-stacking daily PRO Golden tickets (resets midnight UTC)
+  PRO_DAILY_SILVER_LIMIT: 10, // Non-stacking daily PRO Silver tickets (resets midnight UTC)
+  PRO_ONE_TIME_COINS_BONUS: 10000, // One-time Coins grant upon PRO activation
+  STREAK_FREEZE_MAX: 2,
   FREE_TASTE_STREAK_STEP: 5, // 5-day streak -> +1 Free Golden Ticket
   FREE_TASTE_FRIENDS_STEP: 2, // 2 active invited friends -> +1 Free Golden Ticket
   DOUBLE_COINS_WINDOW_MS: 10 * 60 * 1000, // 10 minutes after match settlement
@@ -124,10 +128,23 @@ export const ROOM_TIER_LIMITS = {
 };
 
 export const STARS_CATALOG = {
+  academic_pro_30d: {
+    sku: 'academic_pro_30d',
+    title: 'PRO · 30d',
+    description: '5 Gold/day · 10 Silver/day · 10k Coins · 1.5x · Ad-Free',
+    starsPrice: 1190,
+    goldenTickets: 0,
+    proDays: 30,
+    proCoinsBonus: TICKET_ECONOMY.PRO_ONE_TIME_COINS_BONUS,
+    proDailyGold: TICKET_ECONOMY.PRO_DAILY_GOLD_LIMIT,
+    proDailySilver: TICKET_ECONOMY.PRO_DAILY_SILVER_LIMIT,
+    streakFreezes: 0,
+    badge: 'VIP',
+  },
   golden_5: {
     sku: 'golden_5',
     title: '5 Golden Tickets',
-    description: '4P Squad · 6 Rounds · Pro',
+    description: '4P Squad · 6 Rounds',
     starsPrice: 49,
     goldenTickets: 5,
     proDays: 0,
@@ -137,7 +154,7 @@ export const STARS_CATALOG = {
   golden_15: {
     sku: 'golden_15',
     title: '15 Golden Tickets',
-    description: 'Squad matches & all accents',
+    description: 'All accents & squads',
     starsPrice: 129,
     goldenTickets: 15,
     proDays: 0,
@@ -147,27 +164,37 @@ export const STARS_CATALOG = {
   golden_35: {
     sku: 'golden_35',
     title: '35 Golden Tickets',
-    description: 'Best value for squad hosts',
-    starsPrice: 249,
+    description: 'Full squad pack',
+    starsPrice: 269,
     goldenTickets: 35,
+    proDays: 0,
+    streakFreezes: 0,
+    badge: '',
+  },
+  golden_79: {
+    sku: 'golden_79',
+    title: '79 Golden Tickets',
+    description: 'Tournament host pack',
+    starsPrice: 549,
+    goldenTickets: 79,
+    proDays: 0,
+    streakFreezes: 0,
+    badge: '',
+  },
+  golden_109: {
+    sku: 'golden_109',
+    title: '109 Golden Tickets',
+    description: 'Lowest cost per ticket',
+    starsPrice: 699,
+    goldenTickets: 109,
     proDays: 0,
     streakFreezes: 0,
     badge: 'Best Value',
   },
-  academic_pro_30d: {
-    sku: 'academic_pro_30d',
-    title: 'Academic PRO · 30d',
-    description: 'Unlimited Golden · 1.5x · Ad-Free',
-    starsPrice: 299,
-    goldenTickets: 0,
-    proDays: 30,
-    streakFreezes: 0,
-    badge: 'Unlimited',
-  },
   streak_freeze: {
     sku: 'streak_freeze',
     title: 'Streak Freeze',
-    description: 'Protects 1 missed day',
+    description: 'Saves 1 missed day',
     starsPrice: 50,
     goldenTickets: 0,
     proDays: 0,
@@ -175,6 +202,40 @@ export const STARS_CATALOG = {
     badge: 'Shield',
   },
 };
+
+export const COINS_CATALOG = {
+  coins_gold_2: {
+    sku: 'coins_gold_2',
+    title: '2 Golden Tickets',
+    description: 'Exchange earned Coins',
+    coinsPrice: 999,
+    goldenTickets: 2,
+    badge: '',
+  },
+  coins_gold_6: {
+    sku: 'coins_gold_6',
+    title: '6 Golden Tickets',
+    description: 'Save 7% vs 2-pack',
+    coinsPrice: 2790,
+    goldenTickets: 6,
+    badge: 'Save 7%',
+  },
+};
+
+export const COINS_CATALOG_LIST = Object.values(COINS_CATALOG);
+
+export function evaluateStreakFreezePurchaseGuard(currentFreezes, item) {
+  if (!item || Number(item.streakFreezes || 0) <= 0) return { ok: true };
+  const held = Math.max(0, Number(currentFreezes || 0));
+  if (held >= TICKET_ECONOMY.STREAK_FREEZE_MAX) {
+    return {
+      ok: false,
+      errorCode: 'FREEZE_FULL',
+      error: `Streak Freeze inventory is already full (${TICKET_ECONOMY.STREAK_FREEZE_MAX}/${TICKET_ECONOMY.STREAK_FREEZE_MAX}).`,
+    };
+  }
+  return { ok: true };
+}
 
 // Backward-compatible legacy SKU lookup strictly for pending pre_checkout / fulfillment / refund webhooks
 export const LEGACY_STARS_SKUS = {
@@ -373,6 +434,14 @@ export function normalizeWalletSnapshot(row, nowMs = Date.now()) {
 
   const silverTotal = silverFreeDaily + silverBonus;
   const adsRemainingToday = Math.max(0, TICKET_ECONOMY.DAILY_AD_REWARD_CAP - adsWatchedCount);
+  const proDailyGoldUsed = Math.max(0, Number(src.proDailyGoldUsed || 0));
+  const proDailySilverUsed = Math.max(0, Number(src.proDailySilverUsed || 0));
+  const proDailyGoldRemaining = isPro
+    ? Math.max(0, TICKET_ECONOMY.PRO_DAILY_GOLD_LIMIT - proDailyGoldUsed)
+    : 0;
+  const proDailySilverRemaining = isPro
+    ? Math.max(0, TICKET_ECONOMY.PRO_DAILY_SILVER_LIMIT - proDailySilverUsed)
+    : 0;
 
   return {
     today,
@@ -389,6 +458,12 @@ export function normalizeWalletSnapshot(row, nowMs = Date.now()) {
     proExpiresAt,
     isPro,
     proDaysLeft,
+    proDailyGoldUsed,
+    proDailyGoldMax: TICKET_ECONOMY.PRO_DAILY_GOLD_LIMIT,
+    proDailyGoldRemaining,
+    proDailySilverUsed,
+    proDailySilverMax: TICKET_ECONOMY.PRO_DAILY_SILVER_LIMIT,
+    proDailySilverRemaining,
     guestJoinsCount,
     guestJoinsMax: TICKET_ECONOMY.DAILY_GUEST_FREE_CAP,
     guestJoinsRemaining: Math.max(0, TICKET_ECONOMY.DAILY_GUEST_FREE_CAP - guestJoinsCount),
@@ -407,18 +482,83 @@ export function normalizeWalletSnapshot(row, nowMs = Date.now()) {
 }
 
 /**
- * Pure debit decision for spending 1 ticket (spends free daily Silver before bonus Silver).
+ * Pure debit decision for spending 1 ticket:
+ * - Standard users: spends free daily Silver before bonus Silver; Gold spends goldenTickets.
+ * - PRO users (non-stacking daily allowance):
+ *   * Gold rooms consume 1 of 5 daily PRO Golden tickets first, then fall back to purchased goldenTickets.
+ *   * Silver rooms consume 1 of 10 daily PRO Silver tickets first, then fall back to silverFreeDaily/silverBonus.
  */
 export function evaluateHostTicketDebit(walletSnap, requestedTier = 'silver') {
   const tier = normalizeRoomTier(requestedTier);
   if (walletSnap.isPro) {
+    if (tier === 'gold') {
+      if (Number(walletSnap.proDailyGoldRemaining || 0) > 0) {
+        return {
+          ok: true,
+          effectiveTier: 'gold',
+          silverFreeDelta: 0,
+          silverBonusDelta: 0,
+          goldenDelta: 0,
+          proDailyKind: 'pro_daily_gold',
+          usedPro: true,
+        };
+      }
+      if (walletSnap.goldenTickets >= 1) {
+        return {
+          ok: true,
+          effectiveTier: 'gold',
+          silverFreeDelta: 0,
+          silverBonusDelta: 0,
+          goldenDelta: -1,
+          proDailyKind: null,
+          usedPro: false,
+        };
+      }
+      return {
+        ok: false,
+        errorCode: 'PRO_DAILY_GOLD_LIMIT',
+        error: `Daily PRO limit reached (${TICKET_ECONOMY.PRO_DAILY_GOLD_LIMIT}/${TICKET_ECONOMY.PRO_DAILY_GOLD_LIMIT} Golden today). Buy a pack to keep hosting.`,
+      };
+    }
+
+    // Silver room for PRO: use 1 of 10 daily PRO Silver first
+    if (Number(walletSnap.proDailySilverRemaining || 0) > 0) {
+      return {
+        ok: true,
+        effectiveTier: 'gold', // PRO enjoys full engine quality inside daily allowance
+        silverFreeDelta: 0,
+        silverBonusDelta: 0,
+        goldenDelta: 0,
+        proDailyKind: 'pro_daily_silver',
+        usedPro: true,
+      };
+    }
+    if (walletSnap.silverFreeDaily >= 1) {
+      return {
+        ok: true,
+        effectiveTier: 'silver',
+        silverFreeDelta: -1,
+        silverBonusDelta: 0,
+        goldenDelta: 0,
+        proDailyKind: null,
+        usedPro: false,
+      };
+    }
+    if (walletSnap.silverBonus >= 1) {
+      return {
+        ok: true,
+        effectiveTier: 'silver',
+        silverFreeDelta: 0,
+        silverBonusDelta: -1,
+        goldenDelta: 0,
+        proDailyKind: null,
+        usedPro: false,
+      };
+    }
     return {
-      ok: true,
-      effectiveTier: 'gold', // PRO always unlocks full Golden room + engine at 0 ticket cost
-      silverFreeDelta: 0,
-      silverBonusDelta: 0,
-      goldenDelta: 0,
-      usedPro: true,
+      ok: false,
+      errorCode: 'PRO_DAILY_SILVER_LIMIT',
+      error: `Daily PRO Silver limit reached (${TICKET_ECONOMY.PRO_DAILY_SILVER_LIMIT}/${TICKET_ECONOMY.PRO_DAILY_SILVER_LIMIT} today).`,
     };
   }
   if (tier === 'gold') {

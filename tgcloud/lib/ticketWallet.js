@@ -6,6 +6,8 @@ import { and, eq, gte, or, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { deriveEchoSettleSecret, utcDayKey } from './echoEconomy.js';
 import {
+  COINS_CATALOG,
+  COINS_CATALOG_LIST,
   STARS_CATALOG,
   STARS_CATALOG_LIST,
   TICKET_ECONOMY,
@@ -14,6 +16,7 @@ import {
   evaluateAdEligibility,
   evaluateAutoRefundEligibility,
   evaluateHostTicketDebit,
+  evaluateStreakFreezePurchaseGuard,
   getActivePartnerTasks,
   isDoubleCoinsWindowOpen,
   isValidAdModeInput,
@@ -276,6 +279,52 @@ export async function claimPartnerTaskReward(dbClient, userId, taskIdRaw, nowMs 
   };
 }
 
+function affectedRowCount(res) {
+  if (res && typeof res.rowsAffected === 'number') return res.rowsAffected;
+  if (res && typeof res.changes === 'number') return res.changes;
+  return null;
+}
+
+async function ensureGameProfileRow(dbClient, uid, nowMs = Date.now()) {
+  const id = Number(uid);
+  await dbClient
+    .insert(gameProfiles)
+    .values({ userId: id, updatedAt: nowMs })
+    .onConflictDoNothing({ target: gameProfiles.userId })
+    .run();
+}
+
+async function getUserCoinsAndFreezes(dbClient, uid) {
+  const id = Number(uid);
+  const [gp, u] = await Promise.all([
+    dbClient.select().from(gameProfiles).where(eq(gameProfiles.userId, id)).get().catch(() => null),
+    dbClient.select().from(users).where(eq(users.telegramId, id)).get().catch(() => null),
+  ]);
+  return {
+    coinsBalance: Math.max(0, Number(gp?.tokens || 0)),
+    streakFreezes: Math.max(0, Number(u?.streakFreezes || 0)),
+  };
+}
+
+async function computeProDailyUsage(dbClient, uid, nowMs = Date.now()) {
+  const id = Number(uid);
+  const d = new Date(nowMs);
+  const todayStartUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const rows = await dbClient
+    .select()
+    .from(economyLedger)
+    .where(and(eq(economyLedger.userId, id), gte(economyLedger.createdAt, todayStartUtc)))
+    .all()
+    .catch(() => []);
+  let proDailyGoldUsed = 0;
+  let proDailySilverUsed = 0;
+  for (const r of rows || []) {
+    if (r.kind === 'pro_daily_gold') proDailyGoldUsed += 1;
+    else if (r.kind === 'pro_daily_silver') proDailySilverUsed += 1;
+  }
+  return { proDailyGoldUsed, proDailySilverUsed };
+}
+
 export async function ensureTicketWalletRow(dbClient, userId, nowMs = Date.now()) {
   const uid = Number(userId);
   const today = utcDayKey(nowMs);
@@ -337,7 +386,16 @@ export async function ensureTicketWalletRow(dbClient, userId, nowMs = Date.now()
       .where(eq(ticketWallets.userId, uid))
       .get();
   }
-  return { row, snap: normalizeWalletSnapshot(row, nowMs) };
+
+  const proUsage =
+    Number(row?.proExpiresAt || 0) > nowMs
+      ? await computeProDailyUsage(dbClient, uid, nowMs)
+      : { proDailyGoldUsed: 0, proDailySilverUsed: 0 };
+
+  return {
+    row,
+    snap: normalizeWalletSnapshot({ ...row, ...proUsage }, nowMs),
+  };
 }
 
 /**
@@ -473,13 +531,20 @@ export async function debitHostTicketForMatchStart(
   }
 
   const txId = `room_debit:${String(roomCode).toUpperCase()}:${Number(matchSeq || 1)}`;
+  const ledgerKind = decision.proDailyKind || 'room_debit';
   const isNew = await claimLedgerKeyOnce(dbClient, {
     txId,
     userId: hostUserId,
-    kind: 'room_debit',
+    kind: ledgerKind,
     silverDelta: decision.silverFreeDelta + decision.silverBonusDelta,
     goldenDelta: decision.goldenDelta,
-    meta: { roomCode, gameId, roomTier: decision.effectiveTier, usedPro: decision.usedPro },
+    meta: {
+      roomCode,
+      gameId,
+      roomTier: decision.effectiveTier,
+      usedPro: Boolean(decision.usedPro),
+      proDailyKind: decision.proDailyKind || undefined,
+    },
     createdAt: nowMs,
   });
 
@@ -1091,12 +1156,139 @@ function randomHex4() {
     .padStart(4, '0');
 }
 
+export async function purchaseCoinsPackAtomic(
+  dbClient,
+  userId,
+  skuRaw,
+  clientTxId = '',
+  nowMs = Date.now()
+) {
+  const uid = Number(userId);
+  const skuKey = String(skuRaw || '').trim();
+  const item = COINS_CATALOG[skuKey];
+  if (!item) {
+    throw new EndpointError('Unknown Coins package.', { code: 'INVALID_COINS_SKU' });
+  }
+
+  await Promise.all([
+    ensureGameProfileRow(dbClient, uid, nowMs),
+    ensureTicketWalletRow(dbClient, uid, nowMs),
+  ]);
+
+  const cleanNonce =
+    String(clientTxId || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 48) || `${nowMs.toString(36)}_${randomHex4()}`;
+  const txId = `coins_pack:${uid}:${cleanNonce}`;
+
+  const beforeProfile = await dbClient
+    .select()
+    .from(gameProfiles)
+    .where(eq(gameProfiles.userId, uid))
+    .get();
+  const beforeCoins = Math.max(0, Number(beforeProfile?.tokens || 0));
+
+  const isNew = await claimLedgerKeyOnce(dbClient, {
+    txId,
+    userId: uid,
+    kind: 'coins_pack',
+    goldenDelta: item.goldenTickets,
+    coinsDelta: -item.coinsPrice,
+    meta: { sku: item.sku, coinsPrice: item.coinsPrice },
+    createdAt: nowMs,
+  });
+
+  if (!isNew) {
+    const [freshWallet, cf] = await Promise.all([
+      ensureTicketWalletRow(dbClient, uid, nowMs),
+      getUserCoinsAndFreezes(dbClient, uid),
+    ]);
+    return {
+      ok: true,
+      alreadyPurchased: true,
+      sku: item.sku,
+      goldenAdded: 0,
+      coinsBalance: cf.coinsBalance,
+      streakFreezes: cf.streakFreezes,
+      wallet: freshWallet.snap,
+    };
+  }
+
+  const debitRes = await dbClient
+    .update(gameProfiles)
+    .set({
+      tokens: sql`${gameProfiles.tokens} - ${item.coinsPrice}`,
+      updatedAt: nowMs,
+    })
+    .where(and(eq(gameProfiles.userId, uid), gte(gameProfiles.tokens, item.coinsPrice)))
+    .run();
+
+  let changed = affectedRowCount(debitRes);
+  if (changed === null) {
+    const checkProfile = await dbClient
+      .select()
+      .from(gameProfiles)
+      .where(eq(gameProfiles.userId, uid))
+      .get();
+    const afterCoins = Math.max(0, Number(checkProfile?.tokens || 0));
+    changed = beforeCoins >= item.coinsPrice && afterCoins < beforeCoins ? 1 : 0;
+  }
+
+  if (changed <= 0) {
+    await dbClient.delete(economyLedger).where(eq(economyLedger.txId, txId)).run().catch(() => {});
+    const [freshWallet, cf] = await Promise.all([
+      ensureTicketWalletRow(dbClient, uid, nowMs),
+      getUserCoinsAndFreezes(dbClient, uid),
+    ]);
+    return {
+      ok: false,
+      errorCode: 'INSUFFICIENT_COINS',
+      error: `Not enough Coins (need ${item.coinsPrice.toLocaleString()}).`,
+      coinsBalance: cf.coinsBalance,
+      streakFreezes: cf.streakFreezes,
+      wallet: freshWallet.snap,
+    };
+  }
+
+  await dbClient
+    .update(ticketWallets)
+    .set({
+      goldenTickets: sql`${ticketWallets.goldenTickets} + ${item.goldenTickets}`,
+      updatedAt: nowMs,
+    })
+    .where(eq(ticketWallets.userId, uid))
+    .run();
+
+  const [freshWallet, cf] = await Promise.all([
+    ensureTicketWalletRow(dbClient, uid, nowMs),
+    getUserCoinsAndFreezes(dbClient, uid),
+  ]);
+  return {
+    ok: true,
+    alreadyPurchased: false,
+    sku: item.sku,
+    goldenAdded: item.goldenTickets,
+    coinsBalance: cf.coinsBalance,
+    streakFreezes: cf.streakFreezes,
+    wallet: freshWallet.snap,
+  };
+}
+
 export async function createStarsOrderInvoice(dbClient, userId, skuRaw, nowMs = Date.now()) {
   const uid = Number(userId);
   const skuKey = String(skuRaw || '').trim();
   const item = STARS_CATALOG[skuKey];
   if (!item) {
     throw new EndpointError('Unknown Stars package.', { code: 'INVALID_SKU' });
+  }
+
+  if (item.streakFreezes > 0) {
+    const uRow = await dbClient.select().from(users).where(eq(users.telegramId, uid)).get();
+    const guard = evaluateStreakFreezePurchaseGuard(uRow?.streakFreezes, item);
+    if (!guard.ok) {
+      throw new EndpointError(guard.error, { code: guard.errorCode });
+    }
   }
 
   await ensureTicketWalletRow(dbClient, uid, nowMs);
@@ -1166,6 +1358,13 @@ export async function validatePreCheckoutOrder(dbClient, preCheckoutQuery) {
   if (!item) {
     return { ok: false, errorMessage: 'Package is no longer available.' };
   }
+  if (item.streakFreezes > 0) {
+    const uRow = await dbClient.select().from(users).where(eq(users.telegramId, payerId)).get();
+    const guard = evaluateStreakFreezePurchaseGuard(uRow?.streakFreezes, item);
+    if (!guard.ok) {
+      return { ok: false, errorMessage: guard.error };
+    }
+  }
   return { ok: true, order, item };
 }
 
@@ -1224,11 +1423,34 @@ export async function fulfillStarsOrderAtomic(
     .where(eq(ticketWallets.userId, uid))
     .run();
 
+  if (item.proDays > 0 && Number(item.proCoinsBonus || 0) > 0) {
+    const coinsBonus = Math.round(Number(item.proCoinsBonus));
+    const bonusClaimed = await claimLedgerKeyOnce(dbClient, {
+      txId: `pro_coins_bonus:${cleanOrderId}`,
+      userId: uid,
+      kind: 'pro_coins_bonus',
+      coinsDelta: coinsBonus,
+      meta: { orderId: cleanOrderId, sku: item.sku },
+      createdAt: nowMs,
+    });
+    if (bonusClaimed) {
+      await ensureGameProfileRow(dbClient, uid, nowMs);
+      await dbClient
+        .update(gameProfiles)
+        .set({
+          tokens: sql`${gameProfiles.tokens} + ${coinsBonus}`,
+          updatedAt: nowMs,
+        })
+        .where(eq(gameProfiles.userId, uid))
+        .run();
+    }
+  }
+
   if (item.streakFreezes > 0) {
     await dbClient
       .update(users)
       .set({
-        streakFreezes: sql`MIN(2, ${users.streakFreezes} + ${item.streakFreezes})`,
+        streakFreezes: sql`MIN(${TICKET_ECONOMY.STREAK_FREEZE_MAX}, ${users.streakFreezes} + ${item.streakFreezes})`,
       })
       .where(eq(users.telegramId, uid))
       .run();
@@ -1245,13 +1467,18 @@ export async function fulfillStarsOrderAtomic(
     .where(eq(starOrders.orderId, cleanOrderId))
     .run();
 
-  const fresh = await ensureTicketWalletRow(dbClient, uid, nowMs);
+  const [fresh, cf] = await Promise.all([
+    ensureTicketWalletRow(dbClient, uid, nowMs),
+    getUserCoinsAndFreezes(dbClient, uid),
+  ]);
   return {
     ok: true,
     alreadyFulfilled: false,
     sku: item.sku,
     item,
     wallet: fresh.snap,
+    coinsBalance: cf.coinsBalance,
+    streakFreezes: cf.streakFreezes,
   };
 }
 
@@ -1355,16 +1582,21 @@ export async function handleTicketWalletRequest(ctx, input = {}) {
   const adsMode = adCfg.adsMode || 'off';
 
   const buildPayload = async (res, overridePartnerTasks = null) => {
-    const [extras, partnerTasks] = await Promise.all([
+    const [extras, partnerTasks, cf] = await Promise.all([
       computeUserProgressExtras(db, uid, nowMs),
       Array.isArray(overridePartnerTasks)
         ? Promise.resolve(overridePartnerTasks)
         : listPartnerTasksWithStatus(db, uid),
+      res.coinsBalance !== undefined && res.streakFreezes !== undefined
+        ? Promise.resolve({ coinsBalance: res.coinsBalance, streakFreezes: res.streakFreezes })
+        : getUserCoinsAndFreezes(db, uid),
     ]);
     return {
       ...res,
       adsMode,
       partnerTasks,
+      coinsBalance: cf.coinsBalance,
+      streakFreezes: cf.streakFreezes,
       tasksProgress: {
         solo_round: { completed: extras.soloCompletedToday, claimed: res.wallet?.dailyTasks?.solo_round || false },
         invite_friend: { completed: extras.invitedOrPlayedFriendToday, claimed: res.wallet?.dailyTasks?.invite_friend || false },
@@ -1375,8 +1607,14 @@ export async function handleTicketWalletRequest(ctx, input = {}) {
         tasteMilestones: res.wallet?.tasteMilestones,
       }),
       catalog: STARS_CATALOG_LIST,
+      coinsCatalog: COINS_CATALOG_LIST,
     };
   };
+
+  if (action === 'buy_coins_pack') {
+    const res = await purchaseCoinsPackAtomic(db, uid, input.sku, input.clientTxId, nowMs);
+    return buildPayload(res);
+  }
 
   if (action === 'claim_ad_reward') {
     const res = await claimVerifiedAdReward(

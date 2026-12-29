@@ -5,8 +5,10 @@
 // - Silent Tiered Engine (0 Gemini calls on Silver + Smart Bypass on Perfect Gold)
 // - Ad Cooldown (3 min) & Daily Cap (5/day) + Free Taste Loop Milestones
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   AD_MODES,
+  COINS_CATALOG,
   DOUBLE_COINS_WINDOW_MS,
   LOBBY_GUEST_AFK_MS,
   STARS_CATALOG,
@@ -17,6 +19,7 @@ import {
   evaluateAdEligibility,
   evaluateAutoRefundEligibility,
   evaluateHostTicketDebit,
+  evaluateStreakFreezePurchaseGuard,
   getActivePartnerTasks,
   getMaxSeatsForGameAndTier,
   isDoubleCoinsWindowOpen,
@@ -115,14 +118,68 @@ async function main() {
       silverRefillDate: freshSnap.today,
       goldenTickets: 0,
       proExpiresAt: now + 86_400_000,
+      proDailyGoldUsed: 0,
+      proDailySilverUsed: 0,
     },
     now
   );
+  assert.equal(proSnap.proDailyGoldRemaining, 5);
+  assert.equal(proSnap.proDailySilverRemaining, 10);
   const debitPro = evaluateHostTicketDebit(proSnap, 'gold');
   assert.equal(debitPro.ok, true);
   assert.equal(debitPro.effectiveTier, 'gold');
-  assert.equal(debitPro.goldenDelta, 0, 'Academic PRO pays 0 Golden Tickets');
+  assert.equal(debitPro.goldenDelta, 0, 'PRO within 5/day allowance pays 0 purchased Golden Tickets');
+  assert.equal(debitPro.proDailyKind, 'pro_daily_gold');
   assert.equal(debitPro.usedPro, true);
+
+  const proGoldExhaustedWithPurchased = normalizeWalletSnapshot(
+    {
+      silverFreeDaily: 0,
+      silverBonus: 0,
+      silverRefillDate: freshSnap.today,
+      goldenTickets: 2,
+      proExpiresAt: now + 86_400_000,
+      proDailyGoldUsed: 5,
+      proDailySilverUsed: 0,
+    },
+    now
+  );
+  const debitProFallback = evaluateHostTicketDebit(proGoldExhaustedWithPurchased, 'gold');
+  assert.equal(debitProFallback.ok, true);
+  assert.equal(debitProFallback.goldenDelta, -1, 'After 5 daily PRO Gold used, falls back to purchased goldenTickets');
+  assert.equal(debitProFallback.usedPro, false);
+
+  const proGoldBothEmpty = normalizeWalletSnapshot(
+    {
+      silverFreeDaily: 0,
+      silverBonus: 0,
+      silverRefillDate: freshSnap.today,
+      goldenTickets: 0,
+      proExpiresAt: now + 86_400_000,
+      proDailyGoldUsed: 5,
+      proDailySilverUsed: 10,
+    },
+    now
+  );
+  assert.equal(evaluateHostTicketDebit(proGoldBothEmpty, 'gold').errorCode, 'PRO_DAILY_GOLD_LIMIT');
+  assert.equal(evaluateHostTicketDebit(proGoldBothEmpty, 'silver').errorCode, 'PRO_DAILY_SILVER_LIMIT');
+
+  const proSilverWithinCap = normalizeWalletSnapshot(
+    {
+      silverFreeDaily: 0,
+      silverBonus: 0,
+      silverRefillDate: freshSnap.today,
+      goldenTickets: 0,
+      proExpiresAt: now + 86_400_000,
+      proDailyGoldUsed: 5,
+      proDailySilverUsed: 9,
+    },
+    now
+  );
+  const debitProSilver = evaluateHostTicketDebit(proSilverWithinCap, 'silver');
+  assert.equal(debitProSilver.ok, true);
+  assert.equal(debitProSilver.proDailyKind, 'pro_daily_silver');
+  assert.equal(debitProSilver.usedPro, true);
 
   // 3. Room Tier Limits (EchoArena & VoxDuel)
   const clampedEchoSilver = enforceConfigForRoomTier(
@@ -360,18 +417,43 @@ async function main() {
   assert.equal(taste.streak5.claimable, true);
   assert.equal(taste.friends2.claimable, true);
 
-  // Stars Catalog Prices Match v41.4 Commercial Anchoring (49 / 129 / 249 / 299 / 50) + Legacy Backward Compat
+  // Stars Catalog Prices Match v42.2 Commercial Anchoring (1190 / 49 / 129 / 269 / 549 / 699 / 50) + Legacy Compat
+  assert.equal(STARS_CATALOG.academic_pro_30d.starsPrice, 1190);
+  assert.equal(STARS_CATALOG.academic_pro_30d.proCoinsBonus, 10000);
+  assert.equal(STARS_CATALOG.academic_pro_30d.proDailyGold, 5);
+  assert.equal(STARS_CATALOG.academic_pro_30d.proDailySilver, 10);
   assert.equal(STARS_CATALOG.golden_5.starsPrice, 49);
   assert.equal(STARS_CATALOG.golden_5.goldenTickets, 5);
   assert.equal(STARS_CATALOG.golden_15.starsPrice, 129);
   assert.equal(STARS_CATALOG.golden_15.goldenTickets, 15);
-  assert.equal(STARS_CATALOG.golden_35.starsPrice, 249);
+  assert.equal(STARS_CATALOG.golden_35.starsPrice, 269);
   assert.equal(STARS_CATALOG.golden_35.goldenTickets, 35);
-  assert.equal(STARS_CATALOG.academic_pro_30d.starsPrice, 299);
+  assert.equal(STARS_CATALOG.golden_79.starsPrice, 549);
+  assert.equal(STARS_CATALOG.golden_79.goldenTickets, 79);
+  assert.equal(STARS_CATALOG.golden_109.starsPrice, 699);
+  assert.equal(STARS_CATALOG.golden_109.goldenTickets, 109);
   assert.equal(STARS_CATALOG.streak_freeze.starsPrice, 50);
   assert.equal(resolveStarsSku('gold_pack_3')?.goldenTickets, 3, 'Legacy gold_pack_3 stays resolvable for pending invoices');
   assert.equal(resolveStarsSku('gold_pack_10')?.goldenTickets, 10, 'Legacy gold_pack_10 stays resolvable for pending invoices');
   assert.equal(resolveStarsSku('streak_freeze_1')?.streakFreezes, 1, 'Legacy streak_freeze_1 stays resolvable');
+
+  // v42.2 Coins -> Golden Ticket Packs & Streak Freeze 2/2 Guard
+  assert.equal(COINS_CATALOG.coins_gold_2.coinsPrice, 999);
+  assert.equal(COINS_CATALOG.coins_gold_2.goldenTickets, 2);
+  assert.equal(COINS_CATALOG.coins_gold_6.coinsPrice, 2790);
+  assert.equal(COINS_CATALOG.coins_gold_6.goldenTickets, 6);
+  const savingsPct = Math.round((1 - COINS_CATALOG.coins_gold_6.coinsPrice / (COINS_CATALOG.coins_gold_2.coinsPrice * 3)) * 100);
+  assert.equal(savingsPct, 7, '6-pack Coins exchange offers ~7% savings vs 3x 2-pack');
+
+  assert.equal(evaluateStreakFreezePurchaseGuard(0, STARS_CATALOG.streak_freeze).ok, true);
+  assert.equal(evaluateStreakFreezePurchaseGuard(1, STARS_CATALOG.streak_freeze).ok, true);
+  const freezeBlocked = evaluateStreakFreezePurchaseGuard(2, STARS_CATALOG.streak_freeze);
+  assert.equal(freezeBlocked.ok, false);
+  assert.equal(freezeBlocked.errorCode, 'FREEZE_FULL');
+
+  // v42.2 100% network Ad-Free check: index.html must NOT statically load sad.adsgram.ai
+  const indexHtml = fs.readFileSync('index.html', 'utf8');
+  assert.equal(/sad\.adsgram\.ai/i.test(indexHtml), false, 'index.html must not statically preload AdsGram SDK');
 
   // Circuit breaker sanity
   for (let i = 0; i < 48; i += 1) {
@@ -674,7 +756,7 @@ async function main() {
     'Clearing AdsGram cooldown restores it immediately'
   );
 
-  console.log('ALL v41.8 TICKET ECONOMY, CIRCUIT-BREAKER, KILL-SWITCH, PARTNER TASKS, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
+  console.log('ALL v42.2 TICKET ECONOMY, PRO HERO, COINS EXCHANGE, FREEZE GUARD, CIRCUIT-BREAKER, KILL-SWITCH, PARTNER TASKS, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
 }
 
 main().catch((err) => {

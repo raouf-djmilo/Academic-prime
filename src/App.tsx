@@ -236,6 +236,16 @@ export default function App() {
       .then((tw) => {
         if (!cancelled) {
           setTicketWalletState(tw);
+          if (typeof tw.coinsBalance === 'number') {
+            setGameHudStats((prev) => ({ ...prev, coins: tw.coinsBalance! }));
+          }
+          if (typeof tw.streakFreezes === 'number') {
+            setUser((prev) =>
+              prev.streakFreezes === tw.streakFreezes
+                ? prev
+                : { ...prev, streakFreezes: tw.streakFreezes! }
+            );
+          }
           prewarmAdNetworks(tw.adsMode, tw.wallet.isPro);
         }
       })
@@ -796,10 +806,23 @@ export default function App() {
                 onSelectSection={setShopSection}
                 coins={gameHudStats.coins}
                 arcadeXp={gameHudStats.arcadeXp}
+                streakFreezes={user.streakFreezes}
                 walletState={ticketWalletState}
-                onWalletUpdated={setTicketWalletState}
+                onWalletUpdated={(next) => {
+                  setTicketWalletState(next);
+                  if (typeof next.streakFreezes === 'number') {
+                    setUser((prev) =>
+                      prev.streakFreezes === next.streakFreezes
+                        ? prev
+                        : { ...prev, streakFreezes: next.streakFreezes! }
+                    );
+                  }
+                }}
                 onCoinsChange={(nextCoins) =>
                   setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
+                }
+                onStreakFreezesChange={(nextFreezes) =>
+                  setUser((prev) => ({ ...prev, streakFreezes: nextFreezes }))
                 }
               />
             </Suspense>
@@ -969,10 +992,27 @@ export default function App() {
       <TicketShopSheet
         isOpen={ticketShopOpen}
         userId={user.telegramUserId || 'local-learner'}
+        coins={gameHudStats.coins}
         streakDays={user.streakDays}
+        streakFreezes={user.streakFreezes}
         streakFrozen={isStreakProtectedByFreeze(user)}
         walletState={ticketWalletState}
-        onWalletUpdated={setTicketWalletState}
+        onWalletUpdated={(next) => {
+          setTicketWalletState(next);
+          if (typeof next.streakFreezes === 'number') {
+            setUser((prev) =>
+              prev.streakFreezes === next.streakFreezes
+                ? prev
+                : { ...prev, streakFreezes: next.streakFreezes! }
+            );
+          }
+        }}
+        onCoinsChange={(nextCoins) =>
+          setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
+        }
+        onStreakFreezesChange={(nextFreezes) =>
+          setUser((prev) => ({ ...prev, streakFreezes: nextFreezes }))
+        }
         onClose={() => setTicketShopOpen(false)}
       />
 

@@ -42,6 +42,12 @@ export interface TicketWalletSnapshot {
   proExpiresAt: number;
   isPro: boolean;
   proDaysLeft: number;
+  proDailyGoldUsed?: number;
+  proDailyGoldMax?: number;
+  proDailyGoldRemaining?: number;
+  proDailySilverUsed?: number;
+  proDailySilverMax?: number;
+  proDailySilverRemaining?: number;
   guestJoinsCount: number;
   guestJoinsMax: number;
   guestJoinsRemaining: number;
@@ -58,13 +64,32 @@ export interface TicketWalletSnapshot {
 }
 
 export interface StarsSkuItem {
-  sku: 'golden_5' | 'golden_15' | 'golden_35' | 'academic_pro_30d' | 'streak_freeze';
+  sku:
+    | 'academic_pro_30d'
+    | 'golden_5'
+    | 'golden_15'
+    | 'golden_35'
+    | 'golden_79'
+    | 'golden_109'
+    | 'streak_freeze';
   title: string;
   description: string;
   starsPrice: number;
   goldenTickets: number;
   proDays: number;
+  proCoinsBonus?: number;
+  proDailyGold?: number;
+  proDailySilver?: number;
   streakFreezes: number;
+  badge?: string;
+}
+
+export interface CoinsSkuItem {
+  sku: 'coins_gold_2' | 'coins_gold_6';
+  title: string;
+  description: string;
+  coinsPrice: number;
+  goldenTickets: number;
   badge?: string;
 }
 
@@ -83,6 +108,9 @@ export interface TicketWalletState {
   tasksProgress: DailyTasksProgress;
   freeTaste: FreeTasteProgress;
   catalog: StarsSkuItem[];
+  coinsCatalog: CoinsSkuItem[];
+  coinsBalance?: number;
+  streakFreezes?: number;
   adsMode: AdsMode;
   partnerTasks: PartnerTaskItem[];
   sweptAdSilver?: number;
@@ -90,9 +118,22 @@ export interface TicketWalletState {
 
 export const DEFAULT_STARS_CATALOG: StarsSkuItem[] = [
   {
+    sku: 'academic_pro_30d',
+    title: 'PRO · 30d',
+    description: '5 Gold/day · 10 Silver/day · 10k Coins · 1.5x · Ad-Free',
+    starsPrice: 1190,
+    goldenTickets: 0,
+    proDays: 30,
+    proCoinsBonus: 10000,
+    proDailyGold: 5,
+    proDailySilver: 10,
+    streakFreezes: 0,
+    badge: 'VIP',
+  },
+  {
     sku: 'golden_5',
     title: '5 Golden Tickets',
-    description: '4P Squad · 6 Rounds · Pro',
+    description: '4P Squad · 6 Rounds',
     starsPrice: 49,
     goldenTickets: 5,
     proDays: 0,
@@ -101,7 +142,7 @@ export const DEFAULT_STARS_CATALOG: StarsSkuItem[] = [
   {
     sku: 'golden_15',
     title: '15 Golden Tickets',
-    description: 'Squad matches & all accents',
+    description: 'All accents & squads',
     starsPrice: 129,
     goldenTickets: 15,
     proDays: 0,
@@ -111,27 +152,35 @@ export const DEFAULT_STARS_CATALOG: StarsSkuItem[] = [
   {
     sku: 'golden_35',
     title: '35 Golden Tickets',
-    description: 'Best value for squad hosts',
-    starsPrice: 249,
+    description: 'Full squad pack',
+    starsPrice: 269,
     goldenTickets: 35,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  {
+    sku: 'golden_79',
+    title: '79 Golden Tickets',
+    description: 'Tournament host pack',
+    starsPrice: 549,
+    goldenTickets: 79,
+    proDays: 0,
+    streakFreezes: 0,
+  },
+  {
+    sku: 'golden_109',
+    title: '109 Golden Tickets',
+    description: 'Lowest cost per ticket',
+    starsPrice: 699,
+    goldenTickets: 109,
     proDays: 0,
     streakFreezes: 0,
     badge: 'Best Value',
   },
   {
-    sku: 'academic_pro_30d',
-    title: 'Academic PRO · 30d',
-    description: 'Unlimited Golden · 1.5x · Ad-Free',
-    starsPrice: 299,
-    goldenTickets: 0,
-    proDays: 30,
-    streakFreezes: 0,
-    badge: 'Unlimited',
-  },
-  {
     sku: 'streak_freeze',
     title: 'Streak Freeze',
-    description: 'Protects 1 missed day',
+    description: 'Saves 1 missed day',
     starsPrice: 50,
     goldenTickets: 0,
     proDays: 0,
@@ -140,7 +189,25 @@ export const DEFAULT_STARS_CATALOG: StarsSkuItem[] = [
   },
 ];
 
-const CACHE_KEY = 'bandquest_ticket_wallet_v2';
+export const DEFAULT_COINS_CATALOG: CoinsSkuItem[] = [
+  {
+    sku: 'coins_gold_2',
+    title: '2 Golden Tickets',
+    description: 'Exchange earned Coins',
+    coinsPrice: 999,
+    goldenTickets: 2,
+  },
+  {
+    sku: 'coins_gold_6',
+    title: '6 Golden Tickets',
+    description: 'Save 7% vs 2-pack',
+    coinsPrice: 2790,
+    goldenTickets: 6,
+    badge: 'Save 7%',
+  },
+];
+
+const CACHE_KEY = 'bandquest_ticket_wallet_v3';
 
 function todayUtcKey(): string {
   const d = new Date();
@@ -159,6 +226,12 @@ export function buildDefaultWalletState(): TicketWalletState {
       proExpiresAt: 0,
       isPro: false,
       proDaysLeft: 0,
+      proDailyGoldUsed: 0,
+      proDailyGoldMax: 5,
+      proDailyGoldRemaining: 0,
+      proDailySilverUsed: 0,
+      proDailySilverMax: 10,
+      proDailySilverRemaining: 0,
       guestJoinsCount: 0,
       guestJoinsMax: 10,
       guestJoinsRemaining: 10,
@@ -179,8 +252,49 @@ export function buildDefaultWalletState(): TicketWalletState {
       friends2: { current: 0, target: 2, claimedCount: 0, claimable: false, nextCycle: 1 },
     },
     catalog: DEFAULT_STARS_CATALOG,
+    coinsCatalog: DEFAULT_COINS_CATALOG,
     adsMode: 'off',
     partnerTasks: [],
+  };
+}
+
+interface TicketEndpointPayload {
+  ok?: boolean;
+  error?: string;
+  errorCode?: string;
+  retryable?: boolean;
+  wallet?: TicketWalletSnapshot;
+  tasksProgress?: DailyTasksProgress;
+  freeTaste?: FreeTasteProgress;
+  catalog?: StarsSkuItem[];
+  coinsCatalog?: CoinsSkuItem[];
+  coinsBalance?: number;
+  streakFreezes?: number;
+  adsMode?: AdsMode;
+  partnerTasks?: PartnerTaskItem[];
+  sweptAdSilver?: number;
+  silverAdded?: number;
+  goldenAdded?: number;
+  coinsAdded?: number;
+  totalCoins?: number;
+}
+
+function mergeTicketPayload(prev: TicketWalletState, data?: TicketEndpointPayload): TicketWalletState {
+  const def = buildDefaultWalletState();
+  return {
+    wallet: data?.wallet || prev.wallet,
+    tasksProgress: data?.tasksProgress || prev.tasksProgress,
+    freeTaste: data?.freeTaste || prev.freeTaste,
+    catalog: Array.isArray(data?.catalog) && data.catalog.length > 0 ? data.catalog : prev.catalog || def.catalog,
+    coinsCatalog:
+      Array.isArray(data?.coinsCatalog) && data.coinsCatalog.length > 0
+        ? data.coinsCatalog
+        : prev.coinsCatalog || def.coinsCatalog,
+    coinsBalance: typeof data?.coinsBalance === 'number' ? data.coinsBalance : prev.coinsBalance,
+    streakFreezes: typeof data?.streakFreezes === 'number' ? data.streakFreezes : prev.streakFreezes,
+    adsMode: data?.adsMode !== undefined ? normalizeClientAdsMode(data.adsMode) : prev.adsMode,
+    partnerTasks: Array.isArray(data?.partnerTasks) ? data.partnerTasks : prev.partnerTasks,
+    sweptAdSilver: typeof data?.sweptAdSilver === 'number' ? data.sweptAdSilver : prev.sweptAdSilver,
   };
 }
 
@@ -202,6 +316,12 @@ export function readTicketWalletCache(): TicketWalletState {
           tasksProgress: parsed.tasksProgress || def.tasksProgress,
           freeTaste: parsed.freeTaste || def.freeTaste,
           catalog: Array.isArray(parsed.catalog) && parsed.catalog.length > 0 ? parsed.catalog : def.catalog,
+          coinsCatalog:
+            Array.isArray(parsed.coinsCatalog) && parsed.coinsCatalog.length > 0
+              ? parsed.coinsCatalog
+              : def.coinsCatalog,
+          coinsBalance: typeof parsed.coinsBalance === 'number' ? parsed.coinsBalance : undefined,
+          streakFreezes: typeof parsed.streakFreezes === 'number' ? parsed.streakFreezes : undefined,
           adsMode: normalizeClientAdsMode(parsed.adsMode),
           partnerTasks: Array.isArray(parsed.partnerTasks) ? parsed.partnerTasks : [],
         };
@@ -230,34 +350,14 @@ export function mergeWalletPatchIntoCache(wallet: TicketWalletSnapshot | undefin
 }
 
 export async function fetchTicketWallet(opts?: { sweepPendingAd?: boolean }): Promise<TicketWalletState> {
-  const res = await callServerlessEndpoint<{
-    ok: boolean;
-    wallet?: TicketWalletSnapshot;
-    tasksProgress?: DailyTasksProgress;
-    freeTaste?: FreeTasteProgress;
-    catalog?: StarsSkuItem[];
-    adsMode?: AdsMode;
-    partnerTasks?: PartnerTaskItem[];
-    sweptAdSilver?: number;
-  }>('ticketWallet', {
+  const res = await callServerlessEndpoint<TicketEndpointPayload>('ticketWallet', {
     action: 'get',
     sweepPendingAd: opts?.sweepPendingAd !== false,
   });
 
   if (res.source === 'tgcloud' && res.data?.ok && res.data.wallet) {
-    const def = buildDefaultWalletState();
-    const next: TicketWalletState = {
-      wallet: res.data.wallet,
-      tasksProgress: res.data.tasksProgress || def.tasksProgress,
-      freeTaste: res.data.freeTaste || def.freeTaste,
-      catalog:
-        Array.isArray(res.data.catalog) && res.data.catalog.length > 0
-          ? res.data.catalog
-          : def.catalog,
-      adsMode: normalizeClientAdsMode(res.data.adsMode),
-      partnerTasks: Array.isArray(res.data.partnerTasks) ? res.data.partnerTasks : [],
-      sweptAdSilver: res.data.sweptAdSilver || 0,
-    };
+    const next = mergeTicketPayload(buildDefaultWalletState(), res.data);
+    next.sweptAdSilver = res.data.sweptAdSilver || 0;
     writeTicketWalletCache(next);
     return next;
   }
@@ -268,27 +368,13 @@ export async function fetchTicketWallet(opts?: { sweepPendingAd?: boolean }): Pr
 export async function claimDailyTaskTicket(
   taskId: 'solo_round' | 'invite_friend'
 ): Promise<{ ok: boolean; error?: string; state: TicketWalletState }> {
-  const res = await callServerlessEndpoint<{
-    ok: boolean;
-    error?: string;
-    wallet?: TicketWalletSnapshot;
-    tasksProgress?: DailyTasksProgress;
-    freeTaste?: FreeTasteProgress;
-    catalog?: StarsSkuItem[];
-    adsMode?: AdsMode;
-    partnerTasks?: PartnerTaskItem[];
-  }>('ticketWallet', { action: 'claim_daily_task', taskId });
+  const res = await callServerlessEndpoint<TicketEndpointPayload>('ticketWallet', {
+    action: 'claim_daily_task',
+    taskId,
+  });
 
   if (res.source === 'tgcloud') {
-    const prev = readTicketWalletCache();
-    const next: TicketWalletState = {
-      wallet: res.data?.wallet || prev.wallet,
-      tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
-      freeTaste: res.data?.freeTaste || prev.freeTaste,
-      catalog: res.data?.catalog || prev.catalog,
-      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
-      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
-    };
+    const next = mergeTicketPayload(readTicketWalletCache(), res.data);
     writeTicketWalletCache(next);
     return { ok: Boolean(res.data?.ok), error: res.data?.error || res.error, state: next };
   }
@@ -318,28 +404,13 @@ export async function claimDailyTaskTicket(
 export async function claimPartnerTaskTicket(
   taskId: string
 ): Promise<{ ok: boolean; error?: string; silverAdded?: number; state: TicketWalletState }> {
-  const res = await callServerlessEndpoint<{
-    ok: boolean;
-    error?: string;
-    silverAdded?: number;
-    wallet?: TicketWalletSnapshot;
-    tasksProgress?: DailyTasksProgress;
-    freeTaste?: FreeTasteProgress;
-    catalog?: StarsSkuItem[];
-    adsMode?: AdsMode;
-    partnerTasks?: PartnerTaskItem[];
-  }>('ticketWallet', { action: 'claim_partner_task', taskId });
+  const res = await callServerlessEndpoint<TicketEndpointPayload>('ticketWallet', {
+    action: 'claim_partner_task',
+    taskId,
+  });
 
   if (res.source === 'tgcloud') {
-    const prev = readTicketWalletCache();
-    const next: TicketWalletState = {
-      wallet: res.data?.wallet || prev.wallet,
-      tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
-      freeTaste: res.data?.freeTaste || prev.freeTaste,
-      catalog: res.data?.catalog || prev.catalog,
-      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
-      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
-    };
+    const next = mergeTicketPayload(readTicketWalletCache(), res.data);
     writeTicketWalletCache(next);
     return {
       ok: Boolean(res.data?.ok),
@@ -355,27 +426,13 @@ export async function claimPartnerTaskTicket(
 export async function claimFreeTasteGoldenTicket(
   milestone: 'streak_5' | 'friends_2'
 ): Promise<{ ok: boolean; error?: string; state: TicketWalletState }> {
-  const res = await callServerlessEndpoint<{
-    ok: boolean;
-    error?: string;
-    wallet?: TicketWalletSnapshot;
-    tasksProgress?: DailyTasksProgress;
-    freeTaste?: FreeTasteProgress;
-    catalog?: StarsSkuItem[];
-    adsMode?: AdsMode;
-    partnerTasks?: PartnerTaskItem[];
-  }>('ticketWallet', { action: 'claim_free_taste', milestone });
+  const res = await callServerlessEndpoint<TicketEndpointPayload>('ticketWallet', {
+    action: 'claim_free_taste',
+    milestone,
+  });
 
   if (res.source === 'tgcloud') {
-    const prev = readTicketWalletCache();
-    const next: TicketWalletState = {
-      wallet: res.data?.wallet || prev.wallet,
-      tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
-      freeTaste: res.data?.freeTaste || prev.freeTaste,
-      catalog: res.data?.catalog || prev.catalog,
-      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
-      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
-    };
+    const next = mergeTicketPayload(readTicketWalletCache(), res.data);
     writeTicketWalletCache(next);
     return { ok: Boolean(res.data?.ok), error: res.data?.error || res.error, state: next };
   }
@@ -434,36 +491,14 @@ export async function claimVerifiedAdReward(params: {
     if (attempt > 0) {
       await new Promise((r) => setTimeout(r, 1200));
     }
-    const res = await callServerlessEndpoint<{
-      ok: boolean;
-      error?: string;
-      errorCode?: string;
-      retryable?: boolean;
-      silverAdded?: number;
-      coinsAdded?: number;
-      totalCoins?: number;
-      adsMode?: AdsMode;
-      partnerTasks?: PartnerTaskItem[];
-      wallet?: TicketWalletSnapshot;
-      tasksProgress?: DailyTasksProgress;
-      freeTaste?: FreeTasteProgress;
-      catalog?: StarsSkuItem[];
-    }>('ticketWallet', {
+    const res = await callServerlessEndpoint<TicketEndpointPayload>('ticketWallet', {
       action: 'claim_ad_reward',
       rewardType: params.rewardType,
       matchId: params.matchId,
       testSandbox: Boolean(params.testSandbox),
     });
 
-    const prev = readTicketWalletCache();
-    const nextState: TicketWalletState = {
-      wallet: res.data?.wallet || prev.wallet,
-      tasksProgress: res.data?.tasksProgress || prev.tasksProgress,
-      freeTaste: res.data?.freeTaste || prev.freeTaste,
-      catalog: res.data?.catalog || prev.catalog,
-      adsMode: res.data?.adsMode !== undefined ? normalizeClientAdsMode(res.data.adsMode) : prev.adsMode,
-      partnerTasks: Array.isArray(res.data?.partnerTasks) ? res.data.partnerTasks : prev.partnerTasks,
-    };
+    const nextState = mergeTicketPayload(readTicketWalletCache(), res.data);
     writeTicketWalletCache(nextState);
 
     if (res.data?.ok) {
@@ -486,15 +521,60 @@ export async function claimVerifiedAdReward(params: {
   return { ok: false, error: lastErr, errorCode: lastCode, state: readTicketWalletCache() };
 }
 
+export async function purchaseCoinsPack(
+  sku: CoinsSkuItem['sku']
+): Promise<{
+  ok: boolean;
+  error?: string;
+  goldenAdded?: number;
+  coinsBalance?: number;
+  streakFreezes?: number;
+  state: TicketWalletState;
+}> {
+  const prev = readTicketWalletCache();
+  if (!isTelegramServerlessLive()) {
+    return {
+      ok: false,
+      error: 'Coins exchange is available inside the Telegram Mini App.',
+      state: prev,
+    };
+  }
+  const clientTxId = `${sku}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const res = await callServerlessEndpoint<TicketEndpointPayload>('ticketWallet', {
+    action: 'buy_coins_pack',
+    sku,
+    clientTxId,
+  });
+  const next = mergeTicketPayload(prev, res.data);
+  writeTicketWalletCache(next);
+  return {
+    ok: Boolean(res.ok && res.data?.ok),
+    error: res.data?.error || res.error,
+    goldenAdded: res.data?.goldenAdded,
+    coinsBalance: next.coinsBalance,
+    streakFreezes: next.streakFreezes,
+    state: next,
+  };
+}
+
 export async function purchaseStarsSku(
-  sku: StarsSkuItem['sku']
+  sku: StarsSkuItem['sku'],
+  opts?: { currentStreakFreezes?: number }
 ): Promise<{
   ok: boolean;
   status: 'paid' | 'cancelled' | 'failed' | 'pending' | 'unsupported';
   error?: string;
+  coinsBalance?: number;
+  streakFreezes?: number;
   state: TicketWalletState;
 }> {
   const before = readTicketWalletCache();
+  const beforeFreezes =
+    typeof opts?.currentStreakFreezes === 'number'
+      ? opts.currentStreakFreezes
+      : typeof before.streakFreezes === 'number'
+      ? before.streakFreezes
+      : 0;
   if (!isTelegramServerlessLive()) {
     return {
       ok: false,
@@ -530,22 +610,33 @@ export async function purchaseStarsSku(
     };
   }
 
-  // Poll wallet immediately after Telegram returns 'paid' so Golden Tickets / PRO appear with minimal delay
+  // Poll wallet immediately after Telegram returns 'paid' so Golden Tickets, PRO + 10k Coins,
+  // or Streak Freeze appear instantaneously without reopening the app.
   let latest = before;
   const delays = [150, 400, 600, 800, 1000];
   for (let i = 0; i < delays.length; i += 1) {
     await new Promise((r) => setTimeout(r, delays[i]));
     latest = await fetchTicketWallet({ sweepPendingAd: false });
-    if (
-      latest.wallet.goldenTickets > before.wallet.goldenTickets ||
-      latest.wallet.proExpiresAt > before.wallet.proExpiresAt ||
-      sku === 'streak_freeze'
-    ) {
+    if (sku === 'streak_freeze') {
+      if (typeof latest.streakFreezes === 'number' && latest.streakFreezes > beforeFreezes) {
+        break;
+      }
+    } else if (sku === 'academic_pro_30d') {
+      if (latest.wallet.proExpiresAt > before.wallet.proExpiresAt) {
+        break;
+      }
+    } else if (latest.wallet.goldenTickets > before.wallet.goldenTickets) {
       break;
     }
   }
 
-  return { ok: true, status: 'paid', state: latest };
+  return {
+    ok: true,
+    status: 'paid',
+    coinsBalance: latest.coinsBalance,
+    streakFreezes: latest.streakFreezes,
+    state: latest,
+  };
 }
 
 /**

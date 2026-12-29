@@ -275,11 +275,15 @@ export type VoxLadderMode = 'relaxed' | 'standard' | 'pro';
 export type VoxTopicCategory =
   | 'all'
   | 'Daily Life'
-  | 'Work & Study'
+  | 'Work & Career'
+  | 'Education & Study'
   | 'Tech & AI'
-  | 'Society & Debate'
   | 'Travel & Culture'
-  | 'Health & Habits';
+  | 'Health & Mind'
+  | 'Society & Ethics'
+  | 'Money & Choices'
+  | 'Nature & Climate'
+  | 'Arts & Media';
 
 export interface VoxDuelMatchConfig {
   totalRounds: VoxTotalRounds;

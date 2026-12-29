@@ -9,7 +9,12 @@ import type {
   VoxTopicCategory,
   VoxTotalRounds,
 } from '../../core/types';
-import { getActiveTopicPool, pickFirstAskerUserId, pickRoundTopic } from './topicDeck';
+import {
+  getActiveTopicPool,
+  normalizeTopicDomain,
+  pickFirstAskerUserId,
+  pickRoundTopic,
+} from './topicDeck';
 import type { TopicCard } from './types';
 
 export const ALLOWED_VOX_ROUNDS: VoxTotalRounds[] = [1, 2, 3, 4, 6];
@@ -17,11 +22,15 @@ export const ALLOWED_SOLO_ROUNDS: VoxTotalRounds[] = [1, 2, 3];
 export const TOPIC_CATEGORY_OPTIONS: Array<{ id: VoxTopicCategory; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'Daily Life', label: 'Daily' },
-  { id: 'Work & Study', label: 'Work' },
+  { id: 'Work & Career', label: 'Work' },
+  { id: 'Education & Study', label: 'Study' },
   { id: 'Tech & AI', label: 'Tech' },
-  { id: 'Society & Debate', label: 'Society' },
   { id: 'Travel & Culture', label: 'Travel' },
-  { id: 'Health & Habits', label: 'Health' },
+  { id: 'Health & Mind', label: 'Health' },
+  { id: 'Society & Ethics', label: 'Society' },
+  { id: 'Money & Choices', label: 'Money' },
+  { id: 'Nature & Climate', label: 'Nature' },
+  { id: 'Arts & Media', label: 'Media' },
 ];
 
 const VALID_TOPIC_CATEGORIES = new Set<string>(TOPIC_CATEGORY_OPTIONS.map((c) => c.id));
@@ -44,7 +53,7 @@ export function normalizeVoxMatchConfig(
   const paceMode: VoxPaceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
   const ladderMode: VoxLadderMode =
     src.ladderMode === 'relaxed' || src.ladderMode === 'pro' ? src.ladderMode : 'standard';
-  const rawCat = String(src.topicCategory || 'all');
+  const rawCat = normalizeTopicDomain(String(src.topicCategory || 'all'));
   const topicCategory: VoxTopicCategory = VALID_TOPIC_CATEGORIES.has(rawCat)
     ? (rawCat as VoxTopicCategory)
     : 'all';
@@ -203,14 +212,19 @@ export function pickTopicReelCandidates(
   roundIndex: number,
   count = 3,
   targetTopic?: TopicCard | null,
-  category?: string
+  category?: string,
+  ladder?: VoxLadderMode
 ): TopicCard[] {
-  const target = targetTopic || pickRoundTopic(roomSeed, roundIndex, category);
+  const effectiveLadder = ladder || targetTopic?.ladder;
+  const target = targetTopic || pickRoundTopic(roomSeed, roundIndex, category, effectiveLadder);
   const rng = createSeededRng(((roomSeed >>> 0) ^ Math.imul(roundIndex + 1, 0x85ebca6b)) >>> 0);
-  const activePool = getActiveTopicPool(category);
+  const activePool = getActiveTopicPool(category, effectiveLadder);
+  const targetDomain = normalizeTopicDomain(target.domain || target.category);
   const sameCatPool =
-    target.category && (!category || category === 'all')
-      ? activePool.filter((t) => t.id !== target.id && t.category === target.category)
+    targetDomain !== 'all' && (!category || category === 'all')
+      ? activePool.filter(
+          (t) => t.id !== target.id && normalizeTopicDomain(t.domain || t.category) === targetDomain
+        )
       : [];
   const pool =
     sameCatPool.length >= count - 1

@@ -554,56 +554,158 @@ export const VOX_TOPIC_DECK: TopicCard[] = [
   },
 ];
 
-// Runtime-hydrated 500-topic pool from VOX3 IndexedDB pack (0 KB added to React bundle!)
+// Runtime-hydrated 300-topic Academic Schema Map (10 Domains x 3 Ladders x 10 each, 0 KB boot bundle!)
+export const VOX_DOMAINS_300 = [
+  'Daily Life',
+  'Work & Career',
+  'Education & Study',
+  'Tech & AI',
+  'Travel & Culture',
+  'Health & Mind',
+  'Society & Ethics',
+  'Money & Choices',
+  'Nature & Climate',
+  'Arts & Media',
+] as const;
+
+export const LEGACY_DOMAIN_MAP: Record<string, string> = {
+  all: 'all',
+  'Daily Life': 'Daily Life',
+  Routines: 'Daily Life',
+  'Food & Dining': 'Daily Life',
+  'Work & Study': 'Work & Career',
+  'Work & Career': 'Work & Career',
+  'Work & Careers': 'Work & Career',
+  Work: 'Work & Career',
+  'Education & Study': 'Education & Study',
+  'Education & Exams': 'Education & Study',
+  Education: 'Education & Study',
+  'Tech & AI': 'Tech & AI',
+  Tech: 'Tech & AI',
+  'Travel & Culture': 'Travel & Culture',
+  'Travel & Cities': 'Travel & Culture',
+  Travel: 'Travel & Culture',
+  'Health & Mind': 'Health & Mind',
+  'Health & Habits': 'Health & Mind',
+  'Health & Sports': 'Health & Mind',
+  Health: 'Health & Mind',
+  'Society & Ethics': 'Society & Ethics',
+  'Society & Debate': 'Society & Ethics',
+  'Society & Future': 'Society & Ethics',
+  'Money & Choices': 'Money & Choices',
+  'Nature & Climate': 'Nature & Climate',
+  Nature: 'Nature & Climate',
+  'Arts & Media': 'Arts & Media',
+  'Culture & Media': 'Arts & Media',
+};
+
+export function normalizeTopicDomain(raw?: string | null): string {
+  const key = String(raw || '').trim();
+  if (!key || key.toLowerCase() === 'all') return 'all';
+  return LEGACY_DOMAIN_MAP[key] || 'all';
+}
+
 let _packTopics: TopicCard[] | null = null;
 const _baseById = new Map<string, TopicCard>(VOX_TOPIC_DECK.map((t) => [t.id, t]));
 const _packById = new Map<string, TopicCard>();
+const _byDomainLadder = new Map<string, TopicCard[]>();
+const _byLadder = new Map<string, TopicCard[]>();
 let _topicsLoadPromise: Promise<TopicCard[]> | null = null;
 
-export interface SlimTopic500Row {
+export interface TopicNodeV2Row {
   id: string;
+  domainIdx?: number;
+  domain?: string;
+  category?: string;
+  ladder?: 'relaxed' | 'standard' | 'pro';
   title: string;
-  category: string;
+  angle?: string;
   promptHint?: string;
   hint?: string;
   ideaPrompt?: string;
+  cognitiveTask?: TopicCard['cognitiveTask'];
+  powerWord?: string;
+  helperWords?: [string, string];
   tabooWords?: string[];
   targetWords?: string[];
+  starterCue?: string;
   starter?: string;
   beta: number;
   cefr: 'A2' | 'B1' | 'B2' | 'C1';
   hlrFocus: string[];
 }
 
-export function registerPackTopics(rows: SlimTopic500Row[]): void {
+export type SlimTopic500Row = TopicNodeV2Row;
+
+export function registerPackTopics(rows: TopicNodeV2Row[]): void {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const hydrated: TopicCard[] = [];
   _packById.clear();
+  _byDomainLadder.clear();
+  _byLadder.clear();
   for (const r of rows) {
     const existing = _baseById.get(r.id);
-    const resolvedHint = r.ideaPrompt || r.promptHint || r.hint || 'Ask a clear, specific question about this topic.';
+    const resolvedDomain = (normalizeTopicDomain(r.domain || r.category || existing?.category) === 'all'
+      ? 'Daily Life'
+      : normalizeTopicDomain(r.domain || r.category || existing?.category)) as TopicCard['category'];
+    const resolvedAngle = r.angle || r.ideaPrompt || r.promptHint || r.hint || 'Ask a clear, specific question about this topic.';
+    const resolvedStarter = r.starterCue || r.starter || existing?.exampleStarter || 'How do you usually think about...';
+    const resolvedPower = r.powerWord || r.helperWords?.[0] || r.targetWords?.[0] || existing?.powerWord;
+    const resolvedHelpers: [string, string] | undefined =
+      Array.isArray(r.helperWords) && r.helperWords.length >= 2
+        ? [r.helperWords[0], r.helperWords[1]]
+        : Array.isArray(r.targetWords) && r.targetWords.length >= 2
+        ? [r.targetWords[0], r.targetWords[1]]
+        : undefined;
+    const resolvedTargets = resolvedHelpers || (resolvedPower ? [resolvedPower] : existing?.targetWords);
+    const resolvedLadder: 'relaxed' | 'standard' | 'pro' =
+      r.ladder === 'relaxed' || r.ladder === 'pro' || r.ladder === 'standard'
+        ? r.ladder
+        : Number(r.beta) >= 0.4
+        ? 'pro'
+        : Number(r.beta) <= -0.15
+        ? 'relaxed'
+        : 'standard';
+
     const card: TopicCard = existing
       ? {
           ...existing,
-          category: (r.category as TopicCard['category']) || existing.category,
-          hint: resolvedHint,
-          ideaPrompt: r.ideaPrompt || resolvedHint,
+          domainIdx: r.domainIdx,
+          domain: resolvedDomain,
+          category: resolvedDomain,
+          ladder: resolvedLadder,
+          title: r.title || existing.title,
+          hint: resolvedAngle,
+          angle: resolvedAngle,
+          ideaPrompt: resolvedAngle,
+          cognitiveTask: r.cognitiveTask,
+          powerWord: resolvedPower,
+          helperWords: resolvedHelpers,
           tabooWords: Array.isArray(r.tabooWords) ? r.tabooWords : existing.tabooWords,
-          targetWords: Array.isArray(r.targetWords) ? r.targetWords : existing.targetWords,
-          exampleStarter: r.starter || existing.exampleStarter,
+          targetWords: resolvedTargets,
+          starterCue: resolvedStarter,
+          exampleStarter: resolvedStarter,
           cefr: r.cefr,
           beta: r.beta,
           hlrFocus: r.hlrFocus,
         }
       : {
           id: r.id,
+          domainIdx: r.domainIdx,
+          domain: resolvedDomain,
+          category: resolvedDomain,
+          ladder: resolvedLadder,
           title: r.title,
-          category: (r.category as TopicCard['category']) || 'Daily Life',
-          hint: resolvedHint,
-          ideaPrompt: r.ideaPrompt || resolvedHint,
+          hint: resolvedAngle,
+          angle: resolvedAngle,
+          ideaPrompt: resolvedAngle,
+          cognitiveTask: r.cognitiveTask,
+          powerWord: resolvedPower,
+          helperWords: resolvedHelpers,
           tabooWords: Array.isArray(r.tabooWords) ? r.tabooWords : undefined,
-          targetWords: Array.isArray(r.targetWords) ? r.targetWords : undefined,
-          exampleStarter: r.starter || 'How do you usually think about...',
+          targetWords: resolvedTargets,
+          starterCue: resolvedStarter,
+          exampleStarter: resolvedStarter,
           cefr: r.cefr,
           beta: r.beta,
           hlrFocus: r.hlrFocus,
@@ -615,35 +717,44 @@ export function registerPackTopics(rows: SlimTopic500Row[]): void {
         };
     hydrated.push(card);
     _packById.set(r.id, card);
+    const dlKey = `${resolvedDomain}::${resolvedLadder}`;
+    const dlArr = _byDomainLadder.get(dlKey);
+    if (dlArr) dlArr.push(card);
+    else _byDomainLadder.set(dlKey, [card]);
+    const lArr = _byLadder.get(resolvedLadder);
+    if (lArr) lArr.push(card);
+    else _byLadder.set(resolvedLadder, [card]);
   }
   _packTopics = hydrated;
 }
 
 /**
- * Lazy-loads public/packs/topics-150.json (150 real Discussion Ideas, 52.7 KB)
- * once into memory with zero boot-bundle bloat. Keeps `loadTopics500Lazy` alias
- * so all existing callers continue working smoothly.
+ * Lazy-loads public/packs/topics-300.json (300 Academic Topics across 10 Domains x 3 Ladders)
+ * once into memory with 0 KB added to the boot bundle.
+ * Keeps `loadTopics150Lazy` and `loadTopics500Lazy` aliases for backward compatibility.
  */
-export async function loadTopics150Lazy(): Promise<TopicCard[]> {
-  if (_packTopics && _packTopics.length >= 44) return _packTopics;
+export async function loadTopics300Lazy(): Promise<TopicCard[]> {
+  if (_packTopics && _packTopics.length >= 150) return _packTopics;
   if (_topicsLoadPromise) return _topicsLoadPromise;
   if (typeof fetch === 'undefined') return VOX_TOPIC_DECK;
 
   _topicsLoadPromise = (async () => {
     try {
-      const resp = await fetch('./packs/topics-150.json');
-      if (!resp.ok) return VOX_TOPIC_DECK;
-      const rows = (await resp.json()) as Array<
-        SlimTopic500Row & {
-          ideaPrompt?: string;
-          tabooWords?: string[];
-          targetWords?: string[];
-          starter?: string;
+      const resp = await fetch('./packs/topics-300.json');
+      if (resp.ok) {
+        const rows = (await resp.json()) as TopicNodeV2Row[];
+        if (Array.isArray(rows) && rows.length >= 44) {
+          registerPackTopics(rows);
+          return _packTopics || VOX_TOPIC_DECK;
         }
-      >;
-      if (Array.isArray(rows) && rows.length >= 44) {
-        registerPackTopics(rows);
-        return _packTopics || VOX_TOPIC_DECK;
+      }
+      const fallbackResp = await fetch('./packs/topics-150.json');
+      if (fallbackResp.ok) {
+        const rows = (await fallbackResp.json()) as TopicNodeV2Row[];
+        if (Array.isArray(rows) && rows.length >= 44) {
+          registerPackTopics(rows);
+          return _packTopics || VOX_TOPIC_DECK;
+        }
       }
       return VOX_TOPIC_DECK;
     } catch {
@@ -656,10 +767,15 @@ export async function loadTopics150Lazy(): Promise<TopicCard[]> {
   return _topicsLoadPromise;
 }
 
-export const loadTopics500Lazy = loadTopics150Lazy;
+export const loadTopics150Lazy = loadTopics300Lazy;
+export const loadTopics500Lazy = loadTopics300Lazy;
 
-export function buildCustomTopicCard(customIdeaRaw: string): TopicCard {
+export function buildCustomTopicCard(
+  customIdeaRaw: string,
+  ladder: 'relaxed' | 'standard' | 'pro' = 'standard'
+): TopicCard {
   const clean = String(customIdeaRaw || '')
+    .replace(/[\r\n\t]+/g, ' ')
     .trim()
     .replace(/\s+/g, ' ')
     .slice(0, 80);
@@ -668,18 +784,25 @@ export function buildCustomTopicCard(customIdeaRaw: string): TopicCard {
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 4);
+  const shortTitle = clean.length > 34 ? `${clean.slice(0, 31)}...` : clean || 'Custom Topic';
+  const angleText = clean.length > 58 ? `${clean.slice(0, 55)}...` : clean;
   return {
     id: `custom-${words.slice(0, 3).join('-') || 'idea'}`,
-    title: clean.length > 34 ? `${clean.slice(0, 31)}...` : clean,
-    category: 'Society & Debate',
-    hint: clean,
-    ideaPrompt: clean,
-    tabooWords: words.slice(0, 1).length ? [words[0], 'good'] : ['good', 'very'],
-    targetWords: ['reason', 'impact'],
+    domain: 'Society & Ethics',
+    category: 'Society & Ethics',
+    ladder,
+    title: shortTitle,
+    hint: angleText,
+    angle: angleText,
+    ideaPrompt: angleText,
+    // Keep custom ideas clean: no synthetic powerWord or empty helper chips
+    tabooWords: words.length >= 2 ? [words[0], words[1]] : words.length === 1 ? [words[0], 'good'] : ['good', 'very'],
+    starterCue: 'Why do you think this matters...',
     exampleStarter: 'Why do you think this matters...',
-    cefr: 'B1',
-    beta: 0,
+    cefr: ladder === 'pro' ? 'B2' : ladder === 'relaxed' ? 'A2' : 'B1',
+    beta: ladder === 'pro' ? 0.55 : ladder === 'relaxed' ? -0.35 : 0.1,
     hlrFocus: ['question_format'],
+    isCustomIdea: true,
     conceptGraph: {
       core: words,
       actions: ['think', 'prefer', 'choose', 'agree', 'compare'],
@@ -688,20 +811,52 @@ export function buildCustomTopicCard(customIdeaRaw: string): TopicCard {
   };
 }
 
-export function getActiveTopicPool(category?: string): TopicCard[] {
-  const pool = _packTopics && _packTopics.length >= 44 ? _packTopics : VOX_TOPIC_DECK;
-  if (!category || category === 'all') return pool;
-  const filtered = pool.filter((t) => t.category === category);
-  return filtered.length > 0 ? filtered : pool;
+export function getActiveTopicPool(
+  category?: string,
+  ladder?: 'relaxed' | 'standard' | 'pro'
+): TopicCard[] {
+  const hasPack = Boolean(_packTopics && _packTopics.length >= 44);
+  const normDomain = normalizeTopicDomain(category);
+
+  if (hasPack) {
+    if (normDomain !== 'all' && ladder) {
+      const cell = _byDomainLadder.get(`${normDomain}::${ladder}`);
+      if (cell && cell.length > 0) return cell;
+    }
+    if (normDomain === 'all' && ladder) {
+      const byL = _byLadder.get(ladder);
+      if (byL && byL.length > 0) return byL;
+    }
+    if (normDomain !== 'all') {
+      const filtered = _packTopics!.filter((t) => normalizeTopicDomain(t.domain || t.category) === normDomain);
+      if (filtered.length > 0) return filtered;
+    }
+    return _packTopics!;
+  }
+
+  if (normDomain !== 'all') {
+    const filtered = VOX_TOPIC_DECK.filter((t) => normalizeTopicDomain(t.category) === normDomain);
+    if (filtered.length > 0) return filtered;
+  }
+  return VOX_TOPIC_DECK;
 }
 
-export function drawSeededTopicDeck(seed: number, category?: string): TopicCard[] {
+export function drawSeededTopicDeck(
+  seed: number,
+  category?: string,
+  ladder?: 'relaxed' | 'standard' | 'pro'
+): TopicCard[] {
   const rng = createSeededRng((seed ^ 0x564f5844) >>> 0);
-  return seededShuffle(getActiveTopicPool(category), rng);
+  return seededShuffle(getActiveTopicPool(category, ladder), rng);
 }
 
-export function pickRoundTopic(seed: number, roundIndex = 0, category?: string): TopicCard {
-  const deck = drawSeededTopicDeck(seed, category);
+export function pickRoundTopic(
+  seed: number,
+  roundIndex = 0,
+  category?: string,
+  ladder?: 'relaxed' | 'standard' | 'pro'
+): TopicCard {
+  const deck = drawSeededTopicDeck(seed, category, ladder);
   const idx = ((roundIndex % deck.length) + deck.length) % deck.length;
   return deck[idx];
 }

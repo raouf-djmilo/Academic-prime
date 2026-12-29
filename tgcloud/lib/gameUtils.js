@@ -19,16 +19,10 @@ export function computeRankTier(arcadeXp) {
   return 'Bronze';
 }
 
+import { TOPIC_DOMAINS_300, normalizeTopicDomain } from './topicIndex300.js';
+
 export const ALLOWED_TOTAL_ROUNDS = [1, 2, 3, 4, 6];
-export const ALLOWED_TOPIC_CATEGORIES = [
-  'all',
-  'Daily Life',
-  'Work & Study',
-  'Tech & AI',
-  'Society & Debate',
-  'Travel & Culture',
-  'Health & Habits',
-];
+export const ALLOWED_TOPIC_CATEGORIES = ['all', ...TOPIC_DOMAINS_300];
 
 export function normalizeVoxMatchConfig(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -37,8 +31,9 @@ export function normalizeVoxMatchConfig(raw = {}) {
   const roleMode = src.roleMode === 'random' ? 'random' : 'one_by_one';
   const paceMode = src.paceMode === 'blitz' ? 'blitz' : 'classic';
   const ladderMode = src.ladderMode === 'relaxed' || src.ladderMode === 'pro' ? src.ladderMode : 'standard';
-  const topicCategory = ALLOWED_TOPIC_CATEGORIES.includes(String(src.topicCategory || ''))
-    ? String(src.topicCategory)
+  const normalizedDomain = normalizeTopicDomain(src.topicCategory);
+  const topicCategory = ALLOWED_TOPIC_CATEGORIES.includes(normalizedDomain)
+    ? normalizedDomain
     : 'all';
   const customIdea =
     typeof src.customIdea === 'string'

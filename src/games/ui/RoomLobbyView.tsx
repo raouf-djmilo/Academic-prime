@@ -32,7 +32,7 @@ import {
   formatScheduleSummary,
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
-import { loadTopics150Lazy } from '../cartridges/vox-duel/topicDeck';
+import { loadTopics300Lazy } from '../cartridges/vox-duel/topicDeck';
 import { resolveVoxAuditBaseUrl } from '../cartridges/vox-duel/auditContract';
 import { normalizeEchoMatchConfig } from '../cartridges/echo-arena/clipBank';
 import { ECHO_ALLOWED_ROUNDS } from '../cartridges/echo-arena/types';
@@ -168,7 +168,7 @@ export function RoomLobbyView({
 
   useEffect(() => {
     if (isVoxDuel) {
-      loadTopics150Lazy().catch(() => { });
+      loadTopics300Lazy().catch(() => { });
     }
     if (isEchoArena) {
       // Fire-and-forget warm-up ping to wake Cloudflare Worker before Round 1 audio audit
@@ -1123,7 +1123,7 @@ export function RoomLobbyView({
               )}
             </div>
 
-            {/* Topics Domain Row (150 Ideas across 6 domains + All) */}
+            {/* Topics Domain Row (300 Academic Topics across 10 domains + All) */}
             <div
               className={`rounded-2xl px-1.5 py-1 space-y-1 transition-all duration-300 ${rowHighlightClass(
                 'topicCategory'

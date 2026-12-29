@@ -50,7 +50,7 @@ import {
 } from './roleEngine';
 import { getChallengeById, pickChallengeSchedule } from './challengeMatrix';
 import { pushRecentId, readRecentIds } from './challengeEngine';
-import { buildCustomTopicCard, getTopicById, loadTopics150Lazy, pickRoundTopic } from './topicDeck';
+import { buildCustomTopicCard, getTopicById, loadTopics300Lazy, pickRoundTopic } from './topicDeck';
 import {
   isCapturedAudioValid,
 } from './voiceCapture';
@@ -125,13 +125,16 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [phase, setPhase] = useState<VoxPhase>('COIN_FLIP');
   const [topic, setTopic] = useState<TopicCard>(() => {
     if (matchConfig.customIdea && matchConfig.customIdea.length >= 6) {
-      return buildCustomTopicCard(matchConfig.customIdea);
+      return buildCustomTopicCard(matchConfig.customIdea, matchConfig.ladderMode || 'standard');
     }
     const manifestTopicId = getManifestTopicId(
       sdk.room.config?.manifest as MatchManifest | undefined,
       1
     );
-    return (manifestTopicId && getTopicById(manifestTopicId)) || pickRoundTopic(sdk.room.seed, 0);
+    return (
+      (manifestTopicId && getTopicById(manifestTopicId)) ||
+      pickRoundTopic(sdk.room.seed, 0, matchConfig.topicCategory, matchConfig.ladderMode || 'standard')
+    );
   });
   const soloChallengeSchedule = useMemo(
     () =>
@@ -711,10 +714,31 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     };
   }, [isSolo, isLiveChannelOpen, phase, sdk.room.roomCode, applyServerMatchState]);
 
-  // Lazy-load lightweight 150 Discussion Ideas bank once on mount
+  // Lazy-load 300 Academic Topics Schema Map once on mount (0 KB boot bundle)
+  // and immediately hydrate the manifest's exact TopicNodeV2 once loaded (prevents direct-join race).
   useEffect(() => {
-    loadTopics150Lazy().catch(() => {});
-  }, []);
+    let cancelled = false;
+    loadTopics300Lazy()
+      .then(() => {
+        if (cancelled) return;
+        if (matchConfig.customIdea && matchConfig.customIdea.length >= 6) return;
+        const mId = getManifestTopicId(matchManifest, roundRef.current);
+        const hydrated =
+          (mId && getTopicById(mId)) ||
+          getTopicById(topic.id) ||
+          pickRoundTopic(
+            sdk.room.seed,
+            Math.max(0, roundRef.current - 1),
+            matchConfig.topicCategory,
+            matchConfig.ladderMode || 'standard'
+          );
+        if (hydrated) setTopic(hydrated);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [matchConfig.customIdea, matchConfig.topicCategory, matchConfig.ladderMode, matchManifest, sdk.room.seed]);
 
   // Reset stage scroll smoothly on phase transition (prevents cropped topic headers in 2 Speak / 3 Results!)
   useEffect(() => {
@@ -760,6 +784,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         lang: 'en',
         role: 'asker',
         topic,
+        roomLadder: matchConfig.ladderMode || 'standard',
         challenge: activeChallenge,
         taskSpec: activeTaskSpecRef.current,
         writtenText: questionTextRef.current,
@@ -876,6 +901,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         lang: 'en',
         role: 'answerer',
         topic,
+        roomLadder: matchConfig.ladderMode || 'standard',
         challenge: activeChallenge,
         taskSpec: activeTaskSpecRef.current,
         questionContext: questionForAnswerer,
@@ -1277,8 +1303,16 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     const nextRoundNum = round + 1;
     const manifestTopicId = getManifestTopicId(matchManifest, nextRoundNum);
     const nextTopic =
+      (matchConfig.customIdea && matchConfig.customIdea.length >= 6
+        ? buildCustomTopicCard(matchConfig.customIdea, matchConfig.ladderMode || 'standard')
+        : null) ||
       (manifestTopicId && getTopicById(manifestTopicId)) ||
-      pickRoundTopic(sdk.room.seed, nextRoundNum - 1);
+      pickRoundTopic(
+        sdk.room.seed,
+        nextRoundNum - 1,
+        matchConfig.topicCategory,
+        matchConfig.ladderMode || 'standard'
+      );
     setQuestionText('');
     setAnswerText('');
     setAskerAudit(null);
@@ -1809,6 +1843,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           totalRounds={effectiveTotalRounds}
           roleMode={matchConfig.roleMode}
           paceMode={matchConfig.paceMode}
+          ladderMode={matchConfig.ladderMode || 'standard'}
           isSolo={isSolo}
           topic={topic}
           topicCategory={matchConfig.topicCategory}
@@ -1918,6 +1953,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           <AnswererStageView
             round={round}
             totalRounds={effectiveTotalRounds}
+            ladderMode={matchConfig.ladderMode || 'standard'}
             scoreboard={scoreboard}
             phase={phase}
             topic={topic}
@@ -2006,6 +2042,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         <AskerStageView
           round={round}
           totalRounds={effectiveTotalRounds}
+          ladderMode={matchConfig.ladderMode || 'standard'}
           scoreboard={scoreboard}
           phase={phase}
           topic={topic}

@@ -3,7 +3,7 @@
 // - Same tactile-25d tactile-25d-interactive button physics with calm non-neon palette
 // - Simple neutral line icons (strokeWidth=1.75), ZERO emojis, ZERO backdrop-blur
 import React, { useMemo } from 'react';
-import { BookOpen, EyeOff, Flame, Ghost, Headphones, Mic, PenLine, Play, Users, Volume2 } from 'lucide-react';
+import { BookOpen, EyeOff, Flame, Headphones, Mic, PenLine, Play, Users, Volume2 } from 'lucide-react';
 import { GAME_REGISTRY, getGameManifest } from '../core/registry';
 import { VoxDuelEmblem } from './VoxDuelEmblem';
 import type { GameManifest } from '../core/types';
@@ -11,7 +11,6 @@ import type { GameManifest } from '../core/types';
 interface ArenaTabProps {
   busyAction: boolean;
   onLaunchGame: (game: GameManifest) => void;
-  onOpenGhostPicker: () => void;
 }
 
 const FEATURES = [
@@ -31,7 +30,6 @@ const ECHO_FEATURES = [
 export function ArenaTab({
   busyAction,
   onLaunchGame,
-  onOpenGhostPicker,
 }: ArenaTabProps) {
   const voxDuelGame = useMemo(
     () => getGameManifest('vox-duel') || GAME_REGISTRY.find((g) => Boolean(g.loader)) || GAME_REGISTRY[0],
@@ -54,7 +52,7 @@ export function ArenaTab({
                 {voxDuelGame.title}
               </h2>
               <span className="px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[10px] font-extrabold text-slate-600 whitespace-nowrap shrink-0 num-tabular leading-none">
-                150 Ideas · 20 Challenges
+                300 Topics · 10 Domains
               </span>
             </div>
             <p className="text-[12px] font-bold text-[#64748B] leading-tight">
@@ -82,8 +80,8 @@ export function ArenaTab({
           ))}
         </div>
 
-        {/* Home-Matched Soft Tactile 2.5D CTAs */}
-        <div className="space-y-2 pt-2 border-t border-slate-100">
+        {/* Home-Matched Soft Tactile 2.5D CTA */}
+        <div className="pt-2 border-t border-slate-100">
           <button
             type="button"
             disabled={busyAction}
@@ -93,17 +91,6 @@ export function ArenaTab({
           >
             <Play className="w-4 h-4" strokeWidth={1.75} />
             <span>Create 1v1 Room</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={onOpenGhostPicker}
-            className="tactile-25d tactile-25d-interactive w-full h-[44px] rounded-2xl bg-white border-[#CBD5E1] text-slate-700 text-[12.5px] font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-50"
-            style={{ ['--lip-color' as string]: '#CBD5E1' }}
-          >
-            <Ghost className="w-4 h-4 text-slate-500" strokeWidth={1.75} />
-            <span>Ghost Duel · Challenge Friends&apos; Tapes</span>
           </button>
         </div>
       </section>

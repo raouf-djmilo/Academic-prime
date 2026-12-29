@@ -2,6 +2,7 @@
 // Zero SDK / DOM / Node imports — runs identically in tgcloud V8 isolate, Workers, and Node tests.
 import { hmacSha256Hex } from './inviteCards.js';
 import { utcDayKey } from './echoEconomy.js';
+import { normalizeTopicDomain } from './topicIndex300.js';
 
 export const TICKET_ECONOMY = {
   DAILY_SILVER_REFILL: 5,
@@ -367,7 +368,7 @@ export function enforceConfigForRoomTier(gameId, rawConfig = {}, roomTier = 'sil
       roleMode,
       paceMode,
       ladderMode,
-      topicCategory: typeof src.topicCategory === 'string' ? src.topicCategory : 'all',
+      topicCategory: normalizeTopicDomain(src.topicCategory),
       customIdea,
       roomTier: tier,
       maxSeats: limits.maxPlayers,

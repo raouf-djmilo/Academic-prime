@@ -62,6 +62,7 @@ import {
 } from './ticketWallet.js';
 import {
   gameInvites,
+  gameMatchRounds,
   gameParticipants,
   gameProfiles,
   gameRooms,
@@ -1833,12 +1834,34 @@ export async function handleStartGameRoom(ctx, payload = {}) {
   const finalEnforced = enforceConfigForRoomTier(roomRow.gameId, cfg, effectiveRoomTier);
   const normalizedVox = normalizeVoxMatchConfig(finalEnforced);
   let avgTheta = null;
+  let recentTopicIds = [];
   if (roomRow.gameId === 'vox-duel' && guest && !payload.soloMode) {
-    const hostGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(roomRow.hostUserId))).get();
-    const guestGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, Number(guest.userId))).get();
+    const hostUid = Number(roomRow.hostUserId);
+    const guestUid = Number(guest.userId);
+    const hostGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, hostUid)).get();
+    const guestGp = await db.select().from(gameProfiles).where(eq(gameProfiles.userId, guestUid)).get();
     const hT = Number.isFinite(Number(hostGp?.skillTheta)) ? Number(hostGp.skillTheta) : BIRDBRAIN_PARAMS.defaultTheta;
     const gT = Number.isFinite(Number(guestGp?.skillTheta)) ? Number(guestGp.skillTheta) : BIRDBRAIN_PARAMS.defaultTheta;
     avgTheta = Number(((hT + gT) / 2).toFixed(3));
+    // Server-merged H_recent (H_p1 U H_p2) so both peers draw identical anti-repeat topics deterministically
+    const recentRows = await db
+      .select({ topicId: gameMatchRounds.topicId })
+      .from(gameMatchRounds)
+      .where(
+        or(
+          eq(gameMatchRounds.askerId, hostUid),
+          eq(gameMatchRounds.answererId, hostUid),
+          eq(gameMatchRounds.askerId, guestUid),
+          eq(gameMatchRounds.answererId, guestUid)
+        )
+      )
+      .orderBy(desc(gameMatchRounds.id))
+      .limit(24)
+      .all()
+      .catch(() => []);
+    recentTopicIds = Array.from(
+      new Set((recentRows || []).map((r) => String(r?.topicId || '').trim()).filter(Boolean))
+    );
   }
   const manifest =
     roomRow.gameId === 'vox-duel' && guest && !payload.soloMode
@@ -1854,7 +1877,8 @@ export async function handleStartGameRoom(ctx, payload = {}) {
           ladderMode: normalizedVox.ladderMode,
           customIdea: normalizedVox.customIdea,
           avgTheta,
-          topicCategory: typeof cfg.topicCategory === 'string' ? cfg.topicCategory : 'all',
+          topicCategory: normalizedVox.topicCategory,
+          recentTopicIds,
           createdAt: now,
         })
       : null;

@@ -891,7 +891,6 @@ function testZeroEmojis(): void {
     'src/games/cartridges/vox-duel/WatcherStageView.tsx',
     'src/games/cartridges/vox-duel/index.tsx',
     'src/games/ui/RoomsTab.tsx',
-    'src/games/ui/GhostDuelShell.tsx',
     'src/components/GameHudIcons.tsx',
     'src/components/VocabSrs.tsx',
     'src/components/ProfileHub.tsx',
@@ -2137,8 +2136,11 @@ function testRevision26Step2(): void {
   );
   const arenaCodeOnly = arenaSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   assert.ok(
-    !arenaCodeOnly.includes('Solo Practice') && arenaCodeOnly.includes('Ghost Duel'),
-    'ArenaTab must replace Solo Practice with Ghost Duel'
+    !arenaCodeOnly.includes('Solo Practice') &&
+      !arenaCodeOnly.includes('Ghost Duel') &&
+      arenaCodeOnly.includes('Create 1v1 Room') &&
+      arenaCodeOnly.includes('300 Topics'),
+    'ArenaTab must remove Ghost Duel & Solo Practice and display 300 Topics + Create 1v1 Room'
   );
 
   // 5) Zero-emoji check on RoundIntroView & ArenaTab

@@ -14,7 +14,7 @@ import {
   isRemovalFix,
   tokenizeWords,
 } from './textUtils';
-import { evaluateLocalChallenge } from './challengeEngine';
+import { evaluateLocalChallenge, formatResolvedChallengeWords } from './challengeEngine';
 import type { ChallengeSpec } from './challengeMatrix';
 import type {
   AcousticAuditResult,
@@ -138,6 +138,7 @@ export interface TurnAuditRequest {
   lang: 'en' | 'fr' | 'es';
   role: TurnRole;
   topic: TopicCard;
+  roomLadder?: 'relaxed' | 'standard' | 'pro';
   challenge?: ChallengeSpec | null;
   taskSpec?: TaskSpec;
   questionContext?: string;
@@ -968,6 +969,13 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   form.set('role', req.role);
   form.set('topicId', req.topic.id);
   form.set('topicTitle', req.topic.title);
+  const effectiveLadder = req.roomLadder || req.topic.ladder;
+  if (effectiveLadder) form.set('roomLadder', effectiveLadder);
+  const topicDomain = String(req.topic.domain || req.topic.category || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
+  if (topicDomain) form.set('topicDomain', topicDomain);
+  if (req.topic.cefr) form.set('topicCefr', req.topic.cefr);
+  const topicAngle = String(req.topic.angle || req.topic.ideaPrompt || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+  if (topicAngle) form.set('topicAngle', topicAngle);
   form.set('writtenText', req.writtenText.trim());
   if (req.role === 'answerer' && req.questionContext) {
     form.set('questionContext', req.questionContext.trim());
@@ -985,7 +993,11 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
       text: req.writtenText,
       topic: req.topic,
     });
-    const ruleText = req.challenge.geminiPromptRule || (req.role === 'asker' ? req.challenge.askerRule : req.challenge.answererRule);
+    const resolvedWords = formatResolvedChallengeWords(req.challenge, req.topic);
+    const baseRuleText =
+      req.challenge.geminiPromptRule ||
+      (req.role === 'asker' ? req.challenge.askerRule : req.challenge.answererRule);
+    const ruleText = resolvedWords ? `${baseRuleText} (${resolvedWords})` : baseRuleText;
     const failHintText = !localEval.passed
       ? localEval.label
       : req.role === 'asker'
@@ -994,7 +1006,8 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
     form.set('chId', req.challenge.id);
     form.set('chTitle', req.challenge.title);
     form.set('chTier', String(req.challenge.tier));
-    form.set('chRule', ruleText);
+    form.set('chRule', ruleText.slice(0, 140));
+    if (resolvedWords) form.set('chResolvedWords', resolvedWords.slice(0, 64));
     form.set('chFailHint', failHintText);
     form.set('chVerifier', req.challenge.verifier);
     form.set('chLocalPass', localEval.passed ? '1' : '0');

@@ -45,20 +45,51 @@ export function pushRecentId(kind: 'challenges' | 'topics', id: string): void {
   }
 }
 
-function containsTokenOrStem(tokens: string[], target: string): boolean {
+/**
+ * Case-insensitive word-boundary token matcher with common English inflections:
+ * matches exact token + standard verb/noun/adj inflections (-s, -es, -ed, -d, -ing, -er, -est,
+ * y -> ies/ied, trailing-e drop -> -ing/-ed/-er, CVC doubled final consonant -> -ed/-ing).
+ */
+export function containsTokenOrStem(tokens: string[], target: string): boolean {
   const cleanTarget = String(target || '').toLowerCase().trim();
   if (!cleanTarget) return false;
   if (tokens.includes(cleanTarget)) return true;
-  if (cleanTarget.length >= 4) {
-    return tokens.some(
-      (t) =>
-        t === `${cleanTarget}s` ||
-        t === `${cleanTarget}es` ||
-        t === `${cleanTarget}ed` ||
-        t === `${cleanTarget}ing`
-    );
+  if (cleanTarget.length < 4) return false;
+
+  const variants = new Set<string>([
+    `${cleanTarget}s`,
+    `${cleanTarget}es`,
+    `${cleanTarget}ed`,
+    `${cleanTarget}d`,
+    `${cleanTarget}ing`,
+    `${cleanTarget}er`,
+    `${cleanTarget}est`,
+  ]);
+  if (cleanTarget.endsWith('y') && !/[aeiou]y$/.test(cleanTarget)) {
+    const stem = cleanTarget.slice(0, -1);
+    variants.add(`${stem}ies`);
+    variants.add(`${stem}ied`);
+    variants.add(`${stem}ier`);
+    variants.add(`${stem}iest`);
   }
-  return false;
+  if (cleanTarget.endsWith('e')) {
+    const stem = cleanTarget.slice(0, -1);
+    variants.add(`${stem}ing`);
+    variants.add(`${stem}ed`);
+    variants.add(`${stem}er`);
+    variants.add(`${stem}est`);
+  }
+  if (/[aeiou][bcdfghklmnprstz]$/.test(cleanTarget)) {
+    const last = cleanTarget[cleanTarget.length - 1];
+    variants.add(`${cleanTarget}${last}ed`);
+    variants.add(`${cleanTarget}${last}ing`);
+    variants.add(`${cleanTarget}${last}er`);
+  }
+  return tokens.some((t) => variants.has(t));
+}
+
+export function textContainsWordOrStem(text: string, target: string): boolean {
+  return containsTokenOrStem(tokenizeWords(text), target);
 }
 
 export function resolveChallengeDisplayWords(
@@ -66,20 +97,38 @@ export function resolveChallengeDisplayWords(
   topic: TopicCard
 ): { forbiddenWords: string[]; requiredWords: string[] } {
   const taboo = (topic.tabooWords || []).map((w) => w.toLowerCase()).filter(Boolean);
-  const targets = (topic.targetWords || []).map((w) => w.toLowerCase()).filter(Boolean);
+  const powerCandidate =
+    topic.powerWord?.toLowerCase().trim() ||
+    topic.helperWords?.[0]?.toLowerCase().trim() ||
+    topic.targetWords?.[0]?.toLowerCase().trim() ||
+    '';
   const firstTaboo = taboo[0] ? [taboo[0]] : ['good'];
-  const firstTarget = targets[0] ? [targets[0]] : ['experience'];
+  const firstTarget = powerCandidate ? [powerCandidate] : topic.isCustomIdea ? [] : ['experience'];
 
   if (challenge.id === 'taboo_single' || challenge.id === 'boss_past_taboo') {
     return { forbiddenWords: firstTaboo, requiredWords: [] };
   }
   if (challenge.id === 'taboo_double') {
-    return { forbiddenWords: taboo.slice(0, 2).length ? taboo.slice(0, 2) : ['good', 'very'], requiredWords: [] };
+    return {
+      forbiddenWords: taboo.slice(0, 2).length ? taboo.slice(0, 2) : ['good', 'very'],
+      requiredWords: [],
+    };
   }
   if (challenge.id === 'power_word' || challenge.id === 'boss_future_power') {
     return { forbiddenWords: [], requiredWords: firstTarget };
   }
   return { forbiddenWords: [], requiredWords: [] };
+}
+
+export function formatResolvedChallengeWords(challenge: ChallengeSpec, topic: TopicCard): string {
+  const { forbiddenWords, requiredWords } = resolveChallengeDisplayWords(challenge, topic);
+  if (requiredWords.length > 0) {
+    return `must include "${requiredWords.join('", "')}"`;
+  }
+  if (forbiddenWords.length > 0) {
+    return `must avoid "${forbiddenWords.join('", "')}"`;
+  }
+  return '';
 }
 
 export function evaluateLocalChallenge(params: {
@@ -254,6 +303,16 @@ export function evaluateLocalChallenge(params: {
     }
 
     case 'power_word': {
+      if (requiredWords.length === 0) {
+        return {
+          status: 'pass',
+          passed: true,
+          label: 'Custom idea — no locked word',
+          detail: role === 'asker' ? challenge.askerRule : challenge.answererRule,
+          requiredWords,
+          forbiddenWords,
+        };
+      }
       const hit = requiredWords.find((w) => containsTokenOrStem(tokens, w));
       return {
         status: hit ? 'pass' : 'fail',
@@ -290,6 +349,16 @@ export function evaluateLocalChallenge(params: {
     }
 
     case 'boss_future_power': {
+      if (requiredWords.length === 0) {
+        return {
+          status: 'pending_ai',
+          passed: true,
+          label: 'Future checked on submit',
+          detail: role === 'asker' ? challenge.askerRule : challenge.answererRule,
+          requiredWords,
+          forbiddenWords,
+        };
+      }
       const hit = requiredWords.find((w) => containsTokenOrStem(tokens, w));
       return {
         status: hit ? 'pending_ai' : 'fail',

@@ -276,13 +276,16 @@ export function pickWeakestSkill(memory, nowMs = Date.now(), options = {}) {
 }
 
 /**
- * Round/Match difficulty beta_r for Birdbrain IRT updates.
- * Ready for Phase C 500-topic CEFR/Band difficulty offsets via `topicBeta`.
+ * Round/Match difficulty beta_r for Birdbrain IRT updates (Vox Duel v2).
+ * Couples topic difficulty (beta in [-0.70, +0.95]), pace (+0.45 Blitz), and optional challenge tier (+0.08 * (tier - 1)).
+ * Safely clamped to [-1.5, 1.8] so Pro (+0.95) + Blitz (+0.45) + Tier 5 (+0.32) = 1.72 stays numerically stable.
  */
-export function computeRoundDifficultyBeta(config = {}, topicBeta = 0) {
+export function computeRoundDifficultyBeta(config = {}, topicBeta = 0, challengeTier = 1) {
   const paceBeta = config?.paceMode === 'blitz' ? 0.45 : 0.0;
   const parsedTopicBeta = Number.isFinite(Number(topicBeta)) ? clamp(Number(topicBeta), -1.5, 1.5) : 0;
-  return Number((paceBeta + parsedTopicBeta).toFixed(3));
+  const parsedTier = Number.isFinite(Number(challengeTier)) ? clamp(Math.round(Number(challengeTier)), 1, 5) : 1;
+  const tierBeta = (parsedTier - 1) * 0.08;
+  return Number(clamp(paceBeta + parsedTopicBeta + tierBeta, -1.5, 1.8).toFixed(3));
 }
 
 /**

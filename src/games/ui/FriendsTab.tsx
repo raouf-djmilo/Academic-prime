@@ -4,7 +4,7 @@
 // - Separate Pending Requests section (shown only when non-empty)
 // - Smart online-first sorting for Accepted Friends (Online -> In Room -> Name)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AtSign, Check, Clock, Ghost, Search, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
+import { AtSign, Check, Clock, Search, Send, Share2, Swords, UserPlus, X } from 'lucide-react';
 import { haptics } from '../../services/tgServerless';
 import { requestTelegramWriteAccess } from '../core/inviteClient';
 import { resolveEffectiveBundleAssets } from '../core/cardThemes';
@@ -32,7 +32,6 @@ import type {
   FriendSearchResult,
   GamePlayerIdentity,
   GameProfile,
-  GhostTapeRecord,
 } from '../core/types';
 
 interface FriendsTabProps {
@@ -42,8 +41,6 @@ interface FriendsTabProps {
   outgoingRequests: FriendRequestItem[];
   profile: GameProfile;
   busyAction: boolean;
-  ghostByOwnerId?: Map<string, GhostTapeRecord>;
-  onChallengeGhost?: (ghost: GhostTapeRecord) => void;
   onInviteFriend: (friend: FriendPresence) => void;
   onInspectPlayer?: (userId: string) => void;
   onRefresh: () => void;
@@ -66,8 +63,6 @@ export function FriendsTab({
   outgoingRequests,
   profile,
   busyAction,
-  ghostByOwnerId,
-  onChallengeGhost,
   onInviteFriend,
   onInspectPlayer,
   onRefresh,
@@ -791,17 +786,6 @@ export function FriendsTab({
                       <Swords className="w-3.5 h-3.5" />
                       <span>Challenge</span>
                     </button>
-                    {ghostByOwnerId?.get(friend.telegramId) && onChallengeGhost && (
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => onChallengeGhost(ghostByOwnerId.get(friend.telegramId)!)}
-                        className="h-6 px-2 rounded-lg bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] text-[9.5px] font-black inline-flex items-center gap-1 hover:bg-[#E0F2FE] transition-colors num-tabular"
-                      >
-                        <Ghost className="w-2.5 h-2.5" strokeWidth={2.3} />
-                        <span>Ghost · {ghostByOwnerId.get(friend.telegramId)!.totalScore}</span>
-                      </button>
-                    )}
                   </div>
                 </div>
               );

@@ -18,10 +18,17 @@ export type VoxPhase =
 
 export type VoxTopicCategory =
   | 'Daily Life'
-  | 'Work & Study'
+  | 'Work & Career'
+  | 'Education & Study'
   | 'Tech & AI'
-  | 'Society & Debate'
   | 'Travel & Culture'
+  | 'Health & Mind'
+  | 'Society & Ethics'
+  | 'Money & Choices'
+  | 'Nature & Climate'
+  | 'Arts & Media'
+  | 'Work & Study'
+  | 'Society & Debate'
   | 'Health & Habits'
   | 'Food & Dining'
   | 'Travel & Cities'
@@ -39,6 +46,8 @@ export type VoxTopicCategory =
   | 'Education'
   | 'Health';
 
+export type VoxCognitiveTask = 'preference' | 'habit' | 'compare' | 'reason' | 'tradeoff' | 'policy';
+
 export interface TopicConceptGraph {
   core: string[];
   actions: string[];
@@ -47,16 +56,25 @@ export interface TopicConceptGraph {
 
 export interface TopicCard {
   id: string;
+  domainIdx?: number;
+  domain?: VoxTopicCategory;
   title: string;
   category: VoxTopicCategory;
+  ladder?: 'relaxed' | 'standard' | 'pro';
   hint: string;
+  angle?: string;
   ideaPrompt?: string;
+  cognitiveTask?: VoxCognitiveTask;
+  powerWord?: string;
+  helperWords?: [string, string];
   tabooWords?: string[];
   targetWords?: string[];
+  starterCue?: string;
   exampleStarter: string;
   cefr?: 'A2' | 'B1' | 'B2' | 'C1';
   beta?: number;
   hlrFocus?: string[];
+  isCustomIdea?: boolean;
   conceptGraph: TopicConceptGraph;
 }
 

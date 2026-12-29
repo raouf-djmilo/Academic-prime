@@ -25,7 +25,6 @@ import {
   pickWeakestSkill,
   updateBirdbrain,
 } from './learningBrain.js';
-import { saveGhostTapeIfEligible } from './ghostDuel.js';
 import { getTopicBeta } from './topicIndex500.js';
 
 export { validateSettlementSanityBounds };
@@ -236,7 +235,11 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       rawRounds.length > 0
         ? rawRounds.reduce((s, r) => s + getTopicBeta(r.topicId), 0) / rawRounds.length
         : 0;
-    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5);
+    const avgTier =
+      rawRounds.length > 0
+        ? rawRounds.reduce((s, r) => s + Math.max(1, Math.min(5, Number(r.challengeTier || 1))), 0) / rawRounds.length
+        : 1;
+    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5, avgTier);
     const bird = updateBirdbrain(
       { skillTheta: profileRow?.skillTheta, estimatedBand: profileRow?.estimatedBand },
       { scoreNorm: metrics.avgRoundScore / 100, beta, totalTurns: prevRounds + metrics.turns }
@@ -249,8 +252,6 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills) {
         nextHlr = applyTurnSkillsToHlr(nextHlr, r.answererSkills, now);
       }
-      // Auto-capture eligible Solo rounds as GhostTapes (<=3.5KB, max 3 per owner)
-      await saveGhostTapeIfEligible(dbClient, uid, r, config.paceMode, now).catch(() => {});
     }
 
     await dbClient
@@ -498,7 +499,11 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       rawRounds.length > 0
         ? rawRounds.reduce((s, r) => s + getTopicBeta(r.topicId), 0) / rawRounds.length
         : 0;
-    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5);
+    const avgTier =
+      rawRounds.length > 0
+        ? rawRounds.reduce((s, r) => s + Math.max(1, Math.min(5, Number(r.challengeTier || 1))), 0) / rawRounds.length
+        : 1;
+    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5, avgTier);
     const bird = updateBirdbrain(
       { skillTheta: row?.skillTheta, estimatedBand: row?.estimatedBand },
       { scoreNorm: metrics.avgRoundScore / 100, beta, totalTurns: prevRounds + metrics.turns }
@@ -540,12 +545,6 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
 
   const p1Bird = await updatePlayer(player1Id, p1Outcome, p1Reward, p1Metrics);
   const p2Bird = await updatePlayer(player2Id, p2Outcome, p2Reward, p2Metrics);
-
-  // Auto-capture eligible 1v1 rounds as GhostTapes for each round's asker (max 3 per user)
-  for (const r of rawRounds) {
-    const ownerUid = Number(r.askerUserId ?? r.askerId ?? player1Id);
-    await saveGhostTapeIfEligible(dbClient, ownerUid, r, config.paceMode, now).catch(() => {});
-  }
 
   await dbClient
     .update(gameRooms)

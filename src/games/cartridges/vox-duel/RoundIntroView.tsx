@@ -12,7 +12,7 @@ import { resolveEffectiveBundleAssets } from '../../core/cardThemes';
 import { PlayerAvatar } from '../../ui/PlayerAvatar';
 import { pickTopicReelCandidates } from './matchConfig';
 import { TIER_META, type ChallengeSpec } from './challengeMatrix';
-import type { GameParticipant, VoxPaceMode, VoxRoleMode } from '../../core/types';
+import type { GameParticipant, VoxLadderMode, VoxPaceMode, VoxRoleMode } from '../../core/types';
 import type { TopicCard } from './types';
 
 export const ROUND_INTRO_MS = 7500;
@@ -57,10 +57,11 @@ const CONFETTI_PIECES: Array<{
 ];
 
 function resolveTopicDomainLabel(topic: TopicCard): string {
+  if (topic.isCustomIdea) return 'Custom Idea';
   if (topic.category === 'Travel & Culture' && OUTDOOR_TRAVEL_IDS.has(topic.id)) {
     return 'Travel & Nature';
   }
-  return topic.category;
+  return topic.domain || topic.category;
 }
 
 /** Authentic clean geometric Google Gemini-style 4-point star icon */
@@ -88,6 +89,7 @@ interface RoundIntroViewProps {
   totalRounds: number;
   roleMode: VoxRoleMode;
   paceMode: VoxPaceMode;
+  ladderMode?: VoxLadderMode;
   isSolo: boolean;
   topic: TopicCard;
   topicCategory?: string;
@@ -177,6 +179,7 @@ export function RoundIntroView({
   totalRounds,
   roleMode,
   paceMode,
+  ladderMode = 'standard',
   isSolo,
   topic,
   topicCategory = 'all',
@@ -225,19 +228,20 @@ export function RoundIntroView({
   const countdownSec = Math.max(0, Math.ceil(remainingMs / 1000));
   const progressPct = Math.max(0, Math.min(100, (remainingMs / ROUND_INTRO_MS) * 100));
 
-  // Build smooth 13-slot casino carousel reel by cycling 7 unique domain topics twice and ending on `topic`
+  // Build smooth 13-slot casino carousel reel from the exact (domain, ladder) partition
   const reelTopics = useMemo(() => {
     const candidates = pickTopicReelCandidates(
       roomSeed,
       Math.max(0, round - 1),
       7,
       topic,
-      topicCategory
+      topicCategory,
+      ladderMode
     );
     if (candidates.length <= 1) return [topic];
     const warmPass = candidates.slice(0, candidates.length - 1);
     return [...warmPass, ...candidates];
-  }, [roomSeed, round, topic, topicCategory]);
+  }, [roomSeed, round, topic, topicCategory, ladderMode]);
 
   const finalOffsetY = -((reelTopics.length - 1) * REEL_ITEM_HEIGHT);
   const isSwapArc = !isSolo && roleMode === 'one_by_one' && round >= 2;
@@ -552,7 +556,7 @@ export function RoundIntroView({
           {/* Continuous prompt slot (never leaves a blank awkward gap!) */}
           <p className="min-h-[34px] text-[12px] font-medium text-[#475569] leading-snug line-clamp-2 px-1 flex items-center justify-center">
             {reelSettled || prefersReducedMotion
-              ? topic.ideaPrompt || topic.hint
+              ? topic.angle || topic.ideaPrompt || topic.hint
               : `Spinning ${domainLabel} carousel...`}
           </p>
 

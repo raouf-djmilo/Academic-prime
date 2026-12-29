@@ -1,6 +1,12 @@
-// Pure Server-Seeded Role Assignment Engine & MatchManifest (Revision 26.2 + Phase C Flow Zone)
+// Pure Server-Seeded Role Assignment Engine & MatchManifest (Vox Duel v2 — 10x30 Ladder-Partitioned Schema Map)
 // Zero SDK imports, zero dynamic imports, zero DOM — shared by tgcloud & verify_phase_a.ts.
-import { TOPIC_DOMAINS_150, TOPIC_INDEX_150, getTopicBeta } from './topicIndex150.js';
+import {
+  TOPIC_DOMAINS_300,
+  TOPIC_INDEX_300,
+  getPartitionPool,
+  getTopicBeta,
+  normalizeTopicDomain,
+} from './topicIndex300.js';
 import { pickChallengeSchedule } from './challengeMatrix.js';
 
 export const DEFAULT_RANDOM_STRATEGY = 'balanced_bag';
@@ -200,58 +206,85 @@ export function getPaceTimingSpec(paceMode) {
   return { writeSec: 45, askerSpeakSec: 20, answererSpeakSec: 25 };
 }
 
+const LADDER_BETA_BOUNDS = {
+  relaxed: { min: -0.7, max: -0.15 },
+  standard: { min: -0.1, max: 0.35 },
+  pro: { min: 0.4, max: 0.95 },
+};
+
 /**
- * @param {{ seed: number; count?: number; avgTheta?: number | null; category?: string; customTopicIds?: string[] | null }} opts
+ * Deterministic Ladder-Partitioned Flow-Zone Topic Picker (Vox Duel v2):
+ *  1) Hard-partitions by (domain, ladderMode) via O(1) BY_DOMAIN_LADDER[10][3]
+ *  2) Applies Gaussian Flow-Zone affinity w(t) = exp(-(beta - theta_eff)^2 / (2*sigma^2)) * rho(t)
+ *     where rho(t) = 0.15 if t in server-merged H_recent (H_p1 U H_p2), else 1.0
+ *  3) Weighted seeded draw without replacement via Mulberry32(seed)
+ *  4) Sorts selected rounds ascending by beta so difficulty escalates in lockstep with Tier 1..5
+ *
+ * @param {{ seed: number; count?: number; avgTheta?: number | null; category?: string; ladderMode?: string; recentTopicIds?: string[] | null; customTopicIds?: string[] | null }} opts
  */
 export function pickFlowZoneTopics({
   seed,
   count = 2,
   avgTheta = null,
   category = 'all',
+  ladderMode = 'standard',
+  recentTopicIds = null,
   customTopicIds = null,
 }) {
-  if (Array.isArray(customTopicIds) && customTopicIds.length > 0 && customTopicIds !== VOX_TOPIC_IDS) {
-    return seededShuffle(customTopicIds, seed ^ 0x517cc1b7).slice(0, Math.max(1, count));
-  }
-
-  let pool = TOPIC_INDEX_150;
-  if (category && category !== 'all') {
-    const catIdx = TOPIC_DOMAINS_150.indexOf(category);
-    if (catIdx >= 0) {
-      const filtered = pool.filter((t) => t.catIdx === catIdx);
-      if (filtered.length >= Math.max(1, count)) pool = filtered;
-    }
-  }
-
   const n = Math.max(1, Number(count || 2));
-  if (avgTheta === null || !Number.isFinite(Number(avgTheta))) {
-    return seededShuffle(pool.map((t) => t.id), seed ^ 0x517cc1b7).slice(0, n);
+  if (Array.isArray(customTopicIds) && customTopicIds.length > 0 && customTopicIds !== VOX_TOPIC_IDS) {
+    return seededShuffle(customTopicIds, seed ^ 0x517cc1b7).slice(0, n);
   }
 
-  const theta = Number(avgTheta);
-  const inZone = pool.filter((t) => t.beta >= theta - 0.6 && t.beta <= theta + 0.7);
-  const outZone = pool.filter((t) => !(t.beta >= theta - 0.6 && t.beta <= theta + 0.7));
-  const zoneShuffled = seededShuffle(inZone.length >= n ? inZone : pool, seed ^ 0x517cc1b7);
-  const varietyShuffled = seededShuffle(outZone, seed ^ 0x2c1b3c6d);
+  const cleanLadder = ladderMode === 'relaxed' || ladderMode === 'pro' ? ladderMode : 'standard';
+  const normalizedDomain = normalizeTopicDomain(category);
+  const partitionPool = getPartitionPool(normalizedDomain, cleanLadder);
+  const pool =
+    Array.isArray(partitionPool) && partitionPool.length >= n
+      ? partitionPool.slice()
+      : TOPIC_INDEX_300.filter((t) => t.ladder === cleanLadder);
 
-  // 80% flow-zone, 20% variety
-  const chosen = [];
-  const used = new Set();
-  const rng = createMulberry32(seed ^ 0x3b9aca07);
-  let zi = 0;
-  let vi = 0;
-  for (let i = 0; i < n; i += 1) {
-    const takeVariety = varietyShuffled.length > 0 && rng() < 0.2 && vi < varietyShuffled.length;
-    let pick = takeVariety ? varietyShuffled[vi++] : zoneShuffled[zi++];
-    if (!pick || used.has(pick.id)) {
-      pick = zoneShuffled.find((t) => !used.has(t.id)) || varietyShuffled.find((t) => !used.has(t.id));
+  const bounds = LADDER_BETA_BOUNDS[cleanLadder] || LADDER_BETA_BOUNDS.standard;
+  const hasTheta = avgTheta !== null && Number.isFinite(Number(avgTheta));
+  const thetaEff = hasTheta
+    ? Math.max(bounds.min, Math.min(bounds.max, Number(avgTheta)))
+    : (bounds.min + bounds.max) / 2;
+
+  const recentSet = new Set(
+    Array.isArray(recentTopicIds) ? recentTopicIds.map((id) => String(id || '').trim()).filter(Boolean) : []
+  );
+
+  const sigma = 0.45;
+  const twoSigmaSq = 2 * sigma * sigma;
+  const rng = createMulberry32((seed ^ 0x517cc1b7) >>> 0);
+  const remaining = pool.map((t) => {
+    const diff = Number(t.beta || 0) - thetaEff;
+    const gaussian = hasTheta ? Math.exp(-(diff * diff) / twoSigmaSq) : 1.0;
+    const recencyFactor = recentSet.has(t.id) ? 0.15 : 1.0;
+    return { row: t, weight: Math.max(0.01, gaussian * recencyFactor) };
+  });
+
+  const pickedRows = [];
+  const targetCount = Math.min(n, remaining.length);
+  for (let i = 0; i < targetCount; i += 1) {
+    let totalWeight = 0;
+    for (const item of remaining) totalWeight += item.weight;
+    let r = rng() * totalWeight;
+    let chosenIdx = remaining.length - 1;
+    for (let j = 0; j < remaining.length; j += 1) {
+      r -= remaining[j].weight;
+      if (r <= 0) {
+        chosenIdx = j;
+        break;
+      }
     }
-    if (pick) {
-      used.add(pick.id);
-      chosen.push(pick.id);
-    }
+    const [picked] = remaining.splice(chosenIdx, 1);
+    if (picked) pickedRows.push(picked.row);
   }
-  return chosen;
+
+  // Monotonic difficulty escalation across rounds 1..N (mirrors Challenge Tier 1..5 climb)
+  pickedRows.sort((a, b) => Number(a.beta || 0) - Number(b.beta || 0));
+  return pickedRows.map((r) => r.id);
 }
 
 export function buildMatchManifest({
@@ -268,6 +301,7 @@ export function buildMatchManifest({
   topicIds = VOX_TOPIC_IDS,
   avgTheta = null,
   topicCategory = 'all',
+  recentTopicIds = null,
   createdAt = Date.now(),
 }) {
   const safeSeats = [String(seats[0]), String(seats[1])];
@@ -278,13 +312,16 @@ export function buildMatchManifest({
       ? randomStrategy
       : DEFAULT_RANDOM_STRATEGY;
   const cleanLadder = ladderMode === 'relaxed' || ladderMode === 'pro' ? ladderMode : 'standard';
+  const normalizedDomain = normalizeTopicDomain(topicCategory);
   const cleanCustomIdea = typeof customIdea === 'string' ? customIdea.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
   const timing = getPaceTimingSpec(paceMode);
   const selectedTopics = pickFlowZoneTopics({
     seed: cleanSeed,
     count: n,
     avgTheta,
-    category: topicCategory,
+    category: normalizedDomain,
+    ladderMode: cleanLadder,
+    recentTopicIds,
     customTopicIds: topicIds,
   });
   const roleSeq = generateRoleSequence({
@@ -347,6 +384,7 @@ export function buildMatchManifest({
     randomStrategy: strategy,
     paceMode: paceMode === 'blitz' ? 'blitz' : 'classic',
     ladderMode: cleanLadder,
+    topicCategory: normalizedDomain,
     customIdea: cleanCustomIdea,
     schedule,
     createdAt,

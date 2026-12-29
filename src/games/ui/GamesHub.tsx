@@ -11,7 +11,6 @@ import {
   createGameRoom,
   getGameFriendsAndRooms,
   joinGameRoom,
-  listGhostDuels,
   listOpenRooms,
   normalizeRoomCode,
   prepareAndShareTelegramRoomInvite,
@@ -24,8 +23,6 @@ import { VoiceSessionProvider } from '../voice/VoiceSessionProvider';
 import { ArenaTab } from './ArenaTab';
 import { FriendsTab } from './FriendsTab';
 import { GameStageShell } from './GameStageShell';
-import { GhostDuelShell } from './GhostDuelShell';
-import { GhostPickerView } from './GhostPickerView';
 import { PlayerProfileModal } from './PlayerProfileModal';
 import { RoomsTab } from './RoomsTab';
 import { ZeroTicketWallModal } from '../../components/ZeroTicketWallModal';
@@ -43,7 +40,6 @@ import type {
   GamePlayerIdentity,
   GameProfile,
   GameRoomRecord,
-  GhostTapeRecord,
   PublicPlayerProfile,
 } from '../core/types';
 
@@ -132,9 +128,6 @@ export function GamesHub({
   );
   const [loadingOpenRooms, setLoadingOpenRooms] = useState(false);
   const [activeRoom, setActiveRoom] = useState<GameRoomRecord | null>(null);
-  const [ghostPickerOpen, setGhostPickerOpen] = useState(false);
-  const [activeGhost, setActiveGhost] = useState<GhostTapeRecord | null>(null);
-  const [ghostByOwnerId, setGhostByOwnerId] = useState<Map<string, GhostTapeRecord>>(new Map());
   const [profileModalTarget, setProfileModalTarget] = useState<{
     userId: string;
     fromInviteCard: boolean;
@@ -201,24 +194,8 @@ export function GamesHub({
     const tRooms = window.setTimeout(() => {
       if (isMountedRef.current && isVisible) refreshOpenRooms();
     }, 1200);
-    const tGhosts = window.setTimeout(() => {
-      if (!isMountedRef.current || !isVisible) return;
-      listGhostDuels()
-        .then((res) => {
-          if (!isMountedRef.current || !res.ok) return;
-          const map = new Map<string, GhostTapeRecord>();
-          for (const g of res.ghosts || []) {
-            if (!g.isBuiltIn && g.ownerUserId && g.ownerUserId !== '0') {
-              map.set(g.ownerUserId, g);
-            }
-          }
-          setGhostByOwnerId(map);
-        })
-        .catch(() => {});
-    }, 2000);
     return () => {
       window.clearTimeout(tRooms);
-      window.clearTimeout(tGhosts);
       isMountedRef.current = false;
     };
   }, []);
@@ -245,7 +222,7 @@ export function GamesHub({
     onActiveRoomChangeRef.current?.(activeRoom?.roomCode || null);
   }, [activeRoom?.roomCode]);
 
-  const isMatchActive = Boolean(activeRoom || activeGhost);
+  const isMatchActive = Boolean(activeRoom);
   useEffect(() => {
     onMatchActiveChangeRef.current?.(isMatchActive);
     return () => {
@@ -577,10 +554,6 @@ export function GamesHub({
         <ArenaTab
           busyAction={busy}
           onLaunchGame={(g) => launchGame(g, false)}
-          onOpenGhostPicker={() => {
-            haptics.tap('light');
-            setGhostPickerOpen(true);
-          }}
         />
       ) : section === 'rooms' ? (
         <RoomsTab
@@ -609,11 +582,6 @@ export function GamesHub({
           outgoingRequests={outgoingRequests}
           profile={profile}
           busyAction={busy}
-          ghostByOwnerId={ghostByOwnerId}
-          onChallengeGhost={(ghost) => {
-            haptics.tap('medium');
-            setActiveGhost(ghost);
-          }}
           onInviteFriend={handleInviteFriend}
           onInspectPlayer={(uid) => setProfileModalTarget({ userId: uid, fromInviteCard: false })}
           onRefresh={loadHub}
@@ -653,32 +621,6 @@ export function GamesHub({
         onRelationshipChanged={loadHub}
         onNotice={showNotice}
       />
-
-      {/* Phase B.2: Ghost Duel Picker + Isolated Shell (ZERO WebRTC, ZERO VoiceGlassDock) */}
-      <GhostPickerView
-        isOpen={ghostPickerOpen}
-        onSelectGhost={(ghost) => {
-          setGhostPickerOpen(false);
-          setActiveGhost(ghost);
-        }}
-        onClose={() => setGhostPickerOpen(false)}
-      />
-      {activeGhost && (
-        <GhostDuelShell
-          ghost={activeGhost}
-          currentUser={currentUser}
-          onProfileUpdated={(nextProfile) => setProfile(nextProfile)}
-          onRematchGhost={() => {
-            const g = { ...activeGhost };
-            setActiveGhost(null);
-            window.setTimeout(() => setActiveGhost(g), 30);
-          }}
-          onClose={() => {
-            setActiveGhost(null);
-            loadHub();
-          }}
-        />
-      )}
 
       {/* RoomsTab Close/Leave Confirmation Modal (Rev 48 Tranche 2) */}
       {confirmCloseTarget && (() => {

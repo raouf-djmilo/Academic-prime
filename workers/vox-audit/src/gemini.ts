@@ -497,7 +497,8 @@ const AUDIT_SYSTEM_INSTRUCTION =
   'Set nc to match nt (grammar, spelling, pronunciation, task, pace, or praise). Never mention pronunciation errors for spelling-only typos! Name the actual mistake in nt (NEVER write vague "Check spelling and grammar carefully."). ' +
   'Penalize echo (qa<=25). Enforce tense match. Accept natural implicit Yes/No answers. ' +
   'Incomplete answers (<6 words for answerer): wr<=50, ql=1, include incomplete_sentence. ' +
-  'If challenge line is given, up (Model Question/Answer) MUST strictly satisfy the challenge rule (e.g., include usually/often/every day for frequency, start with Wh- for open question, use Past Simple for past memory, avoid taboo words). Check it strictly on text: set ch=1 if satisfied else ch=0, and cn (<=10 specific actionable words if ch=0, e.g. "Add usually, often, or every day.", else ""). ' +
+  'If challenge line is given, up (Model Question/Answer) MUST strictly satisfy the challenge rule (e.g., include usually/often/every day for frequency, start with Wh- for open question, use Past Simple for past memory, include the exact target power word, or avoid the exact taboo words). Check it strictly on text: set ch=1 if satisfied else ch=0, and cn (<=10 specific actionable words if ch=0, e.g. "Add usually, often, or every day.", else ""). ' +
+  'When room_ladder is given (relaxed|standard|pro), calibrate ql expectations and up register: relaxed=clear everyday A2-B1 phrasing, standard=structured B1-B1+ phrasing with reason/comparison, pro=analytical B2-C1 phrasing with nuanced vocabulary. When domain/angle are given, grade tp (Topic Relevance) against both topic and angle. ' +
   'When tier is given (1..5), calibrate feedback depth: Tier 1-2 focus on clear basic accuracy; Tier 3 expect structured clause linking; Tier 4-5 expect developed academic phrasing and steady pace (if long_pauses>=2 and grammar/pronunciation are clean, note pacing concisely with nc="pace"). ' +
   'If no challenge line is given, set ch=1, cn="". ' +
   'If no audio attached (audio:none), set tr="", sp=0, vm=0, pw=[], AND STILL grade wr, tp, qa, ql, fx, up, nt, nc, er honestly based strictly on the written English text (NEVER return wr=0 or tp=0 for a readable English sentence just because audio is missing!). ' +
@@ -548,12 +549,26 @@ export const SHADOW_RESPONSE_SCHEMA = {
   required: ['tr', 'match', 'ok'],
 } as const;
 
+export function sanitizePromptField(raw: unknown, maxLen = 80): string {
+  return String(raw ?? '')
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 export function buildAuditRequestBody(params: {
   role: 'asker' | 'answerer';
   topicTitle: string;
+  roomLadder?: 'relaxed' | 'standard' | 'pro';
+  topicDomain?: string;
+  topicCefr?: string;
+  topicAngle?: string;
   writtenText: string;
   questionContext?: string;
   challengeRule?: string;
+  chResolvedWords?: string;
   challengeTier?: number;
   durationSec: number;
   wpm: number;
@@ -581,13 +596,36 @@ export function buildAuditRequestBody(params: {
       audioTelemetryParts.push(`rms_dbfs:${Math.round(params.avgDbfs)}`);
     }
   }
+  const safeLadder =
+    params.roomLadder === 'relaxed' || params.roomLadder === 'pro' || params.roomLadder === 'standard'
+      ? params.roomLadder
+      : '';
+  const safeDomain = sanitizePromptField(params.topicDomain, 40);
+  const safeCefr = /^(A2|B1|B2|C1)$/.test(String(params.topicCefr || '').trim().toUpperCase())
+    ? String(params.topicCefr).trim().toUpperCase()
+    : '';
+  const safeTopic = sanitizePromptField(params.topicTitle, 100);
+  const safeAngle = sanitizePromptField(params.topicAngle, 80);
+  const safeChallengeRule = sanitizePromptField(params.challengeRule, 140);
+  const safeResolvedWords = sanitizePromptField(params.chResolvedWords, 64);
+  const fullChallengeLine =
+    safeChallengeRule && safeResolvedWords && !safeChallengeRule.toLowerCase().includes(safeResolvedWords.toLowerCase())
+      ? `${safeChallengeRule} (${safeResolvedWords})`
+      : safeChallengeRule || safeResolvedWords;
+  const safeQuestion = sanitizePromptField(params.questionContext, 300);
+  const safeWritten = sanitizePromptField(params.writtenText, 320);
+
   const lines = [
     `role:${params.role}`,
-    `topic:${params.topicTitle}`,
-    params.role === 'answerer' && params.questionContext ? `question:${params.questionContext}` : '',
+    safeLadder ? `room_ladder:${safeLadder}` : '',
+    safeDomain ? `domain:${safeDomain}` : '',
+    safeCefr ? `cefr:${safeCefr}` : '',
+    `topic:${safeTopic}`,
+    safeAngle ? `angle:${safeAngle}` : '',
+    params.role === 'answerer' && safeQuestion ? `question:${safeQuestion}` : '',
     params.challengeTier ? `tier:${Math.max(1, Math.min(5, Math.round(params.challengeTier)))}` : '',
-    params.challengeRule ? `challenge:${params.challengeRule}` : '',
-    `text:${params.writtenText}`,
+    fullChallengeLine ? `challenge:${fullChallengeLine}` : '',
+    `text:${safeWritten}`,
     audioTelemetryParts.length > 0 ? audioTelemetryParts.join(' ') : 'audio:none',
   ]
     .filter(Boolean)
@@ -1103,15 +1141,21 @@ const AUDIT_TEXT_ONLY_SYSTEM_INSTRUCTION =
   'Step 1 — keep tr equal to heard_transcript (never invent words; if heard_transcript is "[noise]" or "[non-english]", set sp=0, vm=0, pw=[], nt="Please speak the English sentence aloud.", nc="pronunciation"). ' +
   'Step 2 — evaluate spelling/grammar strictly on text vs up. Score vm (0..100 written-vs-spoken match) and sp (0..100 clarity/accuracy from heard_transcript vs up) honestly without penalizing spelling typos that were spoken right in heard_transcript. Set pw to 0..2 target English words from up that were dropped or misspoken in heard_transcript (empty [] if spoken cleanly; NEVER put wrong words from fx in pw!). ' +
   'Step 3 — fx (max 6 "wrong->fix" pairs, supports "word->(remove)") lists all significant text errors. Set ql (1..4), nc (grammar|spelling|pronunciation|task|pace|praise), er (max 2 enum keys), nt (<=14 specific words naming the mistake), ch (1 if challenge satisfied else 0), cn (<=10 actionable words if ch=0 else ""). ' +
-  'Penalize echo (qa<=25), incomplete answerer (<6 words: wr<=50, ql=1, incomplete_sentence), and enforce tense match. Keep up natural, capitalized, challenge-compliant (end asker with "?").';
+  'When room_ladder is given (relaxed|standard|pro), calibrate ql and up register (relaxed=clear A2-B1, standard=structured B1-B1+, pro=analytical B2-C1). When domain/angle are given, grade tp against both topic and angle. ' +
+  'Penalize echo (qa<=25), incomplete answerer (<6 words: wr<=50, ql=1, incomplete_sentence), and enforce tense match. Keep up natural, capitalized, challenge-compliant (using any exact target word or avoiding taboo words; end asker with "?").';
 
 export function buildTextOnlyAuditRequestBody(params: {
   role: 'asker' | 'answerer';
   topicTitle: string;
+  roomLadder?: 'relaxed' | 'standard' | 'pro';
+  topicDomain?: string;
+  topicCefr?: string;
+  topicAngle?: string;
   writtenText: string;
   heardTranscript: string;
   questionContext?: string;
   challengeRule?: string;
+  chResolvedWords?: string;
   challengeTier?: number;
   durationSec: number;
   wpm: number;
@@ -1131,13 +1175,36 @@ export function buildTextOnlyAuditRequestBody(params: {
       telemetry.push(`long_pauses:${Math.max(0, Math.round(params.longPauses))}`);
     }
   }
+  const safeLadder =
+    params.roomLadder === 'relaxed' || params.roomLadder === 'pro' || params.roomLadder === 'standard'
+      ? params.roomLadder
+      : '';
+  const safeDomain = sanitizePromptField(params.topicDomain, 40);
+  const safeCefr = /^(A2|B1|B2|C1)$/.test(String(params.topicCefr || '').trim().toUpperCase())
+    ? String(params.topicCefr).trim().toUpperCase()
+    : '';
+  const safeTopic = sanitizePromptField(params.topicTitle, 100);
+  const safeAngle = sanitizePromptField(params.topicAngle, 80);
+  const safeChallengeRule = sanitizePromptField(params.challengeRule, 140);
+  const safeResolvedWords = sanitizePromptField(params.chResolvedWords, 64);
+  const fullChallengeLine =
+    safeChallengeRule && safeResolvedWords && !safeChallengeRule.toLowerCase().includes(safeResolvedWords.toLowerCase())
+      ? `${safeChallengeRule} (${safeResolvedWords})`
+      : safeChallengeRule || safeResolvedWords;
+  const safeQuestion = sanitizePromptField(params.questionContext, 300);
+  const safeWritten = sanitizePromptField(params.writtenText, 320);
+
   const lines = [
     `role:${params.role}`,
-    `topic:${params.topicTitle}`,
-    params.role === 'answerer' && params.questionContext ? `question:${params.questionContext}` : '',
+    safeLadder ? `room_ladder:${safeLadder}` : '',
+    safeDomain ? `domain:${safeDomain}` : '',
+    safeCefr ? `cefr:${safeCefr}` : '',
+    `topic:${safeTopic}`,
+    safeAngle ? `angle:${safeAngle}` : '',
+    params.role === 'answerer' && safeQuestion ? `question:${safeQuestion}` : '',
     params.challengeTier ? `tier:${Math.max(1, Math.min(5, Math.round(params.challengeTier)))}` : '',
-    params.challengeRule ? `challenge:${params.challengeRule}` : '',
-    `text:${params.writtenText}`,
+    fullChallengeLine ? `challenge:${fullChallengeLine}` : '',
+    `text:${safeWritten}`,
     `heard_transcript:${params.heardTranscript || '[noise]'}`,
     telemetry.length > 0 ? telemetry.join(' ') : '',
   ]
@@ -1164,6 +1231,11 @@ export async function runGeminiTurnAudit(params: {
   model?: string;
   role: 'asker' | 'answerer';
   topicTitle: string;
+  roomLadder?: 'relaxed' | 'standard' | 'pro';
+  topicDomain?: string;
+  topicCefr?: string;
+  topicAngle?: string;
+  chResolvedWords?: string;
   writtenText: string;
   questionContext?: string;
   challenge?: GeminiChallengeMeta | null;
@@ -1213,10 +1285,15 @@ export async function runGeminiTurnAudit(params: {
       const body = buildTextOnlyAuditRequestBody({
         role: params.role,
         topicTitle: params.topicTitle,
+        roomLadder: params.roomLadder,
+        topicDomain: params.topicDomain,
+        topicCefr: params.topicCefr,
+        topicAngle: params.topicAngle,
         writtenText: params.writtenText,
         heardTranscript,
         questionContext: params.questionContext,
         challengeRule,
+        chResolvedWords: params.chResolvedWords,
         challengeTier,
         durationSec: params.durationSec,
         wpm: params.wpm,

@@ -8,11 +8,14 @@
 import { db } from 'sdk';
 import {
   getCourseMetricsSummary,
+  loadCourseBundlesForUser,
   rebuildAndSaveCatalogSnapshot,
+  saveCourseBundlesConfig,
   seedDefaultCourses,
   setCourseVisibility,
   upsertCourseRecord,
 } from '../lib/courseService.js';
+import { saveCourseAdminTgId } from '../lib/courseNotify.js';
 
 export default async function (input = {}) {
   const nowMs = Date.now();
@@ -26,6 +29,15 @@ export default async function (input = {}) {
   }
   if (action === 'metrics') {
     return { ok: true, metrics: await getCourseMetricsSummary() };
+  }
+  if (action === 'set_bundles') {
+    return saveCourseBundlesConfig(db, input.bundles, nowMs);
+  }
+  if (action === 'bundles') {
+    return { ok: true, bundles: await loadCourseBundlesForUser(false) };
+  }
+  if (action === 'set_admin') {
+    return saveCourseAdminTgId(input.adminTgId);
   }
   if (action === 'hide' || action === 'publish' || action === 'draft') {
     const status = action === 'hide' ? 'hidden' : action === 'draft' ? 'draft' : 'published';

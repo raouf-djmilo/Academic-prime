@@ -9,6 +9,7 @@ import { handleFriendRequestCallback } from '../lib/friendRequests.js';
 import {
   handleCourseNudgePrefCallback,
   handleCourseQuizAnswerCallback,
+  handleCourseSubmissionModeration,
   handleCoursesFilterCallback,
 } from '../lib/courseBot.js';
 import {
@@ -55,7 +56,7 @@ async function safeEditMessage(chatId, messageId, text, replyMarkup) {
   }
 }
 
-export default async function (callbackQuery) {
+export default async function (callbackQuery, ctx = {}) {
   if (!callbackQuery?.id || !callbackQuery.from) return;
 
   const data = String(callbackQuery.data || '');
@@ -382,6 +383,12 @@ export default async function (callbackQuery) {
     return;
   }
 
+  // 12) Admin Creator Submission Moderation — cs:ok:<id> / cs:no:<id> (strict ADMIN_TG_ID check)
+  if (data.startsWith('cs:ok:') || data.startsWith('cs:no:')) {
+    await handleCourseSubmissionModeration(callbackQuery, ctx);
+    return;
+  }
+
   await safeAnswer(callbackQuery.id);
       const reminderText = buildDailyReminderCopy(updatedRow);
       const reminderKeyboard = buildReminderInlineKeyboard();
@@ -477,6 +484,12 @@ export default async function (callbackQuery) {
   // 11) Course Nudge Mute/Resume callbacks — cn:mute / cn:on
   if (data === 'cn:mute' || data === 'cn:on') {
     await handleCourseNudgePrefCallback(callbackQuery, data === 'cn:mute');
+    return;
+  }
+
+  // 12) Admin Creator Submission Moderation — cs:ok:<id> / cs:no:<id> (strict ADMIN_TG_ID check)
+  if (data.startsWith('cs:ok:') || data.startsWith('cs:no:')) {
+    await handleCourseSubmissionModeration(callbackQuery, ctx);
     return;
   }
 

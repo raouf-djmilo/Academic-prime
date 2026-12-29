@@ -67,31 +67,40 @@ import {
   MAX_LESSON_CONTENT_BYTES,
   MAX_LESSON_VOCAB_COUNT,
   SEED_COURSES,
+  SUBMISSION_COOLDOWN_MS,
   assertValidCallbackData,
   buildCatalogSnapshotMeta,
   buildCourseFilterCallback,
   buildCourseQuizCallback,
   buildCourseRecommendations,
   buildCourseSku,
+  buildSubmissionModerationCallback,
   buildVideoEmbedInfo,
   bumpConversionCounterMap,
   canAccessCourseLesson,
+  computeBundleEffectivePrice,
   computeCourseEffectivePrice,
   dedupeVocabEntries,
   evaluateCatalogSeedDecision,
   evaluateNudgeEligibility,
+  evaluateSubmissionRateLimit,
   filterCoursesSnapshot,
   formatCourseStartParam,
+  isAdminUser,
   isCourseOwnedForUser,
   isCourseSku,
   isMessageNotModifiedError,
   isTelegramForbiddenError,
+  normalizeBundleList,
   normalizeCoursePayload,
   parseCourseIdFromSku,
   parseCourseQuizCallback,
   parseCourseStartParam,
+  parseSubmissionModerationCallback,
   sanitizeAudioUrl,
+  sanitizeCourseReferral,
   sanitizeLessonContent,
+  sanitizeSubmissionPayload,
   sanitizeVideoUrl,
   searchCatalogSnapshotForInline,
 } from '../tgcloud/lib/courseEngine.js';
@@ -801,11 +810,12 @@ async function main() {
 
   // 16. v43.0 Micro-Courses: Pricing, Access Guards, -40% PRO Signature, Coins Paid for PRO, FSRS Dedupe, Refund & Video Sanitizer
   assert.equal(COURSE_PRO_SIGNATURE_DISCOUNT_PCT, 40, 'PRO signature discount must be 40%');
-  assert.equal(SEED_COURSES.length, 3, 'Phase 1 seeds 3 starter micro-courses');
+  assert.equal(SEED_COURSES.length, 4, 'v43.4 seeds 4 starter courses covering free/coins/standard/signature');
   const freeSeed = SEED_COURSES.find((c) => c.accessType === 'free');
   const coinsSeed = SEED_COURSES.find((c) => c.accessType === 'coins');
   const stdSeed = SEED_COURSES.find((c) => c.accessType === 'standard');
-  assert.ok(freeSeed && coinsSeed && stdSeed, 'Seeds include free, coins, and standard courses');
+  const sigSeed = SEED_COURSES.find((c) => c.accessType === 'signature');
+  assert.ok(freeSeed && coinsSeed && stdSeed && sigSeed, 'Seeds include free, coins, standard, and signature courses');
   assert.equal(coinsSeed.priceCoins, 350, 'Starter Coins pack priced at 350 Coins');
   assert.equal(stdSeed.priceStars, 149, 'Starter Standard course priced at 149 Stars');
   assert.equal(stdSeed.lessons[0].isFreePreview, 1, 'Standard course lesson 1 must be free preview');
@@ -1276,6 +1286,83 @@ async function main() {
   assert.equal(sheetAudioCheck.includes('preload="none"'), true, 'Audio uses preload=none');
 
   console.log('ALL v43.3 INLINE MODE, RECS, RICH BLOCKS & CLICK-TO-LOAD AUDIO TESTS PASSED!');
+
+  // 20. v43.4 Signature 40% PRO, Creator Moderation (ADMIN_TG_ID), Rate Limit, Referral Self-Block, KV Bundles & saveData Prefetch
+  const sigSeedPro = computeCourseEffectivePrice(sigSeed, true);
+  assert.equal(sigSeed.priceStars, 399);
+  assert.equal(sigSeedPro.priceStars, 239, 'Signature 399 Stars with 40% PRO discount = 239 Stars');
+  assert.equal(sigSeedPro.discountPct, 40);
+  assert.equal(sigSeedPro.unlockedByPro, false);
+
+  // Admin moderation check fails closed when unset & rejects non-admin
+  assert.equal(isAdminUser('999999', ''), false, 'Fails closed if ADMIN_TG_ID unset');
+  assert.equal(isAdminUser('111111', '999999'), false, 'Rejects non-admin callback tap');
+  assert.equal(isAdminUser('999999', '999999'), true, 'Accepts exact ADMIN_TG_ID');
+
+  // Moderation callback_data <= 64 bytes
+  const okCb = buildSubmissionModerationCallback('approve', 'sm9x8k2ab12cd');
+  const noCb = buildSubmissionModerationCallback('reject', 'sm9x8k2ab12cd');
+  assert.ok(Buffer.byteLength(okCb, 'utf8') <= 64 && Buffer.byteLength(noCb, 'utf8') <= 64);
+  assert.deepEqual(parseSubmissionModerationCallback(okCb), { action: 'approve', submissionId: 'sm9x8k2ab12cd' });
+  assert.deepEqual(parseSubmissionModerationCallback(noCb), { action: 'reject', submissionId: 'sm9x8k2ab12cd' });
+  assert.equal(parseSubmissionModerationCallback('cs:ok:x'), null);
+
+  // 24h submission rate limit & sanitization
+  assert.equal(evaluateSubmissionRateLimit(0, now).ok, true);
+  assert.equal(evaluateSubmissionRateLimit(now - 3600_000, now).ok, false, 'Blocks duplicate submission within 24h');
+  assert.equal(evaluateSubmissionRateLimit(now - SUBMISSION_COOLDOWN_MS - 1000, now).ok, true, 'Allows submission after 24h');
+  const cleanSub = sanitizeSubmissionPayload({
+    title: '<b>IELTS Band 8 Cohesion</b>',
+    level: 'C1',
+    category: 'writing',
+    sampleLessonSummary: '<i>Full lesson 1 outline covering thesis precision and contrast pairs.</i>',
+    proposedPriceStars: 99999,
+  });
+  assert.equal(cleanSub.title, 'IELTS Band 8 Cohesion');
+  assert.equal(cleanSub.proposedPriceStars, 2999, 'Clamps max proposed Stars price');
+  assert.throws(() => sanitizeSubmissionPayload({ title: 'Hi', sampleLessonSummary: 'Too short' }));
+
+  // Referral attribution blocks self-referral & invalid values
+  assert.equal(sanitizeCourseReferral({ referrerId: '555123', buyerId: '555123' }), '', 'Blocks self-referral');
+  assert.equal(sanitizeCourseReferral({ referrerId: 'abc', buyerId: '123456' }), '', 'Rejects non-numeric referrer');
+  assert.equal(sanitizeCourseReferral({ referrerId: '777888', buyerId: '123456' }), '777888');
+
+  // KV Bundles server-side pricing
+  const bundles = normalizeBundleList(
+    [
+      {
+        bundleId: 'ielts-combo',
+        title: 'Listening + Band 8 Bundle',
+        courseIds: ['ielts-listening-traps-pro', 'ielts-band8-masterclass', 'nonexistent'],
+        discountPct: 20,
+      },
+      {
+        bundleId: 'single-only',
+        title: 'Invalid 1-course bundle',
+        courseIds: ['ielts-listening-traps-pro'],
+      },
+    ],
+    [
+      { courseId: 'ielts-listening-traps-pro', priceStars: 149 },
+      { courseId: 'ielts-band8-masterclass', priceStars: 399 },
+    ]
+  );
+  assert.equal(bundles.length, 1, 'Skips 1-course bundle and unknown IDs');
+  assert.equal(bundles[0].baseTotalStars, 548);
+  assert.equal(bundles[0].priceStars, 438, '20% off 548 = 438 Stars');
+  const bundlePro = computeBundleEffectivePrice(bundles[0], true);
+  assert.equal(bundlePro.priceStars, 372, 'PRO gets extra 15% off bundle (438 * 0.85 = 372)');
+
+  // Contract checks: schema, admin gate, KV bundles, saveData idle prefetch
+  const schemaJs = fs.readFileSync('tgcloud/schema.js', 'utf8');
+  assert.equal(schemaJs.includes("'course_submissions'"), true);
+  assert.equal(courseBotJs.includes('isAdminUser(callbackQuery?.from?.id, adminTgId)'), true);
+  assert.equal(courseServiceJs.includes("const KV_BUNDLES_JSON_KEY = 'courses:bundles_json'"), true);
+  const appTsx = fs.readFileSync('src/App.tsx', 'utf8');
+  assert.equal(appTsx.includes('saveData'), true, 'Respects navigator.connection.saveData before idle prefetch');
+  assert.equal(appTsx.includes('requestIdleCallback'), true);
+
+  console.log('ALL v43.4 SIGNATURE SHOWCASE, CREATOR MODERATION, REFERRAL, BUNDLES & PREFETCH TESTS PASSED!');
 }
 
 main().catch((err) => {

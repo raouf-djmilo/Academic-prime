@@ -172,7 +172,69 @@ export interface VideoEmbedInfo {
 const CATALOG_CACHE_KEY = 'courses_catalog_cache_v43_1';
 const LESSON_CACHE_INDEX_KEY = 'course_lesson_cache_idx_v1';
 const LESSON_CACHE_PREFIX = 'course_lesson_cache:';
+const REF_ATTR_KEY = 'courses_ref_attr_v1';
+const REF_ATTR_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MAX_LESSON_CACHE_ENTRIES = 15;
+
+export function saveCourseReferral(
+  courseSlug: string,
+  referrerId: string,
+  currentUserId?: string | number
+): void {
+  const slug = String(courseSlug || '').trim().toLowerCase();
+  const ref = String(referrerId || '').trim();
+  const buyer = String(currentUserId ?? '').trim();
+  if (!slug || !/^\d{3,15}$/.test(ref) || (buyer && ref === buyer)) return;
+  try {
+    const raw = localStorage.getItem(REF_ATTR_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, { referrerId: string; at: number }>) : {};
+    map[slug] = { referrerId: ref, at: Date.now() };
+    localStorage.setItem(REF_ATTR_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readCourseReferral(courseSlug: string): string {
+  const slug = String(courseSlug || '').trim().toLowerCase();
+  if (!slug) return '';
+  try {
+    const raw = localStorage.getItem(REF_ATTR_KEY);
+    if (!raw) return '';
+    const map = JSON.parse(raw) as Record<string, { referrerId: string; at: number }>;
+    const entry = map[slug];
+    if (!entry || !entry.referrerId) return '';
+    if (Date.now() - Number(entry.at || 0) > REF_ATTR_TTL_MS) return '';
+    return String(entry.referrerId);
+  } catch {
+    return '';
+  }
+}
+
+export async function submitCourseProposal(payload: {
+  title: string;
+  level: CourseLevel;
+  category: CourseCategory;
+  sampleLessonSummary: string;
+  proposedPriceStars: number;
+}): Promise<{ ok: boolean; submissionId?: string; error?: string }> {
+  if (!isTelegramServerlessLive()) {
+    return { ok: true, submissionId: 'preview-sub-1' };
+  }
+  const res = await callServerlessEndpoint<{
+    ok?: boolean;
+    submissionId?: string;
+    error?: string;
+  }>('coursesApi', {
+    action: 'submit_course',
+    ...payload,
+  });
+  return {
+    ok: Boolean(res.ok && res.data?.ok),
+    submissionId: res.data?.submissionId,
+    error: res.data?.error || res.error,
+  };
+}
 
 export function recordLessonCacheLru(
   existingKeys: string[],
@@ -528,7 +590,10 @@ export async function purchaseCourseWithCoins(courseId: string): Promise<CourseU
   };
 }
 
-export async function purchaseCourseWithStars(courseId: string): Promise<CourseUnlockResult> {
+export async function purchaseCourseWithStars(
+  courseId: string,
+  referrerId?: string
+): Promise<CourseUnlockResult> {
   if (!isTelegramServerlessLive()) {
     return {
       ok: false,
@@ -547,7 +612,11 @@ export async function purchaseCourseWithStars(courseId: string): Promise<CourseU
     addedVocabCount?: number;
     syncedVocabCards?: SrsCard[];
     error?: string;
-  }>('coursesApi', { action: 'create_stars_invoice', courseId });
+  }>('coursesApi', {
+    action: 'create_stars_invoice',
+    courseId,
+    ...(referrerId ? { referrerId } : {}),
+  });
 
   if (!inv.ok || !inv.data?.ok) {
     return {

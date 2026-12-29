@@ -3,6 +3,7 @@
 import { api, kv } from 'sdk';
 import {
   COURSE_NUDGE_WEEK_MS,
+  buildSubmissionModerationCallback,
   formatCourseStartParam,
   isTelegramForbiddenError,
 } from './courseEngine.js';
@@ -11,6 +12,91 @@ import { buildWebAppUrl, escapeHtml } from './botUx.js';
 export const KV_BOT_UNREACHABLE_KEY = 'courses:bot_unreachable';
 export const KV_NUDGE_PREFS_KEY = 'courses:nudge_prefs';
 export const KV_NUDGE_LOG_KEY = 'courses:nudge_log';
+export const KV_COURSE_ADMIN_KEY = 'config:course_admin';
+export const KV_ORDER_REFS_KEY = 'courses:order_refs';
+export const KV_SUB_RATE_KEY = 'courses:sub_rate';
+
+export async function resolveCourseAdminTgId(ctx = {}) {
+  const runtimeEnv =
+    (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+  const envVal = String(runtimeEnv.ADMIN_TG_ID || '').trim();
+  if (/^\d{3,15}$/.test(envVal)) return envVal;
+  const stored = await kvGetObj(KV_COURSE_ADMIN_KEY);
+  const kvVal = String(stored.adminTgId || '').trim();
+  if (/^\d{3,15}$/.test(kvVal)) return kvVal;
+  return '';
+}
+
+export async function saveCourseAdminTgId(adminTgId) {
+  const clean = String(adminTgId || '').trim();
+  if (!/^\d{3,15}$/.test(clean)) throw new Error('ADMIN_TG_ID must be a numeric Telegram user ID.');
+  await kvSetObj(KV_COURSE_ADMIN_KEY, { adminTgId: clean, updatedAt: Date.now() });
+  return { ok: true, adminTgIdConfigured: true };
+}
+
+export async function savePendingOrderRef(orderId, referrerId, nowMs = Date.now()) {
+  if (!orderId || !referrerId) return;
+  const map = await kvGetObj(KV_ORDER_REFS_KEY);
+  map[String(orderId)] = { referrerId: String(referrerId), at: nowMs };
+  // Keep compact (max 500 pending entries)
+  const keys = Object.keys(map);
+  if (keys.length > 500) {
+    keys
+      .sort((a, b) => Number(map[a]?.at || 0) - Number(map[b]?.at || 0))
+      .slice(0, keys.length - 500)
+      .forEach((k) => delete map[k]);
+  }
+  await kvSetObj(KV_ORDER_REFS_KEY, map);
+}
+
+export async function readPendingOrderRef(orderId) {
+  if (!orderId) return '';
+  const map = await kvGetObj(KV_ORDER_REFS_KEY);
+  const entry = map[String(orderId)];
+  return entry && typeof entry.referrerId === 'string' ? entry.referrerId : '';
+}
+
+export async function sendAdminSubmissionNotice(submission, ctx = {}, nowMs = Date.now()) {
+  const adminId = await resolveCourseAdminTgId(ctx);
+  if (!adminId || !submission?.submissionId) return { sent: false, reason: 'admin_not_configured' };
+
+  const text = [
+    '<b>New Creator Course Submission</b>',
+    '',
+    `Title: <b>${escapeHtml(submission.title)}</b>`,
+    `Level / Skill: ${escapeHtml(submission.level)} · ${escapeHtml(submission.category)}`,
+    `Suggested Price: <b>${Number(submission.proposedPriceStars || 0)} Stars</b>`,
+    `Creator: ${escapeHtml(submission.creatorName || 'Learner')} (<code>${submission.creatorUserId}</code>)`,
+    '',
+    `Sample Summary:\n${escapeHtml(submission.sampleLessonSummary)}`,
+    '',
+    'Status: pending manual review (not published automatically).',
+  ].join('\n');
+
+  const res = await safeSendCourseBotMessage(
+    adminId,
+    {
+      text,
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: 'Approve',
+              callback_data: buildSubmissionModerationCallback('approve', submission.submissionId),
+            },
+            {
+              text: 'Reject',
+              callback_data: buildSubmissionModerationCallback('reject', submission.submissionId),
+            },
+          ],
+        ],
+      },
+    },
+    nowMs
+  );
+  return { sent: res.ok, forbidden: res.forbidden };
+}
 
 export async function kvGetObj(key) {
   try {

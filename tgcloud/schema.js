@@ -515,4 +515,31 @@ export const courseProgress = table(
   })
 );
 
+// ============================================================================
+// REVISION 43.4 — CREATOR SUBMISSIONS QUEUE (Additive-Only, Zero Column Changes)
+// ============================================================================
+
+export const courseSubmissions = table(
+  'course_submissions',
+  {
+    submissionId: text('submission_id').primaryKey(),
+    creatorUserId: integer('creator_user_id').notNull(),
+    creatorName: text('creator_name').notNull().default(''),
+    title: text('title').notNull(),
+    level: text('level').notNull().default('B2'),
+    category: text('category').notNull().default('ielts'),
+    sampleLessonSummary: text('sample_lesson_summary').notNull().default(''),
+    proposedPriceStars: integer('proposed_price_stars').notNull().default(149),
+    status: text('status').notNull().default('pending'), // 'pending' | 'approved' | 'rejected'
+    reviewNote: text('review_note').notNull().default(''),
+    reviewedBy: integer('reviewed_by'),
+    createdAt: integer('created_at').notNull().default(0),
+    reviewedAt: integer('reviewed_at'),
+  },
+  (t) => ({
+    creatorIdx: index('idx_course_sub_creator').on(t.creatorUserId, t.createdAt),
+    statusIdx: index('idx_course_sub_status').on(t.status, t.createdAt),
+  })
+);
+
 

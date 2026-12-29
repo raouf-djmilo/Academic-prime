@@ -16,6 +16,7 @@ import { haptics } from '../services/tgServerless';
 import {
   buildClientCourseRecommendations,
   fetchCoursesCatalog,
+  saveCourseReferral,
   type CourseCoverTone,
   type CourseSummary,
 } from '../services/coursesClient';
@@ -29,6 +30,9 @@ import { VocabSrs } from './VocabSrs';
 
 const CourseDetailSheet = lazy(() =>
   import('./CourseDetailSheet').then((m) => ({ default: m.CourseDetailSheet }))
+);
+const TeachOnAcademicSheet = lazy(() =>
+  import('./TeachOnAcademicSheet').then((m) => ({ default: m.TeachOnAcademicSheet }))
 );
 
 function CourseDetailSkeleton() {
@@ -126,6 +130,7 @@ export function CoursesHub({
     lessonId?: string | null;
     lessonIndex?: number | null;
   } | null>(null);
+  const [teachOpen, setTeachOpen] = useState(false);
 
   const dueCount = useMemo(
     () => cards.filter((c) => c.dueAt <= Date.now()).length,
@@ -178,6 +183,9 @@ export function CoursesHub({
     );
     onConsumeDeepLink?.(pendingCourseDeepLink.key);
     if (target) {
+      if (pendingCourseDeepLink.refUserId) {
+        saveCourseReferral(target.slug, pendingCourseDeepLink.refUserId);
+      }
       setTab('explore');
       setSelected({
         courseId: target.courseId,
@@ -510,6 +518,19 @@ export function CoursesHub({
               })}
             </div>
           )}
+          {/* Subtle Creator Program Entry */}
+          <div className="pt-2 text-center">
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap('light');
+                setTeachOpen(true);
+              }}
+              className="text-[11.5px] font-bold text-slate-500 hover:text-[#0284C7] underline underline-offset-4"
+            >
+              Teach on Academic · Submit a course
+            </button>
+          </div>
         </div>
       )}
 
@@ -620,6 +641,11 @@ export function CoursesHub({
             onXpEarned={onXpEarned}
             onSyncCourseVocab={onSyncCourseVocab}
           />
+        </Suspense>
+      )}
+      {teachOpen && (
+        <Suspense fallback={null}>
+          <TeachOnAcademicSheet onClose={() => setTeachOpen(false)} />
         </Suspense>
       )}
     </div>

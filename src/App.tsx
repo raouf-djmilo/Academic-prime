@@ -288,7 +288,40 @@ export default function App() {
     const t = window.setTimeout(() => {
       import('./games/ui/GamesHub').catch(() => {});
     }, 900);
-    return () => window.clearTimeout(t);
+    // Polite idle prefetch of the 4 lazy sheets (skipped when saveData is enabled)
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) {
+      return () => window.clearTimeout(t);
+    }
+    const warmSheets = () => {
+      import('./components/TicketShopSheet').catch(() => {});
+      import('./components/EarnTicketsSheet').catch(() => {});
+      import('./components/StreakSheet').catch(() => {});
+      import('./games/ui/InviteGlassModal').catch(() => {});
+    };
+    const ric = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+    const cic = (
+      window as Window & {
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).cancelIdleCallback;
+    let idleId: number | undefined;
+    let fallbackTimer: number | undefined;
+    if (typeof ric === 'function') {
+      idleId = ric(warmSheets, { timeout: 3000 });
+    } else {
+      fallbackTimer = window.setTimeout(warmSheets, 1800);
+    }
+    return () => {
+      window.clearTimeout(t);
+      if (idleId !== undefined && typeof cic === 'function') cic(idleId);
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
+    };
   }, [bootstrapReady]);
 
   // Hydrate Global TopHud Coins & Arcade XP lazily once auth bootstrap finishes

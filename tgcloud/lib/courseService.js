@@ -13,19 +13,25 @@ import {
   buildCourseSku,
   bumpConversionCounterMap,
   canAccessCourseLesson,
+  computeBundleEffectivePrice,
   computeCourseEffectivePrice,
   dedupeVocabEntries,
   evaluateCatalogSeedDecision,
+  evaluateSubmissionRateLimit,
   isCourseOwnedForUser,
   isCourseSku,
+  normalizeBundleList,
   normalizeCoursePayload,
   parseCourseIdFromSku,
   sanitizeConversionEvent,
+  sanitizeCourseReferral,
+  sanitizeSubmissionPayload,
 } from './courseEngine.js';
 import {
   courseEnrollments,
   courseLessons,
   courseProgress,
+  courseSubmissions,
   courses,
   economyLedger,
   gameProfiles,
@@ -34,7 +40,15 @@ import {
   ticketWallets,
   users,
 } from '../schema.js';
-import { sendLesson1ReceiptIfEligible } from './courseNotify.js';
+import {
+  KV_SUB_RATE_KEY,
+  kvGetObj,
+  kvSetObj,
+  readPendingOrderRef,
+  savePendingOrderRef,
+  sendAdminSubmissionNotice,
+  sendLesson1ReceiptIfEligible,
+} from './courseNotify.js';
 
 function safeJson(raw, fallback) {
   try {
@@ -117,6 +131,26 @@ const KV_SEEDED_KEY = 'courses:seeded_v1';
 const KV_CATALOG_VERSION_KEY = 'courses:catalog_version';
 const KV_CATALOG_JSON_KEY = 'courses:catalog_json';
 const KV_METRICS_KEY = 'courses:metrics_daily';
+const KV_BUNDLES_JSON_KEY = 'courses:bundles_json';
+
+export async function saveCourseBundlesConfig(dbClient, rawBundles = [], nowMs = Date.now()) {
+  const snapshot = await loadCatalogSnapshot(dbClient, nowMs);
+  const normalized = normalizeBundleList(rawBundles, snapshot.items || []);
+  await kvSetSafe(KV_BUNDLES_JSON_KEY, { updatedAt: nowMs, bundles: normalized });
+  return { ok: true, count: normalized.length, bundles: normalized };
+}
+
+export async function loadCourseBundlesForUser(isPro = false) {
+  const stored = await kvGetSafe(KV_BUNDLES_JSON_KEY);
+  const raw =
+    stored && typeof stored === 'object' && Array.isArray(stored.bundles) ? stored.bundles : [];
+  return raw
+    .filter((b) => b && b.enabled !== false)
+    .map((b) => ({
+      ...b,
+      pricing: computeBundleEffectivePrice(b, isPro),
+    }));
+}
 
 function utcDayKeyLocal(ms = Date.now()) {
   const d = new Date(ms);
@@ -536,13 +570,20 @@ export async function fulfillCourseStarsOrderAtomic(
   }
 
   const uid = Number(order.userId || userId);
+  const referrerId = await readPendingOrderRef(order.orderId);
+  const safeReferrer = sanitizeCourseReferral({ referrerId, buyerId: uid });
   const txId = `stars:${telegramChargeId}`;
   const firstClaim = await claimLedgerKeyOnce(dbClient, {
     txId,
     userId: uid,
     kind: 'course_purchase',
     starsAmount: paidStars,
-    meta: { orderId: order.orderId, courseId, chargeId: telegramChargeId },
+    meta: {
+      orderId: order.orderId,
+      courseId,
+      chargeId: telegramChargeId,
+      ...(safeReferrer ? { referrerId: safeReferrer } : {}),
+    },
     createdAt: nowMs,
   });
 
@@ -712,6 +753,63 @@ export async function handleCoursesRequest(ctx, input = {}) {
     }
     await recordCourseMetric(cid, ev, nowMs);
     return { ok: true };
+  }
+
+  if (action === 'bundles') {
+    const bundles = await loadCourseBundlesForUser(isPro);
+    return { ok: true, isPro, bundles };
+  }
+
+  if (action === 'submit_course') {
+    const rateMap = await kvGetObj(KV_SUB_RATE_KEY);
+    const rateCheck = evaluateSubmissionRateLimit(rateMap[String(uid)], nowMs);
+    if (!rateCheck.ok) {
+      const hoursLeft = Math.max(1, Math.ceil(rateCheck.retryAfterMs / (60 * 60 * 1000)));
+      return {
+        ok: false,
+        errorCode: 'SUBMISSION_RATE_LIMIT',
+        error: `Please wait ~${hoursLeft}h before submitting another course proposal.`,
+      };
+    }
+
+    let clean;
+    try {
+      clean = sanitizeSubmissionPayload(input);
+    } catch (err) {
+      throw new EndpointError(err instanceof Error ? err.message : 'Invalid submission.', {
+        code: 'INVALID_SUBMISSION',
+      });
+    }
+
+    const submissionId = `s${nowMs.toString(36)}${randomHex4()}`.slice(0, 20);
+    const submission = {
+      submissionId,
+      creatorUserId: uid,
+      creatorName: String(auth.firstName || 'Learner').slice(0, 64),
+      title: clean.title,
+      level: clean.level,
+      category: clean.category,
+      sampleLessonSummary: clean.sampleLessonSummary,
+      proposedPriceStars: clean.proposedPriceStars,
+      status: 'pending',
+      reviewNote: '',
+      reviewedBy: null,
+      createdAt: nowMs,
+      reviewedAt: null,
+    };
+
+    await db.insert(courseSubmissions).values(submission).run();
+    rateMap[String(uid)] = nowMs;
+    await kvSetObj(KV_SUB_RATE_KEY, rateMap);
+
+    // Notify ADMIN_TG_ID in bot chat (never blocks or auto-publishes)
+    await sendAdminSubmissionNotice(submission, ctx, nowMs).catch(() => {});
+
+    return {
+      ok: true,
+      submissionId,
+      status: 'pending',
+    };
   }
 
   if (action === 'catalog') {
@@ -1016,6 +1114,7 @@ export async function handleCoursesRequest(ctx, input = {}) {
     const starsPrice = pricing.priceStars;
     const sku = buildCourseSku(courseId);
     const orderId = `cr_${uid}_${courseId.slice(0, 24)}_${nowMs.toString(36)}_${randomHex4()}`.slice(0, 96);
+    const safeReferrer = sanitizeCourseReferral({ referrerId: input.referrerId, buyerId: uid });
     await db
       .insert(starOrders)
       .values({
@@ -1030,6 +1129,10 @@ export async function handleCoursesRequest(ctx, input = {}) {
         fulfilledAt: null,
       })
       .run();
+
+    if (safeReferrer) {
+      await savePendingOrderRef(orderId, safeReferrer, nowMs);
+    }
 
     const descSuffix =
       pricing.discountPct > 0

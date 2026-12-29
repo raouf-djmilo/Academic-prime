@@ -28,6 +28,7 @@ import {
   openSafeVideoUrl,
   purchaseCourseWithCoins,
   purchaseCourseWithStars,
+  readCourseReferral,
   trackCourseEvent,
   type CourseLessonDetail,
   type CourseLessonSyllabusItem,
@@ -189,7 +190,8 @@ export function CourseDetailSheet({
       }
 
       trackCourseEvent(course.courseId, 'buy_click');
-      const res = await purchaseCourseWithStars(course.courseId);
+      const refId = readCourseReferral(course.slug);
+      const res = await purchaseCourseWithStars(course.courseId, refId || undefined);
       if (res.ok) {
         const synced = onSyncCourseVocab?.(res.syncedVocabCards) ?? res.addedVocabCount;
         haptics.success();

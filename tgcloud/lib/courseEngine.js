@@ -16,6 +16,126 @@ export const COURSE_NUDGE_BATCH_SIZE = 25;
 export const COURSE_NUDGE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export const INLINE_CACHE_TIME_SEC = 300;
 export const INLINE_MAX_RESULTS = 8;
+export const SUBMISSION_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 1 submission per 24h per user
+export const REFERRAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7-day attribution window
+
+export function isAdminUser(actorId, adminTgId) {
+  const actor = String(actorId ?? '').trim();
+  const admin = String(adminTgId ?? '').trim();
+  if (!actor || !admin || !/^\d{3,15}$/.test(admin)) return false;
+  return actor === admin;
+}
+
+export function buildSubmissionModerationCallback(action, submissionId) {
+  const prefix = action === 'approve' ? 'cs:ok:' : 'cs:no:';
+  const cleanId = String(submissionId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+  if (!cleanId) throw new Error('submissionId is required');
+  return assertValidCallbackData(`${prefix}${cleanId}`);
+}
+
+export function parseSubmissionModerationCallback(data) {
+  const m = String(data || '').match(/^cs:(ok|no):([a-zA-Z0-9_-]{4,24})$/);
+  if (!m) return null;
+  return {
+    action: m[1] === 'ok' ? 'approve' : 'reject',
+    submissionId: m[2],
+  };
+}
+
+export function evaluateSubmissionRateLimit(lastSubmittedAtMs, nowMs = Date.now()) {
+  const last = Number(lastSubmittedAtMs || 0);
+  if (!Number.isFinite(last) || last <= 0) return { ok: true, retryAfterMs: 0 };
+  const elapsed = nowMs - last;
+  if (elapsed < SUBMISSION_COOLDOWN_MS) {
+    return { ok: false, retryAfterMs: SUBMISSION_COOLDOWN_MS - elapsed };
+  }
+  return { ok: true, retryAfterMs: 0 };
+}
+
+export function sanitizeSubmissionPayload(raw) {
+  if (!raw || typeof raw !== 'object') throw new Error('Submission payload is required.');
+  const title = stripHtmlTags(raw.title || '', 96);
+  if (title.length < 5) throw new Error('Course title must be at least 5 characters.');
+  const sampleLessonSummary = stripHtmlTags(raw.sampleLessonSummary || '', 600);
+  if (sampleLessonSummary.length < 20) {
+    throw new Error('Sample lesson summary must be at least 20 characters.');
+  }
+  const priceRaw = Math.round(Number(raw.proposedPriceStars || 149));
+  const proposedPriceStars = Number.isFinite(priceRaw)
+    ? Math.max(49, Math.min(2999, priceRaw))
+    : 149;
+  return {
+    title,
+    level: normalizeLevel(raw.level),
+    category: normalizeCategory(raw.category),
+    sampleLessonSummary,
+    proposedPriceStars,
+  };
+}
+
+export function sanitizeCourseReferral({ referrerId, buyerId } = {}) {
+  const ref = String(referrerId ?? '').trim();
+  const buyer = String(buyerId ?? '').trim();
+  if (!ref || !/^\d{3,15}$/.test(ref)) return '';
+  if (buyer && ref === buyer) return ''; // block self-referral
+  return ref;
+}
+
+export function normalizeBundleList(rawBundles, catalogItems = []) {
+  if (!Array.isArray(rawBundles)) return [];
+  const catalogMap = new Map(
+    (catalogItems || []).filter((c) => c && c.courseId).map((c) => [c.courseId, c])
+  );
+  const seen = new Set();
+  const out = [];
+  for (const b of rawBundles) {
+    if (!b || typeof b !== 'object') continue;
+    const bundleId = String(b.bundleId || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 48);
+    const title = stripHtmlTags(b.title || '', 96);
+    if (!bundleId || !title || seen.has(bundleId)) continue;
+    const courseIds = Array.isArray(b.courseIds)
+      ? Array.from(new Set(b.courseIds.map((id) => String(id || '').trim().toLowerCase()))).filter(
+          (id) => catalogMap.has(id)
+        )
+      : [];
+    if (courseIds.length < 2 || courseIds.length > 5) continue;
+    const baseTotalStars = courseIds.reduce((sum, id) => {
+      const c = catalogMap.get(id);
+      return sum + Math.max(0, Math.round(Number(c?.priceStars || 0)));
+    }, 0);
+    if (baseTotalStars <= 0) continue;
+    const discountPct = Math.max(5, Math.min(60, Math.round(Number(b.discountPct || 20))));
+    const priceStars = Math.max(1, Math.round((baseTotalStars * (100 - discountPct)) / 100));
+    seen.add(bundleId);
+    out.push({
+      bundleId,
+      title,
+      description: stripHtmlTags(b.description || '', 220),
+      courseIds,
+      baseTotalStars,
+      discountPct,
+      priceStars,
+      enabled: b.enabled !== false,
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+export function computeBundleEffectivePrice(bundle, isPro = false) {
+  const baseTotal = Math.max(0, Math.round(Number(bundle?.baseTotalStars || 0)));
+  const bundlePrice = Math.max(1, Math.round(Number(bundle?.priceStars || baseTotal)));
+  if (!isPro) {
+    return { baseTotalStars: baseTotal, priceStars: bundlePrice, proExtraDiscountPct: 0 };
+  }
+  // Active PRO members receive an extra 15% off Stars bundles (server-computed only)
+  const proPrice = Math.max(1, Math.round(bundlePrice * 0.85));
+  return { baseTotalStars: baseTotal, priceStars: proPrice, proExtraDiscountPct: 15 };
+}
 
 const TRUSTED_AUDIO_EXACT_HOSTS = new Set([
   'cdn.premiumacademic.app',
@@ -863,20 +983,27 @@ export const SEED_COURSES = [
         videoUrl: '',
         content: {
           blocks: [
-            { kind: 'heading', text: 'Why Examiners Drop Task Response Below 7' },
             {
-              kind: 'paragraph',
-              text: 'Most essays lose marks in the introduction because the writer repeats the topic instead of stating a clear, consistent position. Your thesis should answer the exact question asked rather than a broader theme.',
+              kind: 'hook',
+              label: 'Band Gap Alert',
+              text: 'Most essays drop Task Response below 7 in the very first paragraph by repeating the prompt with zero opinion.',
             },
             {
-              kind: 'example',
-              label: 'Weak vs Strong Thesis',
-              text: 'Weak: This essay will discuss both views and give my opinion.\nStrong: Although remote work increases flexibility, hybrid schedules remain more sustainable because they protect team mentorship and long-term productivity.',
+              kind: 'rule',
+              label: 'Core Rule',
+              text: 'Answer the exact question asked in the final sentence of your introduction and name the two reasons you will develop.',
+            },
+            {
+              kind: 'contrast',
+              label: 'Thesis Upgrade',
+              weak: 'This essay will discuss both views and give my opinion.',
+              strong:
+                'Although remote work increases flexibility, hybrid schedules remain more sustainable because they protect mentorship and long-term productivity.',
             },
             {
               kind: 'tip',
               label: 'Quick Check',
-              text: 'Before writing Body 1, confirm your thesis names both your stance and the two core reasons you will develop.',
+              text: 'Before writing Body 1, confirm your thesis names both your stance and the two core reasons.',
             },
           ],
           quiz: [
@@ -1085,15 +1212,27 @@ export const SEED_COURSES = [
         videoUrl: '',
         content: {
           blocks: [
-            { kind: 'heading', text: 'Replace "Today I would like to talk about"' },
             {
-              kind: 'paragraph',
-              text: 'Examiners instantly recognize memorized cue-card scripts. Open with a natural anchor phrase that establishes context and gives your brain an extra second to plan.',
+              kind: 'hook',
+              label: 'Avoid Scripted Openers',
+              text: 'Examiners instantly spot memorized lines like "Today I would like to talk about".',
             },
             {
-              kind: 'example',
-              label: 'Natural Openers',
-              text: '1. "One memory that immediately springs to mind is..."\n2. "If I had to pick just one turning point, it would be..."\n3. "To put this into context, it happened back when..."',
+              kind: 'rule',
+              label: 'Natural Anchor Strategy',
+              text: 'Start with a natural framing phrase that sets context and earns one extra second of thinking time.',
+            },
+            {
+              kind: 'contrast',
+              label: 'Part 2 Opening',
+              weak: 'Today I would like to talk about a good trip I had last year.',
+              strong:
+                'One memory that immediately springs to mind is a quiet coastal trip that became a real turning point.',
+            },
+            {
+              kind: 'speaking_prompt',
+              label: '60-Second Drill',
+              text: 'Describe a turning point in your studies or career using at least two openers from this lesson.',
             },
           ],
           quiz: [
@@ -1324,15 +1463,21 @@ export const SEED_COURSES = [
         videoUrl: '',
         content: {
           blocks: [
-            { kind: 'heading', text: 'Never Lock In the First Number You Hear' },
             {
-              kind: 'paragraph',
-              text: 'In Section 1, speakers routinely state a plausible option, pause, and revise it using pivot words: "actually", "wait no", "sorry—I meant", or "oh, that changed to".',
+              kind: 'hook',
+              label: 'Section 1 Decoy Warning',
+              text: 'Never lock in the very first price, date, or postcode spoken in Section 1.',
             },
             {
-              kind: 'example',
-              label: 'Classic Audio Trap',
-              text: '"The studio fee is 45 pounds—oh wait, that was the winter rate; it is actually 52 pounds this term." Always track the pivot cue before writing your answer.',
+              kind: 'rule',
+              label: 'Track Pivot Words',
+              text: 'Listen specifically for "actually", "wait no", "sorry I meant", and "that changed to" before finalizing your blank.',
+            },
+            {
+              kind: 'contrast',
+              label: 'Audio Trap Check',
+              weak: 'Writing 45 pounds the second you hear the number.',
+              strong: 'Waiting through the pivot ("wait, that was the winter rate") and recording 52 pounds.',
             },
           ],
           quiz: [
@@ -1552,6 +1697,215 @@ export const SEED_COURSES = [
             meaningAr: 'عبارة دلالية لترتيب الأفكار',
             example: 'Lecturers rely on clear signposts to guide note-taking.',
             collocations: ['verbal signpost'],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    courseId: 'ielts-band8-masterclass',
+    slug: 'ielts-band8-masterclass',
+    title: 'Band 8 Academic Masterclass',
+    subtitle: 'High-precision cohesion, nuance & Part 3 reasoning (Signature)',
+    description:
+      'Our flagship Signature micro-course covering hedging, nominalization, and Band 8 Part 3 argumentation. Lesson 1 is free to preview; active PRO 30d members receive an automatic 40% discount (server-calculated).',
+    category: 'ielts',
+    level: 'C1',
+    accessType: 'signature',
+    priceStars: 399,
+    priceCoins: 0,
+    coverTone: 'indigo',
+    tags: ['IELTS', 'C1', 'Signature', 'Band 8', 'Writing', 'Speaking'],
+    status: 'published',
+    sortOrder: 40,
+    lessons: [
+      {
+        lessonId: 'ielts-band8-masterclass-l1',
+        sortOrder: 1,
+        title: 'Academic Hedging & Nuance (Free Preview)',
+        summary: 'Replace absolute claims with defensible C1 academic precision.',
+        estMinutes: 6,
+        isFreePreview: 1,
+        videoUrl: '',
+        content: {
+          blocks: [
+            {
+              kind: 'hook',
+              label: 'Why Band 6 Essays Sound Overconfident',
+              text: 'Sweeping claims like "always", "proves", and "everyone agrees" weaken your argument in both Writing and Speaking Part 3.',
+            },
+            {
+              kind: 'rule',
+              label: 'The Hedging Formula',
+              text: 'Pair modal caution ("tend to", "may") or qualifiers ("largely", "to a considerable extent") with concrete evidence.',
+            },
+            {
+              kind: 'contrast',
+              label: 'Claim Precision',
+              weak: 'Online learning always destroys student motivation everywhere.',
+              strong:
+                'Unstructured online courses tend to erode motivation among learners who lack consistent peer accountability.',
+            },
+            {
+              kind: 'speaking_prompt',
+              label: 'Part 3 Challenge',
+              text: 'In 45 seconds, explain whether technology improves education using at least two hedging phrases.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Which revision demonstrates Band 8 academic hedging?',
+              options: [
+                'Remote work completely ruins company culture.',
+                'Remote work can weaken informal mentorship unless teams schedule intentional touchpoints.',
+                'Nobody likes working from home for long.',
+              ],
+              correctIndex: 1,
+              explanation: '"Can weaken ... unless" expresses nuanced cause-and-condition reasoning rather than absolutism.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'erode',
+            ipa: '/ɪˈrəʊd/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'To gradually weaken or reduce confidence, trust, or quality',
+            meaningAr: 'يُضعف تدريجياً',
+            example: 'Chronic ambiguity can erode learner confidence.',
+            collocations: ['erode trust', 'erode motivation'],
+          },
+          {
+            word: 'accountability',
+            ipa: '/əˌkaʊn.təˈbɪl.ə.ti/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'Responsibility for outcomes and following through on commitments',
+            meaningAr: 'المساءلة والالتزام بالنتائج',
+            example: 'Small study cohorts raise weekly accountability.',
+            collocations: ['peer accountability', 'clear accountability'],
+          },
+          {
+            word: 'nuanced',
+            ipa: '/ˈnjuː.ɑːnst/',
+            bandLevel: 'Band 8.5',
+            meaningEn: 'Showing subtle distinctions rather than simplistic extremes',
+            meaningAr: 'دقيق ومتوازن',
+            example: 'Examiners reward nuanced positions supported by mechanisms.',
+            collocations: ['nuanced view', 'nuanced analysis'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-band8-masterclass-l2',
+        sortOrder: 2,
+        title: 'Nominalization for Dense Clarity',
+        summary: 'Convert wordy clauses into sleek academic noun phrases.',
+        estMinutes: 6,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            {
+              kind: 'rule',
+              label: 'Clause -> Noun Phrase',
+              text: 'Turning key verbs into nouns lets you link cause and consequence in one crisp Band 8 sentence instead of chaining "because... so...".',
+            },
+            {
+              kind: 'contrast',
+              label: 'Style Upgrade',
+              weak: 'Because the population grew fast, cities got too crowded.',
+              strong: 'Rapid population growth intensified urban strain across major transit corridors.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Which sentence uses effective academic nominalization?',
+              options: [
+                'People adopted solar fast, so bills went down.',
+                'Widespread solar adoption reduced long-term municipal energy costs.',
+                'When people used solar, money was saved.',
+              ],
+              correctIndex: 1,
+              explanation: '"Widespread solar adoption" packs the entire action into one formal subject phrase.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'adoption',
+            ipa: '/əˈdɒp.ʃən/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'The act of starting to use a new method, policy, or technology',
+            meaningAr: 'تبنّي أو اعتماد',
+            example: 'Early adoption of renewable grids lowered emissions.',
+            collocations: ['widespread adoption', 'rapid adoption'],
+          },
+          {
+            word: 'municipal',
+            ipa: '/mjuːˈnɪs.ɪ.pəl/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'Relating to a city or local town government',
+            meaningAr: 'بلدي أو خاص بإدارة المدينة',
+            example: 'Municipal budgets rarely absorb abrupt infrastructure spikes.',
+            collocations: ['municipal budget', 'municipal services'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-band8-masterclass-l3',
+        sortOrder: 3,
+        title: 'Counter-Argument & Concession',
+        summary: 'Acknowledge the opposing side in one sentence before dismantling it.',
+        estMinutes: 5,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            {
+              kind: 'rule',
+              label: 'Concede -> Rebut',
+              text: 'Strong arguments never ignore critics. Grant the narrow truth inside the opposing view, then show why your thesis outweighs it.',
+            },
+            {
+              kind: 'example',
+              label: 'Model Pattern',
+              text: 'While critics rightly highlight upfront tuition costs, targeted scholarships offset that barrier and generate substantial civic returns.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Why does a short concession boost Band 8 Task Response?',
+              options: [
+                'It proves you changed your mind mid-essay',
+                'It demonstrates critical balance without weakening your main stance',
+                'It lets you skip writing a conclusion',
+              ],
+              correctIndex: 1,
+              explanation: 'A controlled concession shows intellectual depth while keeping your thesis decisive.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'offset',
+            ipa: '/ˈɒf.set/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'To balance or counteract a cost, loss, or negative effect',
+            meaningAr: 'يعوّض أو يوازن',
+            example: 'Long-term savings offset the initial installation fee.',
+            collocations: ['offset costs', 'offset emissions'],
+          },
+          {
+            word: 'civic',
+            ipa: '/ˈsɪv.ɪk/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'Relating to citizens and public life within a community',
+            meaningAr: 'مدني أو مجتمعي',
+            example: 'Higher literacy fosters stronger civic participation.',
+            collocations: ['civic engagement', 'civic returns'],
           },
         ],
       },

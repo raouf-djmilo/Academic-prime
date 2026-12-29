@@ -13,8 +13,10 @@ import {
   evaluateNudgeEligibility,
   filterCoursesSnapshot,
   formatCourseStartParam,
+  isAdminUser,
   isMessageNotModifiedError,
   parseCourseQuizCallback,
+  parseSubmissionModerationCallback,
 } from './courseEngine.js';
 import {
   KV_BOT_UNREACHABLE_KEY,
@@ -22,6 +24,7 @@ import {
   KV_NUDGE_PREFS_KEY,
   kvGetObj,
   recordCourseNudgeSent,
+  resolveCourseAdminTgId,
   safeSendCourseBotMessage,
   setCourseNudgeMuted,
 } from './courseNotify.js';
@@ -30,6 +33,7 @@ import {
   courseEnrollments,
   courseLessons,
   courseProgress,
+  courseSubmissions,
   courses,
   economyLedger,
   ticketWallets,
@@ -619,4 +623,92 @@ export async function runSendCourseNudgesTask({
     failed,
     skipped,
   };
+}
+
+/**
+ * Admin-only bot moderation for creator course submissions (cs:ok:<id> / cs:no:<id>).
+ * Strictly verifies callbackQuery.from.id === ADMIN_TG_ID (fails closed if unset).
+ * Never auto-publishes into `courses` — marks pending -> approved | rejected for curation.
+ */
+export async function handleCourseSubmissionModeration(callbackQuery, ctx = {}) {
+  const parsed = parseSubmissionModerationCallback(callbackQuery?.data);
+  if (!parsed) return;
+  const adminTgId = await resolveCourseAdminTgId(ctx);
+  if (!isAdminUser(callbackQuery?.from?.id, adminTgId)) {
+    try {
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: 'Admin only.',
+        show_alert: true,
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  const chatId = callbackQuery.message?.chat?.id ?? callbackQuery.from.id;
+  const messageId = callbackQuery.message?.message_id ?? 0;
+  const nowMs = Date.now();
+  const nextStatus = parsed.action === 'approve' ? 'approved' : 'rejected';
+
+  const row = await db
+    .select()
+    .from(courseSubmissions)
+    .where(eq(courseSubmissions.submissionId, parsed.submissionId))
+    .get();
+  if (!row) {
+    try {
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: 'Submission not found.',
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  await db
+    .update(courseSubmissions)
+    .set({
+      status: nextStatus,
+      reviewedBy: Number(callbackQuery.from.id),
+      reviewedAt: nowMs,
+    })
+    .where(eq(courseSubmissions.submissionId, parsed.submissionId))
+    .run();
+
+  try {
+    await api.answerCallbackQuery({
+      callback_query_id: callbackQuery.id,
+      text: `Marked as ${nextStatus}.`,
+    });
+  } catch {
+    // ignore
+  }
+
+  if (messageId) {
+    try {
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: [
+          `<b>Submission ${nextStatus.toUpperCase()}</b>`,
+          '',
+          `Title: <b>${escapeHtml(row.title)}</b>`,
+          `ID: <code>${escapeHtml(row.submissionId)}</code>`,
+          nextStatus === 'approved'
+            ? 'Publish curated JSON anytime via tasks/upsertCourse.'
+            : 'Proposal closed without publishing.',
+        ].join('\n'),
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [] },
+      });
+    } catch (err) {
+      if (!isMessageNotModifiedError(err)) {
+        // ignore
+      }
+    }
+  }
 }

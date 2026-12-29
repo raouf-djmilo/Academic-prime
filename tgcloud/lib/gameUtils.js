@@ -37,7 +37,7 @@ export function normalizeVoxMatchConfig(raw = {}) {
     : 'all';
   const customIdea =
     typeof src.customIdea === 'string'
-      ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 80)
+      ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 96)
       : '';
   return { totalRounds, roleMode, paceMode, ladderMode, topicCategory, customIdea };
 }

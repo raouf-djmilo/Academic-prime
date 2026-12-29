@@ -17,6 +17,7 @@ export type VoxPhase =
   | 'MATCH_SUMMARY';
 
 export type VoxTopicCategory =
+  | 'Custom'
   | 'Daily Life'
   | 'Work & Career'
   | 'Education & Study'

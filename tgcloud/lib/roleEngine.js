@@ -298,6 +298,7 @@ export function buildMatchManifest({
   paceMode = 'classic',
   ladderMode = 'standard',
   customIdea = '',
+  customTopics = null,
   topicIds = VOX_TOPIC_IDS,
   avgTheta = null,
   topicCategory = 'all',
@@ -313,17 +314,20 @@ export function buildMatchManifest({
       : DEFAULT_RANDOM_STRATEGY;
   const cleanLadder = ladderMode === 'relaxed' || ladderMode === 'pro' ? ladderMode : 'standard';
   const normalizedDomain = normalizeTopicDomain(topicCategory);
-  const cleanCustomIdea = typeof customIdea === 'string' ? customIdea.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
+  const cleanCustomIdea = typeof customIdea === 'string' ? customIdea.trim().replace(/\s+/g, ' ').slice(0, 96) : '';
+  const hasCustomTopics = Array.isArray(customTopics) && customTopics.length > 0;
   const timing = getPaceTimingSpec(paceMode);
-  const selectedTopics = pickFlowZoneTopics({
-    seed: cleanSeed,
-    count: n,
-    avgTheta,
-    category: normalizedDomain,
-    ladderMode: cleanLadder,
-    recentTopicIds,
-    customTopicIds: topicIds,
-  });
+  const selectedTopics = hasCustomTopics
+    ? customTopics.slice(0, n).map((ct) => String(ct.id || ''))
+    : pickFlowZoneTopics({
+        seed: cleanSeed,
+        count: n,
+        avgTheta,
+        category: normalizedDomain,
+        ladderMode: cleanLadder,
+        recentTopicIds,
+        customTopicIds: topicIds,
+      });
   const roleSeq = generateRoleSequence({
     seed: cleanSeed,
     totalRounds: n,
@@ -342,11 +346,16 @@ export function buildMatchManifest({
     const chEntry = challengeSeq[r - 1] || { challengeId: 'clean_classic', challengeTier: 1, coinMultiplier: 1.0 };
     const askerUserId = safeSeats[roleEntry.askerIdx];
     const answererUserId = safeSeats[1 - roleEntry.askerIdx];
-    const topicId = selectedTopics[(r - 1) % selectedTopics.length];
+    const customNode = hasCustomTopics ? customTopics[(r - 1) % customTopics.length] : null;
+    const topicId = customNode ? String(customNode.id || '') : selectedTopics[(r - 1) % selectedTopics.length];
+    const topicBeta =
+      customNode && Number.isFinite(Number(customNode.beta))
+        ? Number(customNode.beta)
+        : getTopicBeta(topicId);
     schedule.push({
       roundIndex: r,
       topicId,
-      topicBeta: getTopicBeta(topicId),
+      topicBeta,
       challengeId: chEntry.challengeId,
       challengeTier: chEntry.challengeTier,
       coinMultiplier: chEntry.coinMultiplier,
@@ -384,8 +393,9 @@ export function buildMatchManifest({
     randomStrategy: strategy,
     paceMode: paceMode === 'blitz' ? 'blitz' : 'classic',
     ladderMode: cleanLadder,
-    topicCategory: normalizedDomain,
+    topicCategory: hasCustomTopics ? 'Custom' : normalizedDomain,
     customIdea: cleanCustomIdea,
+    ...(hasCustomTopics ? { customTopics: customTopics.slice(0, n) } : {}),
     schedule,
     createdAt,
   };

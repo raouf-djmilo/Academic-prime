@@ -1,7 +1,7 @@
 // Client TypeScript Types & Deterministic Role Engine (Revision 26.2)
 // Mirrors tgcloud/lib/roleEngine.js with full static typing for VoxDuel.
 import type { VoxLadderMode, VoxPaceMode, VoxRoleMode, VoxTotalRounds } from '../../core/types';
-import type { VoxPhase } from './types';
+import type { TopicCard, VoxPhase } from './types';
 
 export type RandomStrategy = 'balanced_bag' | 'guarded_streak' | 'pure';
 
@@ -43,7 +43,9 @@ export interface MatchManifest {
   randomStrategy: RandomStrategy;
   paceMode: VoxPaceMode;
   ladderMode?: VoxLadderMode;
+  topicCategory?: string;
   customIdea?: string;
+  customTopics?: Partial<TopicCard>[];
   schedule: RoundAssignment[];
   createdAt: number;
 }

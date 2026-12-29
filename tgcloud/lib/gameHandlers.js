@@ -54,11 +54,17 @@ import {
   normalizeRoomTier,
 } from './ticketEconomy.js';
 import {
+  buildDeterministicCustomPack,
+  sanitizeCustomIdea,
+  stampEphemeralRoomNodes,
+} from './customIdeaPack.js';
+import {
   checkAndRecordGuestFreeJoin,
   debitHostTicketForMatchStart,
   ensureTicketWalletRow,
   mintSoloAuditPass,
   refundHostTicketIfZeroRounds,
+  resolveAuditSigningSecret,
 } from './ticketWallet.js';
 import {
   gameInvites,
@@ -1701,6 +1707,141 @@ function generateCryptoSeed() {
   return Math.floor(Math.random() * 2147483640) + 1;
 }
 
+const DEFAULT_VOX_AUDIT_BASE_URL = 'https://premium-academic-vox-audit.a7flowdzd.workers.dev';
+const CUSTOM_PACK_COOLDOWN_SEC = 10;
+const CUSTOM_PACK_DAILY_CAP = 20;
+
+function formatCustomIdeaRejection(reason) {
+  if (reason === 'unsafe') {
+    return 'Please choose a respectful, classroom-safe debate idea.';
+  }
+  if (reason === 'gibberish') {
+    return 'Please write a clear English debate idea (3-12 words).';
+  }
+  return 'Write at least 3 words to build a multi-round debate.';
+}
+
+async function resolveCustomTopicsForStart({
+  ctx,
+  userId,
+  roomCode,
+  idea,
+  ladder,
+  domainHint,
+  totalRounds,
+  now,
+}) {
+  const sanitized = sanitizeCustomIdea(idea);
+  if (!sanitized.ok) {
+    return {
+      ok: false,
+      errorCode: 'CUSTOM_IDEA_REJECTED',
+      error: formatCustomIdeaRejection(sanitized.reason),
+    };
+  }
+
+  let workerBase = DEFAULT_VOX_AUDIT_BASE_URL;
+  try {
+    const env = (ctx && ctx.env) || (typeof process !== 'undefined' && process.env ? process.env : {});
+    if (env.VOX_AUDIT_URL) {
+      workerBase = String(env.VOX_AUDIT_URL).trim().replace(/\/+$/, '');
+    }
+  } catch {
+    // keep default worker url
+  }
+
+  const secret = await resolveAuditSigningSecret(ctx).catch(() => '');
+  const dayKey = new Date(now).toISOString().slice(0, 10);
+  const cdKey = `cp_cd:${userId}`;
+  const dayCountKey = `cp_day:${userId}:${dayKey}`;
+
+  // Try Worker /custom-pack first (24h Edge Cache -> fast HITs skip cooldown & daily cap!)
+  if (secret && workerBase && typeof fetch === 'function') {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
+    try {
+      const resp = await fetch(`${workerBase}/custom-pack`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Pack-Secret': secret,
+        },
+        body: JSON.stringify({
+          idea: sanitized.text,
+          ladder,
+          domainHint: domainHint && domainHint !== 'all' ? domainHint : undefined,
+          rounds: totalRounds,
+          userId: String(userId),
+        }),
+        signal: controller ? controller.signal : undefined,
+      });
+      if (resp.ok) {
+        const cacheStatus = String(resp.headers?.get?.('X-Custom-Pack-Cache') || '').toUpperCase();
+        const data = await resp.json();
+        if (data && data.ok) {
+          if (data.safe === false) {
+            return {
+              ok: false,
+              errorCode: 'CUSTOM_IDEA_REJECTED',
+              error: formatCustomIdeaRejection(data.reason),
+            };
+          }
+          if (cacheStatus !== 'HIT' && data.source === 'gemini') {
+            await cache.set(cdKey, String(now), { ttl: CUSTOM_PACK_COOLDOWN_SEC }).catch(() => {});
+            const prevDay = Number((await cache.get(dayCountKey).catch(() => 0)) || 0);
+            await cache.set(dayCountKey, String(prevDay + 1), { ttl: 86_400 }).catch(() => {});
+          }
+          if (Array.isArray(data.rounds) && data.rounds.length > 0) {
+            return {
+              ok: true,
+              source: data.source || 'gemini',
+              cacheStatus: cacheStatus || 'MISS',
+              customTopics: stampEphemeralRoomNodes({
+                rounds: data.rounds,
+                roomCode,
+                totalRounds,
+                domainHint,
+                ladder,
+              }),
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to instant local deterministic pack below
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // Zero-deadlock rate-limited fallback on server (never blocks valid Golden match start!)
+  const inCd = await cache.get(cdKey).catch(() => null);
+  const prevDay = Number((await cache.get(dayCountKey).catch(() => 0)) || 0);
+  if (!inCd && prevDay >= CUSTOM_PACK_DAILY_CAP) {
+    // Still serve deterministic local arc so the user isn't trapped; just skip AI calls
+  }
+  const fb = buildDeterministicCustomPack({ idea: sanitized.text, ladder });
+  if (!fb.safe) {
+    return {
+      ok: false,
+      errorCode: 'CUSTOM_IDEA_REJECTED',
+      error: formatCustomIdeaRejection(fb.reason),
+    };
+  }
+  return {
+    ok: true,
+    source: 'fallback',
+    cacheStatus: 'BYPASS',
+    customTopics: stampEphemeralRoomNodes({
+      rounds: fb.rounds,
+      roomCode,
+      totalRounds,
+      domainHint,
+      ladder,
+    }),
+  };
+}
+
 export async function handleStartGameRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
@@ -1778,6 +1919,36 @@ export async function handleStartGameRoom(ctx, payload = {}) {
   const isSoloRun = guests.length === 0 || Boolean(payload.soloMode) || Boolean(cfg.soloOnly);
   const requestedRoomTier = normalizeRoomTier(cfg.roomTier);
   const enforcedCfg = enforceConfigForRoomTier(roomRow.gameId, cfg, requestedRoomTier);
+  const preNormalizedVox = normalizeVoxMatchConfig(enforcedCfg);
+
+  // Resolve & safety-check Custom Debate Idea BEFORE ticket debit (0 zombie topics, 0 lost tickets on reject!)
+  let resolvedCustomTopics = null;
+  if (
+    roomRow.gameId === 'vox-duel' &&
+    !isSoloRun &&
+    requestedRoomTier === 'gold' &&
+    preNormalizedVox.customIdea
+  ) {
+    const packRes = await resolveCustomTopicsForStart({
+      ctx,
+      userId: auth.telegramId,
+      roomCode: code,
+      idea: preNormalizedVox.customIdea,
+      ladder: preNormalizedVox.ladderMode,
+      domainHint: preNormalizedVox.topicCategory,
+      totalRounds: preNormalizedVox.totalRounds,
+      now,
+    });
+    if (!packRes.ok) {
+      return {
+        ok: false,
+        errorCode: packRes.errorCode || 'CUSTOM_IDEA_REJECTED',
+        error: packRes.error || 'Please choose a different custom debate idea.',
+        room: await hydrateRoom(roomRow, now),
+      };
+    }
+    resolvedCustomTopics = packRes.customTopics;
+  }
 
   let effectiveRoomTier = requestedRoomTier;
   let auditPass = null;
@@ -1876,6 +2047,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
           paceMode: normalizedVox.paceMode,
           ladderMode: normalizedVox.ladderMode,
           customIdea: normalizedVox.customIdea,
+          customTopics: resolvedCustomTopics,
           avgTheta,
           topicCategory: normalizedVox.topicCategory,
           recentTopicIds,

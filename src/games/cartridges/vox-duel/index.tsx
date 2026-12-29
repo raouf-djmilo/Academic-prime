@@ -50,7 +50,14 @@ import {
 } from './roleEngine';
 import { getChallengeById, pickChallengeSchedule } from './challengeMatrix';
 import { pushRecentId, readRecentIds } from './challengeEngine';
-import { buildCustomTopicCard, getTopicById, loadTopics300Lazy, pickRoundTopic } from './topicDeck';
+import {
+  buildCustomTopicCard,
+  clearEphemeralTopics,
+  getTopicById,
+  loadTopics300Lazy,
+  pickRoundTopic,
+  registerEphemeralTopics,
+} from './topicDeck';
 import {
   isCapturedAudioValid,
 } from './voiceCapture';
@@ -122,20 +129,27 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     [sdk.room.config?.manifest]
   );
 
+  // Hydrate room-scoped ephemeral custom debate nodes immediately (0 zombie topics in global catalog)
+  const customTopicsKey = matchManifest?.customTopics?.map((c) => c.id).join(',') || '';
+  const lastRegisteredCustomKeyRef = useRef<string>('');
+  if (customTopicsKey !== lastRegisteredCustomKeyRef.current) {
+    lastRegisteredCustomKeyRef.current = customTopicsKey;
+    registerEphemeralTopics(matchManifest?.customTopics);
+  }
+
   const [round, setRound] = useState<number>(1);
   const [phase, setPhase] = useState<VoxPhase>('COIN_FLIP');
   const [topic, setTopic] = useState<TopicCard>(() => {
-    if (matchConfig.customIdea && matchConfig.customIdea.length >= 6) {
-      return buildCustomTopicCard(matchConfig.customIdea, matchConfig.ladderMode || 'standard');
-    }
     const manifestTopicId = getManifestTopicId(
       sdk.room.config?.manifest as MatchManifest | undefined,
       1
     );
-    return (
-      (manifestTopicId && getTopicById(manifestTopicId)) ||
-      pickRoundTopic(sdk.room.seed, 0, matchConfig.topicCategory, matchConfig.ladderMode || 'standard')
-    );
+    const manifestTopic = manifestTopicId ? getTopicById(manifestTopicId) : undefined;
+    if (manifestTopic) return manifestTopic;
+    if (matchConfig.customIdea && matchConfig.customIdea.length >= 6) {
+      return buildCustomTopicCard(matchConfig.customIdea, matchConfig.ladderMode || 'standard');
+    }
+    return pickRoundTopic(sdk.room.seed, 0, matchConfig.topicCategory, matchConfig.ladderMode || 'standard');
   });
   const soloChallengeSchedule = useMemo(
     () =>
@@ -767,10 +781,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     loadTopics300Lazy()
       .then(() => {
         if (cancelled) return;
-        if (matchConfig.customIdea && matchConfig.customIdea.length >= 6) return;
         const mId = getManifestTopicId(matchManifest, roundRef.current);
+        const manifestHit = mId ? getTopicById(mId) : undefined;
+        if (manifestHit) {
+          setTopic(manifestHit);
+          return;
+        }
+        if (matchConfig.customIdea && matchConfig.customIdea.length >= 6) return;
         const hydrated =
-          (mId && getTopicById(mId)) ||
           getTopicById(topic.id) ||
           pickRoundTopic(
             sdk.room.seed,
@@ -818,7 +836,10 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       setIsStartingMic(false);
     };
     sdkRef.current.registerCleanup(releaseMic);
-    return releaseMic;
+    return () => {
+      releaseMic();
+      clearEphemeralTopics();
+    };
   }, []);
 
   const runAskerAudit = useCallback(

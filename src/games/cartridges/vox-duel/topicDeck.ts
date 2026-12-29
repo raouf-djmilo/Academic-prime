@@ -861,8 +861,69 @@ export function pickRoundTopic(
   return deck[idx];
 }
 
+const _ephemeralById = new Map<string, TopicCard>();
+
+/**
+ * Registers ephemeral room-scoped custom debate nodes (id: "cst_<roomCode>_r<idx>").
+ * Strictly isolated from the global 300-topic catalog (zero zombie topics).
+ */
+export function registerEphemeralTopics(nodes?: Array<Partial<TopicCard>> | null): void {
+  _ephemeralById.clear();
+  if (!Array.isArray(nodes)) return;
+  for (const raw of nodes) {
+    if (!raw || typeof raw !== 'object' || !raw.id) continue;
+    const id = String(raw.id);
+    const title = String(raw.title || 'Custom Debate');
+    const angle = String(raw.angle || raw.ideaPrompt || raw.hint || '').trim();
+    const starterCue = String(raw.starterCue || raw.exampleStarter || 'Why do you think this matters?').trim();
+    const categoryLabel = String(raw.category || raw.domain || 'Custom') as TopicCard['category'];
+    const coreFallback = title
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+    const card: TopicCard = {
+      id,
+      domain: (raw.domain || 'Custom') as TopicCard['domain'],
+      category: categoryLabel,
+      ladder: raw.ladder === 'relaxed' || raw.ladder === 'pro' ? raw.ladder : 'standard',
+      title,
+      hint: angle,
+      angle,
+      ideaPrompt: angle,
+      cognitiveTask: raw.cognitiveTask,
+      powerWord: typeof raw.powerWord === 'string' && raw.powerWord ? raw.powerWord : undefined,
+      helperWords:
+        Array.isArray(raw.helperWords) && raw.helperWords.length >= 2
+          ? [String(raw.helperWords[0]), String(raw.helperWords[1])]
+          : undefined,
+      tabooWords: Array.isArray(raw.tabooWords) ? raw.tabooWords.map(String) : undefined,
+      targetWords: Array.isArray(raw.targetWords)
+        ? raw.targetWords.map(String)
+        : Array.isArray(raw.helperWords)
+        ? raw.helperWords.map(String)
+        : undefined,
+      starterCue,
+      exampleStarter: starterCue,
+      cefr: raw.cefr,
+      beta: Number.isFinite(Number(raw.beta)) ? Number(raw.beta) : 0.1,
+      hlrFocus: Array.isArray(raw.hlrFocus) ? raw.hlrFocus : ['question_format'],
+      isCustomIdea: true,
+      conceptGraph: raw.conceptGraph || {
+        core: coreFallback,
+        actions: ['think', 'prefer', 'compare', 'explain'],
+        objects: ['idea', 'people', 'choice', 'impact'],
+      },
+    };
+    _ephemeralById.set(id, card);
+  }
+}
+
+export function clearEphemeralTopics(): void {
+  _ephemeralById.clear();
+}
+
 export function getTopicById(topicId: string): TopicCard | undefined {
-  return _packById.get(topicId) || _baseById.get(topicId);
+  return _ephemeralById.get(topicId) || _packById.get(topicId) || _baseById.get(topicId);
 }
 
 export function pickFirstAskerUserId(seed: number, participantUserIds: string[]): string {

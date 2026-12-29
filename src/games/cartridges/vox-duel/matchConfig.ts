@@ -59,7 +59,7 @@ export function normalizeVoxMatchConfig(
     : 'all';
   const customIdea =
     typeof src.customIdea === 'string'
-      ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 80)
+      ? src.customIdea.trim().replace(/\s+/g, ' ').slice(0, 96)
       : '';
   const updatedAt = Number(src.updatedAt || src.configUpdatedAt || 0);
   return {

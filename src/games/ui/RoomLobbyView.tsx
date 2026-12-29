@@ -4,12 +4,13 @@
 // - Strict Host / Guest Lobby Authority:
 //   * Host edits Match Setup (Rounds / Roles / Pace) & starts the match
 //   * Guest sees live read-only badges w/ 1.2s sky-glow flash on updates & Confirm Ready (Updated Rules)
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Check,
   Clock,
   Flame,
+  History,
   Lock,
   Mic,
   Play,
@@ -19,6 +20,7 @@ import {
   Trophy,
   UserPlus,
   UserX,
+  X,
 } from 'lucide-react';
 import { TicketIcon } from '../../components/icons/TicketIcon';
 import type { RoomTier, TicketWalletSnapshot } from '../../services/ticketClient';
@@ -32,6 +34,14 @@ import {
   formatScheduleSummary,
   normalizeVoxMatchConfig,
 } from '../cartridges/vox-duel/matchConfig';
+import {
+  clearCustomIdeaHistory,
+  countCustomIdeaWords,
+  filterCustomIdeaHistory,
+  readCustomIdeaHistory,
+  removeCustomIdeaHistoryItem,
+  type CustomIdeaHistoryItem,
+} from '../cartridges/vox-duel/customIdeaHistory';
 import { loadTopics300Lazy } from '../cartridges/vox-duel/topicDeck';
 import { resolveVoxAuditBaseUrl } from '../cartridges/vox-duel/auditContract';
 import { normalizeEchoMatchConfig } from '../cartridges/echo-arena/clipBank';
@@ -239,6 +249,22 @@ export function RoomLobbyView({
       : matchConfig.ladderMode === 'relaxed'
         ? 'Relaxed'
         : 'Standard';
+  const customIdeaText = String(matchConfig.customIdea || '');
+  const customIdeaWordCount = countCustomIdeaWords(customIdeaText);
+  const isCustomIdeaActive = customIdeaWordCount >= 3;
+  const [ideaDropdownOpen, setIdeaDropdownOpen] = useState(false);
+  const [ideaHistory, setIdeaHistory] = useState<CustomIdeaHistoryItem[]>(() =>
+    readCustomIdeaHistory()
+  );
+  useEffect(() => {
+    if (ideaDropdownOpen) {
+      setIdeaHistory(readCustomIdeaHistory());
+    }
+  }, [ideaDropdownOpen]);
+  const filteredIdeaHistory = useMemo(
+    () => filterCustomIdeaHistory(ideaHistory, customIdeaText, 5),
+    [ideaHistory, customIdeaText]
+  );
 
   const isMicOff = snapshot.mode === 'muted';
   const hasLinkedAudio = snapshot.peerConnectedCount > 0;
@@ -1129,26 +1155,35 @@ export function RoomLobbyView({
               )}
             </div>
 
-            {/* Topics Domain Row (300 Academic Topics across 10 domains + All — all visible, zero hidden clip) */}
+            {/* Topics Domain Row (300 Academic Topics across 10 domains + All — dimmed when Custom Idea active) */}
             <div
               className={`rounded-2xl px-1.5 py-0.5 space-y-1 transition-all duration-300 ${rowHighlightClass(
                 'topicCategory'
               )}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-slate-600 shrink-0">Topics</span>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-semibold text-slate-600">Topics</span>
+                  {isCustomIdeaActive && (
+                    <span className="h-[18px] px-2 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[9.5px] font-extrabold text-[#0284C7] inline-flex items-center">
+                      Custom active
+                    </span>
+                  )}
+                </div>
                 {isHost ? (
                   <span className="text-[10px] font-medium text-slate-400 num-tabular">
-                    10 domains
+                    {isCustomIdeaActive ? 'Hint only' : '10 domains'}
                   </span>
                 ) : (
                   <span className="h-6 px-2.5 rounded-full bg-slate-50 border border-slate-200 text-[10.5px] font-semibold text-slate-800 inline-flex items-center">
-                    {TOPIC_CATEGORY_OPTIONS.find((c) => c.id === (matchConfig.topicCategory || 'all'))?.label || 'All'}
+                    {isCustomIdeaActive
+                      ? 'Custom'
+                      : TOPIC_CATEGORY_OPTIONS.find((c) => c.id === (matchConfig.topicCategory || 'all'))?.label || 'All'}
                   </span>
                 )}
               </div>
               {isHost && (
-                <div className="flex flex-wrap items-center gap-1">
+                <div className={`flex flex-wrap items-center gap-1 transition-opacity ${isCustomIdeaActive ? 'opacity-50' : 'opacity-100'}`}>
                   {TOPIC_CATEGORY_OPTIONS.map((opt) => {
                     const active = (matchConfig.topicCategory || 'all') === opt.id;
                     return (
@@ -1169,17 +1204,107 @@ export function RoomLobbyView({
               )}
             </div>
 
-            {/* Optional Custom Idea (Golden Ticket feature) */}
+            {/* Optional Custom Idea (Golden Ticket feature w/ upward Recent Ideas Dropdown — zero blur, 0 SQL) */}
             {isHost ? (
               isGoldRoom ? (
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={matchConfig.customIdea || ''}
-                  onChange={(e) => onUpdateConfig?.({ customIdea: e.target.value })}
-                  placeholder="Optional custom debate idea (3-12 words)..."
-                  className="w-full h-9 rounded-2xl border border-slate-200 focus:border-[#0F8B7D] focus:outline-none bg-slate-50 px-3 text-[12px] font-medium text-[#0F172A] placeholder:text-slate-400"
-                />
+                <div className="space-y-1">
+                  <div className="relative">
+                    {ideaDropdownOpen && filteredIdeaHistory.length > 0 && (
+                      <div
+                        role="listbox"
+                        aria-label="Recent custom debate ideas"
+                        className="absolute bottom-full left-0 right-0 mb-1.5 z-30 rounded-2xl bg-white border border-[#E2E8F0] shadow-[0_12px_32px_rgba(15,23,42,0.12)] overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between px-3 py-1.5 bg-[#F8FAFC] border-b border-[#F1F5F9]">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
+                            <History className="w-3 h-3" strokeWidth={2} />
+                            <span>Recent ideas</span>
+                          </span>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setIdeaHistory(clearCustomIdeaHistory());
+                              setIdeaDropdownOpen(false);
+                            }}
+                            className="text-[10px] font-semibold text-[#64748B] hover:text-[#DC2626]"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <div className="max-h-[192px] overflow-y-auto divide-y divide-[#F1F5F9]">
+                          {filteredIdeaHistory.map((item) => (
+                            <div
+                              key={item.norm}
+                              className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#F8FAFC] transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  onUpdateConfig?.({ customIdea: item.text });
+                                  setIdeaDropdownOpen(false);
+                                }}
+                                className="flex-1 min-w-0 text-left flex items-center justify-between gap-2"
+                              >
+                                <span className="text-[11.5px] font-medium text-[#0F172A] truncate">
+                                  {item.text}
+                                </span>
+                                <span className="text-[9.5px] font-semibold text-[#94A3B8] uppercase shrink-0">
+                                  {item.lastLadder}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item.text}`}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  setIdeaHistory(removeCustomIdeaHistoryItem(item.norm));
+                                }}
+                                className="w-5 h-5 rounded-full text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0"
+                              >
+                                <X className="w-3 h-3" strokeWidth={2.2} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      maxLength={96}
+                      value={customIdeaText}
+                      onFocus={() => setIdeaDropdownOpen(true)}
+                      onBlur={() => setIdeaDropdownOpen(false)}
+                      onChange={(e) => {
+                        onUpdateConfig?.({ customIdea: e.target.value });
+                        if (!ideaDropdownOpen) setIdeaDropdownOpen(true);
+                      }}
+                      placeholder="Optional custom debate idea (3-12 words)..."
+                      className={`w-full h-9 rounded-2xl border border-slate-200 focus:border-[#0F8B7D] focus:outline-none bg-slate-50 pl-3 ${
+                        customIdeaText ? 'pr-8' : 'pr-3'
+                      } text-[12px] font-medium text-[#0F172A] placeholder:text-slate-400`}
+                    />
+                    {customIdeaText && (
+                      <button
+                        type="button"
+                        aria-label="Clear custom debate idea"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          onUpdateConfig?.({ customIdea: '' });
+                        }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-600 flex items-center justify-center"
+                      >
+                        <X className="w-3 h-3" strokeWidth={2.4} />
+                      </button>
+                    )}
+                  </div>
+                  {isCustomIdeaActive && (
+                    <p className="text-[10.5px] font-semibold text-[#0284C7] px-1 num-tabular">
+                      {matchConfig.totalRounds} unique {matchConfig.totalRounds === 1 ? 'angle' : 'angles'} · {lobbyLadderTag}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <button
                   type="button"
@@ -1198,16 +1323,23 @@ export function RoomLobbyView({
                   </span>
                 </button>
               )
-            ) : matchConfig.customIdea ? (
-              <p className="rounded-2xl bg-slate-50 border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-700 truncate">
-                Idea: {matchConfig.customIdea}
-              </p>
+            ) : customIdeaText ? (
+              <div className="rounded-2xl bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-1.5 space-y-0.5">
+                <p className="text-[11px] font-bold text-[#0F172A] truncate">
+                  Idea: {customIdeaText}
+                </p>
+                {isCustomIdeaActive && (
+                  <p className="text-[10px] font-semibold text-[#0284C7] num-tabular">
+                    {matchConfig.totalRounds} unique {matchConfig.totalRounds === 1 ? 'angle' : 'angles'} · {lobbyLadderTag}
+                  </p>
+                )}
+              </div>
             ) : null}
 
             {/* 1-Line Live Schedule Summary (never truncates at 375px) */}
             <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] min-w-0">
               <span className="font-semibold text-slate-700 num-tabular whitespace-nowrap shrink-0">
-                {scheduleSummary} · {lobbyLadderTag}
+                {scheduleSummary} · {isCustomIdeaActive ? 'Custom' : lobbyLadderTag}
               </span>
               <span className="font-medium text-slate-500 shrink-0 whitespace-nowrap">{voiceModeLabel}</span>
             </div>

@@ -12,6 +12,7 @@ import { LazyErrorBoundary, LazyLoadingFallback } from '../../components/LazyErr
 import { resolveEffectiveBundleAssets } from '../core/cardThemes';
 import { formatSkillBadgeLabel, getGameManifest } from '../core/registry';
 import { unlockEchoAudioWithChime } from '../cartridges/echo-arena/audioPlayer';
+import { recordCustomIdeaHistory } from '../cartridges/vox-duel/customIdeaHistory';
 import { sendGameInvite } from '../core/inviteClient';
 import {
   buildGameHostSdk,
@@ -861,6 +862,17 @@ export function GameStageShell({
                     });
                     if (res.wallet) onWalletPatched?.(res.wallet);
                     if (res.ok && res.room) {
+                      if (room.gameId === 'vox-duel') {
+                        const startedCfg = res.room.config || {};
+                        const ideaText = String(startedCfg.customIdea || '');
+                        if (ideaText.trim()) {
+                          const lad = startedCfg.ladderMode;
+                          recordCustomIdeaHistory(
+                            ideaText,
+                            lad === 'relaxed' || lad === 'pro' ? lad : 'standard'
+                          );
+                        }
+                      }
                       setSoloPracticeActive(Boolean(soloMode));
                       setRoom(res.room);
                       onRoomUpdatedRef.current(res.room);

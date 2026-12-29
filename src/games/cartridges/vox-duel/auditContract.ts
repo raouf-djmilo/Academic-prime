@@ -971,7 +971,10 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   form.set('topicTitle', req.topic.title);
   const effectiveLadder = req.roomLadder || req.topic.ladder;
   if (effectiveLadder) form.set('roomLadder', effectiveLadder);
-  const topicDomain = String(req.topic.domain || req.topic.category || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
+  const topicDomainRaw = req.topic.isCustomIdea
+    ? String(req.topic.category || req.topic.domain || 'Custom')
+    : String(req.topic.domain || req.topic.category || '');
+  const topicDomain = topicDomainRaw.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
   if (topicDomain) form.set('topicDomain', topicDomain);
   if (req.topic.cefr) form.set('topicCefr', req.topic.cefr);
   const topicAngle = String(req.topic.angle || req.topic.ideaPrompt || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);

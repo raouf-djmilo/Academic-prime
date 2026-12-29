@@ -281,7 +281,6 @@ export function AnswererStageView({
     [challenge, topic]
   );
   const helperChips = useMemo(() => {
-    if (topic.isCustomIdea) return [];
     const list = topic.helperWords || (topic.targetWords ? topic.targetWords.slice(0, 2) : []);
     return list.filter((w): w is string => Boolean(w && w.trim())).slice(0, 2);
   }, [topic]);

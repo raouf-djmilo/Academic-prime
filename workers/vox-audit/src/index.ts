@@ -16,6 +16,13 @@ import {
   runGeminiTurnAudit,
   sanitizePromptField,
 } from './gemini';
+import {
+  buildCustomPackCacheKey,
+  buildDeterministicCustomPack,
+  runGeminiCustomPack,
+  sanitizeCustomIdea,
+  type LadderMode as CustomPackLadder,
+} from './customPack';
 import echoClipsPrivateJson from './echoClipsPrivate.json';
 
 interface PrivateEchoClipRecord {
@@ -52,6 +59,48 @@ import {
 } from './security';
 
 const CACHE_TTL_SEC = 1800; // 30 min exact-retry dedup cache
+const CUSTOM_PACK_CACHE_TTL_SEC = 86_400; // 24h reusable 6-round debate arc cache
+const CUSTOM_PACK_UNSAFE_TTL_SEC = 3600; // 1h reject cache
+const CUSTOM_PACK_COOLDOWN_MS = 10_000;
+const CUSTOM_PACK_DAILY_CAP = 20;
+
+const customPackMissRateMap = new Map<string, { lastMissAt: number; dayKey: string; count: number }>();
+
+function checkCustomPackMissRate(userKey: string, nowMs = Date.now()): { ok: boolean; reason?: string } {
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+  if (customPackMissRateMap.size > 4000) {
+    for (const [k, v] of customPackMissRateMap.entries()) {
+      if (v.dayKey !== dayKey) customPackMissRateMap.delete(k);
+    }
+  }
+  const prev = customPackMissRateMap.get(userKey);
+  if (prev && prev.dayKey === dayKey) {
+    if (nowMs - prev.lastMissAt < CUSTOM_PACK_COOLDOWN_MS) {
+      return { ok: false, reason: 'Please wait a few seconds before creating another custom debate.' };
+    }
+    if (prev.count >= CUSTOM_PACK_DAILY_CAP) {
+      return { ok: false, reason: 'Daily custom debate limit reached (20 new ideas/day).' };
+    }
+    customPackMissRateMap.set(userKey, { lastMissAt: nowMs, dayKey, count: prev.count + 1 });
+    return { ok: true };
+  }
+  customPackMissRateMap.set(userKey, { lastMissAt: nowMs, dayKey, count: 1 });
+  return { ok: true };
+}
+
+async function constantTimeSecretEqual(a: string, b: string): Promise<boolean> {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const va = new Uint8Array(ha);
+  const vb = new Uint8Array(hb);
+  let diff = va.length ^ vb.length;
+  for (let i = 0; i < va.length; i += 1) diff |= va[i] ^ vb[i];
+  return diff === 0;
+}
 
 function jsonWithCors(
   payload: Record<string, unknown>,
@@ -198,6 +247,120 @@ export default {
       return new Response(payload, {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'MISS' },
+      });
+    }
+
+    // Custom Debate Idea Pack (VoxDuel v2.3): 1 Gemini call -> 6 progressive angles, 24h Edge Cache
+    if (request.method === 'POST' && url.pathname === '/custom-pack') {
+      const internalSecret = request.headers.get('X-Internal-Pack-Secret') || '';
+      const initData = request.headers.get('X-Telegram-Init-Data') || '';
+      const signingSecret = resolveAuditSigningSecret(env);
+      let callerKey = '';
+      if (internalSecret && signingSecret && (await constantTimeSecretEqual(internalSecret, signingSecret))) {
+        callerKey = 'srv:tgcloud';
+      } else if (initData && env.TELEGRAM_BOT_TOKEN) {
+        const auth = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+        if (!auth.ok || !auth.userId) {
+          return jsonWithCors({ ok: false, error: 'Unauthorized', reason: auth.reason }, 401, corsHeaders);
+        }
+        callerKey = `uid:${auth.userId}`;
+      } else {
+        return jsonWithCors({ ok: false, error: 'Unauthorized' }, 401, corsHeaders);
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return jsonWithCors({ ok: false, error: 'Invalid JSON body' }, 400, corsHeaders);
+      }
+
+      const rawLadder = String(body.ladder || 'standard').trim().toLowerCase();
+      const ladder: CustomPackLadder =
+        rawLadder === 'relaxed' || rawLadder === 'pro' ? rawLadder : 'standard';
+      const domainHint = sanitizePromptField(body.domainHint || '', 32) || undefined;
+      const sanitized = sanitizeCustomIdea(body.idea);
+
+      if (!sanitized.ok) {
+        const guardOut = buildDeterministicCustomPack({ idea: String(body.idea || ''), ladder, domainHint });
+        return jsonWithCors(guardOut as unknown as Record<string, unknown>, 200, corsHeaders, {
+          'X-Custom-Pack-Cache': 'BYPASS',
+        });
+      }
+
+      const cacheKeyRaw = buildCustomPackCacheKey(ladder, sanitized.norm);
+      const digest = await sha256Hex([cacheKeyRaw]);
+      const cache = caches.default;
+      const cacheReq = new Request(`${url.origin}/__vox_audit_cache_v42_1/custom-pack/${digest}`, { method: 'GET' });
+      const cached = await cache.match(cacheReq);
+      if (cached) {
+        return new Response(await cached.text(), {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'application/json',
+            'X-Custom-Pack-Cache': 'HIT',
+            'X-Audit-Ms': String(Date.now() - startedAt),
+          },
+        });
+      }
+
+      const rateUid = sanitizePromptField(body.userId || '', 24);
+      const missLimit = checkCustomPackMissRate(rateUid ? `uid:${rateUid}` : callerKey);
+      if (!missLimit.ok) {
+        const fb = buildDeterministicCustomPack({ idea: sanitized.text, ladder, domainHint });
+        return jsonWithCors(fb as unknown as Record<string, unknown>, 200, corsHeaders, {
+          'X-Custom-Pack-Cache': 'BYPASS',
+          'X-Custom-Pack-RateLimited': '1',
+        });
+      }
+
+      const out = env.GEMINI_API_KEY
+        ? await runGeminiCustomPack({
+            apiKey: env.GEMINI_API_KEY,
+            model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+            idea: sanitized.text,
+            ladder,
+            domainHint,
+          })
+        : buildDeterministicCustomPack({ idea: sanitized.text, ladder, domainHint });
+
+      const payload = JSON.stringify(out);
+      if (out.source === 'gemini') {
+        const ttl = out.safe ? CUSTOM_PACK_CACHE_TTL_SEC : CUSTOM_PACK_UNSAFE_TTL_SEC;
+        ctx.waitUntil(
+          cache.put(
+            cacheReq,
+            new Response(payload, {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json',
+                'Cache-Control': `public, max-age=${ttl}`,
+              },
+            })
+          )
+        );
+      }
+
+      console.log(
+        JSON.stringify({
+          event: 'custom_pack',
+          caller: rateUid || callerKey,
+          ladder,
+          safe: out.safe,
+          source: out.source,
+          ms: Date.now() - startedAt,
+        })
+      );
+
+      return new Response(payload, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json',
+          'X-Custom-Pack-Cache': 'MISS',
+          'X-Audit-Ms': String(Date.now() - startedAt),
+        },
       });
     }
 

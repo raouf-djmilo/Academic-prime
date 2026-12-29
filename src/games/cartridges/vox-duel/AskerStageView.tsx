@@ -212,13 +212,14 @@ export function AskerStageView({
   );
 
   const resolvedLadder: LadderMode = ladderMode || topic.ladder || 'standard';
-  const domainLabel = topic.isCustomIdea ? 'Custom Idea' : String(topic.domain || topic.category || 'Topic');
+  const domainLabel = topic.isCustomIdea
+    ? String(topic.category || 'Custom Idea')
+    : String(topic.domain || topic.category || 'Topic');
   const angleText = String(topic.angle || topic.ideaPrompt || topic.hint || '').trim();
   const showAngleLine = Boolean(angleText && angleText.toLowerCase() !== topic.title.trim().toLowerCase());
   const starterText = topic.starterCue || topic.exampleStarter || 'How do you think about...';
 
   const cleanClassicHelpers = useMemo(() => {
-    if (topic.isCustomIdea) return [];
     const list = topic.helperWords || (topic.targetWords ? topic.targetWords.slice(0, 2) : []);
     return list.filter((w): w is string => Boolean(w && w.trim())).slice(0, 2);
   }, [topic]);

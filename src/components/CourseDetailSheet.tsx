@@ -10,8 +10,10 @@ import {
   Clock,
   ExternalLink,
   Lock,
+  Mic,
   Play,
   Sparkles,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { SrsCard } from '../types/ielts';
@@ -21,6 +23,7 @@ import {
   enrollFreeCourse,
   fetchCourseDetail,
   fetchCourseLesson,
+  getSafeAudioUrl,
   getVideoEmbedInfo,
   openSafeVideoUrl,
   purchaseCourseWithCoins,
@@ -77,6 +80,7 @@ export function CourseDetailSheet({
   const [notice, setNotice] = useState<{ text: string; tone: 'teal' | 'amber' } | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [videoActivated, setVideoActivated] = useState(false);
+  const [audioActivated, setAudioActivated] = useState(false);
   const [didAutoOpen, setDidAutoOpen] = useState(false);
 
   const showArabic = getActiveUserPrefs().glossLang !== 'en';
@@ -111,6 +115,7 @@ export function CourseDetailSheet({
     setLessonLoading(true);
     setQuizAnswers({});
     setVideoActivated(false);
+    setAudioActivated(false);
     try {
       const res = await fetchCourseLesson(courseId, lessonId, isPro, lessonVersion);
       if (res.ok && res.lesson) {
@@ -247,6 +252,7 @@ export function CourseDetailSheet({
   const allQuizAnswered =
     quizQuestions.length === 0 || quizQuestions.every((q) => quizAnswers[q.id] !== undefined);
   const videoEmbed = activeLesson?.videoUrl ? getVideoEmbedInfo(activeLesson.videoUrl) : null;
+  const safeAudioUrl = getSafeAudioUrl(activeLesson?.content?.audioUrl);
   const progressPct =
     course && course.lessonCount > 0
       ? Math.round((course.completedLessons / course.lessonCount) * 100)
@@ -388,7 +394,45 @@ export function CourseDetailSheet({
                 </div>
               )}
 
-              {/* Content Blocks */}
+              {/* Optional Click-to-Load Lesson Audio (0 bytes fetched until user taps) */}
+              {safeAudioUrl && (
+                <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
+                  {audioActivated ? (
+                    <audio
+                      controls
+                      preload="none"
+                      src={safeAudioUrl}
+                      className="w-full h-9"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        setAudioActivated(true);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
+                          <Volume2 className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[12px] font-black text-[#0F172A] truncate">
+                            Load Lesson Audio
+                          </p>
+                          <p className="text-[10.5px] font-medium text-slate-500 truncate">
+                            Tap to load on demand (saves mobile data)
+                          </p>
+                        </div>
+                      </div>
+                      <Play className="w-4 h-4 text-[#0284C7] shrink-0" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Content Blocks (backward compatible + hook / rule / contrast / speaking_prompt) */}
               <div className="space-y-2.5">
                 {(activeLesson.content?.blocks || []).map((block, idx) => {
                   if (block.kind === 'heading') {
@@ -398,7 +442,85 @@ export function CourseDetailSheet({
                       </h3>
                     );
                   }
-                  if (block.kind === 'example') {
+                  if (block.kind === 'hook') {
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-2xl bg-sky-50/75 border border-sky-200 border-l-4 border-l-[#0284C7] px-3.5 py-2.5 space-y-1"
+                      >
+                        {block.label && (
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#0284C7]">
+                            {block.label}
+                          </p>
+                        )}
+                        <p className="text-[12.5px] font-bold text-slate-800 leading-relaxed">
+                          {block.text}
+                        </p>
+                      </div>
+                    );
+                  }
+                  if (block.kind === 'rule') {
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-2xl bg-slate-100/80 border border-slate-300 px-3.5 py-2.5 space-y-1"
+                      >
+                        <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                          {block.label || 'Key Rule'}
+                        </p>
+                        <p className="text-[12.5px] font-bold text-[#0F172A] leading-relaxed">
+                          {block.text}
+                        </p>
+                      </div>
+                    );
+                  }
+                  if (block.kind === 'contrast' && block.weak && block.strong) {
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-2xl bg-white border border-slate-200 p-3 space-y-2"
+                      >
+                        {block.label && (
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                            {block.label}
+                          </p>
+                        )}
+                        <div className="rounded-xl bg-rose-50/80 border border-rose-200 px-2.5 py-2">
+                          <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-rose-700">
+                            Weak (Band 5)
+                          </p>
+                          <p className="text-[12px] font-semibold text-rose-950 leading-snug mt-0.5">
+                            {block.weak}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-emerald-50/80 border border-emerald-200 px-2.5 py-2">
+                          <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700">
+                            Strong (Band 8)
+                          </p>
+                          <p className="text-[12px] font-semibold text-emerald-950 leading-snug mt-0.5">
+                            {block.strong}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (block.kind === 'speaking_prompt') {
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-2xl bg-amber-50/75 border border-amber-200 px-3.5 py-3 space-y-1"
+                      >
+                        <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>{block.label || 'Speaking Prompt'}</span>
+                        </div>
+                        <p className="text-[12.5px] font-bold text-amber-950 leading-relaxed">
+                          {block.text}
+                        </p>
+                      </div>
+                    );
+                  }
+                  if (block.kind === 'example' || block.kind === 'contrast') {
                     return (
                       <div
                         key={idx}

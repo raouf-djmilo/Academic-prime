@@ -14,6 +14,7 @@ import {
 import type { SrsCard, UnitModule } from '../types/ielts';
 import { haptics } from '../services/tgServerless';
 import {
+  buildClientCourseRecommendations,
   fetchCoursesCatalog,
   type CourseCoverTone,
   type CourseSummary,
@@ -190,6 +191,11 @@ export function CoursesHub({
     [courses]
   );
 
+  const recommendations = useMemo(
+    () => buildClientCourseRecommendations(courses, 3),
+    [courses]
+  );
+
   const filteredCourses = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
     return courses.filter((c) => {
@@ -333,6 +339,55 @@ export function CoursesHub({
               );
             })}
           </div>
+
+          {/* Horizontal Deterministic Recommendations Strip (Zero AI, shown on clean Explore) */}
+          {!loading && !catalogError && !deferredQuery.trim() && filter === 'all' && recommendations.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 px-0.5">
+                Recommended for you
+              </p>
+              <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {recommendations.map(({ course, reason }) => {
+                  const badge =
+                    reason === 'continue'
+                      ? { label: 'Continue', cls: 'bg-sky-50 border-sky-200 text-[#0284C7]' }
+                      : reason === 'free_pro'
+                      ? {
+                          label: course.accessType === 'free' ? 'Free Start' : 'PRO Free',
+                          cls: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+                        }
+                      : { label: 'Discover', cls: 'bg-amber-50 border-amber-200 text-amber-700' };
+                  return (
+                    <button
+                      key={`rec-${course.courseId}`}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap('light');
+                        setSelected({
+                          courseId: course.courseId,
+                          lessonId: reason === 'continue' ? course.nextLessonId : null,
+                        });
+                      }}
+                      className="w-[196px] shrink-0 text-left tactile-25d tactile-25d-interactive rounded-2xl bg-white p-2.5 flex flex-col justify-between gap-1.5"
+                      style={{ ['--lip-color' as string]: '#CBD5E1' }}
+                    >
+                      <span
+                        className={`self-start px-1.5 py-0.5 rounded-full border text-[9px] font-extrabold leading-none ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <p className="text-[12px] font-black text-[#0F172A] leading-snug line-clamp-2">
+                        {course.title}
+                      </p>
+                      <span className="text-[10px] font-bold text-slate-500 num-tabular">
+                        {course.lessonCount} lessons · {course.vocabCount}w
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Catalog Cards */}
           {loading ? (

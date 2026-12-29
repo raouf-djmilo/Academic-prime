@@ -62,6 +62,8 @@ import {
   CALLBACK_DATA_MAX_BYTES,
   COURSE_NUDGE_MIN_IDLE_MS,
   COURSE_PRO_SIGNATURE_DISCOUNT_PCT,
+  INLINE_CACHE_TIME_SEC,
+  INLINE_MAX_RESULTS,
   MAX_LESSON_CONTENT_BYTES,
   MAX_LESSON_VOCAB_COUNT,
   SEED_COURSES,
@@ -69,6 +71,7 @@ import {
   buildCatalogSnapshotMeta,
   buildCourseFilterCallback,
   buildCourseQuizCallback,
+  buildCourseRecommendations,
   buildCourseSku,
   buildVideoEmbedInfo,
   bumpConversionCounterMap,
@@ -87,7 +90,10 @@ import {
   parseCourseIdFromSku,
   parseCourseQuizCallback,
   parseCourseStartParam,
+  sanitizeAudioUrl,
+  sanitizeLessonContent,
   sanitizeVideoUrl,
+  searchCatalogSnapshotForInline,
 } from '../tgcloud/lib/courseEngine.js';
 import {
   MAX_LESSON_CACHE_ENTRIES,
@@ -1193,6 +1199,83 @@ async function main() {
   assert.equal(courseNotifyJs.includes("courses:nudge_prefs"), true);
 
   console.log('ALL v43.2 BOT INTEGRATION, DEEP LINKS, CALLBACK SAFETY, QUIZ XP & NUDGE TESTS PASSED!');
+
+  // 19. v43.3 Inline Mode (KV + 300s Cache), Deterministic Recs, Rich Lesson Blocks & Click-to-Load Audio
+  assert.equal(INLINE_CACHE_TIME_SEC, 300);
+  assert.equal(INLINE_MAX_RESULTS, 8);
+  const inlinePool = Array.from({ length: 12 }, (_, i) => ({
+    courseId: `c${i + 1}`,
+    slug: `course-${i + 1}`,
+    title: i === 2 ? 'IELTS Speaking Mastery' : `Academic Course ${i + 1}`,
+    searchKey: i === 2 ? 'ielts speaking mastery fluency b2' : `academic course ${i + 1} writing b2`,
+    sortOrder: i + 1,
+  }));
+  assert.equal(searchCatalogSnapshotForInline(inlinePool, '').length, 8, 'Empty inline query returns max 8 items');
+  const hitSpeaking = searchCatalogSnapshotForInline(inlinePool, 'speaking fluency');
+  assert.equal(hitSpeaking.length, 1);
+  assert.equal(hitSpeaking[0].courseId, 'c3');
+  assert.deepEqual(searchCatalogSnapshotForInline(inlinePool, 'nonexistent_xyz'), []);
+
+  const inlineHandlerJs = fs.readFileSync('tgcloud/handlers/inline_query.js', 'utf8');
+  assert.equal(inlineHandlerJs.includes('buildRoomInlineCard'), true, 'Preserves room inline card');
+  assert.equal(inlineHandlerJs.includes('buildFriendInlineCard'), true, 'Preserves friend inline card');
+  assert.equal(inlineHandlerJs.includes('INLINE_CACHE_TIME_SEC'), true, 'Uses 300s shared cache for course inline results');
+  assert.equal(inlineHandlerJs.includes('courses:catalog_json'), true, 'Reads KV snapshot directly');
+
+  // Deterministic recommendations (zero AI, zero dupes, max 3)
+  const recs = buildCourseRecommendations([
+    { courseId: 'c_prog', owned: true, lessonCount: 4, completedLessons: 2, accessType: 'standard', pricing: { unlockedByPro: false } },
+    { courseId: 'c_free', owned: false, lessonCount: 3, completedLessons: 0, accessType: 'free', pricing: { unlockedByPro: false } },
+    { courseId: 'c_coins', owned: false, lessonCount: 3, completedLessons: 0, accessType: 'coins', pricing: { unlockedByPro: false } },
+    { courseId: 'c_done', owned: true, lessonCount: 3, completedLessons: 3, accessType: 'free', pricing: { unlockedByPro: false } },
+  ]);
+  assert.equal(recs.length, 3);
+  assert.deepEqual(
+    recs.map((r) => [r.course.courseId, r.reason]),
+    [
+      ['c_prog', 'continue'],
+      ['c_free', 'free_pro'],
+      ['c_coins', 'discover'],
+    ]
+  );
+  assert.equal(new Set(recs.map((r) => r.course.courseId)).size, 3, 'No duplicate recommendations');
+
+  // Rich structured blocks + backward compat + audioUrl sanitization
+  const richContent = sanitizeLessonContent({
+    audioUrl: 'https://demo-bucket.r2.dev/courses/v1/l1.mp3',
+    blocks: [
+      { kind: 'hook', label: 'Hook', text: '<b>Stop</b> repeating the prompt.' },
+      { kind: 'rule', text: 'Always state your stance upfront.' },
+      { kind: 'contrast', label: 'Band 5 vs Band 8', weak: '<i>Big problem</i>', strong: 'Severe structural challenge' },
+      { kind: 'speaking_prompt', text: 'Describe a turning point for 2 minutes.' },
+      { kind: 'paragraph', text: 'Legacy block stays compatible.' },
+    ],
+    quiz: [],
+  });
+  assert.equal(richContent.blocks.length, 5);
+  assert.equal(richContent.blocks[0].text, 'Stop repeating the prompt.');
+  assert.equal(richContent.blocks[2].weak, 'Big problem');
+  assert.equal(richContent.blocks[2].strong, 'Severe structural challenge');
+  assert.equal(richContent.audioUrl, 'https://demo-bucket.r2.dev/courses/v1/l1.mp3');
+
+  assert.equal(sanitizeAudioUrl('https://premium-academic.r2.dev/courses/v1/a.mp3').startsWith('https://'), true);
+  assert.equal(sanitizeAudioUrl('https://voice.workers.dev/clip.opus').startsWith('https://'), true);
+  assert.equal(sanitizeAudioUrl('https://evil.example/a.mp3'), '');
+  assert.equal(sanitizeAudioUrl('http://premium-academic.r2.dev/a.mp3'), '');
+  assert.equal(sanitizeAudioUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeAudioUrl('https://user:pass@premium-academic.r2.dev/a.mp3'), '');
+
+  const rejectedAudioContent = sanitizeLessonContent({
+    audioUrl: 'https://evil.example/hack.mp3',
+    blocks: [{ kind: 'paragraph', text: 'Hi' }],
+  });
+  assert.equal('audioUrl' in rejectedAudioContent, false, 'Untrusted audioUrl stripped from lesson content');
+
+  const sheetAudioCheck = fs.readFileSync('src/components/CourseDetailSheet.tsx', 'utf8');
+  assert.equal(sheetAudioCheck.includes('audioActivated ?'), true, 'Audio element mounts strictly on click');
+  assert.equal(sheetAudioCheck.includes('preload="none"'), true, 'Audio uses preload=none');
+
+  console.log('ALL v43.3 INLINE MODE, RECS, RICH BLOCKS & CLICK-TO-LOAD AUDIO TESTS PASSED!');
 }
 
 main().catch((err) => {

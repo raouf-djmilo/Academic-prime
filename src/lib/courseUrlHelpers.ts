@@ -116,3 +116,33 @@ export function buildCourseVideoEmbedInfo(rawUrl: string): {
   }
   return { provider: 'link', hostLabel, safeUrl, embedUrl: '' };
 }
+
+const TRUSTED_AUDIO_EXACT_HOSTS = new Set([
+  'cdn.premiumacademic.app',
+  'assets.premiumacademic.app',
+  'storage.googleapis.com',
+]);
+
+export function sanitizeCourseAudioUrl(raw: string): string {
+  const str = String(raw ?? '').trim().slice(0, 320);
+  if (!str) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(str);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'https:') return '';
+  if (parsed.username || parsed.password) return '';
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !TRUSTED_AUDIO_EXACT_HOSTS.has(host) &&
+    !host.endsWith('.r2.dev') &&
+    !host.endsWith('.cloudflarestorage.com') &&
+    !host.endsWith('.workers.dev') &&
+    !host.endsWith('.tgcloud.ai')
+  ) {
+    return '';
+  }
+  return parsed.toString();
+}

@@ -14,6 +14,112 @@ export const COURSE_NUDGE_MIN_IDLE_MS = 48 * 60 * 60 * 1000; // 48 hours
 export const COURSE_NUDGE_WEEKLY_CAP = 2;
 export const COURSE_NUDGE_BATCH_SIZE = 25;
 export const COURSE_NUDGE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+export const INLINE_CACHE_TIME_SEC = 300;
+export const INLINE_MAX_RESULTS = 8;
+
+const TRUSTED_AUDIO_EXACT_HOSTS = new Set([
+  'cdn.premiumacademic.app',
+  'assets.premiumacademic.app',
+  'storage.googleapis.com',
+]);
+
+export function sanitizeAudioUrl(raw) {
+  const str = String(raw ?? '').trim().slice(0, 320);
+  if (!str) return '';
+  let parsed;
+  try {
+    parsed = new URL(str);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'https:') return '';
+  if (parsed.username || parsed.password) return '';
+  const host = parsed.hostname.toLowerCase();
+  const allowedHost =
+    TRUSTED_AUDIO_EXACT_HOSTS.has(host) ||
+    host.endsWith('.r2.dev') ||
+    host.endsWith('.cloudflarestorage.com') ||
+    host.endsWith('.workers.dev') ||
+    host.endsWith('.tgcloud.ai');
+  if (!allowedHost) return '';
+  return parsed.toString();
+}
+
+export function searchCatalogSnapshotForInline(items = [], query = '', limit = INLINE_MAX_RESULTS) {
+  const max = Math.max(1, Math.min(10, Math.round(Number(limit || INLINE_MAX_RESULTS))));
+  const rawQ = String(query || '').trim().toLowerCase();
+  const list = Array.isArray(items) ? items.filter((i) => i && i.courseId && i.title) : [];
+  if (!rawQ) {
+    return list
+      .slice()
+      .sort((a, b) => Number(a.sortOrder || 100) - Number(b.sortOrder || 100))
+      .slice(0, max);
+  }
+  const tokens = rawQ.split(/\s+/).filter(Boolean);
+  const scored = [];
+  for (const item of list) {
+    const titleLower = String(item.title || '').toLowerCase();
+    const haystack = String(
+      item.searchKey ||
+        `${item.title || ''} ${item.subtitle || ''} ${item.category || ''} ${item.level || ''} ${(item.tags || []).join(' ')}`
+    ).toLowerCase();
+    if (!tokens.every((t) => haystack.includes(t))) continue;
+    let rank = 0;
+    if (titleLower.startsWith(rawQ)) rank += 30;
+    else if (titleLower.includes(rawQ)) rank += 15;
+    scored.push({ item, rank });
+  }
+  return scored
+    .sort((a, b) => b.rank - a.rank || Number(a.item.sortOrder || 100) - Number(b.item.sortOrder || 100))
+    .slice(0, max)
+    .map((s) => s.item);
+}
+
+/**
+ * Pure deterministic recommender (Zero AI cost, Zero extra SQL):
+ * (a) Most progressed incomplete owned course ("continue")
+ * (b) Unstarted free or PRO-included course ("free_pro")
+ * (c) Unowned coins / signature / paid course for discovery ("discover")
+ */
+export function buildCourseRecommendations(courses = [], limit = 3) {
+  const list = Array.isArray(courses) ? courses.filter((c) => c && c.courseId) : [];
+  const used = new Set();
+  const out = [];
+
+  const pushPick = (course, reason) => {
+    if (!course || used.has(course.courseId) || out.length >= limit) return;
+    used.add(course.courseId);
+    out.push({ course, reason });
+  };
+
+  // (a) Continue incomplete owned course (preferring in-progress > 0 completed)
+  const continueCandidates = list
+    .filter((c) => c.owned && Number(c.lessonCount || 0) > 0 && Number(c.completedLessons || 0) < Number(c.lessonCount || 0))
+    .sort((a, b) => Number(b.completedLessons || 0) - Number(a.completedLessons || 0));
+  if (continueCandidates[0]) pushPick(continueCandidates[0], 'continue');
+
+  // (b) Unstarted Free or PRO-included course
+  const freeOrPro = list.find(
+    (c) =>
+      !used.has(c.courseId) &&
+      Number(c.completedLessons || 0) === 0 &&
+      (c.accessType === 'free' || c.accessSource === 'pro' || Boolean(c.pricing?.unlockedByPro))
+  );
+  if (freeOrPro) pushPick(freeOrPro, 'free_pro');
+
+  // (c) Unowned Coins or Signature (fallback any unowned paid)
+  const discover =
+    list.find(
+      (c) =>
+        !used.has(c.courseId) &&
+        !c.owned &&
+        (c.accessType === 'coins' || c.accessType === 'signature')
+    ) ||
+    list.find((c) => !used.has(c.courseId) && !c.owned && c.accessType === 'standard');
+  if (discover) pushPick(discover, 'discover');
+
+  return out;
+}
 
 export function assertValidCallbackData(data) {
   const s = String(data ?? '');
@@ -534,15 +640,36 @@ export function dedupeVocabEntries(entries = [], existingWordsLowerSet = new Set
 
 export function sanitizeLessonContent(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const allowedKinds = [
+    'heading',
+    'paragraph',
+    'example',
+    'tip',
+    'hook',
+    'rule',
+    'contrast',
+    'speaking_prompt',
+  ];
   const blocks = Array.isArray(src.blocks)
     ? src.blocks
         .map((b) => {
           if (!b || typeof b !== 'object') return null;
-          const kind = ['heading', 'paragraph', 'example', 'tip'].includes(String(b.kind || ''))
+          const kind = allowedKinds.includes(String(b.kind || ''))
             ? String(b.kind)
             : 'paragraph';
           const text = stripHtmlTags(b.text || '', 1200);
           const label = stripHtmlTags(b.label || '', 60);
+          const weak = kind === 'contrast' ? stripHtmlTags(b.weak || '', 400) : '';
+          const strong = kind === 'contrast' ? stripHtmlTags(b.strong || '', 400) : '';
+          if (kind === 'contrast' && weak && strong) {
+            return {
+              kind,
+              ...(label ? { label } : {}),
+              weak,
+              strong,
+              text: text || `${weak} -> ${strong}`,
+            };
+          }
           if (!text) return null;
           return label ? { kind, label, text } : { kind, text };
         })
@@ -574,7 +701,8 @@ export function sanitizeLessonContent(raw) {
         .slice(0, 10)
     : [];
 
-  return { blocks, quiz };
+  const audioUrl = sanitizeAudioUrl(src.audioUrl || '');
+  return audioUrl ? { blocks, quiz, audioUrl } : { blocks, quiz };
 }
 
 export function normalizeCoursePayload(raw, nowMs = Date.now()) {

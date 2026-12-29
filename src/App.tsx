@@ -84,10 +84,18 @@ import {
 } from './games/core/inviteClient';
 import type { FriendRequestItem, GameInvite, GameRoomRecord } from './games/core/types';
 import { isTelegramServerlessLive } from './services/tgServerless';
-import { InviteGlassModal } from './games/ui/InviteGlassModal';
-import { StreakSheet } from './components/StreakSheet';
-import { EarnTicketsSheet } from './components/EarnTicketsSheet';
-import { TicketShopSheet } from './components/TicketShopSheet';
+const InviteGlassModal = lazy(() =>
+  import('./games/ui/InviteGlassModal').then((m) => ({ default: m.InviteGlassModal }))
+);
+const StreakSheet = lazy(() =>
+  import('./components/StreakSheet').then((m) => ({ default: m.StreakSheet }))
+);
+const EarnTicketsSheet = lazy(() =>
+  import('./components/EarnTicketsSheet').then((m) => ({ default: m.EarnTicketsSheet }))
+);
+const TicketShopSheet = lazy(() =>
+  import('./components/TicketShopSheet').then((m) => ({ default: m.TicketShopSheet }))
+);
 import type { ShopSection } from './components/ShopView';
 import {
   fetchTicketWallet,
@@ -962,110 +970,124 @@ export default function App() {
         />
       )}
 
-      <InviteGlassModal
-        invite={incomingInvite}
-        friendRequest={incomingFriendReq}
-        busy={inviteBusy}
-        onDecline={async (inv) => {
-          setIncomingInvite(null);
-          await respondToInvite({ inviteId: inv.inviteId, action: 'decline' });
-        }}
-        onAccept={async (inv) => {
-          setInviteBusy(true);
-          try {
-            const res = await respondToInvite({ inviteId: inv.inviteId, action: 'accept' });
-            setIncomingInvite(null);
-            if (res.ok) {
-              if (res.room) {
-                setPendingAcceptedRoom(res.room);
-              } else {
-                setPendingRoomCode(inv.roomCode);
+      {(incomingInvite || incomingFriendReq) && (
+        <Suspense fallback={null}>
+          <InviteGlassModal
+            invite={incomingInvite}
+            friendRequest={incomingFriendReq}
+            busy={inviteBusy}
+            onDecline={async (inv) => {
+              setIncomingInvite(null);
+              await respondToInvite({ inviteId: inv.inviteId, action: 'decline' });
+            }}
+            onAccept={async (inv) => {
+              setInviteBusy(true);
+              try {
+                const res = await respondToInvite({ inviteId: inv.inviteId, action: 'accept' });
+                setIncomingInvite(null);
+                if (res.ok) {
+                  if (res.room) {
+                    setPendingAcceptedRoom(res.room);
+                  } else {
+                    setPendingRoomCode(inv.roomCode);
+                  }
+                  setActiveTab('games');
+                }
+              } finally {
+                setInviteBusy(false);
               }
-              setActiveTab('games');
-            }
-          } finally {
-            setInviteBusy(false);
-          }
-        }}
-        onDeclineFriend={async (req) => {
-          dismissedFriendReqIdsRef.current.add(req.requestId);
-          setIncomingFriendReq(null);
-          await respondToFriendRequest({ requestId: req.requestId, action: 'decline' });
-          setFriendsRefreshNonce((n) => n + 1);
-        }}
-        onAcceptFriend={async (req) => {
-          setInviteBusy(true);
-          try {
-            dismissedFriendReqIdsRef.current.add(req.requestId);
-            const res = await respondToFriendRequest({
-              requestId: req.requestId,
-              action: 'accept',
-            });
-            setIncomingFriendReq(null);
-            if (res.ok) {
+            }}
+            onDeclineFriend={async (req) => {
+              dismissedFriendReqIdsRef.current.add(req.requestId);
+              setIncomingFriendReq(null);
+              await respondToFriendRequest({ requestId: req.requestId, action: 'decline' });
               setFriendsRefreshNonce((n) => n + 1);
-              setOpenFriendsTab(true);
-              setActiveTab('games');
-            }
-          } finally {
-            setInviteBusy(false);
-          }
-        }}
-      />
-
-      {streakOpen && (
-        <StreakSheet
-          open={streakOpen}
-          user={user}
-          flameState={flameState}
-          justIgnited={justIgnited}
-          onClose={() => setStreakOpen(false)}
-          onUpdateSettings={(patch) =>
-            setUser((prev) => ({
-              ...prev,
-              ...patch,
-              timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
-            }))
-          }
-        />
+            }}
+            onAcceptFriend={async (req) => {
+              setInviteBusy(true);
+              try {
+                dismissedFriendReqIdsRef.current.add(req.requestId);
+                const res = await respondToFriendRequest({
+                  requestId: req.requestId,
+                  action: 'accept',
+                });
+                setIncomingFriendReq(null);
+                if (res.ok) {
+                  setFriendsRefreshNonce((n) => n + 1);
+                  setOpenFriendsTab(true);
+                  setActiveTab('games');
+                }
+              } finally {
+                setInviteBusy(false);
+              }
+            }}
+          />
+        </Suspense>
       )}
 
-      <EarnTicketsSheet
-        isOpen={earnTicketsOpen}
-        userId={user.telegramUserId || 'local-learner'}
-        streakDays={user.streakDays}
-        streakFrozen={isStreakProtectedByFreeze(user)}
-        walletState={ticketWalletState}
-        onWalletUpdated={setTicketWalletState}
-        onClose={() => setEarnTicketsOpen(false)}
-      />
+      {streakOpen && (
+        <Suspense fallback={null}>
+          <StreakSheet
+            open={streakOpen}
+            user={user}
+            flameState={flameState}
+            justIgnited={justIgnited}
+            onClose={() => setStreakOpen(false)}
+            onUpdateSettings={(patch) =>
+              setUser((prev) => ({
+                ...prev,
+                ...patch,
+                timezone: patch.timezone || prev.timezone || getBrowserTimeZone(),
+              }))
+            }
+          />
+        </Suspense>
+      )}
 
-      <TicketShopSheet
-        isOpen={ticketShopOpen}
-        userId={user.telegramUserId || 'local-learner'}
-        coins={gameHudStats.coins}
-        streakDays={user.streakDays}
-        streakFreezes={user.streakFreezes}
-        streakFrozen={isStreakProtectedByFreeze(user)}
-        walletState={ticketWalletState}
-        onWalletUpdated={(next) => {
-          setTicketWalletState(next);
-          if (typeof next.streakFreezes === 'number') {
-            setUser((prev) =>
-              prev.streakFreezes === next.streakFreezes
-                ? prev
-                : { ...prev, streakFreezes: next.streakFreezes! }
-            );
-          }
-        }}
-        onCoinsChange={(nextCoins) =>
-          setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
-        }
-        onStreakFreezesChange={(nextFreezes) =>
-          setUser((prev) => ({ ...prev, streakFreezes: nextFreezes }))
-        }
-        onClose={() => setTicketShopOpen(false)}
-      />
+      {earnTicketsOpen && (
+        <Suspense fallback={null}>
+          <EarnTicketsSheet
+            isOpen={earnTicketsOpen}
+            userId={user.telegramUserId || 'local-learner'}
+            streakDays={user.streakDays}
+            streakFrozen={isStreakProtectedByFreeze(user)}
+            walletState={ticketWalletState}
+            onWalletUpdated={setTicketWalletState}
+            onClose={() => setEarnTicketsOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {ticketShopOpen && (
+        <Suspense fallback={null}>
+          <TicketShopSheet
+            isOpen={ticketShopOpen}
+            userId={user.telegramUserId || 'local-learner'}
+            coins={gameHudStats.coins}
+            streakDays={user.streakDays}
+            streakFreezes={user.streakFreezes}
+            streakFrozen={isStreakProtectedByFreeze(user)}
+            walletState={ticketWalletState}
+            onWalletUpdated={(next) => {
+              setTicketWalletState(next);
+              if (typeof next.streakFreezes === 'number') {
+                setUser((prev) =>
+                  prev.streakFreezes === next.streakFreezes
+                    ? prev
+                    : { ...prev, streakFreezes: next.streakFreezes! }
+                );
+              }
+            }}
+            onCoinsChange={(nextCoins) =>
+              setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
+            }
+            onStreakFreezesChange={(nextFreezes) =>
+              setUser((prev) => ({ ...prev, streakFreezes: nextFreezes }))
+            }
+            onClose={() => setTicketShopOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {activeLesson && (() => {
         const order: SkillId[] = ['listening', 'reading', 'writing', 'speaking'];

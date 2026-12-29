@@ -3,6 +3,7 @@
 import {
   buildCourseVideoEmbedInfo,
   getCourseVideoHostLabel,
+  sanitizeCourseAudioUrl,
   sanitizeCourseVideoUrl,
 } from '../lib/courseUrlHelpers';
 import type { SrsCard } from '../types/ielts';
@@ -68,8 +69,18 @@ export interface CourseLessonSyllabusItem {
 }
 
 export interface LessonBlock {
-  kind: 'heading' | 'paragraph' | 'example' | 'tip';
+  kind:
+    | 'heading'
+    | 'paragraph'
+    | 'example'
+    | 'tip'
+    | 'hook'
+    | 'rule'
+    | 'contrast'
+    | 'speaking_prompt';
   label?: string;
+  weak?: string;
+  strong?: string;
   text: string;
 }
 
@@ -103,6 +114,7 @@ export interface CourseLessonDetail {
   content: {
     blocks: LessonBlock[];
     quiz: LessonQuizQuestion[];
+    audioUrl?: string;
   };
   vocab: CourseVocabEntry[];
   completed: boolean;
@@ -253,6 +265,53 @@ function writeCatalogCache(catalogVersion: number, items: CourseSummary[]): void
   } catch {
     // ignore
   }
+}
+
+export interface CourseRecommendationItem {
+  course: CourseSummary;
+  reason: 'continue' | 'free_pro' | 'discover';
+}
+
+export function buildClientCourseRecommendations(
+  courses: CourseSummary[],
+  limit = 3
+): CourseRecommendationItem[] {
+  const used = new Set<string>();
+  const out: CourseRecommendationItem[] = [];
+  const push = (course: CourseSummary | undefined, reason: CourseRecommendationItem['reason']) => {
+    if (!course || used.has(course.courseId) || out.length >= limit) return;
+    used.add(course.courseId);
+    out.push({ course, reason });
+  };
+
+  const cont = courses
+    .filter((c) => c.owned && c.lessonCount > 0 && c.completedLessons < c.lessonCount)
+    .sort((a, b) => b.completedLessons - a.completedLessons)[0];
+  push(cont, 'continue');
+
+  const freePro = courses.find(
+    (c) =>
+      !used.has(c.courseId) &&
+      c.completedLessons === 0 &&
+      (c.accessType === 'free' || c.accessSource === 'pro' || c.pricing.unlockedByPro)
+  );
+  push(freePro, 'free_pro');
+
+  const discover =
+    courses.find(
+      (c) =>
+        !used.has(c.courseId) &&
+        !c.owned &&
+        (c.accessType === 'coins' || c.accessType === 'signature')
+    ) ||
+    courses.find((c) => !used.has(c.courseId) && !c.owned && c.accessType === 'standard');
+  push(discover, 'discover');
+
+  return out;
+}
+
+export function getSafeAudioUrl(url?: string): string {
+  return sanitizeCourseAudioUrl(url || '');
 }
 
 export function getSafeVideoLabel(url: string): string {

@@ -3,6 +3,7 @@
 // transcript exclusion, sha256_8 verification, index size bounds, and progress store throttle/fallback.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   buildOfflineSampleIndex,
@@ -33,6 +34,12 @@ import {
   isSafeGlobalAudioUrl,
   type AudioElementLike,
 } from '../src/services/globalAudioPlayer';
+import {
+  BAND_UPGRADE_REELS,
+  INTERNAL_COURSE_SLUGS,
+  QUICK_QUIZ_REELS,
+  buildAcademicReelsDeck,
+} from '../src/data/academicReelsDeck';
 
 async function main() {
   // 1. HTTPS / SSRF guard checks
@@ -415,7 +422,66 @@ async function main() {
   assert.equal(pStore.getProgress('pod-2')?.positionSec, 42);
   assert.deepEqual(visEvents, [true, false]);
 
-  console.log('ALL v44.0 + v44.1 MEDIA LIBRARY & GLOBAL MINI-PLAYER TESTS PASSED!');
+  // 9. v44.2 Academic Reels deck & single-player guard checks
+  const typedSample = sanitizeMediaIndexPayload(sample)!;
+  const unsafeMediaSample = {
+    ...typedSample,
+    audioEpisodes: [
+      ...typedSample.audioEpisodes,
+      { ...typedSample.audioEpisodes[0], id: 'bad-http-reel', directAudioUrl: 'http://insecure.example.com/bad.mp3' },
+    ],
+    videoItems: [
+      ...typedSample.videoItems,
+      { ...typedSample.videoItems[0], id: 'bad-yt-reel', videoId: 'too-short' },
+    ],
+  };
+  const mixedReels = buildAcademicReelsDeck(unsafeMediaSample, 'mix');
+  assert.ok(mixedReels.length >= 6, 'mixed reels deck must combine curated + media slides');
+  const seenReelIds = new Set<string>();
+  for (let i = 0; i < mixedReels.length; i += 1) {
+    const sl = mixedReels[i];
+    assert.equal(seenReelIds.has(sl.id), false, `duplicate reel id: ${sl.id}`);
+    seenReelIds.add(sl.id);
+    if (i > 0) {
+      assert.notEqual(
+        sl.kind,
+        mixedReels[i - 1].kind,
+        `adjacent reels must not share kind at index ${i}: ${sl.kind}`
+      );
+    }
+    if (sl.kind === 'audio') {
+      assert.equal(sl.isFree, true);
+      assert.equal(sl.isExternal, true);
+      assert.equal(sl.episode.directAudioUrl.startsWith('https://'), true, 'audio reel must be HTTPS');
+    }
+    if (sl.kind === 'video') {
+      assert.equal(sl.isFree, true);
+      assert.equal(sl.isExternal, true);
+      assert.equal(/^[a-zA-Z0-9_-]{11}$/.test(sl.video.videoId), true, 'video reel must have 11-char videoId');
+    }
+  }
+  const slugSet = new Set<string>(INTERNAL_COURSE_SLUGS);
+  const coveredSlugs = new Set<string>();
+  for (const b of BAND_UPGRADE_REELS) {
+    assert.ok(slugSet.has(b.courseSlug), `unknown courseSlug in band reel: ${b.courseSlug}`);
+    assert.ok(b.vocab.word.trim().length > 0 && b.vocab.meaningEn.trim().length > 0);
+    coveredSlugs.add(b.courseSlug);
+  }
+  for (const q of QUICK_QUIZ_REELS) {
+    assert.ok(slugSet.has(q.courseSlug), `unknown courseSlug in quiz reel: ${q.courseSlug}`);
+    assert.ok(q.correctIndex >= 0 && q.correctIndex < q.options.length);
+  }
+  assert.equal(coveredSlugs.size, 4, 'all 4 internal course slugs must be represented in Academic Reels');
+  assert.equal(buildAcademicReelsDeck(typedSample, 'audio').every((s) => s.kind === 'audio'), true);
+  assert.equal(buildAcademicReelsDeck(typedSample, 'video').every((s) => s.kind === 'video'), true);
+  const reelsViewSrc = fs.readFileSync(path.resolve('src/components/AcademicReelsView.tsx'), 'utf8');
+  assert.equal(reelsViewSrc.includes('IntersectionObserver'), true);
+  assert.equal(reelsViewSrc.includes('threshold: [0.65]'), true);
+  assert.equal(reelsViewSrc.includes('setPlayingVideoSlideId((cur) => (cur && cur !== id ? null : cur))'), true);
+  assert.equal(reelsViewSrc.includes('Free · External'), true);
+  assert.equal(reelsViewSrc.includes('requestGlobalAudioPause()'), true);
+
+  console.log('ALL v44.0 + v44.1 + v44.2 MEDIA LIBRARY, MINI-PLAYER & ACADEMIC REELS TESTS PASSED!');
 }
 
 main().catch((err) => {

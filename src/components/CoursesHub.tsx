@@ -1,4 +1,4 @@
-// Courses Hub (v44.0 — Tab 4 with TopHud clearance, lazy MediaLibraryView, CourseDetailSheet & cv-auto cards)
+// Courses Hub (v44.2 — Tab 4 with lazy MediaLibraryView, AcademicReelsView, CourseDetailSheet & cv-auto cards)
 // - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
 import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -40,6 +40,18 @@ const TeachOnAcademicSheet = lazy(() =>
 const MediaLibraryView = lazy(() =>
   import('./MediaLibraryView').then((m) => ({ default: m.MediaLibraryView }))
 );
+const AcademicReelsView = lazy(() =>
+  import('./AcademicReelsView').then((m) => ({ default: m.AcademicReelsView }))
+);
+
+function AcademicReelsSkeleton() {
+  return (
+    <div className="space-y-2.5" aria-label="Loading academic reels">
+      <div className="h-7 w-2/3 rounded-full bg-slate-200 animate-pulse" />
+      <div className="h-[360px] w-full rounded-[28px] bg-white border border-slate-200 animate-pulse" />
+    </div>
+  );
+}
 
 function MediaLibrarySkeleton() {
   return (
@@ -135,7 +147,7 @@ export function CoursesHub({
   onSyncCourseVocab,
 }: CoursesHubProps) {
   const [tab, setTab] = useState<HubTab>('explore');
-  const [exploreSub, setExploreSub] = useState<'courses' | 'media'>('courses');
+  const [exploreSub, setExploreSub] = useState<'courses' | 'media' | 'reels'>('courses');
 
   useEffect(() => {
     if (openFreeMediaNonce > 0) {
@@ -299,6 +311,8 @@ export function CoursesHub({
             <p className="text-[11px] font-medium text-slate-500 mt-1">
               {tab === 'explore' && exploreSub === 'media'
                 ? 'Free external podcasts & playlists'
+                : tab === 'explore' && exploreSub === 'reels'
+                ? 'Vertical Band 5->8 cards, quizzes & clips'
                 : 'Micro-courses synced to Words FSRS'}
             </p>
           )}
@@ -353,16 +367,17 @@ export function CoursesHub({
       {/* ================= TAB 1: EXPLORE ================= */}
       {tab === 'explore' && (
         <div className="space-y-2.5">
-          {/* Lightweight Sub-Switcher keeping the 3-tab glass bar uncluttered on 375px */}
+          {/* Lightweight 3-way Sub-Switcher keeping the 3-tab glass bar uncluttered on 375px */}
           <div
             role="tablist"
             aria-label="Explore content type"
-            className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/70 border border-slate-200/90"
+            className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-200/70 border border-slate-200/90"
           >
             {(
               [
                 { id: 'courses', label: 'Courses' },
                 { id: 'media', label: 'Free Media' },
+                { id: 'reels', label: 'Reels' },
               ] as const
             ).map((sub) => {
               const active = exploreSub === sub.id;
@@ -376,7 +391,7 @@ export function CoursesHub({
                     haptics.select();
                     setExploreSub(sub.id);
                   }}
-                  className={`h-8 rounded-xl text-[11.5px] transition-colors outline-none focus:outline-none focus-visible:outline-none ${
+                  className={`h-8 rounded-xl text-[11.5px] whitespace-nowrap transition-colors outline-none focus:outline-none focus-visible:outline-none ${
                     active
                       ? 'bg-white text-[#0F172A] font-black shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                       : 'text-slate-600 font-bold'
@@ -391,6 +406,24 @@ export function CoursesHub({
           {exploreSub === 'media' ? (
             <Suspense fallback={<MediaLibrarySkeleton />}>
               <MediaLibraryView />
+            </Suspense>
+          ) : exploreSub === 'reels' ? (
+            <Suspense fallback={<AcademicReelsSkeleton />}>
+              <AcademicReelsView
+                cards={cards}
+                onSaveToSrs={onSaveToSrs}
+                onOpenCourseSlug={(slug) => {
+                  const target = courses.find(
+                    (c) => c.slug.toLowerCase() === slug.toLowerCase()
+                  );
+                  if (target) {
+                    setSelected({ courseId: target.courseId });
+                  } else {
+                    setExploreSub('courses');
+                  }
+                }}
+                onOpenFreeMedia={() => setExploreSub('media')}
+              />
             </Suspense>
           ) : (
             <>

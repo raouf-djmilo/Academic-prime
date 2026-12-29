@@ -1,4 +1,4 @@
-// Courses Hub (v43.1 — Tab 4 with lazy CourseDetailSheet, deferred searchKey filtering & cv-auto cards)
+// Courses Hub (v43.5.2 — Tab 4 with TopHud clearance, clean filter pills, lazy CourseDetailSheet & cv-auto cards)
 // - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
 import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -240,14 +240,30 @@ export function CoursesHub({
     });
   }, [courses, deferredQuery, filter]);
 
+  const showingRecommendations =
+    !loading && !catalogError && !deferredQuery.trim() && filter === 'all' && recommendations.length > 0;
+  const topContinueCourseId =
+    showingRecommendations && recommendations[0]?.reason === 'continue'
+      ? recommendations[0].course.courseId
+      : null;
+  const exploreListCourses = useMemo(() => {
+    if (!showingRecommendations || filteredCourses.length < 4) return filteredCourses;
+    const hideId =
+      topContinueCourseId ||
+      (recommendations[0]?.course.courseId === filteredCourses[0]?.courseId
+        ? recommendations[0].course.courseId
+        : null);
+    return hideId ? filteredCourses.filter((c) => c.courseId !== hideId) : filteredCourses;
+  }, [showingRecommendations, filteredCourses, topContinueCourseId, recommendations]);
+
   const activeIdx = tab === 'explore' ? 0 : tab === 'my' ? 1 : 2;
 
   return (
     <div
       className={
         tab === 'words'
-          ? 'max-w-lg mx-auto px-4 pt-1.5 space-y-2.5'
-          : 'max-w-lg mx-auto px-4 pt-1.5 pb-nav-safe space-y-3'
+          ? 'max-w-lg mx-auto px-4 pt-4 scroll-mt-20 space-y-2.5'
+          : 'max-w-lg mx-auto px-4 pt-5 scroll-mt-20 pb-nav-safe space-y-3'
       }
     >
       {/* Header */}
@@ -335,7 +351,7 @@ export function CoursesHub({
           </div>
 
           {/* Horizontal Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
             {FILTER_PILLS.map((pill) => {
               const active = filter === pill.id;
               return (
@@ -346,7 +362,7 @@ export function CoursesHub({
                     haptics.select();
                     setFilter(pill.id);
                   }}
-                  className={`h-7 px-3 rounded-full text-[11px] font-black border shrink-0 transition-colors ${
+                  className={`h-7 px-3 rounded-full text-[11px] font-black border shrink-0 transition-colors outline-none focus:outline-none focus-visible:outline-none ${
                     active
                       ? 'bg-[#0284C7] border-[#0284C7] text-white'
                       : 'bg-white border-slate-200 text-slate-600'
@@ -359,12 +375,12 @@ export function CoursesHub({
           </div>
 
           {/* Horizontal Deterministic Recommendations Strip (Zero AI, shown on clean Explore) */}
-          {!loading && !catalogError && !deferredQuery.trim() && filter === 'all' && recommendations.length > 0 && (
+          {showingRecommendations && (
             <div className="space-y-1.5">
               <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 px-0.5">
                 Recommended for you
               </p>
-              <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pt-0.5 pb-1.5 px-0.5">
                 {recommendations.map(({ course, reason }) => {
                   const badge =
                     reason === 'continue'
@@ -375,6 +391,10 @@ export function CoursesHub({
                           cls: 'bg-emerald-50 border-emerald-200 text-emerald-700',
                         }
                       : { label: 'Discover', cls: 'bg-amber-50 border-amber-200 text-amber-700' };
+                  const recPct =
+                    course.lessonCount > 0
+                      ? Math.round((course.completedLessons / course.lessonCount) * 100)
+                      : 0;
                   return (
                     <button
                       key={`rec-${course.courseId}`}
@@ -386,14 +406,44 @@ export function CoursesHub({
                           lessonId: reason === 'continue' ? course.nextLessonId : null,
                         });
                       }}
-                      className="w-[196px] shrink-0 text-left tactile-25d tactile-25d-interactive rounded-2xl bg-white p-2.5 flex flex-col justify-between gap-1.5"
+                      className="w-[200px] shrink-0 text-left tactile-25d tactile-25d-interactive rounded-2xl bg-white p-2.5 flex flex-col justify-between gap-1.5 outline-none focus:outline-none focus-visible:outline-none"
                       style={{ ['--lip-color' as string]: '#CBD5E1' }}
                     >
-                      <span
-                        className={`self-start px-1.5 py-0.5 rounded-full border text-[9px] font-extrabold leading-none ${badge.cls}`}
-                      >
-                        {badge.label}
-                      </span>
+                      <div className="flex items-center justify-between gap-1.5 w-full">
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full border text-[9px] font-extrabold leading-none shrink-0 ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        {reason === 'continue' ? (
+                          <span className="text-[9.5px] font-extrabold text-[#0284C7] num-tabular shrink-0">
+                            {recPct}%
+                          </span>
+                        ) : reason === 'discover' ? (
+                          course.owned ? (
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-extrabold leading-none shrink-0">
+                              {course.accessSource === 'pro' ? 'PRO' : 'Owned'}
+                            </span>
+                          ) : course.accessType === 'free' ? (
+                            <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-extrabold leading-none shrink-0">
+                              Free
+                            </span>
+                          ) : course.accessType === 'coins' ? (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[#0F172A] text-[9px] font-extrabold leading-none num-tabular shrink-0">
+                              <HudCoinIcon size={11} />
+                              <span>{course.pricing.priceCoins.toLocaleString()}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[#0284C7] text-[9px] font-extrabold leading-none num-tabular shrink-0">
+                              <TelegramStarIcon size={11} />
+                              <span>{course.pricing.priceStars}</span>
+                              {course.pricing.discountPct > 0 && (
+                                <span className="text-emerald-700">-{course.pricing.discountPct}%</span>
+                              )}
+                            </span>
+                          )
+                        ) : null}
+                      </div>
                       <p className="text-[12px] font-black text-[#0F172A] leading-snug line-clamp-2">
                         {course.title}
                       </p>
@@ -524,7 +574,12 @@ export function CoursesHub({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredCourses.map((course) => {
+              {showingRecommendations && (
+                <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 px-0.5 pt-0.5">
+                  {exploreListCourses.length < filteredCourses.length ? 'More courses' : 'All courses'}
+                </p>
+              )}
+              {exploreListCourses.map((course) => {
                 const toneCls = TONE_BADGE_MAP[course.coverTone] || TONE_BADGE_MAP.sky;
                 const progressPct =
                   course.lessonCount > 0

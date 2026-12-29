@@ -1,4 +1,4 @@
-// Course Detail Sheet & Interactive Micro-Lesson Reader (v43.0)
+// Course Detail Sheet & Interactive Micro-Lesson Reader (v43.5.2)
 // - Clean Apple/iOS flat tactile surfaces (no blur filters, no neon borders, no emojis)
 // - Blue Sky Stars button (#0EA5E9 -> #0284C7), Coins pack button, Free/PRO unlock
 // - Interactive reading blocks + optional safe https:// video link + MCQ quiz + FSRS vocab sync
@@ -260,6 +260,22 @@ export function CourseDetailSheet({
     course && course.lessonCount > 0
       ? Math.round((course.completedLessons / course.lessonCount) * 100)
       : 0;
+  const primaryLessonTarget =
+    course && course.owned && lessons.length > 0
+      ? course.completedLessons >= course.lessonCount && course.lessonCount > 0
+        ? lessons.find((l) => l.unlocked) || null
+        : lessons.find((l) => l.unlocked && !l.completed) ||
+          lessons.find((l) => l.unlocked) ||
+          null
+      : null;
+  const primaryLessonCtaLabel =
+    primaryLessonTarget && course
+      ? course.completedLessons >= course.lessonCount && course.lessonCount > 0
+        ? `Review Lesson ${primaryLessonTarget.sortOrder}`
+        : course.completedLessons > 0
+        ? `Continue Lesson ${primaryLessonTarget.sortOrder}`
+        : `Start Lesson ${primaryLessonTarget.sortOrder}`
+      : 'Start Lesson 1';
 
   return (
     <div
@@ -329,7 +345,7 @@ export function CourseDetailSheet({
         )}
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-4 py-3.5 pb-[calc(24px+env(safe-area-inset-bottom,0px))] space-y-3">
+        <div className="flex-1 overflow-y-auto px-4 py-3.5 pb-[calc(32px+env(safe-area-inset-bottom,0px))] space-y-3">
           {loading || lessonLoading ? (
             <div className="rounded-2xl bg-white border border-slate-200 p-6 text-center text-xs font-bold text-slate-500">
               Loading lesson content...
@@ -463,7 +479,7 @@ export function CourseDetailSheet({
                             {block.label}
                           </p>
                         )}
-                        <p className="text-[12.5px] font-bold text-slate-800 leading-relaxed">
+                        <p className="text-[13px] font-normal text-[#0F172A] leading-relaxed">
                           {block.text}
                         </p>
                       </div>
@@ -478,7 +494,7 @@ export function CourseDetailSheet({
                         <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
                           {block.label || 'Key Rule'}
                         </p>
-                        <p className="text-[12.5px] font-bold text-[#0F172A] leading-relaxed">
+                        <p className="text-[13px] font-normal text-[#0F172A] leading-relaxed">
                           {block.text}
                         </p>
                       </div>
@@ -499,7 +515,7 @@ export function CourseDetailSheet({
                           <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-rose-700">
                             Weak (Band 5)
                           </p>
-                          <p className="text-[12px] font-semibold text-rose-950 leading-snug mt-0.5">
+                          <p className="text-[12.5px] font-normal text-rose-950 leading-relaxed mt-0.5">
                             {block.weak}
                           </p>
                         </div>
@@ -507,7 +523,7 @@ export function CourseDetailSheet({
                           <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700">
                             Strong (Band 8)
                           </p>
-                          <p className="text-[12px] font-semibold text-emerald-950 leading-snug mt-0.5">
+                          <p className="text-[12.5px] font-normal text-emerald-950 leading-relaxed mt-0.5">
                             {block.strong}
                           </p>
                         </div>
@@ -524,7 +540,7 @@ export function CourseDetailSheet({
                           <Mic className="w-3.5 h-3.5" />
                           <span>{block.label || 'Speaking Prompt'}</span>
                         </div>
-                        <p className="text-[12.5px] font-bold text-amber-950 leading-relaxed">
+                        <p className="text-[13px] font-normal text-amber-950 leading-relaxed">
                           {block.text}
                         </p>
                       </div>
@@ -541,7 +557,7 @@ export function CourseDetailSheet({
                             {block.label}
                           </p>
                         )}
-                        <p className="text-[12.5px] font-semibold text-slate-800 whitespace-pre-line leading-relaxed">
+                        <p className="text-[12.5px] font-normal text-[#334155] whitespace-pre-line leading-relaxed">
                           {block.text}
                         </p>
                       </div>
@@ -558,14 +574,14 @@ export function CourseDetailSheet({
                             {block.label}
                           </p>
                         )}
-                        <p className="text-[12px] font-semibold text-emerald-950 leading-relaxed">
+                        <p className="text-[12.5px] font-normal text-emerald-950 leading-relaxed">
                           {block.text}
                         </p>
                       </div>
                     );
                   }
                   return (
-                    <p key={idx} className="text-[13px] font-semibold text-slate-700 leading-relaxed">
+                    <p key={idx} className="text-[13px] font-normal text-[#334155] leading-relaxed">
                       {block.text}
                     </p>
                   );
@@ -620,7 +636,7 @@ export function CourseDetailSheet({
                           })}
                         </div>
                         {answered && q.explanation && (
-                          <p className="text-[11.5px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 leading-snug">
+                          <p className="text-[12px] font-normal text-[#334155] bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 leading-relaxed">
                             {q.explanation}
                           </p>
                         )}
@@ -652,7 +668,7 @@ export function CourseDetailSheet({
                               <span className="text-[10.5px] font-bold text-slate-400">{v.ipa}</span>
                             )}
                           </div>
-                          <p className="text-[11px] font-semibold text-slate-600 leading-snug">
+                          <p className="text-[11.5px] font-normal text-[#334155] leading-snug">
                             {v.meaningEn}
                           </p>
                           {showArabic && v.meaningAr && (
@@ -671,7 +687,7 @@ export function CourseDetailSheet({
               )}
 
               {/* Complete Lesson CTA */}
-              <div className="pt-2">
+              <div className="pt-2 pb-1">
                 <button
                   type="button"
                   disabled={busyAction || !allQuizAnswered}
@@ -705,7 +721,7 @@ export function CourseDetailSheet({
             /* ================= COURSE OVERVIEW & SYLLABUS ================= */
             <div className="space-y-3">
               <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2.5">
-                <p className="text-[12.5px] font-semibold text-slate-700 leading-relaxed">
+                <p className="text-[13px] font-normal text-[#334155] leading-relaxed">
                   {course.description || course.subtitle}
                 </p>
                 <div className="flex items-center gap-3 text-[11px] font-bold text-slate-500 flex-wrap">
@@ -724,19 +740,35 @@ export function CourseDetailSheet({
                 </div>
 
                 {course.owned && course.lessonCount > 0 && (
-                  <div className="space-y-1 pt-1">
-                    <div className="flex items-center justify-between text-[10.5px] font-extrabold text-slate-600 num-tabular">
-                      <span>Progress</span>
-                      <span>
-                        {course.completedLessons} / {course.lessonCount} ({progressPct}%)
-                      </span>
+                  <div className="space-y-2.5 pt-1">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10.5px] font-extrabold text-slate-600 num-tabular">
+                        <span>Progress</span>
+                        <span>
+                          {course.completedLessons} / {course.lessonCount} ({progressPct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#0284C7] transition-all duration-300"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#0284C7] transition-all duration-300"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
+                    {primaryLessonTarget && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tap('light');
+                          openLesson(primaryLessonTarget.lessonId, primaryLessonTarget.lessonVersion);
+                        }}
+                        className="w-full tactile-25d tactile-25d-interactive h-10 rounded-xl text-[12.5px] font-black flex items-center justify-center gap-1.5"
+                        style={BLUE_SKY_BTN_STYLE}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>{primaryLessonCtaLabel}</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -858,7 +890,7 @@ export function CourseDetailSheet({
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] font-medium text-slate-500 truncate">
+                        <p className="text-[11px] font-normal text-slate-500 truncate">
                           {l.summary}
                         </p>
                       </div>

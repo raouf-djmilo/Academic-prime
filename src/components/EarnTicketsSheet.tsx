@@ -27,7 +27,6 @@ import {
   type TicketWalletState,
 } from '../services/ticketClient';
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
-import { AcademicProIcon } from './icons/AcademicProIcon';
 import { STREAK_FRONT_ASSETS, getStreakTier } from './icons/StreakFlameIcon';
 import { TicketIcon } from './icons/TicketIcon';
 import { TicketRewardBurst, type TicketRewardBurstEvent } from './TicketRewardBurst';
@@ -95,7 +94,6 @@ export function EarnTicketsSheet({
   const [cooldownSec, setCooldownSec] = useState(walletState.wallet.adCooldownSecLeft || 0);
   const [openedPartnerIds, setOpenedPartnerIds] = useState<string[]>(() => readOpenedPartnerIds());
   const [burstEvent, setBurstEvent] = useState<TicketRewardBurstEvent | null>(null);
-  const [pillPulsing, setPillPulsing] = useState(false);
   const burstSeqRef = useRef(0);
 
   const showNotice = (text: string, tone: 'teal' | 'slate' | 'amber' = 'slate') => {
@@ -106,9 +104,6 @@ export function EarnTicketsSheet({
   const triggerTicketBurst = (variant: 'silver' | 'gold', amount: number) => {
     burstSeqRef.current += 1;
     setBurstEvent({ id: burstSeqRef.current, variant, amount: Math.max(1, amount) });
-    setPillPulsing(false);
-    window.requestAnimationFrame(() => setPillPulsing(true));
-    window.setTimeout(() => setPillPulsing(false), 480);
   };
 
   useEffect(() => {
@@ -159,10 +154,10 @@ export function EarnTicketsSheet({
         taskId: 'solo_round',
         title: 'Daily Solo or Lesson',
         subtitle: solo.claimed
-          ? 'Reward claimed today'
+          ? 'Claimed'
           : solo.completed
-          ? 'Completed — tap to claim'
-          : 'Finish 1 Solo round or lesson',
+          ? 'Tap to claim'
+          : '1 round or lesson',
         Icon: Headphones,
         state: solo.claimed ? 'done' : solo.completed ? 'claimable' : 'locked',
         actionLabel: solo.claimed ? 'Done' : solo.completed ? 'Claim +1' : '+1 Silver',
@@ -174,10 +169,10 @@ export function EarnTicketsSheet({
         taskId: 'invite_friend',
         title: 'Play with a Friend',
         subtitle: friend.claimed
-          ? 'Reward claimed today'
+          ? 'Claimed'
           : friend.completed
-          ? 'Completed — tap to claim'
-          : 'Invite or play 1 room with a friend',
+          ? 'Tap to claim'
+          : 'Play 1 friend room',
         Icon: Users,
         state: friend.claimed ? 'done' : friend.completed ? 'claimable' : 'locked',
         actionLabel: friend.claimed ? 'Done' : friend.completed ? 'Claim +1' : '+1 Silver',
@@ -188,7 +183,7 @@ export function EarnTicketsSheet({
             id: 'short_ad',
             kind: 'rewarded_ad',
             title: 'Watch Short Ad',
-            subtitle: 'Ad-Free with Academic PRO',
+            subtitle: 'Ad-free with PRO',
             Icon: ShieldCheck,
             state: 'pro_active',
             actionLabel: 'PRO Active',
@@ -199,12 +194,12 @@ export function EarnTicketsSheet({
             kind: 'rewarded_ad',
             title: 'Watch Short Ad',
             subtitle: !adsReady
-              ? 'Rewarded ads activating soon'
+              ? 'Activating soon'
               : cooldownSec > 0
-              ? `Next ad ready in ${formatCountdown(cooldownSec)}`
+              ? 'Cooldown'
               : wallet.adsRemainingToday <= 0
-              ? 'Daily limit reached (5/5)'
-              : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`,
+              ? 'Daily limit reached'
+              : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} ready`,
             Icon: cooldownSec > 0 ? Clock : PlayCircle,
             state: !adsReady
               ? 'ad_soon'
@@ -339,58 +334,25 @@ export function EarnTicketsSheet({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[430px] h-[min(82dvh,640px)] max-h-[88dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
+        className="w-full max-w-[430px] h-[min(80dvh,610px)] max-h-[86dvh] rounded-t-[28px] sm:rounded-[28px] bg-[#F8FAFC] border border-slate-200 shadow-[0_24px_60px_rgba(15,23,42,0.18)] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Clean Header */}
-        <div className="px-4 pt-3.5 pb-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0">
-            <h2 className="text-[16px] font-black text-[#0F172A] leading-tight">
-              Earn Tickets
-            </h2>
-            <p className="text-[11px] font-medium text-slate-500">
-              Free daily refills, tasks &amp; milestones
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <div
-              className={`h-8 px-2.5 rounded-full bg-slate-50 border border-slate-200 inline-flex items-center gap-2 num-tabular ${
-                pillPulsing ? 'pa-ticket-pill-pulse' : ''
-              }`}
-            >
-              <span className="inline-flex items-center gap-0.5 text-[12px] font-extrabold text-slate-800">
-                <TicketIcon variant="silver" size={22} />
-                <span>{wallet.isPro ? '∞' : wallet.silverTotal}</span>
-              </span>
-              <span className="w-px h-3 bg-slate-200" aria-hidden="true" />
-              <span className="inline-flex items-center gap-0.5 text-[12px] font-extrabold text-[#B45309]">
-                {wallet.isPro ? (
-                  <>
-                    <AcademicProIcon size={20} />
-                    <span className="text-[#0F766E]">{wallet.proDaysLeft}d</span>
-                  </>
-                ) : (
-                  <>
-                    <TicketIcon variant="gold" size={22} />
-                    <span>{wallet.goldenTickets}</span>
-                  </>
-                )}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap('light');
-                onClose();
-              }}
-              className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 active:scale-[0.98] transition-transform"
-              aria-label="Close earn tickets"
-            >
-              <X className="w-4 h-4" strokeWidth={1.75} />
-            </button>
-          </div>
+        {/* Clean Minimal Header (balance already visible in TopHud) */}
+        <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          <h2 className="text-[16px] font-black text-[#0F172A] leading-tight">
+            Earn Tickets
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap('light');
+              onClose();
+            }}
+            className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 active:scale-[0.98] transition-transform"
+            aria-label="Close earn tickets"
+          >
+            <X className="w-4 h-4" strokeWidth={1.75} />
+          </button>
         </div>
 
         {/* Scrollable Pure-Earning Body */}
@@ -419,8 +381,8 @@ export function EarnTicketsSheet({
                 <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
                   Daily Refill
                 </p>
-                <p className="text-[11px] font-medium text-slate-500">
-                  {wallet.isPro ? 'Unlimited rooms with PRO' : 'Refills automatically every day'}
+                <p className="text-[11px] font-medium text-slate-500 whitespace-nowrap truncate">
+                  {wallet.isPro ? 'Unlimited with PRO' : 'Resets daily'}
                 </p>
               </div>
             </div>
@@ -460,18 +422,18 @@ export function EarnTicketsSheet({
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <div
                         className={`w-[38px] h-[38px] rounded-xl border flex items-center justify-center shrink-0 ${
-                          isClaimable || isDone || isProActive
-                            ? 'bg-teal-50/75 border-teal-200/80 text-[#0F8B7D]'
-                            : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700'
+                          isClaimable
+                            ? 'bg-teal-50/70 border-teal-200/70 text-[#0F8B7D]'
+                            : 'bg-slate-100 border-slate-200/80 text-slate-600'
                         }`}
                       >
                         <Icon className="w-[18px] h-[18px]" strokeWidth={1.9} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight">
+                        <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight truncate">
                           {task.title}
                         </p>
-                        <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5">
+                        <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 truncate">
                           {task.subtitle}
                         </p>
                       </div>
@@ -487,12 +449,12 @@ export function EarnTicketsSheet({
                           handleClaimTask(task.taskId);
                         }
                       }}
-                      className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 ${
+                      className={`h-8 px-3 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap ${
                         isDone || isProActive
-                          ? 'bg-teal-50/80 border border-teal-200 text-[#0F766E]'
+                          ? 'bg-slate-100 border border-slate-200/80 text-slate-600'
                           : isClaimable
-                          ? 'tactile-25d tactile-25d-interactive'
-                          : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+                          ? 'tactile-25d tactile-25d-interactive font-extrabold'
+                          : 'bg-slate-100 border border-slate-200/80 text-slate-400 cursor-not-allowed'
                       }`}
                       style={
                         isClaimable
@@ -552,9 +514,9 @@ export function EarnTicketsSheet({
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <div
                           className={`w-[38px] h-[38px] rounded-xl border flex items-center justify-center shrink-0 ${
-                            isDone || isOpened
-                              ? 'bg-teal-50/75 border-teal-200/80 text-[#0F8B7D]'
-                              : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700'
+                            isOpened && !isDone
+                              ? 'bg-teal-50/70 border-teal-200/70 text-[#0F8B7D]'
+                              : 'bg-slate-100 border-slate-200/80 text-slate-600'
                           }`}
                         >
                           <Megaphone className="w-[18px] h-[18px]" strokeWidth={1.9} />
@@ -579,11 +541,11 @@ export function EarnTicketsSheet({
                             handleOpenPartnerTask(task);
                           }
                         }}
-                        className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 inline-flex items-center gap-1 ${
+                        className={`h-8 px-3 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap inline-flex items-center gap-1 ${
                           isDone
-                            ? 'bg-teal-50/80 border border-teal-200 text-[#0F766E]'
+                            ? 'bg-slate-100 border border-slate-200/80 text-slate-600'
                             : isOpened
-                            ? 'tactile-25d tactile-25d-interactive'
+                            ? 'tactile-25d tactile-25d-interactive font-extrabold'
                             : 'bg-slate-900 border border-slate-900 text-white active:scale-[0.98] transition-transform'
                         }`}
                         style={

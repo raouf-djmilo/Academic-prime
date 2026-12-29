@@ -47,23 +47,23 @@ interface TicketShopSheetProps {
 const SHORT_SKU_COPY: Record<StarsSkuItem['sku'], { title: string; subtitle: string }> = {
   golden_5: {
     title: '5 Golden Tickets',
-    subtitle: '4P Squad · 6 Rounds · Pro',
+    subtitle: '4P Squad · 6 Rounds',
   },
   golden_15: {
     title: '15 Golden Tickets',
-    subtitle: 'Squad matches & all accents',
+    subtitle: 'All accents & squads',
   },
   golden_35: {
     title: '35 Golden Tickets',
-    subtitle: 'Best value for squad hosts',
+    subtitle: 'Lowest cost per ticket',
   },
   academic_pro_30d: {
-    title: 'Academic PRO · 30d',
-    subtitle: 'Unlimited Golden · 1.5x · Ad-Free',
+    title: 'PRO · 30d',
+    subtitle: 'Unlimited · 1.5x · Ad-Free',
   },
   streak_freeze: {
     title: 'Streak Freeze',
-    subtitle: 'Protects 1 missed day',
+    subtitle: 'Saves 1 missed day',
   },
 };
 
@@ -194,10 +194,10 @@ export function TicketShopSheet({
         taskId: 'solo_round',
         title: 'Daily Solo or Lesson',
         subtitle: solo.claimed
-          ? 'Reward claimed today'
+          ? 'Claimed'
           : solo.completed
-          ? 'Completed — tap to claim'
-          : 'Finish 1 Solo round or lesson',
+          ? 'Tap to claim'
+          : '1 round or lesson',
         Icon: Headphones,
         state: solo.claimed ? 'done' : solo.completed ? 'claimable' : 'locked',
         actionLabel: solo.claimed ? 'Done' : solo.completed ? 'Claim +1' : '+1 Silver',
@@ -209,10 +209,10 @@ export function TicketShopSheet({
         taskId: 'invite_friend',
         title: 'Play with a Friend',
         subtitle: friend.claimed
-          ? 'Reward claimed today'
+          ? 'Claimed'
           : friend.completed
-          ? 'Completed — tap to claim'
-          : 'Invite or play 1 room with a friend',
+          ? 'Tap to claim'
+          : 'Play 1 friend room',
         Icon: Users,
         state: friend.claimed ? 'done' : friend.completed ? 'claimable' : 'locked',
         actionLabel: friend.claimed ? 'Done' : friend.completed ? 'Claim +1' : '+1 Silver',
@@ -234,12 +234,12 @@ export function TicketShopSheet({
             kind: 'rewarded_ad',
             title: 'Watch Short Ad',
             subtitle: !adsReady
-              ? 'Rewarded ads activating soon'
+              ? 'Activating soon'
               : cooldownSec > 0
-              ? `Next ad ready in ${formatCountdown(cooldownSec)}`
+              ? 'Cooldown'
               : wallet.adsRemainingToday <= 0
-              ? 'Daily limit reached (5/5)'
-              : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} available today`,
+              ? 'Daily limit reached'
+              : `${wallet.adsRemainingToday}/${wallet.adsDailyMax} ready`,
             Icon: cooldownSec > 0 ? Clock : PlayCircle,
             state: !adsReady
               ? 'ad_soon'
@@ -557,20 +557,12 @@ export function TicketShopSheet({
                     return (
                       <div
                         key={item.sku}
-                        className="tactile-25d rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2.5"
-                        style={
-                          isProSku
-                            ? {
-                                backgroundColor: '#F0FDFA',
-                                borderColor: '#5EEAD4',
-                                ['--lip-color' as string]: '#2DD4BF',
-                              }
-                            : {
-                                backgroundColor: '#FFFFFF',
-                                borderColor: '#E2E8F0',
-                                ['--lip-color' as string]: '#CBD5E1',
-                              }
-                        }
+                        className="tactile-25d rounded-2xl px-3 py-2 flex items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: '#FFFFFF',
+                          borderColor: '#E2E8F0',
+                          ['--lip-color' as string]: '#CBD5E1',
+                        }}
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
@@ -597,23 +589,17 @@ export function TicketShopSheet({
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
+                            <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                              <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight whitespace-nowrap truncate">
                                 {copy.title}
                               </p>
                               {item.badge && (
-                                <span
-                                  className={`px-1.5 py-0.5 rounded-full border text-[9.5px] font-semibold leading-none ${
-                                    isProSku
-                                      ? 'bg-teal-50 border-teal-200/80 text-[#0F766E]'
-                                      : 'bg-slate-50 border-slate-200 text-slate-600'
-                                  }`}
-                                >
+                                <span className="px-1.5 py-0.5 rounded-full border border-slate-200/90 bg-slate-50 text-slate-600 text-[9px] font-semibold leading-none whitespace-nowrap shrink-0">
                                   {item.badge}
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5">
+                            <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 whitespace-nowrap truncate">
                               {copy.subtitle}
                             </p>
                           </div>
@@ -815,9 +801,9 @@ export function TicketShopSheet({
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
                             className={`w-[38px] h-[38px] rounded-xl border flex items-center justify-center shrink-0 ${
-                              isClaimable || isDone || isProActive
-                                ? 'bg-teal-50/75 border-teal-200/80 text-[#0F8B7D]'
-                                : 'bg-[#F8FAFC] border-slate-200/80 text-slate-700'
+                              isClaimable
+                                ? 'bg-teal-50/70 border-teal-200/70 text-[#0F8B7D]'
+                                : 'bg-slate-100 border-slate-200/80 text-slate-600'
                             }`}
                           >
                             <Icon className="w-[18px] h-[18px]" strokeWidth={1.9} />
@@ -842,12 +828,12 @@ export function TicketShopSheet({
                               handleClaimTask(task.taskId);
                             }
                           }}
-                          className={`h-8 px-3 rounded-xl text-[11px] font-extrabold shrink-0 ${
+                          className={`h-8 px-3 rounded-xl text-[11px] font-bold shrink-0 whitespace-nowrap ${
                             isDone || isProActive
-                              ? 'bg-teal-50/80 border border-teal-200 text-[#0F766E]'
+                              ? 'bg-slate-100 border border-slate-200/80 text-slate-600'
                               : isClaimable
-                              ? 'tactile-25d tactile-25d-interactive'
-                              : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+                              ? 'tactile-25d tactile-25d-interactive font-extrabold'
+                              : 'bg-slate-100 border border-slate-200/80 text-slate-400 cursor-not-allowed'
                           }`}
                           style={
                             isClaimable

@@ -398,7 +398,7 @@ export function ThemeShopPanel({
                   setInspectTheme(bundle);
                 }}
                 className={`w-full rounded-2xl overflow-hidden text-left border transition-transform active:scale-[0.985] ${
-                  equipped ? 'border-[#0F8B7D] ring-2 ring-[#0F8B7D]/20' : 'border-slate-200'
+                  equipped ? 'border-slate-900/70 ring-1 ring-slate-900/15' : 'border-slate-200'
                 }`}
               >
                 <div className="relative aspect-[52/31] w-full overflow-hidden bg-[#14161E]">
@@ -468,7 +468,7 @@ export function ThemeShopPanel({
                     setInspectTheme(theme);
                   }}
                   className={`rounded-2xl overflow-hidden text-left border transition-all active:scale-[0.975] bg-white ${
-                    equipped ? 'border-[#0F8B7D] ring-2 ring-[#0F8B7D]/20' : 'border-slate-200'
+                    equipped ? 'border-slate-900/70 ring-1 ring-slate-900/15' : 'border-slate-200'
                   }`}
                 >
                   <div

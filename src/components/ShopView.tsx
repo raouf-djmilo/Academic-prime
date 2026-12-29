@@ -33,23 +33,23 @@ interface ShopViewProps {
 const SHORT_SKU_COPY: Record<StarsSkuItem['sku'], { title: string; subtitle: string }> = {
   golden_5: {
     title: '5 Golden Tickets',
-    subtitle: '4P Squad · 6 Rounds · Pro',
+    subtitle: '4P Squad · 6 Rounds',
   },
   golden_15: {
     title: '15 Golden Tickets',
-    subtitle: 'Squad matches & all accents',
+    subtitle: 'All accents & squads',
   },
   golden_35: {
     title: '35 Golden Tickets',
-    subtitle: 'Best value for squad hosts',
+    subtitle: 'Lowest cost per ticket',
   },
   academic_pro_30d: {
-    title: 'Academic PRO · 30d',
-    subtitle: 'Unlimited Golden · 1.5x · Ad-Free',
+    title: 'PRO · 30d',
+    subtitle: 'Unlimited · 1.5x · Ad-Free',
   },
   streak_freeze: {
     title: 'Streak Freeze',
-    subtitle: 'Protects 1 missed day',
+    subtitle: 'Saves 1 missed day',
   },
 };
 
@@ -103,18 +103,16 @@ export function ShopView({
   };
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-2 pb-32 space-y-4">
+    <div className="max-w-lg mx-auto px-4 pt-1.5 pb-[calc(8.75rem+env(safe-area-inset-bottom,0px))] space-y-3">
       {/* Header + 2-Tab Segmented Switcher */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <div className="flex items-end justify-between gap-2 px-0.5">
           <div>
-            <h1 className="text-[22px] font-black text-[#0F172A] tracking-tight leading-none">
+            <h1 className="text-[21px] font-black text-[#0F172A] tracking-tight leading-none">
               Shop
             </h1>
-            <p className="text-[11.5px] font-medium text-slate-500 mt-1">
-              {section === 'tickets'
-                ? 'Host pays 1 · Invited friends join free'
-                : 'Themes, avatar frames & card skins'}
+            <p className="text-[11px] font-medium text-slate-500 mt-1">
+              {section === 'tickets' ? 'Host pays 1' : 'Themes & card skins'}
             </p>
           </div>
           {section === 'tickets' && (
@@ -180,7 +178,7 @@ export function ShopView({
       )}
 
       {section === 'tickets' ? (
-        <section className="space-y-2.5">
+        <section className="space-y-2">
           {storeCatalog.map((item) => {
             const isProSku = item.proDays > 0;
             const isFreeze = item.streakFreezes > 0;
@@ -191,63 +189,49 @@ export function ShopView({
             return (
               <div
                 key={item.sku}
-                className="tactile-25d rounded-2xl px-3 py-2.5 flex items-center justify-between gap-2.5"
-                style={
-                  isProSku
-                    ? {
-                        backgroundColor: '#F0FDFA',
-                        borderColor: '#5EEAD4',
-                        ['--lip-color' as string]: '#2DD4BF',
-                      }
-                    : {
-                        backgroundColor: '#FFFFFF',
-                        borderColor: '#E2E8F0',
-                        ['--lip-color' as string]: '#CBD5E1',
-                      }
-                }
+                className="tactile-25d rounded-2xl px-3 py-2 flex items-center justify-between gap-2"
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderColor: '#E2E8F0',
+                  ['--lip-color' as string]: '#CBD5E1',
+                }}
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
+                  <div className="w-11 h-11 flex items-center justify-center shrink-0 overflow-visible">
                     {isProSku ? (
-                      <AcademicProIcon size={48} />
+                      <AcademicProIcon size={44} />
                     ) : isFreeze ? (
                       <img
                         src={STREAK_FRONT_ASSETS.frozen}
                         alt="Streak Freeze"
-                        width={48}
-                        height={48}
+                        width={44}
+                        height={44}
                         decoding="async"
                         draggable={false}
                         className="shrink-0 object-contain select-none pointer-events-none"
                         style={{
-                          width: 48,
-                          height: 48,
+                          width: 44,
+                          height: 44,
                           transform: 'scale(1.2)',
-                          filter: 'drop-shadow(0 2px 5px rgba(15, 23, 42, 0.14))',
+                          filter: 'drop-shadow(0 2px 5px rgba(15, 23, 42, 0.12))',
                         }}
                       />
                     ) : (
-                      <TicketPackIcon variant="gold" count={item.goldenTickets} size={48} />
+                      <TicketPackIcon variant="gold" count={item.goldenTickets} size={44} />
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="text-[13px] font-bold text-[#0F172A] leading-tight">
+                    <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
+                      <p className="text-[12.5px] font-bold text-[#0F172A] leading-tight whitespace-nowrap truncate">
                         {copy.title}
                       </p>
                       {item.badge && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-full border text-[9.5px] font-semibold leading-none ${
-                            isProSku
-                              ? 'bg-teal-50 border-teal-200/80 text-[#0F766E]'
-                              : 'bg-slate-50 border-slate-200 text-slate-600'
-                          }`}
-                        >
+                        <span className="px-1.5 py-0.5 rounded-full border border-slate-200/90 bg-slate-50 text-slate-600 text-[9px] font-semibold leading-none whitespace-nowrap shrink-0">
                           {item.badge}
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5">
+                    <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 whitespace-nowrap truncate">
                       {copy.subtitle}
                     </p>
                   </div>

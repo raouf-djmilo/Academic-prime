@@ -869,3 +869,94 @@ a:focus-visible {
   animation: paConfettiDrift var(--cf-dur, 1.55s) cubic-bezier(0.2, 0.72, 0.32, 1) var(--cf-delay, 0ms) forwards;
 }
 
+/* v41.8: Ticket Reward Burst (GPU transform + opacity only, 0 KB libs, 0% blur) */
+@keyframes paTicketPop {
+  0% { opacity: 0; transform: scale(0.35); }
+  18% { opacity: 1; transform: scale(1.18); }
+  32% { opacity: 1; transform: scale(0.96); }
+  45% { opacity: 1; transform: scale(1.0); }
+  78% { opacity: 1; transform: translate3d(0, -8px, 0) scale(1.0); }
+  100% { opacity: 0; transform: translate3d(0, -26px, 0) scale(0.86); }
+}
+
+@keyframes paTicketRing {
+  0% { opacity: 0.7; transform: scale(0.55); }
+  100% { opacity: 0; transform: scale(2.15); }
+}
+
+@keyframes paTicketSpark {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.4) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(calc(var(--sp-x) * 0.42), calc(var(--sp-y) * 0.42), 0) scale(1.05) rotate(var(--sp-rot));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--sp-x), var(--sp-y), 0) scale(0.3) rotate(calc(var(--sp-rot) * 1.8));
+  }
+}
+
+@keyframes paTicketLabel {
+  0% { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.88); }
+  25% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.02); }
+  72% { opacity: 1; transform: translate3d(0, -8px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(0, -20px, 0) scale(0.96); }
+}
+
+@keyframes paTicketPillPulse {
+  0% { transform: scale(1); }
+  38% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+.pa-ticket-burst-icon {
+  animation: paTicketPop 900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.pa-ticket-burst-ring {
+  animation: paTicketRing 520ms cubic-bezier(0.2, 0.75, 0.32, 1) 80ms forwards;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pa-ticket-burst-spark {
+  animation: paTicketSpark 500ms cubic-bezier(0.18, 0.82, 0.32, 1) var(--sp-delay, 85ms) forwards;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pa-ticket-burst-label {
+  animation: paTicketLabel 740ms cubic-bezier(0.22, 1, 0.36, 1) 160ms forwards;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pa-ticket-pill-pulse {
+  animation: paTicketPillPulse 420ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+@keyframes paTicketReducedFade {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pa-ticket-burst-icon,
+  .pa-ticket-burst-label {
+    animation: paTicketReducedFade 620ms ease-out forwards;
+  }
+  .pa-ticket-burst-ring,
+  .pa-ticket-burst-spark {
+    display: none;
+  }
+  .pa-ticket-pill-pulse {
+    animation: none;
+  }
+}
+

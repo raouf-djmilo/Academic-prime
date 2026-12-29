@@ -1,7 +1,7 @@
 // Clean 0-Silver-Ticket Wall & Golden Unlock Upgrade Modal
 // Triggered when a player tries to open/start a room with 0 Silver Tickets,
 // or taps a Golden-only customization option (4–6 rounds, Pro, US/UK, 3–4 players, Blitz).
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Clock, Headphones, PlayCircle, X } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
 import {
@@ -11,6 +11,7 @@ import {
 import { isLiveAdsConfigured, runRewardedAdWaterfall } from '../services/adWaterfall';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketIcon } from './icons/TicketIcon';
+import { TicketRewardBurst, type TicketRewardBurstEvent } from './TicketRewardBurst';
 
 interface ZeroTicketWallModalProps {
   mode: 'silver_empty' | 'gold_required' | null;
@@ -37,6 +38,8 @@ export function ZeroTicketWallModal({
 }: ZeroTicketWallModalProps) {
   const [busy, setBusy] = useState<'ad' | 'stars' | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [burstEvent, setBurstEvent] = useState<TicketRewardBurstEvent | null>(null);
+  const burstSeqRef = useRef(0);
 
   if (!mode) return null;
 
@@ -59,9 +62,10 @@ export function ZeroTicketWallModal({
       });
       if (res.state) onWalletUpdated(res.state);
       if (res.ok) {
-        haptics.success();
+        burstSeqRef.current += 1;
+        setBurstEvent({ id: burstSeqRef.current, variant: 'silver', amount: res.silverAdded || 1 });
         setStatusMsg(res.message);
-        window.setTimeout(() => onClose(), 850);
+        window.setTimeout(() => onClose(), 950);
       } else {
         setStatusMsg(res.message);
       }
@@ -235,6 +239,7 @@ export function ZeroTicketWallModal({
           </div>
         </div>
       </div>
+      <TicketRewardBurst event={burstEvent} onDone={() => setBurstEvent(null)} />
     </div>
   );
 }

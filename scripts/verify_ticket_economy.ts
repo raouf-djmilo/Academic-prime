@@ -47,6 +47,14 @@ import {
   derivePostbackTxId,
   isWithinPostbackCooldown,
 } from '../workers/voice-hub/src/adPostbackUtils.ts';
+import {
+  AD_CIRCUIT_BREAKER_MS,
+  AD_SDK_LOAD_TIMEOUT_MS,
+  applyCircuitBreakerClear,
+  applyCircuitBreakerNoFill,
+  getWaterfallCandidates,
+  isNetworkCoolingDown,
+} from '../src/services/adWaterfall.ts';
 
 async function main() {
   const now = Date.UTC(2026, 11, 28, 12, 0, 0);
@@ -610,7 +618,63 @@ async function main() {
   assert.equal(activePartners[0].id, 'ielts_ch');
   assert.deepEqual(getActivePartnerTasks([]), [], 'Empty partner list returns []');
 
-  console.log('ALL v41.7 TICKET ECONOMY, KILL-SWITCH, PARTNER TASKS, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
+  // 15. v41.8 Adaptive 12-min Circuit-Breaker & Strict AdsGram-First Waterfall Ordering
+  assert.equal(AD_SDK_LOAD_TIMEOUT_MS, 4000, 'SDK load timeout separated at 4s');
+  assert.equal(AD_CIRCUIT_BREAKER_MS, 12 * 60 * 1000, 'Circuit breaker cooldown must be 12 minutes');
+  assert.deepEqual(
+    getWaterfallCandidates('waterfall', true, true, {}, now),
+    ['adsgram', 'monetag'],
+    'AdsGram MUST always run before Monetag when healthy'
+  );
+  assert.deepEqual(
+    getWaterfallCandidates('adsgram', true, true, {}, now),
+    ['adsgram'],
+    'adsgram mode must never include Monetag'
+  );
+  assert.deepEqual(
+    getWaterfallCandidates('monetag', true, true, {}, now),
+    ['monetag'],
+    'monetag mode must never include AdsGram'
+  );
+  assert.deepEqual(
+    getWaterfallCandidates('off', true, true, {}, now),
+    [],
+    'off mode must return zero candidates'
+  );
+
+  const cbAgDown = applyCircuitBreakerNoFill({}, 'adsgram', now);
+  assert.equal(isNetworkCoolingDown(cbAgDown, 'adsgram', now + 60_000), true);
+  assert.equal(isNetworkCoolingDown(cbAgDown, 'monetag', now + 60_000), false, 'Independent per-network CB');
+  assert.deepEqual(
+    getWaterfallCandidates('waterfall', true, true, cbAgDown, now + 60_000),
+    ['monetag'],
+    'Skips cooling-down AdsGram in 0ms and falls straight to Monetag'
+  );
+  assert.equal(
+    isNetworkCoolingDown(cbAgDown, 'adsgram', now + AD_CIRCUIT_BREAKER_MS + 1),
+    false,
+    'Circuit breaker expires after 12 minutes'
+  );
+  assert.deepEqual(
+    getWaterfallCandidates('waterfall', true, true, cbAgDown, now + AD_CIRCUIT_BREAKER_MS + 1),
+    ['adsgram', 'monetag'],
+    'AdsGram returns to primary slot once 12-min cooldown expires'
+  );
+
+  const cbBothDown = applyCircuitBreakerNoFill(cbAgDown, 'monetag', now);
+  assert.deepEqual(
+    getWaterfallCandidates('waterfall', true, true, cbBothDown, now + 60_000),
+    [],
+    'Both networks cooling down returns [] cleanly without popup spam'
+  );
+  const cbAgRecovered = applyCircuitBreakerClear(cbBothDown, 'adsgram');
+  assert.deepEqual(
+    getWaterfallCandidates('waterfall', true, true, cbAgRecovered, now + 60_000),
+    ['adsgram'],
+    'Clearing AdsGram cooldown restores it immediately'
+  );
+
+  console.log('ALL v41.8 TICKET ECONOMY, CIRCUIT-BREAKER, KILL-SWITCH, PARTNER TASKS, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
 }
 
 main().catch((err) => {

@@ -1,9 +1,9 @@
-// Redesigned 2-Tab Arena Tickets Sheet (v41.7 — Store | Earn Silver)
+// Redesigned 2-Tab Arena Tickets Sheet (v41.8 — Store | Earn Silver)
 // - Balanced optical icon weights (Streak Freeze front.webp + crisp 38x38 task containers)
 // - Zero-jump tab height stability across Store and Earn Silver
-// - Server adsMode Kill-Switch + PRO Active ad-free state
-// - Scalable PARTNER TASKS section (auto-hidden when empty) with openTelegramLink + atomic Claim
-import React, { useEffect, useMemo, useState } from 'react';
+// - Server adsMode Kill-Switch + PRO Active ad-free state + Smart Circuit-Breaker Waterfall
+// - Server-confirmed GPU TicketRewardBurst portal on Ad / Daily Task / Partner / Free Golden rewards
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Clock,
@@ -32,6 +32,7 @@ import { AcademicProIcon } from './icons/AcademicProIcon';
 import { STREAK_FRONT_ASSETS, getStreakTier } from './icons/StreakFlameIcon';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketIcon, TicketPackIcon } from './icons/TicketIcon';
+import { TicketRewardBurst, type TicketRewardBurstEvent } from './TicketRewardBurst';
 
 interface TicketShopSheetProps {
   isOpen: boolean;
@@ -127,6 +128,17 @@ export function TicketShopSheet({
   const [notice, setNotice] = useState<{ text: string; tone: 'teal' | 'slate' | 'amber' } | null>(null);
   const [cooldownSec, setCooldownSec] = useState(walletState.wallet.adCooldownSecLeft || 0);
   const [openedPartnerIds, setOpenedPartnerIds] = useState<string[]>(() => readOpenedPartnerIds());
+  const [burstEvent, setBurstEvent] = useState<TicketRewardBurstEvent | null>(null);
+  const [pillPulsing, setPillPulsing] = useState(false);
+  const burstSeqRef = useRef(0);
+
+  const triggerTicketBurst = (variant: 'silver' | 'gold', amount: number) => {
+    burstSeqRef.current += 1;
+    setBurstEvent({ id: burstSeqRef.current, variant, amount: Math.max(1, amount) });
+    setPillPulsing(false);
+    window.requestAnimationFrame(() => setPillPulsing(true));
+    window.setTimeout(() => setPillPulsing(false), 480);
+  };
 
   const showNotice = (text: string, tone: 'teal' | 'slate' | 'amber' = 'slate') => {
     setNotice({ text, tone });
@@ -276,7 +288,7 @@ export function TicketShopSheet({
         setCooldownSec(res.state.wallet.adCooldownSecLeft || 0);
       }
       if (res.ok) {
-        haptics.success();
+        triggerTicketBurst('silver', res.silverAdded || 1);
         showNotice(res.message, 'teal');
       } else {
         showNotice(res.message, 'amber');
@@ -294,7 +306,7 @@ export function TicketShopSheet({
       const res = await claimDailyTaskTicket(taskId);
       onWalletUpdated(res.state);
       if (res.ok) {
-        haptics.success();
+        triggerTicketBurst('silver', 1);
         showNotice('+1 Silver Ticket claimed!', 'teal');
       } else {
         showNotice(res.error || 'Complete the task first.', 'amber');
@@ -335,7 +347,7 @@ export function TicketShopSheet({
       const res = await claimPartnerTaskTicket(task.id);
       onWalletUpdated(res.state);
       if (res.ok) {
-        haptics.success();
+        triggerTicketBurst('silver', res.silverAdded || task.rewardSilver);
         showNotice(`+${res.silverAdded || task.rewardSilver} Silver Ticket claimed!`, 'teal');
       } else {
         showNotice(res.error || 'Could not claim reward yet.', 'amber');
@@ -353,7 +365,7 @@ export function TicketShopSheet({
       const res = await claimFreeTasteGoldenTicket(milestone);
       onWalletUpdated(res.state);
       if (res.ok) {
-        haptics.success();
+        triggerTicketBurst('gold', 1);
         showNotice('+1 Free Golden Ticket unlocked!', 'teal');
       } else {
         showNotice(res.error || 'Milestone not reached yet.', 'amber');
@@ -414,7 +426,11 @@ export function TicketShopSheet({
 
             <div className="flex items-center gap-2 shrink-0">
               {/* Compact Inline SVG Balance Pill */}
-              <div className="h-8 px-2.5 rounded-full bg-slate-50 border border-slate-200 inline-flex items-center gap-2 num-tabular">
+              <div
+                className={`h-8 px-2.5 rounded-full bg-slate-50 border border-slate-200 inline-flex items-center gap-2 num-tabular ${
+                  pillPulsing ? 'pa-ticket-pill-pulse' : ''
+                }`}
+              >
                 <span className="inline-flex items-center gap-0.5 text-[12px] font-extrabold text-slate-800">
                   <TicketIcon variant="silver" size={22} />
                   <span>{wallet.isPro ? '∞' : wallet.silverTotal}</span>
@@ -962,6 +978,7 @@ export function TicketShopSheet({
           )}
         </div>
       </div>
+      <TicketRewardBurst event={burstEvent} onDone={() => setBurstEvent(null)} />
     </div>
   );
 }

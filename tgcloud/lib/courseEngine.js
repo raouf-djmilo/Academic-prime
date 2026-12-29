@@ -3,11 +3,140 @@
 
 export const COURSE_PRO_SIGNATURE_DISCOUNT_PCT = 40;
 export const COURSE_LESSON_XP = 15;
+export const COURSE_QUIZ_XP = 5;
 export const COURSE_SKU_PREFIX = 'course:';
 export const MAX_LESSON_CONTENT_BYTES = 16 * 1024; // 16 KB max serialized JSON per lesson
 export const MAX_LESSON_VOCAB_COUNT = 20; // max 20 vocab items per lesson
 export const CONVERSION_EVENTS = ['view', 'lesson1_done', 'buy_click', 'purchased'];
 export const MAX_METRIC_DAYS_RETAINED = 35;
+export const CALLBACK_DATA_MAX_BYTES = 64;
+export const COURSE_NUDGE_MIN_IDLE_MS = 48 * 60 * 60 * 1000; // 48 hours
+export const COURSE_NUDGE_WEEKLY_CAP = 2;
+export const COURSE_NUDGE_BATCH_SIZE = 25;
+export const COURSE_NUDGE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function assertValidCallbackData(data) {
+  const s = String(data ?? '');
+  const bytes = utf8ByteLength(s);
+  if (!s || bytes > CALLBACK_DATA_MAX_BYTES) {
+    throw new Error(`Invalid callback_data (${bytes} bytes, max ${CALLBACK_DATA_MAX_BYTES}): ${s}`);
+  }
+  return s;
+}
+
+export function formatCourseStartParam(slug, lessonOrder = 0) {
+  const cleanSlug = String(slug || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 40);
+  if (!cleanSlug) return '';
+  const idx = Math.round(Number(lessonOrder || 0));
+  if (idx >= 1 && idx <= 99) return `c_${cleanSlug}_l_${idx}`;
+  return `c_${cleanSlug}`;
+}
+
+/**
+ * Safely parses startapp params for Courses:
+ * - c_<slug>
+ * - c_<slug>_l_<lessonIndex>
+ * - reserves optional referral suffix _r_<uid> without errors
+ */
+export function parseCourseStartParam(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw || !/^c_/i.test(raw)) return null;
+  const m = raw.match(/^c_([a-z0-9][a-z0-9-]{1,60})(?:_l_([1-9]\d?))?(?:_r_(\d{1,15}))?$/i);
+  if (!m) return null;
+  const slug = m[1].toLowerCase();
+  const lessonIndex = m[2] ? Math.max(1, Math.min(99, Number(m[2]))) : undefined;
+  const refUserId = m[3] || undefined;
+  return { slug, lessonIndex, refUserId, raw };
+}
+
+export function buildCourseFilterCallback(filterKey = 'all') {
+  const clean = ['all', 'free', 'coins', 'pro'].includes(String(filterKey || '').toLowerCase())
+    ? String(filterKey).toLowerCase()
+    : 'all';
+  return assertValidCallbackData(`cc:f:${clean}`);
+}
+
+export function buildCourseQuizCallback(numId, lessonOrder, qIdx, optIdx) {
+  const n = Math.max(1, Math.round(Number(numId || 1)));
+  const l = Math.max(1, Math.round(Number(lessonOrder || 1)));
+  const q = Math.max(0, Math.round(Number(qIdx || 0)));
+  const o = Math.max(0, Math.round(Number(optIdx || 0)));
+  return assertValidCallbackData(`cq:${n}:${l}:${q}:${o}`);
+}
+
+export function parseCourseQuizCallback(data) {
+  const m = String(data || '').match(/^cq:(\d{1,6}):(\d{1,3}):(\d{1,2}):(\d{1,2})$/);
+  if (!m) return null;
+  return {
+    numId: Number(m[1]),
+    lessonOrder: Number(m[2]),
+    qIdx: Number(m[3]),
+    optIdx: Number(m[4]),
+  };
+}
+
+export function filterCoursesSnapshot(items = [], filterKey = 'all') {
+  const f = String(filterKey || 'all').trim().toLowerCase();
+  return (items || []).filter((item) => {
+    if (f === 'free') return item.accessType === 'free';
+    if (f === 'coins') return item.accessType === 'coins';
+    if (f === 'pro') return item.accessType === 'standard' || item.accessType === 'signature';
+    return true;
+  });
+}
+
+export function isMessageNotModifiedError(err) {
+  const msg = String(err?.message || err?.description || err || '').toLowerCase();
+  return msg.includes('message is not modified');
+}
+
+export function isTelegramForbiddenError(err) {
+  const code = Number(err?.error_code || err?.code || err?.status || 0);
+  const msg = String(err?.message || err?.description || err || '').toLowerCase();
+  return (
+    code === 403 ||
+    msg.includes('403') ||
+    msg.includes('forbidden') ||
+    msg.includes('bot was blocked') ||
+    msg.includes('user is deactivated') ||
+    msg.includes('chat not found')
+  );
+}
+
+export function evaluateNudgeEligibility(params = {}) {
+  const {
+    userId = '',
+    hasIncompleteCourse = false,
+    lastActivityAt = 0,
+    nowMs = Date.now(),
+    prefs = {},
+    unreachableSet = new Set(),
+    weeklyLog = {},
+  } = /** @type {Record<string, any>} */ (params);
+  const uid = String(userId || '').trim();
+  if (!uid) return { eligible: false, reason: 'missing_user' };
+  if (!hasIncompleteCourse) return { eligible: false, reason: 'no_incomplete_course' };
+  if (unreachableSet instanceof Set ? unreachableSet.has(uid) : Boolean(unreachableSet?.[uid])) {
+    return { eligible: false, reason: 'bot_unreachable' };
+  }
+  if (prefs && prefs[uid] && prefs[uid].muted) {
+    return { eligible: false, reason: 'muted' };
+  }
+  const idleMs = nowMs - Math.max(0, Number(lastActivityAt || 0));
+  if (Number(lastActivityAt || 0) <= 0 || idleMs < COURSE_NUDGE_MIN_IDLE_MS) {
+    return { eligible: false, reason: 'recently_active' };
+  }
+  const rawTimestamps = Array.isArray(weeklyLog?.[uid]) ? weeklyLog[uid] : [];
+  const recentCount = rawTimestamps.filter((ts) => nowMs - Number(ts || 0) < COURSE_NUDGE_WEEK_MS).length;
+  if (recentCount >= COURSE_NUDGE_WEEKLY_CAP) {
+    return { eligible: false, reason: 'weekly_cap_reached' };
+  }
+  return { eligible: true, reason: 'ok', recentCount };
+}
 
 export function utf8ByteLength(str) {
   const s = String(str ?? '');
@@ -48,10 +177,10 @@ export function evaluateCatalogSeedDecision({ hasSeedFlag = false, hasAnyCourseR
 }
 
 export function buildCatalogSnapshotMeta(courseRows = [], lessonsByCourse = new Map()) {
-  return (courseRows || [])
+  const sorted = (courseRows || [])
     .filter((c) => c && c.status === 'published')
-    .sort((a, b) => Number(a.sortOrder || 100) - Number(b.sortOrder || 100))
-    .map((c) => {
+    .sort((a, b) => Number(a.sortOrder || 100) - Number(b.sortOrder || 100));
+  return sorted.map((c, idx) => {
       let tags = [];
       try {
         tags = typeof c.tagsJson === 'string' ? JSON.parse(c.tagsJson || '[]') : Array.isArray(c.tags) ? c.tags : [];
@@ -63,6 +192,7 @@ export function buildCatalogSnapshotMeta(courseRows = [], lessonsByCourse = new 
         .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
       const lessonIds = lessonList.map((l) => String(l.lessonId));
       const meta = {
+        numId: idx + 1,
         courseId: c.courseId,
         slug: c.slug,
         title: c.title,

@@ -6,6 +6,7 @@ import { users, speakingSubmissions, gameRooms, gameProfiles } from '../schema.j
 import { evaluateSpeakingRuleBased } from '../lib/ielts.js';
 import { recordStreakActivity } from '../lib/streakEngine.js';
 import { fulfillStarsOrderAtomic, handleStarsRefundAtomic } from '../lib/ticketWallet.js';
+import { handleCoursesCommand, sendCourseMicroQuiz } from '../lib/courseBot.js';
 import {
   BOT_USERNAME,
   buildDrillKeyboard,
@@ -398,11 +399,23 @@ export default async function (message) {
     return;
   }
 
+  // /courses — KV-backed Micro-Courses browser with in-place filter buttons
+  if (matchCommand(text, 'courses')) {
+    await handleCoursesCommand(chatId);
+    return;
+  }
+
+  // /quiz — Interactive single-question course micro-quiz (compact numeric callback_data <= 64 bytes)
+  if (matchCommand(text, 'quiz')) {
+    await sendCourseMicroQuiz(chatId, userId, now);
+    return;
+  }
+
   // Unknown slash command fallback
   if (text.startsWith('/')) {
     await api.sendMessage({
       chat_id: chatId,
-      text: 'I didn’t recognize that command. Use /drill, /speak, /stats, /app, or /help.',
+      text: 'I didn’t recognize that command. Use /courses, /quiz, /drill, /speak, /stats, /app, or /help.',
       reply_markup: buildQuickActionKeyboard(),
     });
     return;

@@ -34,6 +34,7 @@ import {
   ticketWallets,
   users,
 } from '../schema.js';
+import { sendLesson1ReceiptIfEligible } from './courseNotify.js';
 
 function safeJson(raw, fallback) {
   try {
@@ -1119,6 +1120,13 @@ export async function handleCoursesRequest(ctx, input = {}) {
       }).catch(() => null);
       if (Number(lesson.sortOrder) === 1) {
         await recordCourseMetric(courseId, 'lesson1_done', nowMs);
+        await sendLesson1ReceiptIfEligible({
+          userId: uid,
+          course,
+          xpEarned,
+          vocabAdded: srsSync.addedCount,
+          nowMs,
+        }).catch(() => {});
       }
     }
 

@@ -2,14 +2,17 @@
 // Reads start_param across ALL Telegram WebView/Desktop/Web injection points and ensures
 // pending intents are NEVER dropped during AppSplash, async profile bootstrap, or lazy GamesHub mount.
 import { getTelegramWebApp } from '../../services/tgServerless';
+import { parseCourseStartParamClient } from '../../lib/courseUrlHelpers';
 
-export type PendingDeepLinkKind = 'friend' | 'room' | 'friends' | 'arena';
+export type PendingDeepLinkKind = 'friend' | 'room' | 'friends' | 'arena' | 'course';
 
 export interface PendingDeepLink {
   kind: PendingDeepLinkKind;
   value: string;
   key: string;
   raw: string;
+  lessonIndex?: number;
+  refUserId?: string;
 }
 
 export interface DeepLinkSources {
@@ -115,6 +118,20 @@ export function parsePendingDeepLink(rawInput: string): PendingDeepLink | null {
       value: 'arena',
       key: 'arena',
       raw,
+    };
+  }
+
+  const courseIntent = parseCourseStartParamClient(raw);
+  if (courseIntent) {
+    return {
+      kind: 'course',
+      value: courseIntent.slug,
+      lessonIndex: courseIntent.lessonIndex,
+      refUserId: courseIntent.refUserId,
+      key: courseIntent.lessonIndex
+        ? `course:${courseIntent.slug}:l:${courseIntent.lessonIndex}`
+        : `course:${courseIntent.slug}`,
+      raw: courseIntent.raw,
     };
   }
 

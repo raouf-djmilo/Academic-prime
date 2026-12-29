@@ -119,7 +119,7 @@ export default function App() {
   );
   const [user, setUser] = useState<UserProgressState>(() => loadUserStateLocal(initialSeed));
   const [activeTab, setActiveTab] = useState<TabId>(() =>
-    pendingDeepLink ? 'games' : 'learn'
+    pendingDeepLink ? (pendingDeepLink.kind === 'course' ? 'vocab' : 'games') : 'learn'
   );
   const [selectedUnitId, setSelectedUnitId] = useState<string>(UNIT_MODULES[0].id);
   const [activeLesson, setActiveLesson] = useState<{
@@ -217,7 +217,7 @@ export default function App() {
       const detected = resolveInitialPendingDeepLink();
       if (detected && !consumedDeepLinksRef.current.has(detected.key)) {
         setPendingDeepLink(detected);
-        setActiveTab('games');
+        setActiveTab(detected.kind === 'course' ? 'vocab' : 'games');
         if (detected.kind === 'friend' || detected.kind === 'friends') {
           setOpenFriendsTab(true);
         }
@@ -816,7 +816,7 @@ export default function App() {
                   onOpenTicketShop={() => setTicketShopOpen(true)}
                   pendingRoomCode={pendingRoomCode}
                   pendingAcceptedRoom={pendingAcceptedRoom}
-                  pendingDeepLink={pendingDeepLink}
+                  pendingDeepLink={pendingDeepLink?.kind === 'course' ? null : pendingDeepLink}
                   authReady={bootstrapReady}
                   splashDone={splashDone}
                   consumedDeepLinks={consumedDeepLinksRef.current}
@@ -876,6 +876,11 @@ export default function App() {
                 units={UNIT_MODULES}
                 isPro={Boolean(ticketWalletState.wallet.isPro)}
                 coins={gameHudStats.coins}
+                pendingCourseDeepLink={pendingDeepLink?.kind === 'course' ? pendingDeepLink : null}
+                authReady={bootstrapReady}
+                splashDone={splashDone}
+                consumedDeepLinks={consumedDeepLinksRef.current}
+                onConsumeDeepLink={handleConsumeDeepLink}
                 onRateCard={handleRateSrs}
                 onSaveToSrs={handleSaveToSrs}
                 onExploreLearn={() => setActiveTab('learn')}

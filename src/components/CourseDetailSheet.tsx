@@ -38,6 +38,7 @@ import { TelegramStarIcon } from './icons/TelegramStarIcon';
 interface CourseDetailSheetProps {
   courseId: string;
   initialLessonId?: string | null;
+  initialLessonIndex?: number | null;
   isPro: boolean;
   coins: number;
   onClose: () => void;
@@ -58,6 +59,7 @@ const BLUE_SKY_BTN_STYLE: React.CSSProperties = {
 export function CourseDetailSheet({
   courseId,
   initialLessonId = null,
+  initialLessonIndex = null,
   isPro,
   coins,
   onClose,
@@ -122,14 +124,23 @@ export function CourseDetailSheet({
   };
 
   useEffect(() => {
-    if (!loading && !didAutoOpen && initialLessonId && lessons.length > 0) {
-      const target = lessons.find((l) => l.lessonId === initialLessonId);
-      if (target && target.unlocked) {
-        setDidAutoOpen(true);
-        openLesson(target.lessonId, target.lessonVersion);
+    if (!loading && !didAutoOpen && lessons.length > 0 && (initialLessonId || initialLessonIndex)) {
+      const target = initialLessonId
+        ? lessons.find((l) => l.lessonId === initialLessonId)
+        : lessons.find((l) => l.sortOrder === initialLessonIndex);
+      setDidAutoOpen(true);
+      if (target) {
+        if (target.unlocked) {
+          openLesson(target.lessonId, target.lessonVersion);
+        } else {
+          flashNotice(
+            `Lesson ${target.sortOrder} is locked — unlock this course to continue.`,
+            'amber'
+          );
+        }
       }
     }
-  }, [loading, didAutoOpen, initialLessonId, lessons]);
+  }, [loading, didAutoOpen, initialLessonId, initialLessonIndex, lessons]);
 
   const handleUnlockCourse = async () => {
     if (!course || busyAction) return;

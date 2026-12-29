@@ -18,6 +18,10 @@ import {
   type CourseCoverTone,
   type CourseSummary,
 } from '../services/coursesClient';
+import {
+  canConsumeDeepLink,
+  type PendingDeepLink,
+} from '../games/core/deepLinkRouter';
 import { HudCoinIcon } from './icons/HudMetricIcons';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { VocabSrs } from './VocabSrs';
@@ -50,6 +54,11 @@ interface CoursesHubProps {
   units?: UnitModule[];
   isPro: boolean;
   coins: number;
+  pendingCourseDeepLink?: PendingDeepLink | null;
+  authReady?: boolean;
+  splashDone?: boolean;
+  consumedDeepLinks?: ReadonlySet<string>;
+  onConsumeDeepLink?: (key: string) => void;
   onRateCard: (cardId: string, rating: 'again' | 'good' | 'easy') => void;
   onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
   onExploreLearn?: () => void;
@@ -90,6 +99,11 @@ export function CoursesHub({
   units = [],
   isPro,
   coins,
+  pendingCourseDeepLink = null,
+  authReady = true,
+  splashDone = true,
+  consumedDeepLinks,
+  onConsumeDeepLink,
   onRateCard,
   onSaveToSrs,
   onExploreLearn,
@@ -109,6 +123,7 @@ export function CoursesHub({
   const [selected, setSelected] = useState<{
     courseId: string;
     lessonId?: string | null;
+    lessonIndex?: number | null;
   } | null>(null);
 
   const dueCount = useMemo(
@@ -140,6 +155,35 @@ export function CoursesHub({
   useEffect(() => {
     loadCatalog();
   }, [isPro]);
+
+  // Deterministic startapp deep-link consumption for c_<slug> and c_<slug>_l_<lessonIndex>
+  useEffect(() => {
+    if (!pendingCourseDeepLink || loading || courses.length === 0) return;
+    if (
+      !canConsumeDeepLink({
+        intent: pendingCourseDeepLink,
+        authReady,
+        splashDone,
+        targetMounted: true,
+        consumedKeys: consumedDeepLinks || new Set(),
+      })
+    ) {
+      return;
+    }
+    const target = courses.find(
+      (c) =>
+        c.slug.toLowerCase() === pendingCourseDeepLink.value.toLowerCase() ||
+        c.courseId.toLowerCase() === pendingCourseDeepLink.value.toLowerCase()
+    );
+    onConsumeDeepLink?.(pendingCourseDeepLink.key);
+    if (target) {
+      setTab('explore');
+      setSelected({
+        courseId: target.courseId,
+        lessonIndex: pendingCourseDeepLink.lessonIndex ?? null,
+      });
+    }
+  }, [pendingCourseDeepLink, loading, courses, authReady, splashDone, consumedDeepLinks, onConsumeDeepLink]);
 
   const myCourses = useMemo(
     () => courses.filter((c) => c.owned || c.completedLessons > 0),
@@ -512,6 +556,7 @@ export function CoursesHub({
           <CourseDetailSheet
             courseId={selected.courseId}
             initialLessonId={selected.lessonId}
+            initialLessonIndex={selected.lessonIndex}
             isPro={effectivePro}
             coins={effectiveCoins}
             onClose={() => setSelected(null)}

@@ -59,11 +59,16 @@ import {
   isNetworkCoolingDown,
 } from '../src/services/adWaterfall.ts';
 import {
+  CALLBACK_DATA_MAX_BYTES,
+  COURSE_NUDGE_MIN_IDLE_MS,
   COURSE_PRO_SIGNATURE_DISCOUNT_PCT,
   MAX_LESSON_CONTENT_BYTES,
   MAX_LESSON_VOCAB_COUNT,
   SEED_COURSES,
+  assertValidCallbackData,
   buildCatalogSnapshotMeta,
+  buildCourseFilterCallback,
+  buildCourseQuizCallback,
   buildCourseSku,
   buildVideoEmbedInfo,
   bumpConversionCounterMap,
@@ -71,10 +76,17 @@ import {
   computeCourseEffectivePrice,
   dedupeVocabEntries,
   evaluateCatalogSeedDecision,
+  evaluateNudgeEligibility,
+  filterCoursesSnapshot,
+  formatCourseStartParam,
   isCourseOwnedForUser,
   isCourseSku,
+  isMessageNotModifiedError,
+  isTelegramForbiddenError,
   normalizeCoursePayload,
   parseCourseIdFromSku,
+  parseCourseQuizCallback,
+  parseCourseStartParam,
   sanitizeVideoUrl,
 } from '../tgcloud/lib/courseEngine.js';
 import {
@@ -1065,6 +1077,122 @@ async function main() {
   assert.equal(sheetTsx.includes('backdrop-blur'), false);
 
   console.log('ALL v43.1 PERFORMANCE, KV SNAPSHOT, VALIDATOR, VIDEO FACADE & LRU TESTS PASSED!');
+
+  // 18. v43.2 Bot Integration, startapp Deep Links, 64-byte callback_data, Quiz XP Guard & Smart Nudges
+  assert.deepEqual(parseCourseStartParam('c_ielts-task2-blueprint'), {
+    slug: 'ielts-task2-blueprint',
+    lessonIndex: undefined,
+    refUserId: undefined,
+    raw: 'c_ielts-task2-blueprint',
+  });
+  assert.deepEqual(parseCourseStartParam('c_ielts-listening-traps-pro_l_2'), {
+    slug: 'ielts-listening-traps-pro',
+    lessonIndex: 2,
+    refUserId: undefined,
+    raw: 'c_ielts-listening-traps-pro_l_2',
+  });
+  const refDeep = parseCourseStartParam('c_ielts-task2-blueprint_l_1_r_123456');
+  assert.equal(refDeep?.slug, 'ielts-task2-blueprint');
+  assert.equal(refDeep?.lessonIndex, 1);
+  assert.equal(refDeep?.refUserId, '123456', 'Reserves optional future referral suffix cleanly');
+  assert.equal(parseCourseStartParam('c_bad!slug'), null);
+  assert.equal(parseCourseStartParam('c_foo_l_0'), null);
+  assert.equal(formatCourseStartParam('ielts-task2-blueprint', 2), 'c_ielts-task2-blueprint_l_2');
+
+  // 64-byte callback_data limits
+  assert.equal(CALLBACK_DATA_MAX_BYTES, 64);
+  for (const fk of ['all', 'free', 'coins', 'pro']) {
+    const cb = buildCourseFilterCallback(fk);
+    assert.ok(Buffer.byteLength(cb, 'utf8') <= 64, `Filter callback <= 64 bytes: ${cb}`);
+  }
+  const qCb = buildCourseQuizCallback(42, 12, 3, 2);
+  assert.equal(qCb, 'cq:42:12:3:2');
+  assert.ok(Buffer.byteLength(qCb, 'utf8') <= 64);
+  assert.deepEqual(parseCourseQuizCallback(qCb), { numId: 42, lessonOrder: 12, qIdx: 3, optIdx: 2 });
+  assert.equal(parseCourseQuizCallback('cq:slug-too-long:1:0:1'), null, 'Rejects non-numeric slug callback_data');
+  assert.throws(() => assertValidCallbackData('x'.repeat(65)), /64/);
+
+  // KV snapshot filter
+  const fakeSnap = [
+    { courseId: 'a', accessType: 'free' },
+    { courseId: 'b', accessType: 'coins' },
+    { courseId: 'c', accessType: 'standard' },
+    { courseId: 'd', accessType: 'signature' },
+  ];
+  assert.equal(filterCoursesSnapshot(fakeSnap, 'all').length, 4);
+  assert.equal(filterCoursesSnapshot(fakeSnap, 'free').length, 1);
+  assert.equal(filterCoursesSnapshot(fakeSnap, 'coins').length, 1);
+  assert.equal(filterCoursesSnapshot(fakeSnap, 'pro').length, 2);
+
+  // Error classifiers
+  assert.equal(isMessageNotModifiedError(new Error('Bad Request: message is not modified')), true);
+  assert.equal(isMessageNotModifiedError(new Error('Network timeout')), false);
+  assert.equal(isTelegramForbiddenError({ error_code: 403, message: 'Forbidden: bot was blocked by the user' }), true);
+  assert.equal(isTelegramForbiddenError(new Error('500 internal error')), false);
+
+  // Smart Nudge eligibility rules (48h+ idle, <=2/week, Mute, 403 unreachable, incomplete)
+  const oldIdle = now - COURSE_NUDGE_MIN_IDLE_MS - 10_000;
+  assert.equal(
+    evaluateNudgeEligibility({ userId: '1', hasIncompleteCourse: true, lastActivityAt: oldIdle, nowMs: now }).eligible,
+    true
+  );
+  assert.equal(
+    evaluateNudgeEligibility({ userId: '1', hasIncompleteCourse: false, lastActivityAt: oldIdle, nowMs: now }).reason,
+    'no_incomplete_course'
+  );
+  assert.equal(
+    evaluateNudgeEligibility({ userId: '1', hasIncompleteCourse: true, lastActivityAt: now - 3600_000, nowMs: now }).reason,
+    'recently_active'
+  );
+  assert.equal(
+    evaluateNudgeEligibility({
+      userId: '1',
+      hasIncompleteCourse: true,
+      lastActivityAt: oldIdle,
+      nowMs: now,
+      prefs: { '1': { muted: true } },
+    }).reason,
+    'muted'
+  );
+  assert.equal(
+    evaluateNudgeEligibility({
+      userId: '1',
+      hasIncompleteCourse: true,
+      lastActivityAt: oldIdle,
+      nowMs: now,
+      unreachableSet: new Set(['1']),
+    }).reason,
+    'bot_unreachable'
+  );
+  assert.equal(
+    evaluateNudgeEligibility({
+      userId: '1',
+      hasIncompleteCourse: true,
+      lastActivityAt: oldIdle,
+      nowMs: now,
+      weeklyLog: { '1': [now - 86_400_000, now - 2 * 86_400_000] },
+    }).reason,
+    'weekly_cap_reached'
+  );
+
+  // Contract checks: dynamic preview split, idempotent quiz XP, safe dryRun default, KV keys
+  const coursesClientTs = fs.readFileSync('src/services/coursesClient.ts', 'utf8');
+  assert.equal(/import\s*\{[^}]*SEED_COURSES/.test(coursesClientTs), false, 'coursesClient must not statically import SEED_COURSES');
+  assert.equal(coursesClientTs.includes("import('./coursesPreviewFallback')"), true, 'Uses dynamic import for preview fallback');
+
+  const courseBotJs = fs.readFileSync('tgcloud/lib/courseBot.js', 'utf8');
+  assert.equal(courseBotJs.includes("kind: 'course_quiz_xp'"), true, 'Idempotent quiz XP in economy_ledger');
+  assert.equal(courseBotJs.includes('isMessageNotModifiedError'), true);
+  assert.equal(courseBotJs.includes('KV_BOT_UNREACHABLE_KEY'), true);
+
+  const nudgeTaskJs = fs.readFileSync('tgcloud/tasks/sendCourseNudges.js', 'utf8');
+  assert.equal(nudgeTaskJs.includes('input.dryRun === false ? false : true'), true, 'sendCourseNudges defaults safely to dryRun: true');
+
+  const courseNotifyJs = fs.readFileSync('tgcloud/lib/courseNotify.js', 'utf8');
+  assert.equal(courseNotifyJs.includes("courses:bot_unreachable"), true);
+  assert.equal(courseNotifyJs.includes("courses:nudge_prefs"), true);
+
+  console.log('ALL v43.2 BOT INTEGRATION, DEEP LINKS, CALLBACK SAFETY, QUIZ XP & NUDGE TESTS PASSED!');
 }
 
 main().catch((err) => {

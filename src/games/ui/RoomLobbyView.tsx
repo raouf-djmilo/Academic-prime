@@ -168,13 +168,13 @@ export function RoomLobbyView({
 
   useEffect(() => {
     if (isVoxDuel) {
-      loadTopics150Lazy().catch(() => {});
+      loadTopics150Lazy().catch(() => { });
     }
     if (isEchoArena) {
       // Fire-and-forget warm-up ping to wake Cloudflare Worker before Round 1 audio audit
       const auditBase = resolveVoxAuditBaseUrl();
       if (auditBase) {
-        fetch(`${auditBase}/health`, { method: 'GET', cache: 'no-store' }).catch(() => {});
+        fetch(`${auditBase}/health`, { method: 'GET', cache: 'no-store' }).catch(() => { });
       }
     }
   }, [isVoxDuel, isEchoArena]);
@@ -192,8 +192,8 @@ export function RoomLobbyView({
   const startMatchCostLabel = ticketWallet?.isPro
     ? 'PRO · UNLIMITED'
     : isGoldRoom
-    ? '1 GOLDEN'
-    : '1 SILVER';
+      ? '1 GOLDEN'
+      : '1 SILVER';
 
   const tryGoldAction = (
     goldPatch: Parameters<NonNullable<RoomLobbyViewProps['onUpdateConfig']>>[0],
@@ -214,11 +214,11 @@ export function RoomLobbyView({
   const isPlayerReady = (p: (typeof room.participants)[number] | null) =>
     Boolean(
       p &&
-        (p.status === 'submitted' ||
-          (p.status === 'ready' &&
-            ((!isVoxDuel && !isEchoArena) ||
-              !p.readyConfigVersion ||
-              Number(p.readyConfigVersion) === currentConfigVersion)))
+      (p.status === 'submitted' ||
+        (p.status === 'ready' &&
+          ((!isVoxDuel && !isEchoArena) ||
+            !p.readyConfigVersion ||
+            Number(p.readyConfigVersion) === currentConfigVersion)))
     );
   const isGuestReady = isEchoArena
     ? echoGuests.length > 0 && echoGuests.every((g) => isPlayerReady(g))
@@ -240,38 +240,38 @@ export function RoomLobbyView({
     snapshot.connectionState === 'reconnecting'
       ? 'Reconnecting'
       : snapshot.mode === 'open'
-      ? 'Open Mic'
-      : snapshot.mode === 'ptt'
-      ? 'PTT'
-      : hasLinkedAudio
-      ? 'Listening'
-      : 'Voice Off';
+        ? 'Open Mic'
+        : snapshot.mode === 'ptt'
+          ? 'PTT'
+          : hasLinkedAudio
+            ? 'Listening'
+            : 'Voice Off';
 
   const oppPresenceStatus = oppP?.presenceStatus || (oppCard?.isOnline ? 'online' : 'offline');
   const oppPresenceNotice =
     oppPresenceStatus === 'away'
       ? 'Away · Minimized'
       : oppPresenceStatus === 'offline' && oppCard
-      ? 'Disconnected'
-      : null;
+        ? 'Disconnected'
+        : null;
 
   const bannerTitle = isEchoArena
     ? echoGuests.length === 0
       ? 'Ready for Solo or Squad'
       : isGuestReady
-      ? `All ${echoGuests.length + 1} Players Ready`
-      : isHost
-      ? `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}`
-      : 'Tap Ready When Set'
+        ? `All ${echoGuests.length + 1} Players Ready`
+        : isHost
+          ? `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}`
+          : 'Tap Ready When Set'
     : !oppCard
-    ? 'Waiting for Opponent'
-    : room.hostDisconnected && !isHost
-    ? 'Host Disconnected'
-    : isGuestReady
-    ? 'Both Players Ready'
-    : isHost
-    ? `Waiting for ${oppCard.displayName}`
-    : 'Tap Ready When Set';
+      ? 'Waiting for Opponent'
+      : room.hostDisconnected && !isHost
+        ? 'Host Disconnected'
+        : isGuestReady
+          ? 'Both Players Ready'
+          : isHost
+            ? `Waiting for ${oppCard.displayName}`
+            : 'Tap Ready When Set';
 
   const isRowChanged = (field: LobbyConfigField) => changedConfigFields.includes(field);
 
@@ -370,13 +370,12 @@ export function RoomLobbyView({
                 return (
                   <div
                     key={seatP.userId}
-                    className={`relative min-h-[82px] rounded-2xl border p-2.5 flex items-center gap-2 transition-colors ${
-                      seatIsHost
+                    className={`relative min-h-[82px] rounded-2xl border p-2.5 flex items-center gap-2 transition-colors ${seatIsHost
                         ? 'bg-[#F0FDFA] border-[#99F6E4]'
                         : seatReady
-                        ? 'bg-[#F0FDF4] border-[#BBF7D0]'
-                        : 'bg-[#F8FAFC] border-[#E2E8F0]'
-                    }`}
+                          ? 'bg-[#F0FDF4] border-[#BBF7D0]'
+                          : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                      }`}
                   >
                     <button
                       type="button"
@@ -398,21 +397,20 @@ export function RoomLobbyView({
                           {card.userId === currentUser.telegramId ? ' (You)' : ''}
                         </p>
                         <p
-                          className={`text-[10px] font-bold leading-tight ${
-                            seatIsHost
+                          className={`text-[10px] font-bold leading-tight ${seatIsHost
                               ? 'text-[#0F766E]'
                               : seatReady
-                              ? 'text-[#15803D]'
-                              : 'text-[#B45309]'
-                          }`}
+                                ? 'text-[#15803D]'
+                                : 'text-[#B45309]'
+                            }`}
                         >
                           {seatIsHost
                             ? 'Host'
                             : seatReady
-                            ? 'Ready'
-                            : seatPresence === 'away'
-                            ? 'Away'
-                            : 'Not Ready'}
+                              ? 'Ready'
+                              : seatPresence === 'away'
+                                ? 'Away'
+                                : 'Not Ready'}
                         </p>
                       </div>
                     </button>
@@ -443,215 +441,206 @@ export function RoomLobbyView({
 
         {/* Compact 2-Seat VS Face-Off Card (non-EchoArena) */}
         {!isEchoArena && (
-        <section className={`rounded-3xl bg-white border border-[#E2E8F0] ${isVoxDuel ? 'px-4 py-3' : 'p-4'}`}>
-          {isVoxDuel && (
-            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
-              <p className="text-[12.5px] font-semibold text-[#0F172A] truncate">{bannerTitle}</p>
-              <span className="text-[11px] font-semibold text-[#A16207] inline-flex items-center gap-1 num-tabular shrink-0">
-                <Trophy className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />+{estWinTokens} Coins
-              </span>
-            </div>
-          )}
+          <section className={`rounded-3xl bg-white border border-[#E2E8F0] ${isVoxDuel ? 'px-4 py-3' : 'p-4'}`}>
+            {isVoxDuel && (
+              <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-slate-100">
+                <p className="text-[12.5px] font-semibold text-[#0F172A] truncate">{bannerTitle}</p>
+                <span className="text-[11px] font-semibold text-[#A16207] inline-flex items-center gap-1 num-tabular shrink-0">
+                  <Trophy className="w-3.5 h-3.5 text-[#A16207]" strokeWidth={1.75} />+{estWinTokens} Coins
+                </span>
+              </div>
+            )}
 
-          <div
-            className={`grid grid-cols-[1fr_auto_1fr] items-start gap-2 ${
-              anyAvatarDeco ? 'pt-1.5 pb-0.5' : ''
-            }`}
-          >
-            {/* Host Seat */}
-            <div className="flex flex-col items-center text-center gap-1 min-w-0">
-              {hostCard ? (
-                <>
-                  <LiveVoiceAvatar
-                    userId={hostCard.userId}
-                    displayName={hostCard.displayName}
-                    avatarUrl={hostCard.avatarUrl}
-                    decorationUrl={hostAssets?.avatarDeco}
-                    isOnline={true}
-                    presenceStatus={hostP?.presenceStatus || 'in_room'}
-                    size={isVoxDuel ? 'md' : 'lg'}
-                  />
-                  <p
-                    className={`text-xs font-black text-[#0F172A] truncate w-full ${
-                      anyAvatarDeco ? 'mt-2' : 'mt-0.5'
-                    }`}
-                  >
-                    {hostCard.displayName}
-                    {hostCard.userId === currentUser.telegramId ? ' (You)' : ''}
-                  </p>
-                  {!isVoxDuel && (
-                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
-                      <span>{hostCard.rankTier}</span>
-                      <span className="text-[#CBD5E1]">·</span>
-                      <span className="inline-flex items-center gap-0.5 num-tabular">
-                        <TokenCoinEmblem className="w-3.5 h-3.5" />
-                        {hostCard.tokens}
-                      </span>
-                    </div>
-                  )}
-                  <span className="inline-flex items-center h-5 px-2 rounded-full bg-slate-100 border border-slate-200 text-[9.5px] font-semibold text-slate-600">
-                    Room Host
-                  </span>
-                </>
-              ) : null}
-            </div>
-
-            {/* Center VS Badge aligned with avatar center */}
             <div
-              className={`${
-                isVoxDuel ? 'mt-2 w-8 h-8 text-[10px]' : 'mt-3.5 w-9 h-9 text-[10.5px]'
-              } rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center font-black text-[#475569] shrink-0`}
+              className={`grid grid-cols-[1fr_auto_1fr] items-start gap-2 ${anyAvatarDeco ? 'pt-1.5 pb-0.5' : ''
+                }`}
             >
-              VS
-            </div>
-
-            {/* Opponent Seat or Interactive + Invite Slot */}
-            <div className="flex flex-col items-center text-center gap-1 min-w-0">
-              {oppCard ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onInspectPlayer?.(oppCard.userId)}
-                    className="flex flex-col items-center text-center gap-1 min-w-0 w-full group"
-                    aria-label={`View ${oppCard.displayName} profile`}
-                  >
+              {/* Host Seat */}
+              <div className="flex flex-col items-center text-center gap-1 min-w-0">
+                {hostCard ? (
+                  <>
                     <LiveVoiceAvatar
-                      userId={oppCard.userId}
-                      displayName={oppCard.displayName}
-                      avatarUrl={oppCard.avatarUrl}
-                      decorationUrl={oppAssets?.avatarDeco}
-                      isOnline={oppCard.isOnline}
-                      presenceStatus={oppPresenceStatus}
+                      userId={hostCard.userId}
+                      displayName={hostCard.displayName}
+                      avatarUrl={hostCard.avatarUrl}
+                      decorationUrl={hostAssets?.avatarDeco}
+                      isOnline={true}
+                      presenceStatus={hostP?.presenceStatus || 'in_room'}
                       size={isVoxDuel ? 'md' : 'lg'}
                     />
                     <p
-                      className={`text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full transition-colors ${
-                        anyAvatarDeco ? 'mt-2' : 'mt-0.5'
-                      }`}
+                      className={`text-xs font-black text-[#0F172A] truncate w-full ${anyAvatarDeco ? 'mt-2' : 'mt-0.5'
+                        }`}
                     >
-                      {oppCard.displayName}
-                      {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
+                      {hostCard.displayName}
+                      {hostCard.userId === currentUser.telegramId ? ' (You)' : ''}
                     </p>
-                  </button>
-
-                  {!isVoxDuel && (
-                    <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
-                      <span>{oppCard.rankTier}</span>
-                      <span className="text-[#CBD5E1]">·</span>
-                      <span className="inline-flex items-center gap-0.5 num-tabular">
-                        <TokenCoinEmblem className="w-3.5 h-3.5" />
-                        {oppCard.tokens}
-                      </span>
-                    </div>
-                  )}
-
-                  {oppPresenceNotice && (
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9px] font-extrabold ${
-                        oppPresenceStatus === 'away'
-                          ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
-                          : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                      }`}
-                    >
-                      {oppPresenceNotice}
+                    {!isVoxDuel && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
+                        <span>{hostCard.rankTier}</span>
+                        <span className="text-[#CBD5E1]">·</span>
+                        <span className="inline-flex items-center gap-0.5 num-tabular">
+                          <TokenCoinEmblem className="w-3.5 h-3.5" />
+                          {hostCard.tokens}
+                        </span>
+                      </div>
+                    )}
+                    <span className="inline-flex items-center h-5 px-2 rounded-full bg-slate-100 border border-slate-200 text-[9.5px] font-semibold text-slate-600">
+                      Room Host
                     </span>
-                  )}
+                  </>
+                ) : null}
+              </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1 h-5 px-2 rounded-full border text-[9.5px] font-extrabold ${
-                      isGuestReady
-                        ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
-                        : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
-                    }`}
-                  >
-                    {isGuestReady && <Check className="w-2.5 h-2.5" strokeWidth={2.8} />}
-                    <span>{isGuestReady ? 'Ready' : 'Not Ready'}</span>
-                  </span>
+              {/* Center VS Badge aligned with avatar center */}
+              <div
+                className={`${isVoxDuel ? 'mt-2 w-8 h-8 text-[10px]' : 'mt-3.5 w-9 h-9 text-[10.5px]'
+                  } rounded-full bg-[#F1F5F9] border border-[#E2E8F0] flex items-center justify-center font-black text-[#475569] shrink-0`}
+              >
+                VS
+              </div>
 
-                  {isHost && oppCard.userId !== currentUser.telegramId && onKickPlayer && (
+              {/* Opponent Seat or Interactive + Invite Slot */}
+              <div className="flex flex-col items-center text-center gap-1 min-w-0">
+                {oppCard ? (
+                  <>
                     <button
                       type="button"
-                      disabled={busyLobbyAction}
-                      onClick={() => onKickPlayer(oppCard.userId, oppCard.displayName)}
-                      className="h-5 px-2 rounded-full bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#DC2626] hover:border-[#FECACA] text-[9.5px] font-bold inline-flex items-center gap-1 transition-colors"
-                      aria-label={`Remove ${oppCard.displayName}`}
+                      onClick={() => onInspectPlayer?.(oppCard.userId)}
+                      className="flex flex-col items-center text-center gap-1 min-w-0 w-full group"
+                      aria-label={`View ${oppCard.displayName} profile`}
                     >
-                      <UserX className="w-2.5 h-2.5" strokeWidth={1.75} />
-                      <span>Remove</span>
+                      <LiveVoiceAvatar
+                        userId={oppCard.userId}
+                        displayName={oppCard.displayName}
+                        avatarUrl={oppCard.avatarUrl}
+                        decorationUrl={oppAssets?.avatarDeco}
+                        isOnline={oppCard.isOnline}
+                        presenceStatus={oppPresenceStatus}
+                        size={isVoxDuel ? 'md' : 'lg'}
+                      />
+                      <p
+                        className={`text-xs font-black text-[#0F172A] group-hover:text-[#0284C7] truncate w-full transition-colors ${anyAvatarDeco ? 'mt-2' : 'mt-0.5'
+                          }`}
+                      >
+                        {oppCard.displayName}
+                        {oppCard.userId === currentUser.telegramId ? ' (You)' : ''}
+                      </p>
                     </button>
-                  )}
 
-                  {oppCard.userId !== currentUser.telegramId &&
-                    opponentFriendState !== 'friends' && (
+                    {!isVoxDuel && (
+                      <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-black text-[#334155]">
+                        <span>{oppCard.rankTier}</span>
+                        <span className="text-[#CBD5E1]">·</span>
+                        <span className="inline-flex items-center gap-0.5 num-tabular">
+                          <TokenCoinEmblem className="w-3.5 h-3.5" />
+                          {oppCard.tokens}
+                        </span>
+                      </div>
+                    )}
+
+                    {oppPresenceNotice && (
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[9px] font-extrabold ${oppPresenceStatus === 'away'
+                            ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                            : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                          }`}
+                      >
+                        {oppPresenceNotice}
+                      </span>
+                    )}
+
+                    <span
+                      className={`inline-flex items-center gap-1 h-5 px-2 rounded-full border text-[9.5px] font-extrabold ${isGuestReady
+                          ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
+                          : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                        }`}
+                    >
+                      {isGuestReady && <Check className="w-2.5 h-2.5" strokeWidth={2.8} />}
+                      <span>{isGuestReady ? 'Ready' : 'Not Ready'}</span>
+                    </span>
+
+                    {isHost && oppCard.userId !== currentUser.telegramId && onKickPlayer && (
                       <button
                         type="button"
-                        disabled={opponentFriendState === 'sent'}
-                        onClick={() => {
-                          if (opponentFriendState === 'incoming' && onAcceptIncomingFriend) {
-                            onAcceptIncomingFriend(oppCard.userId);
-                          } else if (opponentFriendState === 'none' && onAddFriend) {
-                            onAddFriend(oppCard.userId);
-                          }
-                        }}
-                        className={`h-5 px-2 rounded-full text-[9.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
-                          opponentFriendState === 'sent'
-                            ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
-                            : opponentFriendState === 'incoming'
-                            ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
-                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
+                        disabled={busyLobbyAction}
+                        onClick={() => onKickPlayer(oppCard.userId, oppCard.displayName)}
+                        className="h-5 px-2 rounded-full bg-white border border-[#E2E8F0] text-[#64748B] hover:text-[#DC2626] hover:border-[#FECACA] text-[9.5px] font-bold inline-flex items-center gap-1 transition-colors"
+                        aria-label={`Remove ${oppCard.displayName}`}
                       >
-                        {opponentFriendState === 'sent' ? (
-                          <Check className="w-2.5 h-2.5" strokeWidth={1.75} />
-                        ) : (
-                          <UserPlus className="w-2.5 h-2.5" strokeWidth={1.75} />
-                        )}
-                        <span>
-                          {opponentFriendState === 'sent'
-                            ? 'Request Sent'
-                            : opponentFriendState === 'incoming'
-                            ? 'Accept Friend'
-                            : 'Add Friend'}
-                        </span>
+                        <UserX className="w-2.5 h-2.5" strokeWidth={1.75} />
+                        <span>Remove</span>
                       </button>
                     )}
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onInvite}
-                  className="group flex flex-col items-center gap-1 w-full"
-                >
-                  <div
-                    className={`${
-                      isVoxDuel ? 'w-11 h-11' : 'w-14 h-14'
-                    } rounded-full border border-dashed border-slate-300 bg-slate-50 group-hover:bg-teal-50/60 group-hover:border-teal-300 flex items-center justify-center text-slate-500 group-hover:text-[#0F8B7D] transition-colors`}
-                  >
-                    <Plus className={isVoxDuel ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={1.75} />
-                  </div>
-                  <span className="text-xs font-semibold text-slate-700 mt-0.5">Invite Friend</span>
-                  <span className="text-[9.5px] font-medium text-slate-500">Send VS card</span>
-                </button>
-              )}
-            </div>
-          </div>
 
-          {shareHint && (
-            <p className="text-[10.5px] font-extrabold text-[#0369A1] text-center mt-2 pt-1.5 border-t border-[#E2E8F0]">
-              {shareHint}
-            </p>
-          )}
-        </section>
+                    {oppCard.userId !== currentUser.telegramId &&
+                      opponentFriendState !== 'friends' && (
+                        <button
+                          type="button"
+                          disabled={opponentFriendState === 'sent'}
+                          onClick={() => {
+                            if (opponentFriendState === 'incoming' && onAcceptIncomingFriend) {
+                              onAcceptIncomingFriend(oppCard.userId);
+                            } else if (opponentFriendState === 'none' && onAddFriend) {
+                              onAddFriend(oppCard.userId);
+                            }
+                          }}
+                          className={`h-5 px-2 rounded-full text-[9.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${opponentFriendState === 'sent'
+                              ? 'bg-teal-50/70 border-teal-200 text-[#0F766E]'
+                              : opponentFriendState === 'incoming'
+                                ? 'bg-[#0F8B7D] border-[#0F8B7D] text-white'
+                                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                        >
+                          {opponentFriendState === 'sent' ? (
+                            <Check className="w-2.5 h-2.5" strokeWidth={1.75} />
+                          ) : (
+                            <UserPlus className="w-2.5 h-2.5" strokeWidth={1.75} />
+                          )}
+                          <span>
+                            {opponentFriendState === 'sent'
+                              ? 'Request Sent'
+                              : opponentFriendState === 'incoming'
+                                ? 'Accept Friend'
+                                : 'Add Friend'}
+                          </span>
+                        </button>
+                      )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onInvite}
+                    className="group flex flex-col items-center gap-1 w-full"
+                  >
+                    <div
+                      className={`${isVoxDuel ? 'w-11 h-11' : 'w-14 h-14'
+                        } rounded-full border border-dashed border-slate-300 bg-slate-50 group-hover:bg-teal-50/60 group-hover:border-teal-300 flex items-center justify-center text-slate-500 group-hover:text-[#0F8B7D] transition-colors`}
+                    >
+                      <Plus className={isVoxDuel ? 'w-5 h-5' : 'w-6 h-6'} strokeWidth={1.75} />
+                    </div>
+                    <span className="text-xs font-semibold text-slate-700 mt-0.5">Invite Friend</span>
+                    <span className="text-[9.5px] font-medium text-slate-500">Send VS card</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {shareHint && (
+              <p className="text-[10.5px] font-extrabold text-[#0369A1] text-center mt-2 pt-1.5 border-t border-[#E2E8F0]">
+                {shareHint}
+              </p>
+            )}
+          </section>
         )}
 
         {/* Guest Soft Toast above Setup Card when host updates rules */}
         {(isVoxDuel || isEchoArena) && configNotice && !isHost && (
           <div
-            className={`rounded-2xl px-3 py-1.5 text-[10.5px] font-extrabold text-center border ${
-              isEchoArena
+            className={`rounded-2xl px-3 py-1.5 text-[10.5px] font-extrabold text-center border ${isEchoArena
                 ? 'bg-[#F0FDFA] border-[#5EEAD4] text-[#0F766E]'
                 : 'bg-[#F0F9FF] border-[#7DD3FC] text-[#0369A1] shadow-[0_4px_14px_rgba(14,165,233,0.14)]'
-            }`}
+              }`}
           >
             {configNotice}
           </div>
@@ -665,11 +654,10 @@ export function RoomLobbyView({
                 <button
                   type="button"
                   onClick={() => onUpdateConfig?.({ roomTier: 'silver' })}
-                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
-                    !isGoldRoom
+                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${!isGoldRoom
                       ? 'bg-slate-100 border-slate-300/80 text-slate-900'
                       : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
-                  }`}
+                    }`}
                 >
                   <TicketIcon variant="silver" size={20} />
                   <span>Silver</span>
@@ -688,18 +676,16 @@ export function RoomLobbyView({
                         : 'Golden Ticket unlocks up to 6 rounds, Blitz mode, Pro Ladder, and Custom Ideas.'
                     );
                   }}
-                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${
-                    isGoldRoom
+                  className={`h-9 px-2.5 rounded-xl border text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all ${isGoldRoom
                       ? 'bg-amber-50/40 border-amber-300/80 text-amber-800'
                       : 'bg-white border-transparent text-slate-500 hover:text-slate-700'
-                  }`}
+                    }`}
                 >
                   <TicketIcon variant="gold" size={20} />
                   <span>Golden</span>
                   <span
-                    className={`text-[10.5px] font-medium num-tabular ${
-                      isGoldRoom ? 'text-[#A16207]' : 'text-slate-400'
-                    }`}
+                    className={`text-[10.5px] font-medium num-tabular ${isGoldRoom ? 'text-[#A16207]' : 'text-slate-400'
+                      }`}
                   >
                     ({ticketWallet?.isPro ? 'PRO' : ticketWallet?.goldenTickets ?? 0})
                   </span>
@@ -768,13 +754,12 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ totalRounds: r });
                             }
                           }}
-                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-semibold num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
-                            active
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-semibold num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
                               : goldLocked
-                              ? 'border-transparent text-slate-400 hover:text-slate-600'
-                              : 'border-transparent text-slate-600 hover:text-slate-900'
-                          }`}
+                                ? 'border-transparent text-slate-400 hover:text-slate-600'
+                                : 'border-transparent text-slate-600 hover:text-slate-900'
+                            }`}
                         >
                           <span>{r}</span>
                           {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
@@ -820,13 +805,12 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ difficulty: opt.id });
                             }
                           }}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-all whitespace-nowrap ${
-                            active
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-all whitespace-nowrap ${active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
                               : goldLocked
-                              ? 'border-transparent text-slate-400 hover:text-slate-600'
-                              : 'border-transparent text-slate-600 hover:text-slate-900'
-                          }`}
+                                ? 'border-transparent text-slate-400 hover:text-slate-600'
+                                : 'border-transparent text-slate-600 hover:text-slate-900'
+                            }`}
                         >
                           {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                           <span>{opt.label}</span>
@@ -873,13 +857,12 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ accentFilter: opt.id });
                             }
                           }}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-all ${
-                            active
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-all ${active
                               ? 'bg-[#CCFBF1] text-[#0F766E] border-[#5EEAD4]'
                               : goldLocked
-                              ? 'border-transparent text-slate-400 hover:text-slate-600'
-                              : 'border-transparent text-slate-600 hover:text-slate-900'
-                          }`}
+                                ? 'border-transparent text-slate-400 hover:text-slate-600'
+                                : 'border-transparent text-slate-600 hover:text-slate-900'
+                            }`}
                         >
                           {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                           <span>{opt.label}</span>
@@ -946,13 +929,12 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ totalRounds: r });
                             }
                           }}
-                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-semibold num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${
-                            active
+                          className={`min-w-[30px] h-7 px-1.5 rounded-full text-[11px] font-semibold num-tabular border inline-flex items-center justify-center gap-0.5 transition-all ${active
                               ? 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                               : goldLocked
-                              ? 'border-transparent text-slate-400 hover:text-slate-600'
-                              : 'border-transparent text-slate-600 hover:text-slate-900'
-                          }`}
+                                ? 'border-transparent text-slate-400 hover:text-slate-600'
+                                : 'border-transparent text-slate-600 hover:text-slate-900'
+                            }`}
                         >
                           <span>{r}</span>
                           {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
@@ -988,11 +970,10 @@ export function RoomLobbyView({
                           key={opt.id}
                           type="button"
                           onClick={() => onUpdateConfig?.({ roleMode: opt.id })}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 border transition-all ${
-                            active
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 border transition-all ${active
                               ? 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                               : 'border-transparent text-slate-600 hover:text-slate-900'
-                          }`}
+                            }`}
                         >
                           {opt.id === 'one_by_one' ? (
                             <ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />
@@ -1049,15 +1030,14 @@ export function RoomLobbyView({
                               onUpdateConfig?.({ paceMode: opt.id });
                             }
                           }}
-                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 border transition-all ${
-                            active
+                          className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1 border transition-all ${active
                               ? opt.id === 'blitz'
                                 ? 'bg-[#DCFCE7] text-[#15803D] border-[#86EFAC]'
                                 : 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                               : goldLocked
-                              ? 'border-transparent text-slate-400 hover:text-slate-600'
-                              : 'border-transparent text-slate-600 hover:text-slate-900'
-                          }`}
+                                ? 'border-transparent text-slate-400 hover:text-slate-600'
+                                : 'border-transparent text-slate-600 hover:text-slate-900'
+                            }`}
                         >
                           {goldLocked ? (
                             <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />
@@ -1073,11 +1053,10 @@ export function RoomLobbyView({
                   </div>
                 ) : (
                   <span
-                    className={`h-7 px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 ${
-                      matchConfig.paceMode === 'blitz'
+                    className={`h-7 px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 ${matchConfig.paceMode === 'blitz'
                         ? 'bg-[#DCFCE7] border-[#86EFAC] text-[#15803D]'
                         : 'bg-slate-50 border-slate-200 text-slate-800'
-                    }`}
+                      }`}
                   >
                     {matchConfig.paceMode === 'blitz' ? (
                       <Flame className="w-3 h-3" strokeWidth={1.75} />
@@ -1124,13 +1103,12 @@ export function RoomLobbyView({
                             onUpdateConfig?.({ ladderMode: opt.id });
                           }
                         }}
-                        className={`h-7 px-2 rounded-full text-[10px] font-semibold border inline-flex items-center gap-0.5 transition-all ${
-                          active
+                        className={`h-7 px-2 rounded-full text-[10px] font-semibold border inline-flex items-center gap-0.5 transition-all ${active
                             ? 'bg-[#E0F2FE] text-slate-800 border-slate-300'
                             : goldLocked
-                            ? 'border-transparent text-slate-400 hover:text-slate-600'
-                            : 'border-transparent text-slate-600 hover:text-slate-900'
-                        }`}
+                              ? 'border-transparent text-slate-400 hover:text-slate-600'
+                              : 'border-transparent text-slate-600 hover:text-slate-900'
+                          }`}
                       >
                         {goldLocked && <Lock className="w-3 h-3 text-slate-400" strokeWidth={1.75} />}
                         <span>{opt.label}</span>
@@ -1168,11 +1146,10 @@ export function RoomLobbyView({
                         key={opt.id}
                         type="button"
                         onClick={() => onUpdateConfig?.({ topicCategory: opt.id })}
-                        className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${
-                          active
+                        className={`h-7 px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 border transition-colors ${active
                             ? 'bg-teal-50/70 text-[#0F766E] border-teal-200'
                             : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
-                        }`}
+                          }`}
                       >
                         {opt.label}
                       </button>
@@ -1337,19 +1314,18 @@ export function RoomLobbyView({
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
                 onClick={() => onStart(false)}
-                className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${
-                  isGuestReady
+                className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${isGuestReady
                     ? 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white active:scale-[0.98]'
                     : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                }`}
+                  }`}
               >
                 <Play className="w-4 h-4" strokeWidth={1.75} />
                 <span>
                   {busyLobbyAction
                     ? 'Starting...'
                     : isGuestReady
-                    ? `Start Match · ${startMatchCostLabel}`
-                    : `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}...`}
+                      ? `Start Match · ${startMatchCostLabel}`
+                      : `Waiting for ${echoNotReadyCount} Player${echoNotReadyCount === 1 ? '' : 's'}...`}
                 </span>
               </button>
               <div className="flex items-center justify-center gap-4">
@@ -1415,19 +1391,18 @@ export function RoomLobbyView({
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
                 onClick={() => onStart(false)}
-                className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${
-                  isGuestReady
+                className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${isGuestReady
                     ? 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white active:scale-[0.98]'
                     : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                }`}
+                  }`}
               >
                 <Play className="w-4 h-4" strokeWidth={1.75} />
                 <span>
                   {busyLobbyAction
                     ? 'Starting...'
                     : isGuestReady
-                    ? `Start Match · ${startMatchCostLabel}`
-                    : `Waiting for ${oppCard.displayName} to Ready...`}
+                      ? `Start Match · ${startMatchCostLabel}`
+                      : `Waiting for ${oppCard.displayName} to Ready...`}
                 </span>
               </button>
               {onHostCloseRoom && (
@@ -1448,35 +1423,34 @@ export function RoomLobbyView({
               type="button"
               disabled={busyLobbyAction}
               onClick={() => onToggleReady(!amIReady)}
-              className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform ${
-                amIReady
+              className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform ${amIReady
                   ? 'bg-[#15803D] border-[#15803D] text-white'
                   : 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white'
-              }`}
+                }`}
             >
               <Check className="w-4 h-4" strokeWidth={1.75} />
               <span>
                 {busyLobbyAction
                   ? 'Updating...'
                   : amIReady
-                  ? 'Ready (Tap to Cancel)'
-                  : guestNeedsReconfirm
-                  ? 'Confirm Ready (Updated Rules)'
-                  : 'I Am Ready'}
+                    ? 'Ready (Tap to Cancel)'
+                    : guestNeedsReconfirm
+                      ? 'Confirm Ready (Updated Rules)'
+                      : 'I Am Ready'}
               </span>
             </button>
             <p className="text-[10.5px] font-medium text-slate-500 text-center">
               {amIReady
                 ? `Waiting for ${hostCard?.displayName || 'Host'} to start the match...`
                 : guestNeedsReconfirm
-                ? 'Review the updated rules above and tap Ready to confirm.'
-                : 'Toggle Ready so the host can start the match.'}
+                  ? 'Review the updated rules above and tap Ready to confirm.'
+                  : 'Toggle Ready so the host can start the match.'}
             </p>
           </div>
         )}
         {(isEchoArena || isVoxDuel) && (
           <p className="text-[10px] font-semibold text-slate-400 text-center tracking-wide pt-0.5">
-            v43.1
+            v43.2
           </p>
         )}
       </div>

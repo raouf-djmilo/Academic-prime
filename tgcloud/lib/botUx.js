@@ -5,7 +5,7 @@ import { users, skillProgress, botConfig } from '../schema.js';
 
 export const MINI_APP_URL = 'https://app9027137524.tgcloud.ai/';
 export const BOT_USERNAME = 'premium_academic_bot';
-export const BOT_SETUP_KEY = 'bot_setup_v4';
+export const BOT_SETUP_KEY = 'bot_setup_v5';
 
 /**
  * Shareable Telegram link that opens the Mini App directly inside Telegram (never an external browser).
@@ -32,6 +32,8 @@ export function buildWebAppUrl(startParam = '') {
 
 export const BOT_COMMANDS = [
   { command: 'start', description: 'Launch Premium Academic & view your IELTS dashboard' },
+  { command: 'courses', description: 'Browse interactive Micro-Courses & FSRS vocab packs' },
+  { command: 'quiz', description: 'Quick interactive question from your active course' },
   { command: 'app', description: 'Open the Premium Academic Mini App' },
   { command: 'drill', description: 'Quick 30-second Band 8.0 micro-drill' },
   { command: 'speak', description: 'Get an IELTS Speaking prompt & send a voice note' },

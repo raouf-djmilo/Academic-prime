@@ -880,8 +880,8 @@ a:focus-visible {
 }
 
 @keyframes paTicketRing {
-  0% { opacity: 0.7; transform: scale(0.55); }
-  100% { opacity: 0; transform: scale(2.15); }
+  0% { opacity: 0.48; transform: scale(0.58); }
+  100% { opacity: 0; transform: scale(2.05); }
 }
 
 @keyframes paTicketSpark {
@@ -908,7 +908,7 @@ a:focus-visible {
 
 @keyframes paTicketPillPulse {
   0% { transform: scale(1); }
-  38% { transform: scale(1.1); }
+  40% { transform: scale(1.05); }
   100% { transform: scale(1); }
 }
 

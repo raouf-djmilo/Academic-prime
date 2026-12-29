@@ -1,4 +1,4 @@
-// Lightweight GPU-only Ticket Reward Burst (v41.8)
+// Lightweight GPU-only Ticket Reward Burst (v41.8.1 — Clean Apple iOS Aesthetic, Zero Neon)
 // - Rendered in document.body via createPortal so overflow-hidden containers never clip sparks
 // - Strictly transform + opacity CSS animations (0 KB extra libraries, 0% blur, zero emojis)
 // - Honors prefers-reduced-motion; fired ONLY after server confirmation (ok: true)
@@ -29,16 +29,16 @@ interface SparkSpec {
 }
 
 const SPARKS: readonly SparkSpec[] = [
-  { x: 0, y: -58, delay: 75, rot: 45, size: 11, shape: 'diamond', colorIdx: 0 },
-  { x: 38, y: -44, delay: 95, rot: 25, size: 8, shape: 'dot', colorIdx: 1 },
-  { x: 58, y: -12, delay: 80, rot: 60, size: 10, shape: 'diamond', colorIdx: 2 },
-  { x: 48, y: 28, delay: 110, rot: 35, size: 7, shape: 'dot', colorIdx: 0 },
-  { x: 22, y: 52, delay: 90, rot: 50, size: 9, shape: 'diamond', colorIdx: 1 },
-  { x: -22, y: 52, delay: 100, rot: -45, size: 8, shape: 'dot', colorIdx: 2 },
-  { x: -50, y: 26, delay: 85, rot: -30, size: 10, shape: 'diamond', colorIdx: 0 },
-  { x: -58, y: -14, delay: 95, rot: -55, size: 7, shape: 'dot', colorIdx: 1 },
-  { x: -38, y: -45, delay: 80, rot: -40, size: 11, shape: 'diamond', colorIdx: 2 },
-  { x: 14, y: -62, delay: 115, rot: 20, size: 6, shape: 'dot', colorIdx: 1 },
+  { x: 0, y: -56, delay: 75, rot: 45, size: 10, shape: 'diamond', colorIdx: 0 },
+  { x: 36, y: -42, delay: 95, rot: 25, size: 7, shape: 'dot', colorIdx: 1 },
+  { x: 56, y: -12, delay: 80, rot: 60, size: 9, shape: 'diamond', colorIdx: 2 },
+  { x: 46, y: 26, delay: 110, rot: 35, size: 6, shape: 'dot', colorIdx: 0 },
+  { x: 20, y: 50, delay: 90, rot: 50, size: 8, shape: 'diamond', colorIdx: 1 },
+  { x: -20, y: 50, delay: 100, rot: -45, size: 7, shape: 'dot', colorIdx: 2 },
+  { x: -48, y: 24, delay: 85, rot: -30, size: 9, shape: 'diamond', colorIdx: 0 },
+  { x: -56, y: -14, delay: 95, rot: -55, size: 6, shape: 'dot', colorIdx: 1 },
+  { x: -36, y: -43, delay: 80, rot: -40, size: 10, shape: 'diamond', colorIdx: 2 },
+  { x: 14, y: -60, delay: 115, rot: 20, size: 5, shape: 'dot', colorIdx: 1 },
 ];
 
 export function TicketRewardBurst({ event, onDone }: TicketRewardBurstProps) {
@@ -56,13 +56,11 @@ export function TicketRewardBurst({ event, onDone }: TicketRewardBurstProps) {
 
   const isGold = event.variant === 'gold';
   const sparkColors: readonly [string, string, string] = isGold
-    ? ['#F59E0B', '#FBBF24', '#0F8B7D']
-    : ['#0F8B7D', '#94A3B8', '#CBD5E1'];
-  const ringBorderClass = isGold ? 'border-amber-400/75' : 'border-[#0F8B7D]/65';
-  const labelText = `+${Math.max(1, event.amount)} ${isGold ? 'Golden' : 'Silver'}`;
-  const labelToneClass = isGold
-    ? 'bg-[#FEFCE8] border-amber-300/80 text-[#92400E]'
-    : 'bg-white border-teal-200 text-[#0F766E]';
+    ? ['#D97706', '#F59E0B', '#FCD34D']
+    : ['#94A3B8', '#CBD5E1', '#64748B'];
+  const ringBorderClass = isGold ? 'border-[#D97706]/50' : 'border-[#94A3B8]/55';
+  const labelText = `+${Math.max(1, event.amount)} ${isGold ? 'Gold' : 'Silver'}`;
+  const labelColorClass = isGold ? 'text-[#92400E]' : 'text-[#0F172A]';
 
   return createPortal(
     <div
@@ -72,13 +70,13 @@ export function TicketRewardBurst({ event, onDone }: TicketRewardBurstProps) {
       className="fixed inset-0 z-[9999] pointer-events-none flex items-center justify-center"
     >
       <div className="relative flex flex-col items-center justify-center">
-        {/* Expanding crisp shockwave ring */}
+        {/* Expanding subtle hairline shockwave ring */}
         <span
           aria-hidden="true"
-          className={`pa-ticket-burst-ring absolute w-14 h-14 rounded-full border-2 ${ringBorderClass}`}
+          className={`pa-ticket-burst-ring absolute w-14 h-14 rounded-full border-[1.5px] ${ringBorderClass}`}
         />
 
-        {/* 10 deterministic polar SVG micro-sparks */}
+        {/* 10 deterministic polar SVG micro-sparks (calm flat tones, zero glow) */}
         {SPARKS.map((sp, i) => (
           <svg
             key={i}
@@ -111,9 +109,10 @@ export function TicketRewardBurst({ event, onDone }: TicketRewardBurstProps) {
           <TicketIcon variant={event.variant} size={60} />
         </div>
 
-        {/* Crisp floating +1 Silver / +1 Gold label */}
+        {/* Plain clean Apple-style floating text (+1 Silver / +1 Gold — no border, no pill, no glow) */}
         <span
-          className={`pa-ticket-burst-label absolute -top-9 px-2.5 py-0.5 rounded-full border text-[12px] font-extrabold whitespace-nowrap shadow-[0_6px_16px_rgba(15,23,42,0.12)] num-tabular ${labelToneClass}`}
+          className={`pa-ticket-burst-label absolute -top-7 text-[15px] font-semibold tracking-tight whitespace-nowrap num-tabular ${labelColorClass}`}
+          style={{ textShadow: '0 1px 6px rgba(255, 255, 255, 0.92)' }}
         >
           {labelText}
         </span>
@@ -122,3 +121,4 @@ export function TicketRewardBurst({ event, onDone }: TicketRewardBurstProps) {
     document.body
   );
 }
+

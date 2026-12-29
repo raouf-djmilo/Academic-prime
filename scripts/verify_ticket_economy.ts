@@ -58,6 +58,19 @@ import {
   getWaterfallCandidates,
   isNetworkCoolingDown,
 } from '../src/services/adWaterfall.ts';
+import {
+  COURSE_PRO_SIGNATURE_DISCOUNT_PCT,
+  SEED_COURSES,
+  buildCourseSku,
+  canAccessCourseLesson,
+  computeCourseEffectivePrice,
+  dedupeVocabEntries,
+  isCourseOwnedForUser,
+  isCourseSku,
+  normalizeCoursePayload,
+  parseCourseIdFromSku,
+  sanitizeVideoUrl,
+} from '../tgcloud/lib/courseEngine.js';
 
 async function main() {
   const now = Date.UTC(2026, 11, 28, 12, 0, 0);
@@ -757,6 +770,172 @@ async function main() {
   );
 
   console.log('ALL v42.2 TICKET ECONOMY, PRO HERO, COINS EXCHANGE, FREEZE GUARD, CIRCUIT-BREAKER, KILL-SWITCH, PARTNER TASKS, RED-TEAM HARDENING, HMAC, SILENT ENGINE & AD PROTECTION TESTS PASSED!');
+
+  // 16. v43.0 Micro-Courses: Pricing, Access Guards, -40% PRO Signature, Coins Paid for PRO, FSRS Dedupe, Refund & Video Sanitizer
+  assert.equal(COURSE_PRO_SIGNATURE_DISCOUNT_PCT, 40, 'PRO signature discount must be 40%');
+  assert.equal(SEED_COURSES.length, 3, 'Phase 1 seeds 3 starter micro-courses');
+  const freeSeed = SEED_COURSES.find((c) => c.accessType === 'free');
+  const coinsSeed = SEED_COURSES.find((c) => c.accessType === 'coins');
+  const stdSeed = SEED_COURSES.find((c) => c.accessType === 'standard');
+  assert.ok(freeSeed && coinsSeed && stdSeed, 'Seeds include free, coins, and standard courses');
+  assert.equal(coinsSeed.priceCoins, 350, 'Starter Coins pack priced at 350 Coins');
+  assert.equal(stdSeed.priceStars, 149, 'Starter Standard course priced at 149 Stars');
+  assert.equal(stdSeed.lessons[0].isFreePreview, 1, 'Standard course lesson 1 must be free preview');
+  assert.equal(stdSeed.lessons[1].isFreePreview, 0, 'Standard course lesson 2 must be locked');
+
+  // SKU parsing
+  assert.equal(isCourseSku(buildCourseSku('ielts-listening-traps-pro')), true);
+  assert.equal(parseCourseIdFromSku('course:ielts-listening-traps-pro'), 'ielts-listening-traps-pro');
+  assert.equal(isCourseSku('golden_5'), false);
+
+  // Server-computed pricing
+  const freeP = computeCourseEffectivePrice({ accessType: 'free', priceStars: 99, priceCoins: 99 }, false);
+  assert.equal(freeP.priceStars, 0);
+  assert.equal(freeP.priceCoins, 0);
+
+  const stdNonPro = computeCourseEffectivePrice({ accessType: 'standard', priceStars: 149 }, false);
+  assert.equal(stdNonPro.priceStars, 149);
+  assert.equal(stdNonPro.unlockedByPro, false);
+
+  const stdPro = computeCourseEffectivePrice({ accessType: 'standard', priceStars: 149 }, true);
+  assert.equal(stdPro.priceStars, 0, 'Standard course is FREE for active PRO');
+  assert.equal(stdPro.unlockedByPro, true);
+  assert.equal(stdPro.discountPct, 100);
+
+  const sigNonPro = computeCourseEffectivePrice({ accessType: 'signature', priceStars: 500 }, false);
+  assert.equal(sigNonPro.priceStars, 500);
+  assert.equal(sigNonPro.discountPct, 0);
+
+  const sigPro = computeCourseEffectivePrice({ accessType: 'signature', priceStars: 500 }, true);
+  assert.equal(sigPro.priceStars, 300, 'Signature course gets exact 40% PRO discount (500 -> 300)');
+  assert.equal(sigPro.discountPct, 40);
+  assert.equal(sigPro.unlockedByPro, false);
+
+  const coinsNonPro = computeCourseEffectivePrice({ accessType: 'coins', priceCoins: 350 }, false);
+  const coinsPro = computeCourseEffectivePrice({ accessType: 'coins', priceCoins: 350 }, true);
+  assert.equal(coinsNonPro.priceCoins, 350);
+  assert.equal(coinsPro.priceCoins, 350, 'Coins packs MUST stay paid even for active PRO');
+  assert.equal(coinsPro.unlockedByPro, false);
+
+  // Access control enforcement
+  assert.equal(
+    canAccessCourseLesson({ course: freeSeed, lesson: freeSeed.lessons[2], hasActiveEnrollment: false, isPro: false }),
+    true
+  );
+  assert.equal(
+    canAccessCourseLesson({ course: stdSeed, lesson: stdSeed.lessons[0], hasActiveEnrollment: false, isPro: false }),
+    true,
+    'Lesson 1 free preview open to non-owners'
+  );
+  assert.equal(
+    canAccessCourseLesson({ course: stdSeed, lesson: stdSeed.lessons[1], hasActiveEnrollment: false, isPro: false }),
+    false,
+    'Lesson 2 locked for non-owners'
+  );
+  assert.equal(
+    canAccessCourseLesson({ course: stdSeed, lesson: stdSeed.lessons[1], hasActiveEnrollment: false, isPro: true }),
+    true,
+    'PRO unlocks standard lessons'
+  );
+  const sigCourse = { accessType: 'signature', priceStars: 499 };
+  assert.equal(
+    canAccessCourseLesson({ course: sigCourse, lesson: { sortOrder: 1, isFreePreview: 0 }, hasActiveEnrollment: false, isPro: false }),
+    true,
+    'Signature lesson 1 preview allowed'
+  );
+  assert.equal(
+    canAccessCourseLesson({ course: sigCourse, lesson: { sortOrder: 2, isFreePreview: 0 }, hasActiveEnrollment: false, isPro: true }),
+    false,
+    'PRO alone does NOT unlock signature lesson 2 without purchase'
+  );
+  assert.equal(
+    canAccessCourseLesson({ course: sigCourse, lesson: { sortOrder: 2, isFreePreview: 0 }, hasActiveEnrollment: true, isPro: false }),
+    true,
+    'Purchased enrollment unlocks signature lesson 2'
+  );
+  assert.equal(
+    canAccessCourseLesson({ course: coinsSeed, lesson: coinsSeed.lessons[1], hasActiveEnrollment: false, isPro: true }),
+    false,
+    'PRO alone does NOT unlock Coins pack lesson 2'
+  );
+  assert.equal(
+    isCourseOwnedForUser({ course: coinsSeed, hasActiveEnrollment: false, isPro: true }).owned,
+    false,
+    'PRO does not own Coins pack automatically'
+  );
+  assert.equal(
+    isCourseOwnedForUser({ course: stdSeed, hasActiveEnrollment: false, isPro: true }).source,
+    'pro'
+  );
+
+  // Trusted video URL sanitization
+  assert.equal(sanitizeVideoUrl('https://youtu.be/dQw4w9WgXcQ').startsWith('https://youtu.be/'), true);
+  assert.equal(sanitizeVideoUrl('https://www.youtube-nocookie.com/embed/abc123').includes('youtube-nocookie.com'), true);
+  assert.equal(sanitizeVideoUrl('https://customer-demo.cloudflarestream.com/abc/iframe').includes('cloudflarestream.com'), true);
+  assert.equal(sanitizeVideoUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeVideoUrl('http://youtu.be/abc'), '');
+  assert.equal(sanitizeVideoUrl('https://evil.example/video.mp4'), '');
+  assert.equal(sanitizeVideoUrl('https://user:pass@youtu.be/abc'), '');
+
+  // FSRS case-insensitive dedupe
+  const deduped = dedupeVocabEntries(
+    [
+      { word: 'Sustainable', meaningEn: 'Able to last', meaningAr: 'مستدام' },
+      { word: 'PIVOT', meaningEn: 'Turn or shift' },
+      { word: 'pivot', meaningEn: 'Duplicate inside batch' },
+      { word: 'decoy', meaningEn: 'Misleading option' },
+    ],
+    new Set(['sustainable'])
+  );
+  assert.equal(deduped.length, 2, 'Deduplicates both existing srs_vocab words and in-batch dupes');
+  assert.deepEqual(
+    deduped.map((d) => d.word),
+    ['PIVOT', 'decoy']
+  );
+
+  // Payload normalization strips HTML tags and sanitizes videoUrl
+  const normalized = normalizeCoursePayload({
+    courseId: 'Test_Course-1',
+    title: '<b>Clean Title</b>',
+    accessType: 'signature',
+    priceStars: 399,
+    lessons: [
+      {
+        title: '<script>x</script>Intro',
+        videoUrl: 'https://evil.example/bad',
+        content: {
+          blocks: [{ kind: 'paragraph', text: '<img src=x>Hello world' }],
+          quiz: [{ prompt: 'Q?', options: ['A', 'B'], correctIndex: 5 }],
+        },
+        vocab: [{ word: 'cohesion', meaningEn: 'Logical flow' }, { word: 'Cohesion', meaningEn: 'Dup' }],
+      },
+    ],
+  });
+  assert.equal(normalized.course.courseId, 'test_course-1');
+  assert.equal(normalized.course.title, 'Clean Title');
+  assert.equal(normalized.lessons[0].videoUrl, '');
+  assert.equal(normalized.course.vocabCount, 1);
+  const parsedContent = JSON.parse(normalized.lessons[0].contentJson);
+  assert.equal(parsedContent.blocks[0].text, 'Hello world');
+  assert.equal(parsedContent.quiz[0].correctIndex, 1, 'Clamps quiz correctIndex safely');
+
+  // PRO confirmation copy & Stars/Coins/Refund contract checks
+  const messageJs = fs.readFileSync('tgcloud/handlers/message.js', 'utf8');
+  assert.equal(/Unlimited Golden Rooms/i.test(messageJs), false, 'Stale PRO copy removed from message.js');
+  assert.equal(
+    messageJs.includes('5 Gold/day · 10 Silver/day · 10,000 Coins · 1.5x · Ad-Free'),
+    true,
+    'PRO confirmation copy matches ticketEconomy.js'
+  );
+  assert.equal(messageJs.includes('refundRes.isCourse'), true, 'Refund handler reports course revocation');
+
+  const courseServiceJs = fs.readFileSync('tgcloud/lib/courseService.js', 'utf8');
+  assert.equal(courseServiceJs.includes("kind: 'course_coins_purchase'"), true);
+  assert.equal(courseServiceJs.includes('gte(gameProfiles.tokens, priceCoins)'), true, 'Atomic conditional Coins debit');
+  assert.equal(courseServiceJs.includes("status: 'revoked'"), true, 'Revokes course enrollment on Stars refund');
+  assert.equal(courseServiceJs.includes("code: 'LESSON_LOCKED'"), true, 'Locks unpaid lesson payloads server-side');
+
+  console.log('ALL v43.0 MICRO-COURSES TESTS PASSED!');
 }
 
 main().catch((err) => {

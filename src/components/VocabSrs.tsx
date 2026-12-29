@@ -28,6 +28,7 @@ export function classifyWordStatus(
 interface VocabSrsProps {
   cards: SrsCard[];
   units?: UnitModule[];
+  embedded?: boolean;
   onRateCard: (cardId: string, rating: 'again' | 'good' | 'easy') => void;
   onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
   onExploreLearn?: () => void;
@@ -56,6 +57,7 @@ function formatNextDueLabel(nextDueMs: number, nowMs: number): string {
 export function VocabSrs({
   cards,
   units = [],
+  embedded = false,
   onRateCard,
   onSaveToSrs,
   onExploreLearn,
@@ -224,19 +226,40 @@ export function VocabSrs({
   };
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="eyebrow-track text-[#0284C7]">ACADEMIC WORD LIST · FSRS ENGINE</p>
-          <h1 className="text-2xl font-black text-[#0F172A]">Words</h1>
+    <div
+      className={
+        embedded
+          ? mode === 'review'
+            ? 'space-y-2.5 pb-[calc(94px+env(safe-area-inset-bottom,0px))]'
+            : 'space-y-3 pb-nav-safe'
+          : mode === 'review'
+          ? 'max-w-3xl mx-auto px-4 sm:px-6 pt-2 pb-[calc(94px+env(safe-area-inset-bottom,0px))] space-y-2.5'
+          : 'max-w-3xl mx-auto px-4 sm:px-6 py-4 pb-nav-safe space-y-4'
+      }
+    >
+      {!embedded ? (
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="eyebrow-track text-[#0284C7]">ACADEMIC WORD LIST · FSRS ENGINE</p>
+            <h1 className="text-2xl font-black text-[#0F172A]">Words</h1>
+          </div>
+          <div className="text-right">
+            <p className="eyebrow-track text-[#64748B]">DUE TODAY</p>
+            <p className="text-xl font-black text-[#FF5C8D] num-tabular">
+              {dueCards.length} / {cards.length}
+            </p>
+          </div>
         </div>
-        <div className="text-right">
-          <p className="eyebrow-track text-[#64748B]">DUE TODAY</p>
-          <p className="text-xl font-black text-[#FF5C8D] num-tabular">
-            {dueCards.length} / {cards.length}
-          </p>
+      ) : (
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+            FSRS Spaced Repetition
+          </span>
+          <span className="text-[11.5px] font-black text-[#0284C7] num-tabular">
+            {dueCards.length} due · {cards.length} saved
+          </span>
         </div>
-      </div>
+      )}
 
       {/* Top Liquid Glass Mode Switch: Review | Browse (U1-U12) */}
       <div
@@ -324,23 +347,23 @@ export function VocabSrs({
             <>
               {dueCards.length === 0 && (
                 <div
-                  className="tactile-25d rounded-3xl bg-[#E6FBE0] border-[#86EFAC] p-4 flex items-center gap-3"
+                  className="tactile-25d rounded-2xl bg-[#E6FBE0] border-[#86EFAC] px-3.5 py-2.5 flex items-center gap-2.5"
                   style={{ ['--lip-color' as string]: '#4ADE80' }}
                 >
-                  <CheckCircle2 className="w-7 h-7 text-[#16A34A] shrink-0" />
-                  <div>
-                    <h2 className="text-base font-black text-[#0F172A]">All Due Cards Reviewed!</h2>
-                    <p className="text-xs font-bold text-[#475569]">
+                  <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0" />
+                  <div className="min-w-0">
+                    <h2 className="text-[13px] font-black text-[#0F172A] leading-tight">All Due Cards Reviewed!</h2>
+                    <p className="text-[11px] font-bold text-[#475569] leading-snug">
                       {nextDueCard
-                        ? `Next review ${formatNextDueLabel(nextDueCard.dueAt, now)}. Practice any saved card below anytime.`
-                        : 'Spaced intervals synced. Practice any card below anytime to reinforce memory.'}
+                        ? `Next review ${formatNextDueLabel(nextDueCard.dueAt, now)}. Practice any saved card below.`
+                        : 'Practice any saved card below anytime to reinforce memory.'}
                     </p>
                   </div>
                 </div>
               )}
 
               {activeCard && (
-                <div className="space-y-4">
+                <div className="space-y-2.5">
                   <div
                     onClick={() => {
                       haptics.tap('light');
@@ -354,7 +377,7 @@ export function VocabSrs({
                         setFlipped((f) => !f);
                       }
                     }}
-                    className="tactile-25d tactile-25d-interactive rounded-[26px] bg-white p-6 sm:p-8 min-h-[268px] flex flex-col justify-between cursor-pointer"
+                    className="tactile-25d tactile-25d-interactive rounded-[22px] bg-white p-4 sm:p-5 min-h-[192px] sm:min-h-[224px] flex flex-col justify-between cursor-pointer"
                     style={{
                       ['--lip-color' as string]: flipped ? '#38BDF8' : '#CBD5E1',
                       borderColor: flipped ? '#7DD3FC' : '#E2E8F0',
@@ -368,51 +391,55 @@ export function VocabSrs({
                         <button
                           type="button"
                           onClick={(e) => handlePlayWord(activeCard.word, e)}
-                          className="w-11 h-11 rounded-2xl bg-[#DDF4FF] border border-[#BAE6FD] text-[#0284C7] flex items-center justify-center active:scale-95"
+                          className="w-9 h-9 rounded-xl bg-[#DDF4FF] border border-[#BAE6FD] text-[#0284C7] flex items-center justify-center active:scale-95"
                           aria-label={`Pronounce ${activeCard.word}`}
                         >
-                          <Volume2 className="w-5 h-5" />
+                          <Volume2 className="w-4 h-4" />
                         </button>
                       )}
                     </div>
 
-                    <div className="text-center py-4 space-y-2">
-                      <h2 className="text-3xl sm:text-4xl font-black text-[#0F172A]">{activeCard.word}</h2>
-                      <p className="text-sm font-bold text-[#475569]">{activeCard.ipa}</p>
+                    <div className="text-center py-2 space-y-1.5">
+                      <h2 className="text-[28px] sm:text-4xl font-black text-[#0F172A] leading-tight">
+                        {activeCard.word}
+                      </h2>
+                      <p className="text-xs sm:text-sm font-bold text-[#475569]">{activeCard.ipa}</p>
 
                       {flipped ? (
-                        <div className="spring-pop pt-4 space-y-2.5 text-left border-t border-[#E2E8F0] mt-4">
-                          <p className="text-sm font-extrabold text-[#0F172A]">{activeCard.meaningEn}</p>
+                        <div className="spring-pop pt-2.5 space-y-2 text-left border-t border-[#E2E8F0] mt-2.5">
+                          <p className="text-[13px] font-extrabold text-[#0F172A] leading-snug">
+                            {activeCard.meaningEn}
+                          </p>
                           {showArabic && activeCard.meaningAr && (
-                            <p dir="rtl" className="text-sm font-bold text-[#0284C7] font-arabic">
+                            <p dir="rtl" className="text-[13px] font-bold text-[#0284C7] font-arabic">
                               {activeCard.meaningAr}
                             </p>
                           )}
                           {activeCard.example && (
-                            <p className="text-xs font-bold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-3">
+                            <p className="text-[11.5px] font-bold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-2.5 py-2 leading-snug">
                               "{activeCard.example}"
                             </p>
                           )}
                           {activeCard.collocations?.length > 0 && (
-                            <p className="text-xs font-extrabold text-[#64748B]">
+                            <p className="text-[11px] font-extrabold text-[#64748B]">
                               Collocations: {activeCard.collocations.join(' · ')}
                             </p>
                           )}
                         </div>
                       ) : (
-                        <p className="text-xs font-extrabold text-[#64748B] pt-6 flex items-center justify-center gap-1.5">
+                        <p className="text-[11.5px] font-extrabold text-[#64748B] pt-3 flex items-center justify-center gap-1.5">
                           <RotateCw className="w-3.5 h-3.5" /> Tap card to reveal meaning &amp; collocations
                         </p>
                       )}
                     </div>
 
-                    <div className="text-center text-[11px] font-extrabold text-[#94A3B8]">
+                    <div className="text-center text-[10.5px] font-extrabold text-[#94A3B8]">
                       Reps: {activeCard.reps} · Ease: {activeCard.easeFactor}
                     </div>
                   </div>
 
-                  {/* Dynamic FSRS Interval Rating Buttons (sourced directly from scheduleSrsCard) */}
-                  <div className="grid grid-cols-3 gap-2.5">
+                  {/* Dynamic FSRS Interval Rating Buttons (fits comfortably above BottomNav on 375px-390px) */}
+                  <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => {
@@ -420,7 +447,7 @@ export function VocabSrs({
                         setFlipped(false);
                         onRateCard(activeCard.id, 'again');
                       }}
-                      className="tactile-25d tactile-25d-interactive py-3 px-2 rounded-2xl bg-[#FF4B4B] border-[#EA2B2B] text-white text-xs sm:text-sm font-black num-tabular"
+                      className="tactile-25d tactile-25d-interactive py-2.5 px-1.5 rounded-2xl bg-[#FF4B4B] border-[#EA2B2B] text-white text-[12px] sm:text-sm font-black num-tabular leading-tight"
                       style={{ ['--lip-color' as string]: '#DC2626' }}
                     >
                       Again · Now
@@ -432,7 +459,7 @@ export function VocabSrs({
                         setFlipped(false);
                         onRateCard(activeCard.id, 'good');
                       }}
-                      className="tactile-25d tactile-25d-interactive py-3 px-2 rounded-2xl bg-[#1CB0F6] border-[#1899D6] text-white text-xs sm:text-sm font-black num-tabular"
+                      className="tactile-25d tactile-25d-interactive py-2.5 px-1.5 rounded-2xl bg-[#1CB0F6] border-[#1899D6] text-white text-[12px] sm:text-sm font-black num-tabular leading-tight"
                       style={{ ['--lip-color' as string]: '#0284C7' }}
                     >
                       Good · +{intervals.good}d
@@ -444,7 +471,7 @@ export function VocabSrs({
                         setFlipped(false);
                         onRateCard(activeCard.id, 'easy');
                       }}
-                      className="tactile-25d tactile-25d-interactive py-3 px-2 rounded-2xl bg-[#58CC02] border-[#46A302] text-white text-xs sm:text-sm font-black num-tabular"
+                      className="tactile-25d tactile-25d-interactive py-2.5 px-1.5 rounded-2xl bg-[#58CC02] border-[#46A302] text-white text-[12px] sm:text-sm font-black num-tabular leading-tight"
                       style={{ ['--lip-color' as string]: '#3F8E02' }}
                     >
                       Easy · +{intervals.easy}d

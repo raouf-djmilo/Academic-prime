@@ -61,12 +61,17 @@ export default async function (message) {
       now
     );
     if (result.ok && result.item) {
-      const rewardLine =
-        result.item.proDays > 0
-          ? `<b>Academic PRO</b> is now active for <b>${result.wallet?.proDaysLeft || result.item.proDays} days</b> (Unlimited Golden Rooms, 1.5x Coins &amp; XP, zero ads).`
-          : result.item.goldenTickets > 0
-          ? `<b>+${result.item.goldenTickets} Golden Tickets</b> added to your wallet (Total: <b>${result.wallet?.goldenTickets ?? result.item.goldenTickets}</b>).`
-          : `<b>+${result.item.streakFreezes} Streak Freeze</b> added to protect your study streak.`;
+      const rewardLine = result.isCourse
+        ? `<b>${escapeHtml(result.courseTitle || result.item.title || 'Course')}</b> is now unlocked permanently${
+            Number(result.vocabAdded || 0) > 0
+              ? ` (+<b>${Number(result.vocabAdded)}</b> words added to Words FSRS).`
+              : '.'
+          }`
+        : result.item.proDays > 0
+        ? `<b>Academic PRO · 30d</b> is now active for <b>${result.wallet?.proDaysLeft || result.item.proDays} days</b> (5 Gold/day · 10 Silver/day · 10,000 Coins · 1.5x · Ad-Free — 1,190 Stars).`
+        : result.item.goldenTickets > 0
+        ? `<b>+${result.item.goldenTickets} Golden Tickets</b> added to your wallet (Total: <b>${result.wallet?.goldenTickets ?? result.item.goldenTickets}</b>).`
+        : `<b>+${result.item.streakFreezes} Streak Freeze</b> added to protect your study streak.`;
       await api
         .sendMessage({
           chat_id: chatId,
@@ -108,7 +113,9 @@ export default async function (message) {
           text: [
             `<b>Stars Refund Processed (${Number(rp.total_amount || 0)} Stars)</b>`,
             '',
-            'Your Telegram Stars payment was refunded and your ticket wallet has been updated.',
+            refundRes.isCourse
+              ? 'Your Telegram Stars payment was refunded and course access has been revoked.'
+              : 'Your Telegram Stars payment was refunded and your ticket wallet has been updated.',
           ].join('\n'),
           parse_mode: 'HTML',
         })

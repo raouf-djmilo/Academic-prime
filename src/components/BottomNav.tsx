@@ -18,7 +18,7 @@ const NAV_ITEMS: {
   { id: 'learn', label: 'Learn', icon: Home },
   { id: 'games', label: 'Games', icon: Gamepad2 },
   { id: 'shop', label: 'Shop', icon: ShoppingBag },
-  { id: 'vocab', label: 'Words', icon: BookOpen },
+  { id: 'vocab', label: 'Courses', icon: BookOpen },
   { id: 'profile', label: 'Profile', icon: UserCircle },
 ];
 

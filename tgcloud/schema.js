@@ -421,4 +421,98 @@ export const starOrders = table(
   })
 );
 
+// ============================================================================
+// REVISION 43 — INTERACTIVE MICRO-COURSES (Additive-Only, Zero Column Changes)
+// ============================================================================
+
+export const courses = table(
+  'courses',
+  {
+    courseId: text('course_id').primaryKey(),
+    slug: text('slug').notNull(),
+    title: text('title').notNull(),
+    subtitle: text('subtitle').notNull().default(''),
+    description: text('description').notNull().default(''),
+    category: text('category').notNull().default('ielts'),
+    level: text('level').notNull().default('B2'),
+    accessType: text('access_type').notNull().default('free'), // 'free' | 'standard' | 'signature' | 'coins'
+    priceStars: integer('price_stars').notNull().default(0),
+    priceCoins: integer('price_coins').notNull().default(0),
+    lessonCount: integer('lesson_count').notNull().default(0),
+    vocabCount: integer('vocab_count').notNull().default(0),
+    estMinutes: integer('est_minutes').notNull().default(15),
+    tagsJson: text('tags_json').notNull().default('[]'),
+    coverTone: text('cover_tone').notNull().default('sky'),
+    status: text('status').notNull().default('published'), // 'draft' | 'published' | 'hidden'
+    sortOrder: integer('sort_order').notNull().default(100),
+    updatedAt: integer('updated_at').notNull().default(0),
+    createdAt: integer('created_at').notNull().default(0),
+  },
+  (t) => ({
+    slugUniqueIdx: uniqueIndex('uidx_courses_slug').on(t.slug),
+    statusSortIdx: index('idx_courses_status_sort').on(t.status, t.sortOrder),
+  })
+);
+
+export const courseLessons = table(
+  'course_lessons',
+  {
+    lessonId: text('lesson_id').primaryKey(),
+    courseId: text('course_id').notNull(),
+    sortOrder: integer('sort_order').notNull().default(1),
+    title: text('title').notNull(),
+    summary: text('summary').notNull().default(''),
+    estMinutes: integer('est_minutes').notNull().default(5),
+    isFreePreview: integer('is_free_preview').notNull().default(0),
+    videoUrl: text('video_url').notNull().default(''),
+    contentJson: text('content_json').notNull().default('{}'),
+    vocabJson: text('vocab_json').notNull().default('[]'),
+    updatedAt: integer('updated_at').notNull().default(0),
+  },
+  (t) => ({
+    courseOrderIdx: uniqueIndex('uidx_course_lessons_order').on(t.courseId, t.sortOrder),
+    courseIdx: index('idx_course_lessons_course').on(t.courseId),
+  })
+);
+
+export const courseEnrollments = table(
+  'course_enrollments',
+  {
+    enrollmentId: text('enrollment_id').primaryKey(), // "${userId}:${courseId}"
+    userId: integer('user_id').notNull(),
+    courseId: text('course_id').notNull(),
+    source: text('source').notNull().default('free'), // 'free' | 'stars' | 'coins' | 'pro'
+    status: text('status').notNull().default('active'), // 'active' | 'revoked'
+    pricePaidStars: integer('price_paid_stars').notNull().default(0),
+    pricePaidCoins: integer('price_paid_coins').notNull().default(0),
+    orderId: text('order_id'),
+    telegramChargeId: text('telegram_charge_id'),
+    unlockedAt: integer('unlocked_at').notNull().default(0),
+    revokedAt: integer('revoked_at'),
+    updatedAt: integer('updated_at').notNull().default(0),
+  },
+  (t) => ({
+    userCourseUniqueIdx: uniqueIndex('uidx_course_enroll_user_course').on(t.userId, t.courseId),
+    userStatusIdx: index('idx_course_enroll_user').on(t.userId, t.status),
+  })
+);
+
+export const courseProgress = table(
+  'course_progress',
+  {
+    progressId: text('progress_id').primaryKey(), // "${userId}:${lessonId}"
+    userId: integer('user_id').notNull(),
+    courseId: text('course_id').notNull(),
+    lessonId: text('lesson_id').notNull(),
+    completed: integer('completed').notNull().default(1),
+    quizScorePct: integer('quiz_score_pct').notNull().default(100),
+    completedAt: integer('completed_at').notNull().default(0),
+    updatedAt: integer('updated_at').notNull().default(0),
+  },
+  (t) => ({
+    userLessonUniqueIdx: uniqueIndex('uidx_course_prog_user_lesson').on(t.userId, t.lessonId),
+    userCourseIdx: index('idx_course_prog_user_course').on(t.userId, t.courseId),
+  })
+);
+
 

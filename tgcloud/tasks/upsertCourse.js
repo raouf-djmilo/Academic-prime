@@ -1,0 +1,36 @@
+// Admin-Only CLI Task: Create, update, hide, publish, or seed Micro-Courses in tgcloud SQLite.
+// Not exposed as a public Mini App /api/* endpoint.
+// Usage:
+//   npx @tgcloud/cli run tasks/upsertCourse '{"seedDefaults":true}'
+//   npx @tgcloud/cli run tasks/upsertCourse '{"action":"hide","courseId":"ielts-listening-traps-pro"}'
+//   npx @tgcloud/cli run tasks/upsertCourse '{"action":"publish","courseId":"ielts-listening-traps-pro"}'
+//   npx @tgcloud/cli run tasks/upsertCourse '{"course":{"courseId":"my-course","title":"...","accessType":"standard","priceStars":199,"lessons":[...]}}'
+import { db } from 'sdk';
+import {
+  seedDefaultCourses,
+  setCourseVisibility,
+  upsertCourseRecord,
+} from '../lib/courseService.js';
+
+export default async function (input = {}) {
+  const nowMs = Date.now();
+  if (input.seedDefaults) {
+    return seedDefaultCourses(db, nowMs);
+  }
+  const action = String(input.action || '').trim().toLowerCase();
+  if (action === 'hide' || action === 'publish' || action === 'draft') {
+    const status = action === 'hide' ? 'hidden' : action === 'draft' ? 'draft' : 'published';
+    return setCourseVisibility(db, input.courseId, status, nowMs);
+  }
+  if (Array.isArray(input.courses)) {
+    const results = [];
+    for (const c of input.courses) {
+      results.push(await upsertCourseRecord(db, c, nowMs));
+    }
+    return { ok: true, count: results.length, courses: results };
+  }
+  if (input.course && typeof input.course === 'object') {
+    return upsertCourseRecord(db, input.course, nowMs);
+  }
+  throw new Error('Provide { seedDefaults: true }, { action: "hide"|"publish"|"draft", courseId }, { course }, or { courses }.');
+}

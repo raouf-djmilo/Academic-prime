@@ -38,6 +38,12 @@ import {
   userFriends,
   users,
 } from '../schema.js';
+import { isCourseSku } from './courseEngine.js';
+import {
+  fulfillCourseStarsOrderAtomic,
+  revokeCourseStarsOrderAtomic,
+  validateCourseStarsPreCheckout,
+} from './courseService.js';
 
 const DEFAULT_AD_LEDGER_BASE_URL = 'https://premium-academic-voice-hub.a7flowdzd.workers.dev';
 
@@ -1354,6 +1360,11 @@ export async function validatePreCheckoutOrder(dbClient, preCheckoutQuery) {
   if (Number(order.starsPrice) !== totalAmount) {
     return { ok: false, errorMessage: 'Order price mismatch. Please refresh the shop.' };
   }
+  if (isCourseSku(order.sku)) {
+    const courseCheck = await validateCourseStarsPreCheckout(dbClient, order, payerId);
+    if (!courseCheck.ok) return courseCheck;
+    return { ok: true, order, item: courseCheck.item };
+  }
   const item = resolveStarsSku(order.sku);
   if (!item) {
     return { ok: false, errorMessage: 'Package is no longer available.' };
@@ -1386,6 +1397,13 @@ export async function fulfillStarsOrderAtomic(
     .get();
   if (!order) {
     return { ok: false, reason: 'order_not_found' };
+  }
+  if (isCourseSku(order.sku)) {
+    return fulfillCourseStarsOrderAtomic(
+      dbClient,
+      { order, userId, telegramChargeId: cleanChargeId, providerChargeId, totalAmount },
+      nowMs
+    );
   }
   const uid = Number(order.userId || userId);
   const item = resolveStarsSku(order.sku);
@@ -1511,6 +1529,13 @@ export async function handleStarsRefundAtomic(
   }
   if (!order) {
     return { ok: false, reason: 'order_not_found' };
+  }
+  if (isCourseSku(order.sku)) {
+    return revokeCourseStarsOrderAtomic(
+      dbClient,
+      { order, userId, telegramChargeId: cleanChargeId, totalAmount },
+      nowMs
+    );
   }
 
   const uid = Number(order.userId || userId);

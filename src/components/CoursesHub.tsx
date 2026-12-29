@@ -1,0 +1,504 @@
+// Courses Hub (v43.0 — Tab 4 replacing standalone Words while preserving full FSRS Review & Browse)
+// - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
+// - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Layers,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { SrsCard, UnitModule } from '../types/ielts';
+import { haptics } from '../services/tgServerless';
+import {
+  fetchCoursesCatalog,
+  type CourseCoverTone,
+  type CourseSummary,
+} from '../services/coursesClient';
+import { CourseDetailSheet } from './CourseDetailSheet';
+import { HudCoinIcon } from './icons/HudMetricIcons';
+import { TelegramStarIcon } from './icons/TelegramStarIcon';
+import { VocabSrs } from './VocabSrs';
+
+type HubTab = 'explore' | 'my' | 'words';
+type CourseFilter = 'all' | 'free' | 'coins' | 'pro' | 'ielts' | 'speaking' | 'writing' | 'vocab';
+
+interface CoursesHubProps {
+  cards: SrsCard[];
+  units?: UnitModule[];
+  isPro: boolean;
+  coins: number;
+  onRateCard: (cardId: string, rating: 'again' | 'good' | 'easy') => void;
+  onSaveToSrs?: (entry: UnitModule['guidebookVocab'][number]) => void;
+  onExploreLearn?: () => void;
+  onCoinsChange?: (nextCoins: number) => void;
+  onXpEarned?: (xpDelta: number) => void;
+  onSyncCourseVocab?: (cards: SrsCard[]) => number;
+}
+
+const FILTER_PILLS: { id: CourseFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'free', label: 'Free' },
+  { id: 'coins', label: 'Coins' },
+  { id: 'pro', label: 'PRO' },
+  { id: 'ielts', label: 'IELTS' },
+  { id: 'speaking', label: 'Speaking' },
+  { id: 'writing', label: 'Writing' },
+  { id: 'vocab', label: 'Vocab' },
+];
+
+const TONE_BADGE_MAP: Record<CourseCoverTone, string> = {
+  sky: 'bg-sky-50 border-sky-200 text-[#0284C7]',
+  emerald: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+  amber: 'bg-amber-50 border-amber-200 text-amber-700',
+  slate: 'bg-slate-100 border-slate-200 text-slate-700',
+  indigo: 'bg-indigo-50 border-indigo-200 text-indigo-700',
+};
+
+const BLUE_SKY_PILL_STYLE: React.CSSProperties = {
+  background: 'linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)',
+  borderColor: '#0284C7',
+  color: '#FFFFFF',
+  boxShadow: '0 2px 8px rgba(2, 132, 199, 0.22)',
+  ['--lip-color' as string]: '#0369A1',
+};
+
+export function CoursesHub({
+  cards,
+  units = [],
+  isPro,
+  coins,
+  onRateCard,
+  onSaveToSrs,
+  onExploreLearn,
+  onCoinsChange,
+  onXpEarned,
+  onSyncCourseVocab,
+}: CoursesHubProps) {
+  const [tab, setTab] = useState<HubTab>('explore');
+  const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [catalogPro, setCatalogPro] = useState(isPro);
+  const [catalogCoins, setCatalogCoins] = useState(coins);
+  const [loading, setLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<CourseFilter>('all');
+  const [selected, setSelected] = useState<{
+    courseId: string;
+    lessonId?: string | null;
+  } | null>(null);
+
+  const dueCount = useMemo(
+    () => cards.filter((c) => c.dueAt <= Date.now()).length,
+    [cards]
+  );
+
+  const effectivePro = catalogPro || isPro;
+  const effectiveCoins = Math.max(0, Number.isFinite(coins) ? coins : catalogCoins);
+
+  const loadCatalog = useCallback(async () => {
+    setLoading(true);
+    setCatalogError(null);
+    try {
+      const res = await fetchCoursesCatalog(isPro, coins);
+      if (res.ok) {
+        setCourses(res.courses || []);
+        setCatalogPro(res.isPro);
+        setCatalogCoins(res.coinsBalance);
+        if (typeof res.coinsBalance === 'number') onCoinsChange?.(res.coinsBalance);
+      } else {
+        setCatalogError(res.error || 'Could not load courses.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [isPro, coins, onCoinsChange]);
+
+  useEffect(() => {
+    loadCatalog();
+  }, [isPro]);
+
+  const myCourses = useMemo(
+    () => courses.filter((c) => c.owned || c.completedLessons > 0),
+    [courses]
+  );
+
+  const filteredCourses = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return courses.filter((c) => {
+      if (filter === 'free' && c.accessType !== 'free') return false;
+      if (filter === 'coins' && c.accessType !== 'coins') return false;
+      if (filter === 'pro' && c.accessType !== 'standard' && c.accessType !== 'signature') return false;
+      if (
+        (filter === 'ielts' || filter === 'speaking' || filter === 'writing' || filter === 'vocab') &&
+        c.category !== filter &&
+        !c.tags.some((t) => t.toLowerCase() === filter)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.subtitle.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        c.level.toLowerCase().includes(q) ||
+        c.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [courses, query, filter]);
+
+  const activeIdx = tab === 'explore' ? 0 : tab === 'my' ? 1 : 2;
+
+  return (
+    <div
+      className={
+        tab === 'words'
+          ? 'max-w-lg mx-auto px-4 pt-1.5 space-y-2.5'
+          : 'max-w-lg mx-auto px-4 pt-1.5 pb-nav-safe space-y-3'
+      }
+    >
+      {/* Header */}
+      <div className="flex items-end justify-between gap-2 px-0.5">
+        <div>
+          <h1 className="text-[20px] font-black text-[#0F172A] tracking-tight leading-none">
+            Courses
+          </h1>
+          {tab !== 'words' && (
+            <p className="text-[11px] font-medium text-slate-500 mt-1">
+              Micro-courses synced to Words FSRS
+            </p>
+          )}
+        </div>
+        {effectivePro && (
+          <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold leading-none">
+            PRO Active
+          </span>
+        )}
+      </div>
+
+      {/* 3-Tab Liquid Glass Segmented Switcher */}
+      <div
+        role="tablist"
+        aria-label="Courses sections"
+        className="liquid-glass-bar w-full grid grid-cols-3 p-1"
+        style={{ ['--active-idx' as string]: activeIdx }}
+      >
+        <div
+          aria-hidden="true"
+          className="liquid-glass-lens pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] z-[1]"
+          style={{ transform: `translateX(${activeIdx * 100}%)` }}
+        />
+        {(
+          [
+            { id: 'explore', label: 'Explore' },
+            { id: 'my', label: 'My Courses' },
+            { id: 'words', label: `Words (${dueCount})` },
+          ] as const
+        ).map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                haptics.select();
+                setTab(item.id);
+              }}
+              className={`relative z-10 h-8 rounded-full text-[11.5px] sm:text-[12px] flex items-center justify-center whitespace-nowrap liquid-glass-press-subtle num-tabular ${
+                active ? 'font-extrabold text-[#0F172A]' : 'font-bold text-slate-500'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* ================= TAB 1: EXPLORE ================= */}
+      {tab === 'explore' && (
+        <div className="space-y-2.5">
+          {/* Instant Search */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search IELTS, speaking, writing, vocab..."
+              className="w-full h-10 pl-9 pr-9 rounded-2xl bg-white border border-[#CBD5E1] text-[12px] font-bold text-[#0F172A] focus:outline-none focus:border-[#0284C7]"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Horizontal Filter Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {FILTER_PILLS.map((pill) => {
+              const active = filter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => {
+                    haptics.select();
+                    setFilter(pill.id);
+                  }}
+                  className={`h-7 px-3 rounded-full text-[11px] font-black border shrink-0 transition-colors ${
+                    active
+                      ? 'bg-[#0284C7] border-[#0284C7] text-white'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Catalog Cards */}
+          {loading ? (
+            <div className="tactile-25d rounded-2xl bg-white p-6 text-center text-xs font-bold text-slate-500">
+              Loading micro-courses...
+            </div>
+          ) : catalogError ? (
+            <div className="tactile-25d rounded-2xl bg-white p-5 text-center space-y-2">
+              <p className="text-xs font-bold text-slate-600">{catalogError}</p>
+              <button
+                type="button"
+                onClick={loadCatalog}
+                className="px-3.5 py-1.5 rounded-xl bg-[#0284C7] text-white text-xs font-black"
+              >
+                Retry
+              </button>
+            </div>
+          ) : filteredCourses.length === 0 ? (
+            <div className="tactile-25d rounded-2xl bg-white p-6 text-center text-xs font-bold text-slate-500">
+              No courses match your search or filter.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredCourses.map((course) => {
+                const toneCls = TONE_BADGE_MAP[course.coverTone] || TONE_BADGE_MAP.sky;
+                const progressPct =
+                  course.lessonCount > 0
+                    ? Math.round((course.completedLessons / course.lessonCount) * 100)
+                    : 0;
+                return (
+                  <button
+                    key={course.courseId}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap('light');
+                      setSelected({ courseId: course.courseId });
+                    }}
+                    className="w-full text-left tactile-25d tactile-25d-interactive rounded-2xl bg-white p-3.5 space-y-2.5"
+                    style={{ ['--lip-color' as string]: '#CBD5E1' }}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0 space-y-1 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[9.5px] font-extrabold uppercase leading-none ${toneCls}`}
+                          >
+                            {course.category}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[9.5px] font-extrabold leading-none">
+                            {course.level}
+                          </span>
+                          {course.accessType === 'signature' && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[9.5px] font-extrabold leading-none">
+                              Signature
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="text-[14.5px] font-black text-[#0F172A] leading-snug">
+                          {course.title}
+                        </h2>
+                        <p className="text-[11.5px] font-medium text-slate-500 leading-snug line-clamp-2">
+                          {course.subtitle}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                      <div className="flex items-center gap-2.5 text-[10.5px] font-bold text-slate-500 num-tabular min-w-0">
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <Layers className="w-3.5 h-3.5 text-slate-400" />
+                          {course.lessonCount}
+                        </span>
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                          {course.vocabCount}w
+                        </span>
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          {course.estMinutes}m
+                        </span>
+                      </div>
+
+                      {course.owned ? (
+                        <span className="h-8 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-black inline-flex items-center gap-1 shrink-0 num-tabular">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {course.accessSource === 'pro'
+                              ? 'PRO'
+                              : progressPct > 0
+                              ? `${progressPct}%`
+                              : 'Owned'}
+                          </span>
+                        </span>
+                      ) : course.accessType === 'free' ? (
+                        <span className="h-8 px-3 rounded-xl bg-[#58CC02] border border-[#46A302] text-white text-[11.5px] font-black inline-flex items-center shrink-0">
+                          Free
+                        </span>
+                      ) : course.accessType === 'coins' ? (
+                        <span className="h-8 px-2.5 rounded-xl bg-white border border-[#CBD5E1] text-[#0F172A] text-[11.5px] font-extrabold inline-flex items-center gap-1 shrink-0 num-tabular">
+                          <HudCoinIcon size={15} />
+                          <span>{course.pricing.priceCoins.toLocaleString()}</span>
+                        </span>
+                      ) : (
+                        <span
+                          className="h-8 px-2.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center gap-1 shrink-0 num-tabular"
+                          style={BLUE_SKY_PILL_STYLE}
+                        >
+                          <TelegramStarIcon size={15} />
+                          {course.pricing.discountPct > 0 && (
+                            <span className="text-[10px] line-through opacity-75">
+                              {course.pricing.basePriceStars}
+                            </span>
+                          )}
+                          <span>{course.pricing.priceStars}</span>
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 2: MY COURSES ================= */}
+      {tab === 'my' && (
+        <div className="space-y-2.5">
+          {myCourses.length === 0 ? (
+            <div className="tactile-25d rounded-2xl bg-white p-6 text-center space-y-2.5">
+              <div className="w-11 h-11 rounded-2xl bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center mx-auto">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-[14.5px] font-black text-[#0F172A]">No courses yet</h2>
+                <p className="text-[11.5px] font-medium text-slate-500 max-w-xs mx-auto leading-relaxed">
+                  Enroll in a free blueprint or unlock a pack in Explore. Every course syncs its vocabulary straight to Words FSRS.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap('light');
+                  setTab('explore');
+                }}
+                className="tactile-25d tactile-25d-interactive h-9 px-4 rounded-xl text-[12px] font-black"
+                style={BLUE_SKY_PILL_STYLE}
+              >
+                Browse Explore
+              </button>
+            </div>
+          ) : (
+            myCourses.map((course) => {
+              const pct =
+                course.lessonCount > 0
+                  ? Math.round((course.completedLessons / course.lessonCount) * 100)
+                  : 0;
+              return (
+                <div
+                  key={course.courseId}
+                  className="tactile-25d rounded-2xl bg-white p-3.5 space-y-2.5"
+                  style={{ ['--lip-color' as string]: '#CBD5E1' }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                        {course.category} · {course.level}
+                        {course.accessSource === 'pro' ? ' · PRO' : ''}
+                      </p>
+                      <h2 className="text-[14px] font-black text-[#0F172A] leading-snug truncate">
+                        {course.title}
+                      </h2>
+                    </div>
+                    <span className="text-[11px] font-black text-[#0284C7] num-tabular shrink-0">
+                      {course.completedLessons}/{course.lessonCount} lessons
+                    </span>
+                  </div>
+
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#0284C7] transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap('light');
+                      setSelected({
+                        courseId: course.courseId,
+                        lessonId: course.nextLessonId,
+                      });
+                    }}
+                    className="w-full tactile-25d tactile-25d-interactive h-9 rounded-xl text-[12px] font-black flex items-center justify-center"
+                    style={BLUE_SKY_PILL_STYLE}
+                  >
+                    {pct >= 100 ? 'Review Course' : 'Continue Learning'}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* ================= TAB 3: WORDS (N) — FULL FSRS + BROWSE ================= */}
+      {tab === 'words' && (
+        <VocabSrs
+          embedded
+          cards={cards}
+          units={units}
+          onRateCard={onRateCard}
+          onSaveToSrs={onSaveToSrs}
+          onExploreLearn={onExploreLearn}
+        />
+      )}
+
+      {selected && (
+        <CourseDetailSheet
+          courseId={selected.courseId}
+          initialLessonId={selected.lessonId}
+          isPro={effectivePro}
+          coins={effectiveCoins}
+          onClose={() => setSelected(null)}
+          onCatalogMutated={loadCatalog}
+          onCoinsChange={onCoinsChange}
+          onXpEarned={onXpEarned}
+          onSyncCourseVocab={onSyncCourseVocab}
+        />
+      )}
+    </div>
+  );
+}

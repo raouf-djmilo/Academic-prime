@@ -102,8 +102,8 @@ const LessonModal = lazy(() =>
 const GamesHub = lazy(() =>
   import('./games/ui/GamesHub').then((m) => ({ default: m.GamesHub }))
 );
-const VocabSrs = lazy(() =>
-  import('./components/VocabSrs').then((m) => ({ default: m.VocabSrs }))
+const CoursesHub = lazy(() =>
+  import('./components/CoursesHub').then((m) => ({ default: m.CoursesHub }))
 );
 const ProfileHub = lazy(() =>
   import('./components/ProfileHub').then((m) => ({ default: m.ProfileHub }))
@@ -547,6 +547,45 @@ export default function App() {
     }).catch(() => {});
   }, []);
 
+  const srsCardsRef = useRef<SrsCard[]>(user.srsCards);
+  srsCardsRef.current = user.srsCards;
+
+  const handleSyncCourseVocab = useCallback((incomingCards: SrsCard[]): number => {
+    if (!Array.isArray(incomingCards) || incomingCards.length === 0) return 0;
+    const seen = new Set(srsCardsRef.current.map((c) => c.word.trim().toLowerCase()));
+    const fresh: SrsCard[] = [];
+    for (const c of incomingCards) {
+      const key = String(c?.word || '').trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      fresh.push(c);
+    }
+    if (fresh.length === 0) return 0;
+    setUser((prev) => {
+      const prevSeen = new Set(prev.srsCards.map((c) => c.word.trim().toLowerCase()));
+      const addNow = fresh.filter((c) => !prevSeen.has(c.word.trim().toLowerCase()));
+      if (addNow.length === 0) return prev;
+      return {
+        ...prev,
+        srsCards: [...addNow, ...prev.srsCards],
+      };
+    });
+    return fresh.length;
+  }, []);
+
+  const handleCourseXpEarned = useCallback((xpDelta: number) => {
+    if (xpDelta <= 0) return;
+    setUser((prev) => {
+      const { patch: streakPatch, justIgnited: ignited } = applyClientStreakXp(prev, xpDelta);
+      if (ignited) window.setTimeout(() => triggerIgnition(), 80);
+      return {
+        ...prev,
+        ...streakPatch,
+        xp: prev.xp + xpDelta,
+      };
+    });
+  }, []);
+
   const handleUpdatePrefs = (patch: Partial<Omit<UserPrefs, 'updatedAt'>>) => {
     setUser((prev) => ({
       ...prev,
@@ -832,12 +871,19 @@ export default function App() {
         {activeTab === 'vocab' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <VocabSrs
+              <CoursesHub
                 cards={user.srsCards}
                 units={UNIT_MODULES}
+                isPro={Boolean(ticketWalletState.wallet.isPro)}
+                coins={gameHudStats.coins}
                 onRateCard={handleRateSrs}
                 onSaveToSrs={handleSaveToSrs}
                 onExploreLearn={() => setActiveTab('learn')}
+                onCoinsChange={(nextCoins) =>
+                  setGameHudStats((prev) => ({ ...prev, coins: nextCoins }))
+                }
+                onXpEarned={handleCourseXpEarned}
+                onSyncCourseVocab={handleSyncCourseVocab}
               />
             </Suspense>
           </LazyErrorBoundary>

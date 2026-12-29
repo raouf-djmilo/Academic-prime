@@ -1,0 +1,1108 @@
+// Pure Micro-Courses Pricing, Access Control, Video URL Sanitization, FSRS Dedupe & Seed Data
+// Zero SDK / DOM / Node imports — runs identically in tgcloud V8 isolate and Node verification scripts.
+
+export const COURSE_PRO_SIGNATURE_DISCOUNT_PCT = 40;
+export const COURSE_LESSON_XP = 15;
+export const COURSE_SKU_PREFIX = 'course:';
+
+export const COURSE_ACCESS_TYPES = ['free', 'standard', 'signature', 'coins'];
+export const COURSE_CATEGORIES = ['ielts', 'speaking', 'writing', 'vocab'];
+export const COURSE_LEVELS = ['A2', 'B1', 'B2', 'C1'];
+export const COURSE_STATUSES = ['draft', 'published', 'hidden'];
+export const COURSE_COVER_TONES = ['sky', 'emerald', 'amber', 'slate', 'indigo'];
+
+const TRUSTED_VIDEO_EXACT_HOSTS = new Set([
+  'www.youtube.com',
+  'youtube.com',
+  'youtu.be',
+  'www.youtube-nocookie.com',
+  'youtube-nocookie.com',
+  'vimeo.com',
+  'player.vimeo.com',
+  'iframe.videodelivery.net',
+]);
+
+export function buildCourseSku(courseId) {
+  return `${COURSE_SKU_PREFIX}${String(courseId || '').trim()}`;
+}
+
+export function isCourseSku(sku) {
+  return String(sku || '').trim().startsWith(COURSE_SKU_PREFIX);
+}
+
+export function parseCourseIdFromSku(sku) {
+  const clean = String(sku || '').trim();
+  if (!clean.startsWith(COURSE_SKU_PREFIX)) return '';
+  return clean.slice(COURSE_SKU_PREFIX.length).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+export function stripHtmlTags(raw, maxLen = 4000) {
+  return String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
+ * Accepts strictly https:// URLs from trusted video hosts without userinfo/credentials.
+ * Rejects javascript:, data:, http://, unknown domains, and malformed URLs.
+ */
+export function sanitizeVideoUrl(raw) {
+  const str = String(raw ?? '').trim().slice(0, 320);
+  if (!str) return '';
+  let parsed;
+  try {
+    parsed = new URL(str);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'https:') return '';
+  if (parsed.username || parsed.password) return '';
+  const host = parsed.hostname.toLowerCase();
+  const allowed =
+    TRUSTED_VIDEO_EXACT_HOSTS.has(host) ||
+    host.endsWith('.cloudflarestream.com');
+  if (!allowed) return '';
+  return parsed.toString();
+}
+
+export function extractVideoHostLabel(rawUrl) {
+  const safe = sanitizeVideoUrl(rawUrl);
+  if (!safe) return '';
+  try {
+    const h = new URL(safe).hostname.toLowerCase().replace(/^www\./, '');
+    if (h.includes('youtube') || h === 'youtu.be') return 'YouTube';
+    if (h.includes('vimeo')) return 'Vimeo';
+    if (h.includes('cloudflarestream') || h.includes('videodelivery')) return 'Stream';
+    return h;
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeAccessType(raw) {
+  const clean = String(raw || 'free').trim().toLowerCase();
+  return COURSE_ACCESS_TYPES.includes(clean) ? clean : 'free';
+}
+
+export function normalizeCategory(raw) {
+  const clean = String(raw || 'ielts').trim().toLowerCase();
+  return COURSE_CATEGORIES.includes(clean) ? clean : 'ielts';
+}
+
+export function normalizeLevel(raw) {
+  const clean = String(raw || 'B2').trim().toUpperCase();
+  return COURSE_LEVELS.includes(clean) ? clean : 'B2';
+}
+
+export function normalizeCourseStatus(raw) {
+  const clean = String(raw || 'published').trim().toLowerCase();
+  return COURSE_STATUSES.includes(clean) ? clean : 'published';
+}
+
+export function normalizeCoverTone(raw) {
+  const clean = String(raw || 'sky').trim().toLowerCase();
+  return COURSE_COVER_TONES.includes(clean) ? clean : 'sky';
+}
+
+/**
+ * Pure server-side pricing formula:
+ * - free: 0 Stars / 0 Coins
+ * - standard: 0 Stars for active PRO (included), else full basePriceStars
+ * - signature: 40% off basePriceStars for active PRO, else full basePriceStars
+ * - coins: ALWAYS paid in Coins even for active PRO (preserves 10,000 Coins bonus value)
+ */
+export function computeCourseEffectivePrice(course, isPro = false) {
+  const accessType = normalizeAccessType(course?.accessType);
+  const basePriceStars = Math.max(0, Math.round(Number(course?.priceStars || 0)));
+  const basePriceCoins = Math.max(0, Math.round(Number(course?.priceCoins || 0)));
+  const proActive = Boolean(isPro);
+
+  if (accessType === 'free') {
+    return {
+      accessType: 'free',
+      basePriceStars: 0,
+      priceStars: 0,
+      discountPct: 0,
+      priceCoins: 0,
+      unlockedByPro: false,
+    };
+  }
+  if (accessType === 'coins') {
+    return {
+      accessType: 'coins',
+      basePriceStars: 0,
+      priceStars: 0,
+      discountPct: 0,
+      priceCoins: basePriceCoins,
+      unlockedByPro: false,
+    };
+  }
+  if (accessType === 'standard') {
+    return {
+      accessType: 'standard',
+      basePriceStars,
+      priceStars: proActive ? 0 : basePriceStars,
+      discountPct: proActive ? 100 : 0,
+      priceCoins: 0,
+      unlockedByPro: proActive,
+    };
+  }
+  const discounted = proActive
+    ? Math.max(1, Math.round((basePriceStars * (100 - COURSE_PRO_SIGNATURE_DISCOUNT_PCT)) / 100))
+    : basePriceStars;
+  return {
+    accessType: 'signature',
+    basePriceStars,
+    priceStars: discounted,
+    discountPct: proActive ? COURSE_PRO_SIGNATURE_DISCOUNT_PCT : 0,
+    priceCoins: 0,
+    unlockedByPro: false,
+  };
+}
+
+export function isCourseOwnedForUser({ course, hasActiveEnrollment = false, isPro = false }) {
+  const accessType = normalizeAccessType(course?.accessType);
+  if (hasActiveEnrollment) return { owned: true, source: 'enrollment' };
+  if (accessType === 'standard' && Boolean(isPro)) return { owned: true, source: 'pro' };
+  return { owned: false, source: 'none' };
+}
+
+export function canAccessCourseLesson({
+  course,
+  lesson,
+  hasActiveEnrollment = false,
+  isPro = false,
+}) {
+  if (!course || !lesson) return false;
+  const accessType = normalizeAccessType(course.accessType);
+  if (accessType === 'free') return true;
+  if (hasActiveEnrollment) return true;
+  if (accessType === 'standard' && Boolean(isPro)) return true;
+  if (Boolean(Number(lesson.isFreePreview || 0))) return true;
+  if ((accessType === 'standard' || accessType === 'signature') && Number(lesson.sortOrder) === 1) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizeVocabEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const word = stripHtmlTags(raw.word, 64);
+  if (!word) return null;
+  const meaningEn = stripHtmlTags(raw.meaningEn || raw.meaning_en || '', 220);
+  if (!meaningEn) return null;
+  const meaningAr = stripHtmlTags(raw.meaningAr || raw.meaning_ar || '', 220);
+  const ipa = stripHtmlTags(raw.ipa || '', 64);
+  const bandLevel = stripHtmlTags(raw.bandLevel || raw.band_level || 'Band 7.0', 24);
+  const example = stripHtmlTags(raw.example || '', 280);
+  const collocations = Array.isArray(raw.collocations)
+    ? raw.collocations.map((c) => stripHtmlTags(c, 80)).filter(Boolean).slice(0, 4)
+    : raw.collocation
+    ? [stripHtmlTags(raw.collocation, 80)].filter(Boolean)
+    : [];
+  return { word, ipa, bandLevel, meaningEn, meaningAr, example, collocations };
+}
+
+export function dedupeVocabEntries(entries = [], existingWordsLowerSet = new Set()) {
+  const seen = new Set(
+    Array.from(existingWordsLowerSet || []).map((w) => String(w || '').trim().toLowerCase())
+  );
+  const fresh = [];
+  for (const raw of entries || []) {
+    const clean = normalizeVocabEntry(raw);
+    if (!clean) continue;
+    const key = clean.word.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    fresh.push(clean);
+  }
+  return fresh;
+}
+
+export function sanitizeLessonContent(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const blocks = Array.isArray(src.blocks)
+    ? src.blocks
+        .map((b) => {
+          if (!b || typeof b !== 'object') return null;
+          const kind = ['heading', 'paragraph', 'example', 'tip'].includes(String(b.kind || ''))
+            ? String(b.kind)
+            : 'paragraph';
+          const text = stripHtmlTags(b.text || '', 1200);
+          const label = stripHtmlTags(b.label || '', 60);
+          if (!text) return null;
+          return label ? { kind, label, text } : { kind, text };
+        })
+        .filter(Boolean)
+        .slice(0, 24)
+    : [];
+
+  const quiz = Array.isArray(src.quiz)
+    ? src.quiz
+        .map((q, idx) => {
+          if (!q || typeof q !== 'object') return null;
+          const prompt = stripHtmlTags(q.prompt || '', 320);
+          const options = Array.isArray(q.options)
+            ? q.options.map((o) => stripHtmlTags(o, 180)).filter(Boolean).slice(0, 4)
+            : [];
+          if (!prompt || options.length < 2) return null;
+          const rawIdx = Math.round(Number(q.correctIndex ?? 0));
+          const correctIndex = Math.max(0, Math.min(options.length - 1, Number.isFinite(rawIdx) ? rawIdx : 0));
+          const explanation = stripHtmlTags(q.explanation || '', 320);
+          return {
+            id: stripHtmlTags(q.id || `q${idx + 1}`, 32) || `q${idx + 1}`,
+            prompt,
+            options,
+            correctIndex,
+            explanation,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+
+  return { blocks, quiz };
+}
+
+export function normalizeCoursePayload(raw, nowMs = Date.now()) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Course object is required');
+  }
+  const courseId = String(raw.courseId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 60);
+  if (!courseId) throw new Error('courseId is required (a-z, 0-9, -, _)');
+
+  const slug =
+    String(raw.slug || courseId)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, '-')
+      .replace(/-+/g, '-')
+      .slice(0, 72) || courseId;
+  const title = stripHtmlTags(raw.title || '', 120);
+  if (!title) throw new Error('Course title is required');
+
+  const accessType = normalizeAccessType(raw.accessType);
+  const priceStars =
+    accessType === 'standard' || accessType === 'signature'
+      ? Math.max(1, Math.min(50000, Math.round(Number(raw.priceStars || 0))))
+      : 0;
+  const priceCoins =
+    accessType === 'coins'
+      ? Math.max(50, Math.min(500000, Math.round(Number(raw.priceCoins || 0))))
+      : 0;
+
+  const rawLessons = Array.isArray(raw.lessons) ? raw.lessons : [];
+  const lessons = rawLessons
+    .map((l, i) => {
+      if (!l || typeof l !== 'object') return null;
+      const sortOrder = Math.max(1, Math.round(Number(l.sortOrder ?? i + 1)));
+      const lessonId =
+        String(l.lessonId || `${courseId}-l${sortOrder}`)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '')
+          .slice(0, 72) || `${courseId}-l${sortOrder}`;
+      const lTitle = stripHtmlTags(l.title || `Lesson ${sortOrder}`, 120);
+      const summary = stripHtmlTags(l.summary || '', 220);
+      const estMinutes = Math.max(1, Math.min(120, Math.round(Number(l.estMinutes || 5))));
+      const isFreePreview =
+        accessType === 'free' || Number(l.isFreePreview) === 1 || l.isFreePreview === true ? 1 : 0;
+      const videoUrl = sanitizeVideoUrl(l.videoUrl || '');
+      const content = sanitizeLessonContent(l.content || { blocks: l.blocks, quiz: l.quiz });
+      const vocab = dedupeVocabEntries(Array.isArray(l.vocab) ? l.vocab : []);
+      return {
+        lessonId,
+        courseId,
+        sortOrder,
+        title: lTitle,
+        summary,
+        estMinutes,
+        isFreePreview,
+        videoUrl,
+        contentJson: JSON.stringify(content),
+        vocabJson: JSON.stringify(vocab),
+        updatedAt: nowMs,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const uniqueVocabSet = new Set();
+  for (const l of lessons) {
+    try {
+      const arr = JSON.parse(l.vocabJson || '[]');
+      for (const v of arr) uniqueVocabSet.add(String(v.word || '').toLowerCase());
+    } catch {
+      // ignore
+    }
+  }
+
+  const totalEstMinutes =
+    lessons.length > 0
+      ? lessons.reduce((sum, l) => sum + l.estMinutes, 0)
+      : Math.max(5, Math.round(Number(raw.estMinutes || 15)));
+
+  const tags = Array.isArray(raw.tags)
+    ? Array.from(new Set(raw.tags.map((t) => stripHtmlTags(t, 28)).filter(Boolean))).slice(0, 8)
+    : [];
+
+  return {
+    course: {
+      courseId,
+      slug,
+      title,
+      subtitle: stripHtmlTags(raw.subtitle || '', 160),
+      description: stripHtmlTags(raw.description || '', 800),
+      category: normalizeCategory(raw.category),
+      level: normalizeLevel(raw.level),
+      accessType,
+      priceStars,
+      priceCoins,
+      lessonCount:
+        lessons.length > 0 ? lessons.length : Math.max(0, Math.round(Number(raw.lessonCount || 0))),
+      vocabCount:
+        uniqueVocabSet.size > 0
+          ? uniqueVocabSet.size
+          : Math.max(0, Math.round(Number(raw.vocabCount || 0))),
+      estMinutes: totalEstMinutes,
+      tagsJson: JSON.stringify(tags),
+      coverTone: normalizeCoverTone(raw.coverTone),
+      status: normalizeCourseStatus(raw.status),
+      sortOrder: Math.max(1, Math.round(Number(raw.sortOrder ?? 100))),
+      updatedAt: nowMs,
+      createdAt: Number(raw.createdAt || nowMs),
+    },
+    lessons,
+  };
+}
+
+// 3 High-Quality Starter Micro-Courses (Phase 1 — zero emojis, ready for tgcloud & local preview)
+export const SEED_COURSES = [
+  {
+    courseId: 'ielts-task2-blueprint',
+    slug: 'ielts-task2-blueprint',
+    title: 'IELTS Task 2 Essay Blueprint',
+    subtitle: 'Clear 4-paragraph structure for Band 7+ essays',
+    description:
+      'Build thesis statements, topic sentences, and cohesive conclusions in three focused micro-lessons. Every completed lesson pushes academic collocations straight into your Words FSRS queue.',
+    category: 'writing',
+    level: 'B2',
+    accessType: 'free',
+    priceStars: 0,
+    priceCoins: 0,
+    coverTone: 'emerald',
+    tags: ['Writing', 'Task 2', 'Free', 'Structure'],
+    status: 'published',
+    sortOrder: 10,
+    lessons: [
+      {
+        lessonId: 'ielts-task2-blueprint-l1',
+        sortOrder: 1,
+        title: 'Thesis & Position Clarity',
+        summary: 'Answer every part of the prompt in your final introduction sentence.',
+        estMinutes: 5,
+        isFreePreview: 1,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Why Examiners Drop Task Response Below 7' },
+            {
+              kind: 'paragraph',
+              text: 'Most essays lose marks in the introduction because the writer repeats the topic instead of stating a clear, consistent position. Your thesis should answer the exact question asked rather than a broader theme.',
+            },
+            {
+              kind: 'example',
+              label: 'Weak vs Strong Thesis',
+              text: 'Weak: This essay will discuss both views and give my opinion.\nStrong: Although remote work increases flexibility, hybrid schedules remain more sustainable because they protect team mentorship and long-term productivity.',
+            },
+            {
+              kind: 'tip',
+              label: 'Quick Check',
+              text: 'Before writing Body 1, confirm your thesis names both your stance and the two core reasons you will develop.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'What makes a Task 2 thesis statement Band 7+ ready?',
+              options: [
+                'Promising to give an opinion only in the conclusion',
+                'Stating a clear position and previewing core reasons',
+                'Copying the prompt wording verbatim with no stance',
+              ],
+              correctIndex: 1,
+              explanation:
+                'A clear position stated upfront guides the reader and satisfies Task Response descriptors immediately.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'sustainable',
+            ipa: '/səˈsteɪ.nə.bəl/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'Able to continue over time without causing harm or depletion',
+            meaningAr: 'مستدام',
+            example: 'Hybrid schedules are often more sustainable for growing teams.',
+            collocations: ['sustainable growth', 'sustainable model'],
+          },
+          {
+            word: 'mentorship',
+            ipa: '/ˈmen.tɔː.ʃɪp/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'Guidance provided by an experienced colleague or teacher',
+            meaningAr: 'توجيه وإرشاد مهني',
+            example: 'Junior staff rely heavily on in-person mentorship during onboarding.',
+            collocations: ['peer mentorship', 'informal mentorship'],
+          },
+          {
+            word: 'stance',
+            ipa: '/stæns/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'A clear opinion or attitude toward a specific issue',
+            meaningAr: 'موقف أو رأي واضح',
+            example: 'State your stance directly in the opening paragraph.',
+            collocations: ['adopt a stance', 'consistent stance'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-task2-blueprint-l2',
+        sortOrder: 2,
+        title: 'PEEL Body Paragraphs',
+        summary: 'Stop listing ideas and build one deeply developed argument per paragraph.',
+        estMinutes: 6,
+        isFreePreview: 1,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'One Claim, Four Steps' },
+            {
+              kind: 'paragraph',
+              text: 'Strong IELTS paragraphs avoid bullet-point chains. Use Point -> Explain -> Example -> Link so every body paragraph explores a single cause-and-effect line deeply.',
+            },
+            {
+              kind: 'example',
+              label: 'Developing an Argument',
+              text: 'Point: Public transit reduces urban congestion. Explain: Fewer private cars shorten commute times and lower emissions. Example: Cities that expand rail corridors often record measurable drops in peak-hour delays. Link: Consequently, infrastructure spending yields both economic and environmental gains.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'In PEEL, what follows a topic sentence (Point)?',
+              options: [
+                'A second unrelated advantage',
+                'A direct explanation of why or how the point works',
+                'A concluding restatement of the whole essay',
+              ],
+              correctIndex: 1,
+              explanation:
+                'Explaining the mechanism turns an undeveloped claim into Band 7+ argument extension.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'consequently',
+            ipa: '/ˈkɒn.sɪ.kwənt.li/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'As a direct result of what was just mentioned',
+            meaningAr: 'ونتيجةً لذلك',
+            example: 'Commute times fell; consequently, worker satisfaction rose.',
+            collocations: ['consequently lead to'],
+          },
+          {
+            word: 'congestion',
+            ipa: '/kənˈdʒes.tʃən/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'Overcrowding that blocks movement, especially traffic',
+            meaningAr: 'ازدحام مروري',
+            example: 'Targeted rail investment eased peak-hour congestion.',
+            collocations: ['traffic congestion', 'severe congestion'],
+          },
+          {
+            word: 'yield',
+            ipa: '/jiːld/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'To produce or provide a positive result, gain, or effect',
+            meaningAr: 'يحقق أو يثمر عن',
+            example: 'Early education programs yield substantial long-term returns.',
+            collocations: ['yield results', 'yield gains'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-task2-blueprint-l3',
+        sortOrder: 3,
+        title: 'Synthesizing the Conclusion',
+        summary: 'Close sharply in 2 sentences without introducing new evidence.',
+        estMinutes: 4,
+        isFreePreview: 1,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Two Crisp Sentences Beat a Repeat' },
+            {
+              kind: 'paragraph',
+              text: 'Do not copy your introduction word-for-word and never introduce fresh statistics at the end. Paraphrase your thesis once, then summarize the decisive trade-off.',
+            },
+            {
+              kind: 'tip',
+              label: 'Time Discipline',
+              text: 'Leave at least 3 minutes for proofing subject-verb agreement, articles, and singular/plural endings.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Which element should NEVER appear in an IELTS Task 2 conclusion?',
+              options: [
+                'A paraphrased restatement of your position',
+                'A brand-new argument with fresh evidence',
+                'A brief synthesis of your two main reasons',
+              ],
+              correctIndex: 1,
+              explanation:
+                'New arguments belong in body paragraphs where you have room to explain and support them.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'synthesis',
+            ipa: '/ˈsɪn.θə.sɪs/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'Combining separate ideas into a coherent whole',
+            meaningAr: 'دمج وتكامل الأفكار',
+            example: 'The final paragraph offers a tight synthesis of both arguments.',
+            collocations: ['brief synthesis', 'coherent synthesis'],
+          },
+          {
+            word: 'decisive',
+            ipa: '/dɪˈsaɪ.sɪv/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'Conclusive and determining the final outcome',
+            meaningAr: 'حاسم',
+            example: 'Long-term affordability proved the decisive factor.',
+            collocations: ['decisive factor', 'decisive role'],
+          },
+          {
+            word: 'trade-off',
+            ipa: '/ˈtreɪd.ɒf/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'A balance achieved between two competing advantages',
+            meaningAr: 'موازنة بين خيارين متنافسين',
+            example: 'Every policy involves a trade-off between cost and speed.',
+            collocations: ['clear trade-off', 'necessary trade-off'],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    courseId: 'speaking-fluency-pack',
+    slug: 'speaking-fluency-pack',
+    title: 'Speaking Part 2 Fluency Pack',
+    subtitle: 'Natural signposts & idiomatic phrases to fill 2 minutes smoothly',
+    description:
+      'A focused Coins vocabulary pack with 12 natural Band 7.5+ speaking expressions, pause-fillers, and story openers. Unlocks permanently with Coins (not included in PRO) and syncs every phrase to Words FSRS.',
+    category: 'speaking',
+    level: 'B2',
+    accessType: 'coins',
+    priceStars: 0,
+    priceCoins: 350,
+    coverTone: 'amber',
+    tags: ['Speaking', 'Part 2', 'Vocab Pack', 'Coins'],
+    status: 'published',
+    sortOrder: 20,
+    lessons: [
+      {
+        lessonId: 'speaking-fluency-pack-l1',
+        sortOrder: 1,
+        title: 'Story Openers That Buy Thinking Time',
+        summary: 'Start Part 2 naturally without robotic memorized lines.',
+        estMinutes: 4,
+        isFreePreview: 1,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Replace "Today I would like to talk about"' },
+            {
+              kind: 'paragraph',
+              text: 'Examiners instantly recognize memorized cue-card scripts. Open with a natural anchor phrase that establishes context and gives your brain an extra second to plan.',
+            },
+            {
+              kind: 'example',
+              label: 'Natural Openers',
+              text: '1. "One memory that immediately springs to mind is..."\n2. "If I had to pick just one turning point, it would be..."\n3. "To put this into context, it happened back when..."',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Why is "One memory that springs to mind is..." better than a scripted opener?',
+              options: [
+                'It uses natural collocation and avoids robotic pacing',
+                'It lets you skip answering the cue card prompts',
+                'It counts as grammar complexity even without details',
+              ],
+              correctIndex: 0,
+              explanation:
+                'Natural phrasing boosts Lexical Resource and Fluency without triggering memorized-speech penalties.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'spring to mind',
+            ipa: '/sprɪŋ tə maɪnd/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'To occur to you immediately when thinking of a topic',
+            meaningAr: 'يتبادر إلى الذهن فوراً',
+            example: 'A quiet seaside cafe immediately springs to mind.',
+            collocations: ['immediately springs to mind'],
+          },
+          {
+            word: 'turning point',
+            ipa: '/ˈtɜː.nɪŋ pɔɪnt/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'A moment when a decisive positive or lasting change begins',
+            meaningAr: 'نقطة تحوّل',
+            example: 'Moving abroad became a real turning point for my confidence.',
+            collocations: ['major turning point', 'career turning point'],
+          },
+          {
+            word: 'put into context',
+            ipa: '/pʊt ˈɪn.tu ˈkɒn.tekst/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'To provide background information so listeners understand clearly',
+            meaningAr: 'يضع الأمر في سياقه',
+            example: 'To put this into context, I had never spoken English outside class.',
+            collocations: ['put things into context'],
+          },
+          {
+            word: 'vivid',
+            ipa: '/ˈvɪv.ɪd/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'Producing very clear, detailed mental images',
+            meaningAr: 'حيّ وواضح في الذاكرة',
+            example: 'I still have a vivid memory of that morning.',
+            collocations: ['vivid memory', 'vivid description'],
+          },
+        ],
+      },
+      {
+        lessonId: 'speaking-fluency-pack-l2',
+        sortOrder: 2,
+        title: 'Keeping Momentum Without "Uhm"',
+        summary: 'Bridge sub-points cleanly with reflective speaking transitions.',
+        estMinutes: 5,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Smooth Mid-Story Bridges' },
+            {
+              kind: 'paragraph',
+              text: 'When you finish describing what happened, shift immediately to how you felt and what stood out using natural discourse markers.',
+            },
+            {
+              kind: 'example',
+              label: 'Momentum Builders',
+              text: 'Use "What struck me most was...", "Looking back, I realize...", and "That really drove home the importance of..." to glide past the 90-second mark.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Which phrase naturally transitions from an event to your personal reflection?',
+              options: [
+                'Looking back, I realize...',
+                'Firstly, in conclusion...',
+                'Moreover, the table shows...',
+              ],
+              correctIndex: 0,
+              explanation:
+                '"Looking back, I realize..." fits spoken storytelling and unlocks complex past-to-present grammar.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'momentum',
+            ipa: '/məˈmen.təm/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'Continuous forward energy or flow in speech or progress',
+            meaningAr: 'زخم واستمرارية',
+            example: 'Short signposts help you keep momentum past one minute.',
+            collocations: ['keep momentum', 'build momentum'],
+          },
+          {
+            word: 'stand out',
+            ipa: '/stænd aʊt/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'To be noticeably better or more memorable than others',
+            meaningAr: 'يبرز ويتميّز',
+            example: 'What stood out most was her calm voice under pressure.',
+            collocations: ['stand out clearly'],
+          },
+          {
+            word: 'drive home',
+            ipa: '/draɪv həʊm/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'To make an idea completely clear and unforgettable',
+            meaningAr: 'يرسّخ الفكرة بوضوح',
+            example: 'That mistake drove home the value of planning ahead.',
+            collocations: ['drive home the message'],
+          },
+          {
+            word: 'in hindsight',
+            ipa: '/ɪn ˈhaɪnd.saɪt/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'Understanding a past event more clearly after it has happened',
+            meaningAr: 'عند النظر إلى الوراء',
+            example: 'In hindsight, asking for feedback earlier saved weeks.',
+            collocations: ['with hindsight', 'in hindsight'],
+          },
+        ],
+      },
+      {
+        lessonId: 'speaking-fluency-pack-l3',
+        sortOrder: 3,
+        title: 'Landing a Memorable Takeaway',
+        summary: 'Finish strong when the examiner gives you the final 15 seconds.',
+        estMinutes: 4,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Close With Impact, Not "That Is All"' },
+            {
+              kind: 'paragraph',
+              text: 'Avoid abruptly trailing off. Wrap up by naming a lasting lesson or explaining how the experience still shapes your habits today.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'What is the cleanest way to finish a Part 2 answer?',
+              options: [
+                'Stop talking abruptly after listing facts',
+                'Link the story to a lasting lesson or present habit',
+                'Repeat the opening sentence verbatim',
+              ],
+              correctIndex: 1,
+              explanation:
+                'Linking past events to present impact gives your speech narrative closure and richer tense range.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'lasting impression',
+            ipa: '/ˈlɑː.stɪŋ ɪmˈpreʃ.ən/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'A strong memory or effect that stays with you for years',
+            meaningAr: 'انطباع دائم',
+            example: 'The mentor left a lasting impression on our entire cohort.',
+            collocations: ['leave a lasting impression'],
+          },
+          {
+            word: 'takeaway',
+            ipa: '/ˈteɪk.ə.weɪ/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'The key lesson or message gained from an experience',
+            meaningAr: 'الخلاصة أو الدرس المستفاد',
+            example: 'My biggest takeaway was that steady habits beat cramming.',
+            collocations: ['key takeaway', 'main takeaway'],
+          },
+          {
+            word: 'perspective',
+            ipa: '/pəˈspek.tɪv/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'A particular way of viewing or evaluating an experience',
+            meaningAr: 'منظور أو زاوية رؤية',
+            example: 'Volunteering gave me a completely new perspective on teamwork.',
+            collocations: ['broaden perspective', 'fresh perspective'],
+          },
+          {
+            word: 'reshape',
+            ipa: '/ˌriːˈʃeɪp/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'To change the form, direction, or priorities of something',
+            meaningAr: 'يعيد تشكيل',
+            example: 'That summer reshaped how I prepare for oral exams.',
+            collocations: ['reshape habits', 'reshape priorities'],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    courseId: 'ielts-listening-traps-pro',
+    slug: 'ielts-listening-traps-pro',
+    title: 'Listening Traps: Band 6 to 7.5',
+    subtitle: 'Spot self-corrections, paraphrase swaps, and number decoys fast',
+    description:
+      'Master the four distractors responsible for most dropped marks in IELTS Listening Sections 1 to 4. Lesson 1 is free to try; unlock all lessons with Telegram Stars or free with active PRO 30d.',
+    category: 'ielts',
+    level: 'B2',
+    accessType: 'standard',
+    priceStars: 149,
+    priceCoins: 0,
+    coverTone: 'sky',
+    tags: ['IELTS', 'Listening', 'PRO', 'Traps'],
+    status: 'published',
+    sortOrder: 30,
+    lessons: [
+      {
+        lessonId: 'ielts-listening-traps-pro-l1',
+        sortOrder: 1,
+        title: 'Self-Correction Signals (Free Preview)',
+        summary: 'Catch mid-sentence reversals before locking in a decoy date or price.',
+        estMinutes: 5,
+        isFreePreview: 1,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Never Lock In the First Number You Hear' },
+            {
+              kind: 'paragraph',
+              text: 'In Section 1, speakers routinely state a plausible option, pause, and revise it using pivot words: "actually", "wait no", "sorry—I meant", or "oh, that changed to".',
+            },
+            {
+              kind: 'example',
+              label: 'Classic Audio Trap',
+              text: '"The studio fee is 45 pounds—oh wait, that was the winter rate; it is actually 52 pounds this term." Always track the pivot cue before writing your answer.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt:
+                'When you hear "45 pounds, wait sorry, 52 pounds this term", what should you write?',
+              options: ['45', '52', '45/52'],
+              correctIndex: 1,
+              explanation:
+                'Pivot phrases like "wait sorry" cancel the first decoy value and replace it with the true answer.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'pivot',
+            ipa: '/ˈpɪv.ət/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'To turn or shift suddenly from one point or value to another',
+            meaningAr: 'يتحوّل فجأة إلى اتجاه آخر',
+            example: 'Listen closely for the moment the speaker pivots to a correction.',
+            collocations: ['pivot cue', 'quick pivot'],
+          },
+          {
+            word: 'decoy',
+            ipa: '/ˈdiː.kɔɪ/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'A misleading option designed to distract listeners from the true answer',
+            meaningAr: 'مشتّت أو طعم خادع',
+            example: 'Exam designers plant an early decoy before revealing the fee.',
+            collocations: ['decoy value', 'obvious decoy'],
+          },
+          {
+            word: 'amend',
+            ipa: '/əˈmend/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'To change or update a detail, booking, or statement slightly',
+            meaningAr: 'يعدّل أو يصحّح',
+            example: 'She called reception to amend the arrival date.',
+            collocations: ['amend a booking', 'amend details'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-listening-traps-pro-l2',
+        sortOrder: 2,
+        title: 'Paraphrase Bridges in Section 3',
+        summary: 'Map question wording to natural academic synonyms on the fly.',
+        estMinutes: 6,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Expect Synonyms, Not Exact Echoes' },
+            {
+              kind: 'paragraph',
+              text: 'Section 3 rarely repeats the printed MCQ phrase word for word. During the 30-second preview window, underline verbs and qualifiers and predict one simple synonym for each.',
+            },
+            {
+              kind: 'example',
+              label: 'Bridge Mapping',
+              text: '"reduce waste" -> "cut down on excess"\n"unreliable data" -> "flawed survey results"\n"delayed launch" -> "pushed back the release"',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'Which audio phrase matches the printed option "funding constraints"?',
+              options: ['abundant grants', 'tight budget limits', 'flexible scheduling'],
+              correctIndex: 1,
+              explanation: '"Tight budget limits" directly paraphrases "funding constraints".',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'constraint',
+            ipa: '/kənˈstreɪnt/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'A limitation or restriction affecting a plan or budget',
+            meaningAr: 'قيد أو محدودية',
+            example: 'Time constraints forced the team to narrow the survey.',
+            collocations: ['budget constraint', 'time constraint'],
+          },
+          {
+            word: 'flawed',
+            ipa: '/flɔːd/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'Containing a serious mistake or weakness',
+            meaningAr: 'معيب أو غير دقيق',
+            example: 'The original methodology was flawed due to small sample size.',
+            collocations: ['flawed assumption', 'flawed data'],
+          },
+          {
+            word: 'push back',
+            ipa: '/pʊʃ bæk/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'To delay or move a scheduled date further into the future',
+            meaningAr: 'يؤجّل موعداً',
+            example: 'They pushed back the presentation until Friday.',
+            collocations: ['push back a deadline'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-listening-traps-pro-l3',
+        sortOrder: 3,
+        title: 'Qualifier & Exclusion Filters',
+        summary: 'Eliminate "all", "only", "except", and negative-prefix traps.',
+        estMinutes: 5,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Tiny Words Flip the Meaning' },
+            {
+              kind: 'paragraph',
+              text: 'Qualifiers like "barely", "rarely", "hardly", and "except" invert truth values. Two speakers may discuss three features and casually reject two before endorsing the last one.',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'If a speaker says "Everyone is eligible except part-time fellows", who is excluded?',
+              options: ['Full-time students', 'Part-time fellows', 'All applicants'],
+              correctIndex: 1,
+              explanation: '"Except" signals exclusion—track the noun immediately following it.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'eligible',
+            ipa: '/ˈel.ɪ.dʒə.bəl/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'Meeting the rules or conditions required to qualify',
+            meaningAr: 'مؤهّل أو مستحق',
+            example: 'Only second-year learners are eligible for the workshop.',
+            collocations: ['eligible candidate', 'fully eligible'],
+          },
+          {
+            word: 'exclusion',
+            ipa: '/ɪkˈskluː.ʒən/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'The act of leaving someone or something out of a group',
+            meaningAr: 'استبعاد أو استثناء',
+            example: 'Note any exclusion clause mentioned near the end.',
+            collocations: ['with the exclusion of'],
+          },
+          {
+            word: 'endorse',
+            ipa: '/ɪnˈdɔːs/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'To formally support or agree with a proposal or option',
+            meaningAr: 'يؤيّد أو يعتمد',
+            example: 'Both tutors eventually endorsed the field-study proposal.',
+            collocations: ['strongly endorse'],
+          },
+        ],
+      },
+      {
+        lessonId: 'ielts-listening-traps-pro-l4',
+        sortOrder: 4,
+        title: 'Section 4 Signpost Tracking',
+        summary: 'Stay locked onto academic lectures even when one answer slips past.',
+        estMinutes: 5,
+        isFreePreview: 0,
+        videoUrl: '',
+        content: {
+          blocks: [
+            { kind: 'heading', text: 'Recover Instantly Without Losing Two Marks' },
+            {
+              kind: 'paragraph',
+              text: 'Section 4 never pauses mid-lecture. Anchor your eyes to the next bullet heading so you hear lecture signposts like "Turning next to...", "Another drawback...", and "To sum up...".',
+            },
+          ],
+          quiz: [
+            {
+              id: 'q1',
+              prompt: 'If you miss question 34 in Section 4, what is the smartest next move?',
+              options: [
+                'Keep replaying 34 in your head until the pause',
+                'Jump immediately to the signpost keywords for 35',
+                'Leave the rest of Section 4 blank',
+              ],
+              correctIndex: 1,
+              explanation:
+                'Resetting to question 35 stops a single missed blank from cascading into multiple errors.',
+            },
+          ],
+        },
+        vocab: [
+          {
+            word: 'drawback',
+            ipa: '/ˈdrɔː.bæk/',
+            bandLevel: 'Band 7.0',
+            meaningEn: 'A disadvantage or negative feature of an idea or system',
+            meaningAr: 'عيب أو نقطة ضعف',
+            example: 'High installation cost remains the main drawback.',
+            collocations: ['major drawback', 'potential drawback'],
+          },
+          {
+            word: 'cascade',
+            ipa: '/kæˈskeɪd/',
+            bandLevel: 'Band 8.0',
+            meaningEn: 'To trigger a chain of similar follow-on events or errors',
+            meaningAr: 'يتتابع على شكل سلسلة',
+            example: 'One missed cue should never cascade into three lost answers.',
+            collocations: ['cascade effect'],
+          },
+          {
+            word: 'signpost',
+            ipa: '/ˈsaɪn.pəʊst/',
+            bandLevel: 'Band 7.5',
+            meaningEn: 'A transition word or phrase marking the next section of a lecture',
+            meaningAr: 'عبارة دلالية لترتيب الأفكار',
+            example: 'Lecturers rely on clear signposts to guide note-taking.',
+            collocations: ['verbal signpost'],
+          },
+        ],
+      },
+    ],
+  },
+];

@@ -1,4 +1,4 @@
-// Free Media Library View (v44.3 — Compact search+refresh bar, clean cards & globalAudioPlayer)
+// Free Media Library View (v44.5 — Unified AcademicVideoPlayer, compact search+refresh bar & globalAudioPlayer)
 // - Strict audio/video separation: MP3 Podcasts -> Global Mini-Player; YouTube -> Lite Video Facade
 // - Zero Stars/Coins purchase buttons; every external item clearly marked "Free · External"
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); local IndexedDB progress
@@ -24,10 +24,10 @@ import {
   type GlobalAudioSnapshot,
 } from '../services/globalAudioPlayer';
 import {
-  buildYoutubeNoCookieEmbedUrl,
   fetchMediaLibraryIndex,
   isSafeMediaHttpsUrl,
 } from '../services/mediaLibraryClient';
+import { AcademicVideoPlayer, sanitizeVideoText } from './AcademicVideoPlayer';
 import {
   getContinueListeningItems,
   getMediaProgressStore,
@@ -298,7 +298,8 @@ function VideoItemRow({
   onToggleSave,
   onMarkDone,
 }: VideoItemRowProps) {
-  const embedUrl = buildYoutubeNoCookieEmbedUrl(video.videoId);
+  const cleanTitle = sanitizeVideoText(video.title);
+  const cleanSummary = sanitizeVideoText(video.summary);
 
   return (
     <div className="rounded-xl bg-slate-50/90 border border-slate-200 p-2.5 space-y-2">
@@ -307,7 +308,7 @@ function VideoItemRow({
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-[10px] font-black text-slate-500 num-tabular">#{index + 1}</span>
             <span className="text-[12px] font-extrabold text-[#0F172A] leading-snug">
-              {video.title}
+              {cleanTitle}
             </span>
             {progress?.completed && (
               <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9px] font-extrabold leading-none">
@@ -316,9 +317,9 @@ function VideoItemRow({
               </span>
             )}
           </div>
-          {video.summary && (
-            <p className="text-[11.5px] font-normal text-[#334155] leading-relaxed">
-              {video.summary}
+          {cleanSummary && (
+            <p className="text-[11.5px] font-normal text-[#334155] leading-relaxed line-clamp-2">
+              {cleanSummary}
             </p>
           )}
         </div>
@@ -339,47 +340,19 @@ function VideoItemRow({
         </button>
       </div>
 
-      {/* Lite Video Facade: strictly one active youtube-nocookie iframe across the whole library */}
-      {isActivePlayer && embedUrl ? (
-        <div className="rounded-xl overflow-hidden bg-slate-950 aspect-video w-full border border-slate-300">
-          <iframe
-            src={embedUrl}
-            title={video.title}
-            loading="lazy"
-            sandbox="allow-scripts allow-same-origin allow-presentation"
-            referrerPolicy="strict-origin-when-cross-origin"
-            allow="encrypted-media; picture-in-picture"
-            allowFullScreen
-            className="w-full h-full border-0"
-          />
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tap('light');
-            onActivatePlayer();
-          }}
-          className="w-full rounded-xl bg-white border border-slate-200 px-3 py-2 flex items-center justify-between gap-2 text-left active:bg-slate-50"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0">
-              <Play className="w-3.5 h-3.5 fill-current" />
-            </span>
-            <div className="min-w-0">
-              <p className="text-[11.5px] font-black text-[#0F172A] truncate">Play Video</p>
-              <p className="text-[10px] font-medium text-slate-500 truncate">
-                Tap to load YouTube (no preload)
-              </p>
-            </div>
-          </div>
-          {video.durationSec > 0 && (
-            <span className="text-[10.5px] font-bold text-slate-500 num-tabular shrink-0">
-              {formatClock(video.durationSec)}
-            </span>
-          )}
-        </button>
-      )}
+      {/* Unified AcademicVideoPlayer: strictly one active player across all playlists */}
+      <AcademicVideoPlayer
+        source={{
+          kind: 'youtube',
+          videoId: video.videoId,
+          title: cleanTitle,
+          durationHintSec: video.durationSec,
+          sourceUrl: video.sourceUrl,
+        }}
+        active={isActivePlayer}
+        onActivate={onActivatePlayer}
+        onEnded={onMarkDone}
+      />
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
         {video.sourceUrl && (

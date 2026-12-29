@@ -1,9 +1,9 @@
-// Academic Reels Vertical Learning Feed (v44.4 — True Focus Mode, Full-Width Cards & Real YT Thumbnails)
+// Academic Reels Vertical Learning Feed (v44.5 — Unified AcademicVideoPlayer & Clean External Text)
 // - Single compact top bar (<- Back + filter pills); true flexbox height filling between header and BottomNav/MiniPlayer
 // - Scroll-snap vertical feed with zero inner card scrollbars, hidden outer scrollbar & floating zero-CLS toast
 // - Full-width card layout with integrated bottom action bar; zero side circular rail
-// - Strictly one active YouTube Lite Video Facade iframe via IntersectionObserver (threshold: [0.65])
-// - Strips emojis from external YouTube/RSS titles & summaries at display time; zero Stars/Coins on Free External media
+// - Strictly one active AcademicVideoPlayer via IntersectionObserver (threshold: [0.65]); destroys player on scroll away
+// - Strips raw URLs & emojis from external YouTube/RSS titles & summaries at display time; zero Stars/Coins on Free External media
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
@@ -18,13 +18,11 @@ import {
   Play,
   Plus,
   Share2,
-  Video,
 } from 'lucide-react';
 import type { SrsCard, UnitModule } from '../types/ielts';
 import type { MediaIndexPayload, MediaProgressRecord } from '../types/mediaLibrary';
 import { haptics } from '../services/tgServerless';
 import {
-  buildYoutubeNoCookieEmbedUrl,
   fetchMediaLibraryIndex,
   isSafeMediaHttpsUrl,
 } from '../services/mediaLibraryClient';
@@ -40,6 +38,7 @@ import {
   type ReelFilter,
   type ReelVocabPayload,
 } from '../data/academicReelsDeck';
+import { AcademicVideoPlayer, sanitizeVideoText } from './AcademicVideoPlayer';
 
 const REEL_FILTERS: { id: ReelFilter; label: string }[] = [
   { id: 'mix', label: 'Mix' },
@@ -57,17 +56,9 @@ function formatClock(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** Strips emoji pictographs, ZWJ joiners, and variation selectors from external YouTube/RSS text. */
+/** Strips emoji pictographs, raw URLs, ZWJ joiners, and variation selectors from external YouTube/RSS text. */
 export function stripExternalEmojis(raw: string): string {
-  return String(raw || '')
-    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3)/gu, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/^[\s|·\-–—:]+|[\s|·\-–—:]+$/g, '')
-    .trim();
-}
-
-function buildYoutubeThumbUrl(videoId: string): string {
-  return `https://i.ytimg.com/vi/${encodeURIComponent(videoId.trim())}/hqdefault.jpg`;
+  return sanitizeVideoText(raw);
 }
 
 function openExternalSafe(url?: string): void {
@@ -138,7 +129,6 @@ export function AcademicReelsView({
   const [filter, setFilter] = useState<ReelFilter>('mix');
   const [activeSlideId, setActiveSlideId] = useState<string | null>(null);
   const [playingVideoSlideId, setPlayingVideoSlideId] = useState<string | null>(null);
-  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, MediaProgressRecord>>({});
@@ -534,12 +524,10 @@ export function AcademicReelsView({
 
             {slide.kind === 'video' && (() => {
               const vid = slide.video;
-              const embedUrl = buildYoutubeNoCookieEmbedUrl(vid.videoId);
               const isPlayingHere =
-                playingVideoSlideId === slide.id && activeSlideId === slide.id && Boolean(embedUrl);
+                playingVideoSlideId === slide.id && activeSlideId === slide.id;
               const cleanPlaylist = stripExternalEmojis(vid.playlistTitle);
               const cleanSummary = stripExternalEmojis(vid.summary);
-              const thumbBroken = Boolean(brokenThumbs[vid.videoId]);
 
               return (
                 <>
@@ -552,63 +540,38 @@ export function AcademicReelsView({
                     </h3>
                   </div>
 
-                  {isPlayingHere && embedUrl ? (
-                    <div className="rounded-2xl overflow-hidden bg-slate-950 aspect-video max-h-[210px] w-full border border-slate-300 mx-auto">
-                      <iframe
-                        src={embedUrl}
-                        title={cleanTitle}
-                        loading="lazy"
-                        sandbox="allow-scripts allow-same-origin allow-presentation"
-                        referrerPolicy="strict-origin-when-cross-origin"
-                        allow="encrypted-media; picture-in-picture"
-                        allowFullScreen
-                        className="w-full h-full border-0"
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.tap('light');
-                        requestGlobalAudioPause();
-                        setPlayingVideoSlideId(slide.id);
-                      }}
-                      aria-label={`Play video: ${cleanTitle}`}
-                      className="relative rounded-2xl overflow-hidden bg-slate-900 aspect-video max-h-[210px] w-full border border-slate-200 mx-auto flex items-center justify-center group"
-                    >
-                      {!thumbBroken ? (
-                        <img
-                          src={buildYoutubeThumbUrl(vid.videoId)}
-                          alt={cleanTitle}
-                          loading="lazy"
-                          decoding="async"
-                          onError={() =>
-                            setBrokenThumbs((prev) => ({ ...prev, [vid.videoId]: true }))
-                          }
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="absolute inset-0 bg-slate-100 flex items-center justify-center text-slate-400">
-                          <Video className="w-10 h-10" />
-                        </div>
-                      )}
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-0 bg-slate-950/25"
-                      />
-                      <span className="relative z-10 w-12 h-12 rounded-full bg-white text-[#0284C7] shadow-md flex items-center justify-center group-active:scale-95 transition-transform">
-                        <Play className="w-5 h-5 fill-current ml-0.5" />
-                      </span>
-                      {vid.durationSec > 0 && (
-                        <span className="absolute bottom-2 right-2 z-10 px-1.5 py-0.5 rounded-md bg-slate-950/80 text-white text-[10px] font-extrabold num-tabular leading-none">
-                          {formatClock(vid.durationSec)}
-                        </span>
-                      )}
-                    </button>
-                  )}
+                  <AcademicVideoPlayer
+                    source={{
+                      kind: 'youtube',
+                      videoId: vid.videoId,
+                      title: cleanTitle,
+                      durationHintSec: vid.durationSec,
+                      sourceUrl: vid.sourceUrl,
+                    }}
+                    active={isPlayingHere}
+                    onActivate={() => {
+                      requestGlobalAudioPause();
+                      setPlayingVideoSlideId(slide.id);
+                    }}
+                    onEnded={() => {
+                      const rec = store.markCompleted(vid.id, {
+                        itemId: vid.id,
+                        kind: 'video',
+                        title: cleanTitle,
+                        collectionTitle: cleanPlaylist,
+                        durationSec: vid.durationSec,
+                      });
+                      if (rec) setProgressMap((prev) => ({ ...prev, [rec.itemId]: rec }));
+                    }}
+                    maxFrameHeightClass={isPlayingHere ? 'max-h-[172px]' : 'max-h-[206px]'}
+                  />
 
                   {cleanSummary && (
-                    <p className="text-[11.5px] font-normal text-[#334155] leading-snug line-clamp-2">
+                    <p
+                      className={`text-[11.5px] font-normal text-[#334155] leading-snug ${
+                        isPlayingHere ? 'line-clamp-1' : 'line-clamp-2'
+                      }`}
+                    >
                       {cleanSummary}
                     </p>
                   )}

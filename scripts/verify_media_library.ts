@@ -34,6 +34,7 @@ import {
   isSafeGlobalAudioUrl,
   type AudioElementLike,
 } from '../src/services/globalAudioPlayer';
+import { stripRawUrls, sanitizeVideoText } from '../src/components/AcademicVideoPlayer';
 import {
   BAND_UPGRADE_REELS,
   INTERNAL_COURSE_SLUGS,
@@ -531,9 +532,13 @@ async function main() {
   assert.equal(deckSrc.includes('contend that'), true, 'Quiz deck must spell "contend that"');
   assert.equal(deckSrc.includes('content that'), false, 'Quiz deck must not misspell "content that"');
 
+  const videoPlayerSrc = fs.readFileSync(path.resolve('src/components/AcademicVideoPlayer.tsx'), 'utf8');
+  const ytApiSrc = fs.readFileSync(path.resolve('src/services/youtubeIframeApi.ts'), 'utf8');
+  const indexHtmlSrc = fs.readFileSync(path.resolve('index.html'), 'utf8');
+
   assert.equal(reelsViewSrc.includes('Lite facade · unmounts on scroll'), false, 'Dev text must be removed');
-  assert.equal(reelsViewSrc.includes('https://i.ytimg.com/vi/'), true, 'Video cards must show real YT thumbnails');
-  assert.equal(reelsViewSrc.includes('hqdefault.jpg'), true, 'Video thumbnails must use hqdefault.jpg');
+  assert.equal(videoPlayerSrc.includes('https://i.ytimg.com/vi/'), true, 'Video player must show real YT thumbnails');
+  assert.equal(videoPlayerSrc.includes('hqdefault.jpg'), true, 'Video thumbnails must use hqdefault.jpg');
   assert.equal(reelsViewSrc.includes('stripExternalEmojis'), true, 'External titles/summaries must be emoji-scrubbed');
   assert.equal(reelsViewSrc.includes('264px'), false, 'Reels must use flexbox instead of hardcoded 264px calc');
   assert.equal(reelsViewSrc.includes('max-h-[580px]'), false, 'Reels must not hard-cap height at 580px');
@@ -548,15 +553,65 @@ async function main() {
   assert.equal(coursesHubSrc.includes('prevExploreSub'), true, 'CoursesHub must return to previous Explore tab on back');
 
   // Verify emoji stripper clears real BBC YouTube emoji sequences cleanly
-  const emojiRe = /(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\u20E3)/gu;
-  const scrubbedTitle = 'Do you meet up? 👨‍👨‍👦💖 | Real Easy English ⏲️❄️✨'
-    .replace(emojiRe, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/^[\s|·\-–—:]+|[\s|·\-–—:]+$/g, '')
-    .trim();
-  assert.equal(scrubbedTitle, 'Do you meet up? | Real Easy English');
+  assert.equal(
+    sanitizeVideoText('Do you meet up? 👨‍👨‍👦💖 | Real Easy English ⏲️❄️✨'),
+    'Do you meet up? | Real Easy English'
+  );
 
-  console.log('ALL v44.0 + v44.1 + v44.2 + v44.3 + v44.4 MEDIA LIBRARY, MINI-PLAYER & ACADEMIC REELS TESTS PASSED!');
+  // 12. v44.5 Unified AcademicVideoPlayer & Lazy Official YouTube IFrame Player API
+  assert.equal(indexHtmlSrc.includes('youtube.com/iframe_api'), false, 'index.html must NOT preload iframe_api');
+  assert.equal(ytApiSrc.includes('https://www.youtube.com/iframe_api'), true, 'loader must inject official YT API');
+  assert.equal(ytApiSrc.includes('onYouTubeIframeAPIReady'), true, 'loader must handle onYouTubeIframeAPIReady');
+  assert.equal(ytApiSrc.includes('inflightPromise = null'), true, 'loader must reset promise on error/timeout for retry');
+
+  for (const required of [
+    'controls: 0',
+    'rel: 0',
+    'playsinline: 1',
+    'iv_load_policy: 3',
+    'disablekb: 1',
+    'enablejsapi: 1',
+    'fs: 0',
+    'origin: window.location.origin',
+    'autoplay: 1',
+    'p.destroy()',
+    'setInterval(tick, 250)',
+    'stopPolling()',
+    'isSafeMediaHttpsUrl(source.srcUrl)',
+    'requestGlobalAudioPause()',
+    'type="range"',
+    'handleSkip(-10)',
+    'handleSkip(10)',
+    'PLAYBACK_RATES',
+    'handleToggleMute',
+  ]) {
+    assert.equal(videoPlayerSrc.includes(required), true, `AcademicVideoPlayer missing: ${required}`);
+  }
+  for (const banned of ['modestbranding', 'piped', 'invidious', 'yt-dlp', 'youtube-nocookie']) {
+    assert.equal(videoPlayerSrc.toLowerCase().includes(banned), false, `AcademicVideoPlayer must not include "${banned}"`);
+  }
+  // Ensure controls are placed strictly BELOW the aspect-video frame (not overlaid inside iframe container)
+  const frameIdx = videoPlayerSrc.indexOf('<div ref={ytHostRef}');
+  const barIdx = videoPlayerSrc.indexOf('type="range"');
+  assert.ok(frameIdx > 0 && barIdx > frameIdx, 'Control bar must render strictly below video frame');
+
+  // Verify both consumers switched to AcademicVideoPlayer with zero direct iframe tags
+  assert.equal(reelsViewSrc.includes('<AcademicVideoPlayer'), true);
+  assert.equal(mediaViewSrc.includes('<AcademicVideoPlayer'), true);
+  assert.equal(reelsViewSrc.includes('<iframe'), false, 'AcademicReelsView must not render raw iframes');
+  assert.equal(mediaViewSrc.includes('<iframe'), false, 'MediaLibraryView must not render raw iframes');
+
+  // Verify raw URL scrubbing (e.g. https://bbc.in/4tNbj0Z)
+  assert.equal(
+    stripRawUrls('Watch full guide https://bbc.in/4tNbj0Z and http://example.com/a now'),
+    'Watch full guide and now'
+  );
+  assert.equal(
+    sanitizeVideoText('How to love winter ⏲️ (https://bbc.in/4tNbj0Z)'),
+    'How to love winter'
+  );
+
+  console.log('ALL v44.0 + v44.1 + v44.2 + v44.3 + v44.4 + v44.5 MEDIA LIBRARY, MINI-PLAYER, REELS & VIDEO PLAYER TESTS PASSED!');
 }
 
 main().catch((err) => {

@@ -14,7 +14,36 @@ export const KV_NUDGE_PREFS_KEY = 'courses:nudge_prefs';
 export const KV_NUDGE_LOG_KEY = 'courses:nudge_log';
 export const KV_COURSE_ADMIN_KEY = 'config:course_admin';
 export const KV_ORDER_REFS_KEY = 'courses:order_refs';
+export const KV_BUNDLE_ORDERS_KEY = 'courses:bundle_orders';
 export const KV_SUB_RATE_KEY = 'courses:sub_rate';
+
+export async function savePendingBundleOrderMeta(orderId, meta, nowMs = Date.now()) {
+  if (!orderId || !meta || !Array.isArray(meta.courseIds)) return;
+  const map = await kvGetObj(KV_BUNDLE_ORDERS_KEY);
+  map[String(orderId)] = {
+    bundleId: String(meta.bundleId || ''),
+    bundleTitle: String(meta.bundleTitle || ''),
+    courseIds: meta.courseIds.map(String),
+    referrerId: meta.referrerId ? String(meta.referrerId) : '',
+    at: nowMs,
+  };
+  const keys = Object.keys(map);
+  if (keys.length > 500) {
+    keys
+      .sort((a, b) => Number(map[a]?.at || 0) - Number(map[b]?.at || 0))
+      .slice(0, keys.length - 500)
+      .forEach((k) => delete map[k]);
+  }
+  await kvSetObj(KV_BUNDLE_ORDERS_KEY, map);
+}
+
+export async function readPendingBundleOrderMeta(orderId) {
+  if (!orderId) return null;
+  const map = await kvGetObj(KV_BUNDLE_ORDERS_KEY);
+  const entry = map[String(orderId)];
+  if (!entry || typeof entry !== 'object' || !Array.isArray(entry.courseIds)) return null;
+  return entry;
+}
 
 export async function resolveCourseAdminTgId(ctx = {}) {
   const runtimeEnv =

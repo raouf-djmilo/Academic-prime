@@ -38,10 +38,13 @@ import {
   userFriends,
   users,
 } from '../schema.js';
-import { isCourseSku } from './courseEngine.js';
+import { isBundleSku, isCourseSku } from './courseEngine.js';
 import {
+  fulfillBundleStarsOrderAtomic,
   fulfillCourseStarsOrderAtomic,
+  revokeBundleStarsOrderAtomic,
   revokeCourseStarsOrderAtomic,
+  validateBundleStarsPreCheckout,
   validateCourseStarsPreCheckout,
 } from './courseService.js';
 
@@ -1360,6 +1363,11 @@ export async function validatePreCheckoutOrder(dbClient, preCheckoutQuery) {
   if (Number(order.starsPrice) !== totalAmount) {
     return { ok: false, errorMessage: 'Order price mismatch. Please refresh the shop.' };
   }
+  if (isBundleSku(order.sku)) {
+    const bundleCheck = await validateBundleStarsPreCheckout(dbClient, order);
+    if (!bundleCheck.ok) return bundleCheck;
+    return { ok: true, order, item: bundleCheck.item };
+  }
   if (isCourseSku(order.sku)) {
     const courseCheck = await validateCourseStarsPreCheckout(dbClient, order, payerId);
     if (!courseCheck.ok) return courseCheck;
@@ -1397,6 +1405,13 @@ export async function fulfillStarsOrderAtomic(
     .get();
   if (!order) {
     return { ok: false, reason: 'order_not_found' };
+  }
+  if (isBundleSku(order.sku)) {
+    return fulfillBundleStarsOrderAtomic(
+      dbClient,
+      { order, userId, telegramChargeId: cleanChargeId, providerChargeId, totalAmount },
+      nowMs
+    );
   }
   if (isCourseSku(order.sku)) {
     return fulfillCourseStarsOrderAtomic(
@@ -1529,6 +1544,13 @@ export async function handleStarsRefundAtomic(
   }
   if (!order) {
     return { ok: false, reason: 'order_not_found' };
+  }
+  if (isBundleSku(order.sku)) {
+    return revokeBundleStarsOrderAtomic(
+      dbClient,
+      { order, userId, telegramChargeId: cleanChargeId, totalAmount },
+      nowMs
+    );
   }
   if (isCourseSku(order.sku)) {
     return revokeCourseStarsOrderAtomic(

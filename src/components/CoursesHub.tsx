@@ -17,6 +17,7 @@ import {
   buildClientCourseRecommendations,
   fetchCourseBundles,
   fetchCoursesCatalog,
+  purchaseBundleWithStars,
   saveCourseReferral,
   type CourseBundleItem,
   type CourseCoverTone,
@@ -134,6 +135,8 @@ export function CoursesHub({
     lessonIndex?: number | null;
   } | null>(null);
   const [teachOpen, setTeachOpen] = useState(false);
+  const [busyBundleId, setBusyBundleId] = useState<string | null>(null);
+  const [bundleNotice, setBundleNotice] = useState<{ text: string; tone: 'teal' | 'amber' } | null>(null);
 
   const dueCount = useMemo(
     () => cards.filter((c) => c.dueAt <= Date.now()).length,
@@ -410,6 +413,17 @@ export function CoursesHub({
               <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 px-0.5">
                 Course Bundles
               </p>
+              {bundleNotice && (
+                <div
+                  className={`rounded-xl px-3 py-1.5 text-[11.5px] font-bold border ${
+                    bundleNotice.tone === 'teal'
+                      ? 'bg-teal-50 border-teal-200 text-[#0F766E]'
+                      : 'bg-[#FEFCE8] border-[#EAB308]/40 text-[#854D0E]'
+                  }`}
+                >
+                  {bundleNotice.text}
+                </div>
+              )}
               <div className="space-y-2">
                 {bundles.map((bundle) => {
                   const up = bundle.userPricing;
@@ -417,8 +431,7 @@ export function CoursesHub({
                   const price = up ? up.priceStars : bundle.priceStars;
                   const base = up ? up.baseRemainingStars : bundle.baseTotalStars;
                   const disc = up ? up.discountPct : bundle.discountPct;
-                  const targetCourseId =
-                    (up?.remainingCourseIds && up.remainingCourseIds[0]) || bundle.courseIds[0];
+                  const isBusy = busyBundleId === bundle.bundleId;
                   return (
                     <div
                       key={bundle.bundleId}
@@ -444,21 +457,38 @@ export function CoursesHub({
                             : bundle.description || `${bundle.courseIds.length} courses included`}
                         </p>
                       </div>
-                      {canBuy && targetCourseId ? (
+                      {canBuy ? (
                         <button
                           type="button"
-                          onClick={() => {
-                            haptics.tap('light');
-                            setSelected({ courseId: targetCourseId });
+                          disabled={busyBundleId !== null}
+                          onClick={async () => {
+                            haptics.tap('medium');
+                            setBusyBundleId(bundle.bundleId);
+                            setBundleNotice(null);
+                            try {
+                              const res = await purchaseBundleWithStars(bundle.bundleId);
+                              if (res.ok) {
+                                haptics.success();
+                                setBundleNotice({ text: 'Bundle unlocked! Reloading courses...', tone: 'teal' });
+                                await loadCatalog();
+                              } else if (res.status !== 'cancelled') {
+                                setBundleNotice({
+                                  text: res.error || 'Could not complete bundle checkout.',
+                                  tone: 'amber',
+                                });
+                              }
+                            } finally {
+                              setBusyBundleId(null);
+                            }
                           }}
-                          className="h-8 px-2.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center gap-1 shrink-0 num-tabular"
+                          className="h-8 px-2.5 rounded-xl border text-[11.5px] font-extrabold inline-flex items-center gap-1 shrink-0 num-tabular disabled:opacity-60"
                           style={BLUE_SKY_PILL_STYLE}
                         >
                           <TelegramStarIcon size={15} />
                           {base > price && (
                             <span className="text-[10px] line-through opacity-75">{base}</span>
                           )}
-                          <span>{price}</span>
+                          <span>{isBusy ? '...' : price}</span>
                         </button>
                       ) : (
                         <span className="h-8 px-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10.5px] font-black inline-flex items-center shrink-0">

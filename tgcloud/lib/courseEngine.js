@@ -5,6 +5,21 @@ export const COURSE_PRO_SIGNATURE_DISCOUNT_PCT = 40;
 export const COURSE_LESSON_XP = 15;
 export const COURSE_QUIZ_XP = 5;
 export const COURSE_SKU_PREFIX = 'course:';
+export const BUNDLE_SKU_PREFIX = 'bundle:';
+
+export function buildBundleSku(bundleId) {
+  return `${BUNDLE_SKU_PREFIX}${String(bundleId || '').trim().toLowerCase()}`;
+}
+
+export function isBundleSku(sku) {
+  return String(sku || '').trim().startsWith(BUNDLE_SKU_PREFIX);
+}
+
+export function parseBundleIdFromSku(sku) {
+  const clean = String(sku || '').trim();
+  if (!clean.startsWith(BUNDLE_SKU_PREFIX)) return '';
+  return clean.slice(BUNDLE_SKU_PREFIX.length).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+}
 export const MAX_LESSON_CONTENT_BYTES = 16 * 1024; // 16 KB max serialized JSON per lesson
 export const MAX_LESSON_VOCAB_COUNT = 20; // max 20 vocab items per lesson
 export const CONVERSION_EVENTS = ['view', 'lesson1_done', 'buy_click', 'purchased'];
@@ -40,7 +55,7 @@ export function computeReferralReport(ledgerRows = [], nowMs = Date.now(), holdD
   };
 
   for (const row of ledgerRows || []) {
-    if (!row || row.kind !== 'course_refund') continue;
+    if (!row || (row.kind !== 'course_refund' && row.kind !== 'bundle_refund')) continue;
     const meta = parseMeta(row.metaJson);
     if (meta.orderId) refundedOrderIds.add(String(meta.orderId));
     if (meta.chargeId) refundedChargeIds.add(String(meta.chargeId));
@@ -48,7 +63,7 @@ export function computeReferralReport(ledgerRows = [], nowMs = Date.now(), holdD
 
   const byReferrer = {};
   for (const row of ledgerRows || []) {
-    if (!row || row.kind !== 'course_purchase') continue;
+    if (!row || (row.kind !== 'course_purchase' && row.kind !== 'bundle_purchase')) continue;
     const meta = parseMeta(row.metaJson);
     const refId = String(meta.referrerId || '').trim();
     if (!refId || !/^\d{3,15}$/.test(refId)) continue;

@@ -9,6 +9,7 @@ import { recordStreakActivity } from './streakEngine.js';
 import {
   COURSE_LESSON_XP,
   SEED_COURSES,
+  buildBundleSku,
   buildCatalogSnapshotMeta,
   buildCourseSku,
   bumpConversionCounterMap,
@@ -20,10 +21,12 @@ import {
   evaluateCatalogSeedDecision,
   evaluateSubmissionRateLimit,
   evaluateUserBundlePricing,
+  isBundleSku,
   isCourseOwnedForUser,
   isCourseSku,
   normalizeBundleList,
   normalizeCoursePayload,
+  parseBundleIdFromSku,
   parseCourseIdFromSku,
   sanitizeConversionEvent,
   sanitizeCourseReferral,
@@ -46,7 +49,9 @@ import {
   KV_SUB_RATE_KEY,
   kvGetObj,
   kvSetObj,
+  readPendingBundleOrderMeta,
   readPendingOrderRef,
+  savePendingBundleOrderMeta,
   savePendingOrderRef,
   sendAdminSubmissionNotice,
   sendLesson1ReceiptIfEligible,
@@ -727,6 +732,208 @@ export async function revokeCourseStarsOrderAtomic(
 }
 
 // ============================================================================
+// MULTI-COURSE BUNDLE CHECKOUT, FULFILLMENT & FULL REVOCATION (bundle:<id>)
+// ============================================================================
+
+export async function validateBundleStarsPreCheckout(dbClient, order) {
+  if (!isBundleSku(order?.sku)) {
+    return { ok: false, errorMessage: 'Invalid bundle SKU.' };
+  }
+  const bundleId = parseBundleIdFromSku(order.sku);
+  const meta = await readPendingBundleOrderMeta(order.orderId);
+  if (!meta || !Array.isArray(meta.courseIds) || meta.courseIds.length === 0) {
+    return { ok: false, errorMessage: 'Bundle order expired. Please start checkout again.' };
+  }
+  const stored = await kvGetSafe(KV_BUNDLES_JSON_KEY);
+  const list =
+    stored && typeof stored === 'object' && Array.isArray(stored.bundles) ? stored.bundles : [];
+  const bundle = list.find((b) => b && b.bundleId === bundleId && b.enabled !== false);
+  if (!bundle) {
+    return { ok: false, errorMessage: 'This bundle is no longer available.' };
+  }
+  return {
+    ok: true,
+    item: {
+      sku: order.sku,
+      title: bundle.title || meta.bundleTitle || 'Course Bundle',
+      bundleId,
+      isBundle: true,
+      courseIds: meta.courseIds,
+      goldenTickets: 0,
+      proDays: 0,
+      streakFreezes: 0,
+    },
+  };
+}
+
+export async function fulfillBundleStarsOrderAtomic(
+  dbClient,
+  { order, userId, telegramChargeId, providerChargeId = '', totalAmount = 0 },
+  nowMs = Date.now()
+) {
+  const bundleId = parseBundleIdFromSku(order.sku);
+  const meta = await readPendingBundleOrderMeta(order.orderId);
+  const courseIds = meta && Array.isArray(meta.courseIds) ? meta.courseIds : [];
+  if (courseIds.length === 0) {
+    return { ok: false, reason: 'bundle_meta_missing' };
+  }
+
+  const paidStars = Number(totalAmount || order.starsPrice || 0);
+  if (paidStars !== Number(order.starsPrice)) {
+    return { ok: false, reason: 'bundle_price_mismatch' };
+  }
+
+  const uid = Number(order.userId || userId);
+  const safeReferrer = sanitizeCourseReferral({ referrerId: meta?.referrerId || '', buyerId: uid });
+  const txId = `stars:${telegramChargeId}`;
+  const firstClaim = await claimLedgerKeyOnce(dbClient, {
+    txId,
+    userId: uid,
+    kind: 'bundle_purchase',
+    starsAmount: paidStars,
+    meta: {
+      orderId: order.orderId,
+      bundleId,
+      courseIds,
+      chargeId: telegramChargeId,
+      ...(safeReferrer ? { referrerId: safeReferrer } : {}),
+    },
+    createdAt: nowMs,
+  });
+
+  if (!firstClaim) {
+    return {
+      ok: true,
+      alreadyFulfilled: true,
+      isBundle: true,
+      bundleId,
+      bundleTitle: meta?.bundleTitle || 'Course Bundle',
+      courseIds,
+      sku: order.sku,
+      item: { sku: order.sku, title: meta?.bundleTitle || 'Course Bundle', isBundle: true, bundleId },
+    };
+  }
+
+  const perCourseShare = Math.max(0, Math.round(paidStars / courseIds.length));
+  let allVocab = [];
+  for (const cid of courseIds) {
+    await upsertActiveEnrollment(
+      dbClient,
+      {
+        userId: uid,
+        courseId: cid,
+        source: 'stars',
+        pricePaidStars: perCourseShare,
+        orderId: order.orderId,
+        telegramChargeId,
+      },
+      nowMs
+    );
+    const cv = await collectCourseAllVocab(dbClient, cid);
+    if (cv.length > 0) allVocab = allVocab.concat(cv);
+    await recordCourseMetric(cid, 'purchased', nowMs);
+  }
+
+  const srsSync = await syncVocabEntriesToSrs(dbClient, uid, allVocab, nowMs);
+
+  await dbClient
+    .update(starOrders)
+    .set({
+      status: 'fulfilled',
+      telegramChargeId,
+      providerChargeId: String(providerChargeId || ''),
+      fulfilledAt: nowMs,
+    })
+    .where(eq(starOrders.orderId, order.orderId))
+    .run();
+
+  return {
+    ok: true,
+    alreadyFulfilled: false,
+    isBundle: true,
+    bundleId,
+    bundleTitle: meta?.bundleTitle || 'Course Bundle',
+    courseIds,
+    unlockedCount: courseIds.length,
+    vocabAdded: srsSync.addedCount,
+    sku: order.sku,
+    item: {
+      sku: order.sku,
+      title: meta?.bundleTitle || 'Course Bundle',
+      isBundle: true,
+      bundleId,
+      unlockedCount: courseIds.length,
+      vocabAdded: srsSync.addedCount,
+    },
+  };
+}
+
+export async function revokeBundleStarsOrderAtomic(
+  dbClient,
+  { order, userId, telegramChargeId, totalAmount = 0 },
+  nowMs = Date.now()
+) {
+  const bundleId = parseBundleIdFromSku(order.sku);
+  const meta = await readPendingBundleOrderMeta(order.orderId);
+  const courseIds = meta && Array.isArray(meta.courseIds) ? meta.courseIds : [];
+  const uid = Number(order.userId || userId);
+  const txId = `stars_refund:${telegramChargeId}`;
+
+  const firstRefund = await claimLedgerKeyOnce(dbClient, {
+    txId,
+    userId: uid,
+    kind: 'bundle_refund',
+    starsAmount: -Math.abs(Number(totalAmount || order.starsPrice || 0)),
+    meta: { orderId: order.orderId, bundleId, courseIds, chargeId: telegramChargeId },
+    createdAt: nowMs,
+  });
+
+  if (!firstRefund) {
+    return { ok: true, alreadyRefunded: true, isBundle: true, bundleId, courseIds, sku: order.sku };
+  }
+
+  for (const cid of courseIds) {
+    const enrollmentId = `${uid}:${cid}`;
+    const existing = await dbClient
+      .select()
+      .from(courseEnrollments)
+      .where(eq(courseEnrollments.enrollmentId, enrollmentId))
+      .get();
+    // Only revoke enrollments granted by THIS bundle order / charge
+    if (
+      existing &&
+      (!existing.orderId || existing.orderId === order.orderId || existing.telegramChargeId === telegramChargeId)
+    ) {
+      await dbClient
+        .update(courseEnrollments)
+        .set({
+          status: 'revoked',
+          revokedAt: nowMs,
+          updatedAt: nowMs,
+        })
+        .where(eq(courseEnrollments.enrollmentId, enrollmentId))
+        .run();
+    }
+  }
+
+  await dbClient
+    .update(starOrders)
+    .set({ status: 'refunded' })
+    .where(eq(starOrders.orderId, order.orderId))
+    .run();
+
+  return {
+    ok: true,
+    alreadyRefunded: false,
+    isBundle: true,
+    bundleId,
+    courseIds,
+    revokedCount: courseIds.length,
+    sku: order.sku,
+  };
+}
+
+// ============================================================================
 // PUBLIC MINI APP ENDPOINT HANDLER (/api/coursesApi)
 // ============================================================================
 
@@ -790,6 +997,73 @@ export async function handleCoursesRequest(ctx, input = {}) {
   if (action === 'bundles') {
     const bundles = await loadCourseBundlesForUser(db, uid, isPro);
     return { ok: true, isPro, bundles };
+  }
+
+  if (action === 'create_bundle_stars_invoice') {
+    const bundleId = String(input.bundleId || '').trim().toLowerCase();
+    if (!bundleId) {
+      throw new EndpointError('Missing bundleId.', { code: 'MISSING_BUNDLE_ID' });
+    }
+    const bundles = await loadCourseBundlesForUser(db, uid, isPro);
+    const bundle = bundles.find((b) => b.bundleId === bundleId);
+    if (!bundle) {
+      throw new EndpointError('Bundle not found.', { code: 'BUNDLE_NOT_FOUND' });
+    }
+    if (!bundle.userPricing?.purchasable || bundle.userPricing.remainingCourseIds.length === 0) {
+      throw new EndpointError('All courses in this bundle are already unlocked.', {
+        code: 'BUNDLE_ALREADY_OWNED',
+      });
+    }
+
+    const starsPrice = Math.max(1, Math.round(Number(bundle.userPricing.priceStars)));
+    const remainingIds = bundle.userPricing.remainingCourseIds;
+    const sku = buildBundleSku(bundleId);
+    const orderId = `bn_${uid}_${bundleId.slice(0, 20)}_${nowMs.toString(36)}_${randomHex4()}`.slice(0, 96);
+    const safeReferrer = sanitizeCourseReferral({ referrerId: input.referrerId, buyerId: uid });
+
+    await db
+      .insert(starOrders)
+      .values({
+        orderId,
+        userId: uid,
+        sku,
+        starsPrice,
+        status: 'pending',
+        telegramChargeId: null,
+        providerChargeId: null,
+        createdAt: nowMs,
+        fulfilledAt: null,
+      })
+      .run();
+
+    await savePendingBundleOrderMeta(
+      orderId,
+      {
+        bundleId,
+        bundleTitle: bundle.title,
+        courseIds: remainingIds,
+        referrerId: safeReferrer,
+      },
+      nowMs
+    );
+
+    const invoiceUrl = await api.createInvoiceLink({
+      title: bundle.title.slice(0, 32),
+      description: `Unlocks ${remainingIds.length} micro-course(s) permanently + FSRS vocab`.slice(0, 255),
+      payload: orderId,
+      provider_token: '',
+      currency: 'XTR',
+      prices: [{ label: bundle.title.slice(0, 32), amount: starsPrice }],
+    });
+
+    return {
+      ok: true,
+      orderId,
+      sku,
+      starsPrice,
+      remainingCourseIds: remainingIds,
+      invoiceUrl,
+    };
   }
 
   if (action === 'submit_course') {

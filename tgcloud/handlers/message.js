@@ -62,7 +62,13 @@ export default async function (message) {
       now
     );
     if (result.ok && result.item) {
-      const rewardLine = result.isCourse
+      const rewardLine = result.isBundle
+        ? `<b>${escapeHtml(result.bundleTitle || result.item.title || 'Course Bundle')}</b> unlocked <b>${Number(result.unlockedCount || result.courseIds?.length || 1)}</b> courses permanently${
+            Number(result.vocabAdded || 0) > 0
+              ? ` (+<b>${Number(result.vocabAdded)}</b> words added to Words FSRS).`
+              : '.'
+          }`
+        : result.isCourse
         ? `<b>${escapeHtml(result.courseTitle || result.item.title || 'Course')}</b> is now unlocked permanently${
             Number(result.vocabAdded || 0) > 0
               ? ` (+<b>${Number(result.vocabAdded)}</b> words added to Words FSRS).`
@@ -114,7 +120,9 @@ export default async function (message) {
           text: [
             `<b>Stars Refund Processed (${Number(rp.total_amount || 0)} Stars)</b>`,
             '',
-            refundRes.isCourse
+            refundRes.isBundle
+              ? 'Your Telegram Stars payment was refunded and access to all courses in this bundle has been revoked.'
+              : refundRes.isCourse
               ? 'Your Telegram Stars payment was refunded and course access has been revoked.'
               : 'Your Telegram Stars payment was refunded and your ticket wallet has been updated.',
           ].join('\n'),

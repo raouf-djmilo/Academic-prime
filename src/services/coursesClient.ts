@@ -241,6 +241,60 @@ export async function fetchCourseBundles(): Promise<CourseBundleItem[]> {
   return [];
 }
 
+export async function purchaseBundleWithStars(
+  bundleId: string,
+  referrerId?: string
+): Promise<CourseUnlockResult> {
+  if (!isTelegramServerlessLive()) {
+    return {
+      ok: false,
+      status: 'unsupported',
+      addedVocabCount: 0,
+      syncedVocabCards: [],
+      error: 'Bundle checkout is available inside the Telegram Mini App.',
+    };
+  }
+  const inv = await callServerlessEndpoint<{
+    ok?: boolean;
+    invoiceUrl?: string;
+    remainingCourseIds?: string[];
+    error?: string;
+  }>('coursesApi', {
+    action: 'create_bundle_stars_invoice',
+    bundleId,
+    ...(referrerId ? { referrerId } : {}),
+  });
+  if (!inv.ok || !inv.data?.ok || !inv.data.invoiceUrl) {
+    return {
+      ok: false,
+      status: 'failed',
+      addedVocabCount: 0,
+      syncedVocabCards: [],
+      error: inv.data?.error || inv.error || 'Could not start bundle checkout.',
+    };
+  }
+  const status = await openTelegramInvoice(inv.data.invoiceUrl);
+  if (status !== 'paid') {
+    return {
+      ok: false,
+      status,
+      addedVocabCount: 0,
+      syncedVocabCards: [],
+      error: status === 'cancelled' ? 'Checkout cancelled.' : 'Payment was not completed.',
+    };
+  }
+  const targets = inv.data.remainingCourseIds || [];
+  const delays = [250, 500, 800, 1100, 1400];
+  for (let i = 0; i < delays.length; i += 1) {
+    await new Promise((r) => setTimeout(r, delays[i]));
+    const cat = await fetchCoursesCatalog(false, 0);
+    if (cat.ok && targets.length > 0 && targets.every((id) => cat.courses.some((c) => c.courseId === id && c.owned))) {
+      return { ok: true, status: 'paid', addedVocabCount: 0, syncedVocabCards: [] };
+    }
+  }
+  return { ok: true, status: 'paid', addedVocabCount: 0, syncedVocabCards: [] };
+}
+
 export async function submitCourseProposal(payload: {
   title: string;
   level: CourseLevel;

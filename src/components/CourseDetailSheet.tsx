@@ -256,14 +256,6 @@ export function CourseDetailSheet({
     quizQuestions.length === 0 || quizQuestions.every((q) => quizAnswers[q.id] !== undefined);
   const videoEmbed = activeLesson?.videoUrl ? getVideoEmbedInfo(activeLesson.videoUrl) : null;
   const safeAudioUrl = getSafeAudioUrl(activeLesson?.content?.audioUrl);
-
-  useEffect(() => {
-    if (audioActivated && audioRef.current) {
-      audioRef.current.play().catch(() => {
-        // WebView blocked autoplay — native controls remain visible for one manual tap
-      });
-    }
-  }, [audioActivated, safeAudioUrl]);
   const progressPct =
     course && course.lessonCount > 0
       ? Math.round((course.completedLessons / course.lessonCount) * 100)
@@ -405,23 +397,29 @@ export function CourseDetailSheet({
                 </div>
               )}
 
-              {/* Optional Click-to-Load Lesson Audio (0 bytes fetched until user taps; attempts immediate play) */}
+              {/* Optional Click-to-Load Lesson Audio (0 bytes before tap; synchronous play inside iOS gesture) */}
               {safeAudioUrl && (
                 <div className="rounded-2xl bg-white border border-slate-200 px-3.5 py-2.5">
-                  {audioActivated ? (
-                    <audio
-                      ref={audioRef}
-                      controls
-                      preload="none"
-                      src={safeAudioUrl}
-                      className="w-full h-9"
-                    />
-                  ) : (
+                  <audio
+                    ref={audioRef}
+                    controls
+                    preload="none"
+                    className={audioActivated ? 'w-full h-9' : 'hidden'}
+                  />
+                  {!audioActivated && (
                     <button
                       type="button"
                       onClick={() => {
                         haptics.tap('light');
+                        const el = audioRef.current;
                         setAudioActivated(true);
+                        if (el) {
+                          el.src = safeAudioUrl;
+                          el.load();
+                          el.play().catch(() => {
+                            // If WebView blocks playback, visible native controls let the learner tap Play once
+                          });
+                        }
                       }}
                       className="w-full flex items-center justify-between gap-2 text-left"
                     >

@@ -69,6 +69,7 @@ import {
   SEED_COURSES,
   SUBMISSION_COOLDOWN_MS,
   assertValidCallbackData,
+  buildBundleSku,
   buildCatalogSnapshotMeta,
   buildCourseFilterCallback,
   buildCourseQuizCallback,
@@ -89,12 +90,14 @@ import {
   filterCoursesSnapshot,
   formatCourseStartParam,
   isAdminUser,
+  isBundleSku,
   isCourseOwnedForUser,
   isCourseSku,
   isMessageNotModifiedError,
   isTelegramForbiddenError,
   normalizeBundleList,
   normalizeCoursePayload,
+  parseBundleIdFromSku,
   parseCourseIdFromSku,
   parseCourseQuizCallback,
   parseCourseStartParam,
@@ -1284,7 +1287,7 @@ async function main() {
   assert.equal('audioUrl' in rejectedAudioContent, false, 'Untrusted audioUrl stripped from lesson content');
 
   const sheetAudioCheck = fs.readFileSync('src/components/CourseDetailSheet.tsx', 'utf8');
-  assert.equal(sheetAudioCheck.includes('audioActivated ?'), true, 'Audio element mounts strictly on click');
+  assert.equal(sheetAudioCheck.includes('el.src = safeAudioUrl'), true, 'Sets src synchronously on tap');
   assert.equal(sheetAudioCheck.includes('preload="none"'), true, 'Audio uses preload=none');
 
   console.log('ALL v43.3 INLINE MODE, RECS, RICH BLOCKS & CLICK-TO-LOAD AUDIO TESTS PASSED!');
@@ -1451,9 +1454,40 @@ async function main() {
   const hubTsx = fs.readFileSync('src/components/CoursesHub.tsx', 'utf8');
   assert.equal(hubTsx.includes('bundles.length > 0'), true);
   const detailAudioRef = fs.readFileSync('src/components/CourseDetailSheet.tsx', 'utf8');
-  assert.equal(detailAudioRef.includes('audioRef.current.play()'), true);
+  assert.equal(detailAudioRef.includes('el.play()'), true, 'Synchronous 1-tap play inside user gesture');
 
-  console.log('ALL v43.5 STABLE NUMID, REFERRAL REPORT, BUNDLE PRORATION & 1-TAP AUDIO TESTS PASSED!');
+  // v43.5.1 Bundle SKU fulfillment, refund revocation & bundle referral report
+  assert.equal(isBundleSku(buildBundleSku('ielts-combo')), true);
+  assert.equal(parseBundleIdFromSku('bundle:ielts-combo'), 'ielts-combo');
+  assert.equal(isBundleSku('course:ielts-combo'), false);
+
+  const ticketWalletJs = fs.readFileSync('tgcloud/lib/ticketWallet.js', 'utf8');
+  assert.equal(ticketWalletJs.includes('validateBundleStarsPreCheckout'), true);
+  assert.equal(ticketWalletJs.includes('fulfillBundleStarsOrderAtomic'), true);
+  assert.equal(ticketWalletJs.includes('revokeBundleStarsOrderAtomic'), true);
+
+  const bundleRefRep = computeReferralReport(
+    [
+      {
+        kind: 'bundle_purchase',
+        starsAmount: 438,
+        createdAt: now - 30 * dayMs,
+        metaJson: JSON.stringify({ orderId: 'bn1', chargeId: 'bch1', referrerId: '999001' }),
+      },
+      {
+        kind: 'bundle_refund',
+        starsAmount: -438,
+        createdAt: now - 20 * dayMs,
+        metaJson: JSON.stringify({ orderId: 'bn1', chargeId: 'bch1' }),
+      },
+    ],
+    now,
+    28
+  );
+  assert.equal(bundleRefRep.referrers[0].refundedOrders, 1);
+  assert.equal(bundleRefRep.referrers[0].eligibleStars, 0);
+
+  console.log('ALL v43.5 + v43.5.1 STABLE NUMID, REFERRAL REPORT, BUNDLE FULFILLMENT/REFUND & IOS 1-TAP AUDIO TESTS PASSED!');
 }
 
 main().catch((err) => {

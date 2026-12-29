@@ -1,4 +1,4 @@
-// Courses Hub (v43.5.2 — Tab 4 with TopHud clearance, clean filter pills, lazy CourseDetailSheet & cv-auto cards)
+// Courses Hub (v44.0 — Tab 4 with TopHud clearance, lazy MediaLibraryView, CourseDetailSheet & cv-auto cards)
 // - 3-tab liquid-glass-bar: Explore | My Courses | Words (N)
 // - Flat tactile surfaces (no blur filters, no neon borders, no emojis); Blue Sky (#0EA5E9 -> #0284C7) Stars buttons
 import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
@@ -37,6 +37,19 @@ const CourseDetailSheet = lazy(() =>
 const TeachOnAcademicSheet = lazy(() =>
   import('./TeachOnAcademicSheet').then((m) => ({ default: m.TeachOnAcademicSheet }))
 );
+const MediaLibraryView = lazy(() =>
+  import('./MediaLibraryView').then((m) => ({ default: m.MediaLibraryView }))
+);
+
+function MediaLibrarySkeleton() {
+  return (
+    <div className="space-y-2.5" aria-label="Loading free media">
+      <div className="h-10 w-full rounded-2xl bg-white border border-slate-200 animate-pulse" />
+      <div className="h-28 w-full rounded-2xl bg-white border border-slate-200 animate-pulse" />
+      <div className="h-28 w-full rounded-2xl bg-white border border-slate-200 animate-pulse" />
+    </div>
+  );
+}
 
 function CourseDetailSkeleton() {
   return (
@@ -120,6 +133,7 @@ export function CoursesHub({
   onSyncCourseVocab,
 }: CoursesHubProps) {
   const [tab, setTab] = useState<HubTab>('explore');
+  const [exploreSub, setExploreSub] = useState<'courses' | 'media'>('courses');
   const [courses, setCourses] = useState<CourseSummary[]>([]);
   const [bundles, setBundles] = useState<CourseBundleItem[]>([]);
   const [catalogPro, setCatalogPro] = useState(isPro);
@@ -274,7 +288,9 @@ export function CoursesHub({
           </h1>
           {tab !== 'words' && (
             <p className="text-[11px] font-medium text-slate-500 mt-1">
-              Micro-courses synced to Words FSRS
+              {tab === 'explore' && exploreSub === 'media'
+                ? 'Free external podcasts & playlists'
+                : 'Micro-courses synced to Words FSRS'}
             </p>
           )}
         </div>
@@ -328,6 +344,47 @@ export function CoursesHub({
       {/* ================= TAB 1: EXPLORE ================= */}
       {tab === 'explore' && (
         <div className="space-y-2.5">
+          {/* Lightweight Sub-Switcher keeping the 3-tab glass bar uncluttered on 375px */}
+          <div
+            role="tablist"
+            aria-label="Explore content type"
+            className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/70 border border-slate-200/90"
+          >
+            {(
+              [
+                { id: 'courses', label: 'Courses' },
+                { id: 'media', label: 'Free Media' },
+              ] as const
+            ).map((sub) => {
+              const active = exploreSub === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    haptics.select();
+                    setExploreSub(sub.id);
+                  }}
+                  className={`h-8 rounded-xl text-[11.5px] transition-colors outline-none focus:outline-none focus-visible:outline-none ${
+                    active
+                      ? 'bg-white text-[#0F172A] font-black shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                      : 'text-slate-600 font-bold'
+                  }`}
+                >
+                  {sub.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {exploreSub === 'media' ? (
+            <Suspense fallback={<MediaLibrarySkeleton />}>
+              <MediaLibraryView />
+            </Suspense>
+          ) : (
+            <>
           {/* Instant Search */}
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -691,6 +748,8 @@ export function CoursesHub({
               Teach on Academic · Submit a course
             </button>
           </div>
+            </>
+          )}
         </div>
       )}
 

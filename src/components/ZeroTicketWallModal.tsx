@@ -205,7 +205,12 @@ export function ZeroTicketWallModal({
               type="button"
               disabled={busy !== null}
               onClick={handleQuickGoldPack}
-              className="w-full h-11 rounded-2xl bg-slate-900 border border-slate-900 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform"
+              className="w-full h-11 rounded-2xl border text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] active:brightness-95 transition-all disabled:opacity-60"
+              style={{
+                background: 'linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)',
+                borderColor: '#0284C7',
+                boxShadow: '0 2px 8px rgba(2, 132, 199, 0.22)',
+              }}
             >
               <TelegramStarIcon size={18} />
               <span>{busy === 'stars' ? 'Opening Stars...' : '5 Golden Tickets · 49'}</span>

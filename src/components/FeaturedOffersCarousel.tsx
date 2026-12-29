@@ -4,11 +4,14 @@
 // - Slide 1: PRO · 30d in bright Retro of the 80s palette (#FFD814 / #00BF9C / #FA4E93 / #3B46A4), no VIP badge
 // - Slide 2: Streak Freeze in bright Blue Sea (#0284C7 / #0891B2 / #38BDF8) with geometric SVG/CSS frost (no blur filters)
 import React, { useEffect, useRef, useState } from 'react';
+import { ShieldOff } from 'lucide-react';
 import { haptics } from '../services/tgServerless';
 import type { StarsSkuItem, TicketWalletSnapshot } from '../services/ticketClient';
 import { AcademicProIcon } from './icons/AcademicProIcon';
+import { HudCoinIcon } from './icons/HudMetricIcons';
 import { STREAK_FRONT_ASSETS } from './icons/StreakFlameIcon';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
+import { TicketIcon } from './icons/TicketIcon';
 
 const AUTO_ROTATE_MS = 5000;
 const RESUME_DELAY_MS = 5500;
@@ -236,10 +239,10 @@ export function FeaturedOffersCarousel({
               {/* Crisp Authentic Blue (#3B46A4) geometric diagonal lines */}
               <line x1="252" y1="0" x2="360" y2="108" stroke="#3B46A4" strokeWidth="1.5" opacity="0.20" />
               <line x1="286" y1="160" x2="360" y2="96" stroke="#3B46A4" strokeWidth="1.5" opacity="0.18" />
-              {/* Bottom-left subtle Blue-green accent bar */}
-              <rect x="0" y="154" width="112" height="6" fill="#00BF9C" opacity="0.72" />
-              <rect x="112" y="154" width="56" height="6" fill="#FA4E93" opacity="0.78" />
-              <rect x="168" y="154" width="44" height="6" fill="#3B46A4" opacity="0.68" />
+              {/* Bottom-left crisp Retro 80s accent bar (pure #00BF9C, #FA4E93, #3B46A4) */}
+              <rect x="0" y="154" width="112" height="6" fill="#00BF9C" opacity="1" />
+              <rect x="112" y="154" width="56" height="6" fill="#FA4E93" opacity="1" />
+              <rect x="168" y="154" width="44" height="6" fill="#3B46A4" opacity="1" />
               {/* Small clean circle accent */}
               <circle cx="24" cy="18" r="18" fill="#00BF9C" opacity="0.12" />
             </svg>
@@ -286,26 +289,26 @@ export function FeaturedOffersCarousel({
               </button>
             </div>
 
-            {/* Organized 2x2 Benefit Grid */}
+            {/* Organized 2x2 Benefit Grid with real app icons */}
             <div className="relative z-10 grid grid-cols-2 gap-1.5 mt-2.5">
-              <div className="h-7 px-2.5 rounded-lg bg-white/65 text-[#0F172A] text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap min-w-0 num-tabular">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#3B46A4] shrink-0" aria-hidden="true" />
+              <div className="h-7 px-2.5 rounded-lg bg-white/70 text-[#0F172A] text-[11px] font-bold flex items-center gap-2 whitespace-nowrap min-w-0 num-tabular">
+                <TicketIcon variant="gold" size={19} />
                 <span className="truncate">
                   {wallet.isPro ? `${goldLeft}/${goldMax} Gold left` : '5 Gold / day'}
                 </span>
               </div>
-              <div className="h-7 px-2.5 rounded-lg bg-white/65 text-[#0F172A] text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap min-w-0 num-tabular">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#00BF9C] shrink-0" aria-hidden="true" />
+              <div className="h-7 px-2.5 rounded-lg bg-white/70 text-[#0F172A] text-[11px] font-bold flex items-center gap-2 whitespace-nowrap min-w-0 num-tabular">
+                <TicketIcon variant="silver" size={19} />
                 <span className="truncate">
                   {wallet.isPro ? `${silverLeft}/${silverMax} Silver left` : '10 Silver / day'}
                 </span>
               </div>
-              <div className="h-7 px-2.5 rounded-lg bg-white/65 text-[#0F172A] text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap min-w-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FA4E93] shrink-0" aria-hidden="true" />
+              <div className="h-7 px-2.5 rounded-lg bg-white/70 text-[#0F172A] text-[11px] font-bold flex items-center gap-2 whitespace-nowrap min-w-0">
+                <HudCoinIcon size={17} />
                 <span className="truncate">10,000 Coins</span>
               </div>
-              <div className="h-7 px-2.5 rounded-lg bg-white/65 text-[#0F172A] text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap min-w-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#1E2460] shrink-0" aria-hidden="true" />
+              <div className="h-7 px-2.5 rounded-lg bg-white/70 text-[#0F172A] text-[11px] font-bold flex items-center gap-2 whitespace-nowrap min-w-0">
+                <ShieldOff className="w-[16px] h-[16px] text-[#3B46A4] shrink-0" strokeWidth={2.1} />
                 <span className="truncate">1.5x · Ad-Free</span>
               </div>
             </div>

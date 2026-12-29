@@ -312,12 +312,13 @@ export function ShopView({
                     type="button"
                     disabled={busySku !== null}
                     onClick={() => handleBuySku(item)}
-                    className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                    className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 active:brightness-95"
                     style={{
-                      backgroundColor: '#0F172A',
-                      borderColor: '#1E293B',
+                      background: 'linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%)',
+                      borderColor: '#0284C7',
                       color: '#FFFFFF',
-                      ['--lip-color' as string]: '#020617',
+                      boxShadow: '0 2px 8px rgba(2, 132, 199, 0.22)',
+                      ['--lip-color' as string]: '#0369A1',
                     }}
                   >
                     <TelegramStarIcon size={18} />

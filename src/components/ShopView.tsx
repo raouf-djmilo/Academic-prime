@@ -1,6 +1,6 @@
-// Dedicated Shop Tab View (v42.2 — Storefront: PRO Hero | 5 Golden Packs | Streak Freeze | Coins Exchange | Skins)
+// Dedicated Shop Tab View (v42.3 — Featured Offers Carousel | 5 Golden Packs | Coins Exchange | Skins)
 // - Clean Apple/iOS flat geometry (no blur filters, zero neon borders, zero emojis)
-// - Synced pricing: PRO 1,190 | Golden 49 / 129 / 269 / 549 / 699 | Freeze 50 (capped 2/2) | Coins 999 / 2,790
+// - Synced pricing: PRO 1,190 | Freeze 50 (in Hero Carousel) | Golden 49 / 129 / 269 / 549 / 699 | Coins 999 / 2,790
 // - Reuses R2 ThemeShopPanel (mode='shop') with live pa_customization_updated sync
 import React, { useMemo, useRef, useState } from 'react';
 import { haptics } from '../services/tgServerless';
@@ -14,9 +14,8 @@ import {
   type TicketWalletState,
 } from '../services/ticketClient';
 import type { UserProgressState } from '../types/ielts';
-import { AcademicProIcon } from './icons/AcademicProIcon';
+import { FeaturedOffersCarousel } from './FeaturedOffersCarousel';
 import { HudCoinIcon } from './icons/HudMetricIcons';
-import { STREAK_FRONT_ASSETS } from './icons/StreakFlameIcon';
 import { TelegramStarIcon } from './icons/TelegramStarIcon';
 import { TicketPackIcon } from './icons/TicketIcon';
 import { ThemeShopPanel } from './ThemeShopPanel';
@@ -102,12 +101,15 @@ export function ShopView({
   );
   const isFreezeFull = effectiveFreezes >= 2;
 
-  const { proItem, regularCatalog } = useMemo(() => {
+  const { proItem, freezeItem, goldenCatalog } = useMemo(() => {
     const valid = (catalog || []).filter((item) => item.sku in SHORT_SKU_COPY);
     const list = valid.length >= 6 ? valid : DEFAULT_STARS_CATALOG;
     const pro = list.find((i) => i.proDays > 0) || DEFAULT_STARS_CATALOG[0];
-    const regular = list.filter((i) => i.proDays <= 0);
-    return { proItem: pro, regularCatalog: regular };
+    const freeze =
+      list.find((i) => i.streakFreezes > 0) ||
+      DEFAULT_STARS_CATALOG.find((i) => i.streakFreezes > 0)!;
+    const golden = list.filter((i) => i.proDays <= 0 && i.streakFreezes <= 0);
+    return { proItem: pro, freezeItem: freeze, goldenCatalog: golden };
   }, [catalog]);
 
   const activeCoinsCatalog = useMemo(() => {
@@ -255,65 +257,22 @@ export function ShopView({
       )}
 
       {section === 'tickets' ? (
-        <div className="space-y-3.5">
-          {/* PRO · 30d Hero Card (calm dark slate/navy, zero neon borders) */}
-          <div className="rounded-2xl bg-gradient-to-br from-[#0F172A] to-[#1E293B] border border-slate-700/80 px-3.5 py-3.5 shadow-[0_6px_18px_rgba(15,23,42,0.14)]">
-            <div className="flex items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div className="w-12 h-12 flex items-center justify-center shrink-0 overflow-visible">
-                  <AcademicProIcon size={48} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
-                    <p className="text-[14.5px] font-black text-white leading-tight whitespace-nowrap">
-                      PRO · 30d
-                    </p>
-                    <span className="px-1.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/25 text-amber-200 text-[9px] font-bold leading-none whitespace-nowrap shrink-0">
-                      {wallet.isPro ? `${wallet.proDaysLeft}d left` : 'VIP'}
-                    </span>
-                  </div>
-                  <p className="text-[10.5px] font-medium text-slate-300 leading-snug mt-1">
-                    5 Gold/day · 10 Silver/day · 10k Coins · 1.5x · Ad-Free
-                  </p>
-                </div>
-              </div>
+        <div className="space-y-3">
+          {/* Featured Offers Hero Carousel (PRO · 30d + Streak Freeze) */}
+          <FeaturedOffersCarousel
+            proItem={proItem}
+            freezeItem={freezeItem}
+            wallet={wallet}
+            effectiveFreezes={effectiveFreezes}
+            busyKey={busySku}
+            proBusyKey={proItem.sku}
+            freezeBusyKey={freezeItem.sku}
+            onBuy={handleBuySku}
+          />
 
-              <button
-                type="button"
-                disabled={busySku !== null}
-                onClick={() => handleBuySku(proItem)}
-                className="tactile-25d tactile-25d-interactive h-9 px-3 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
-                style={{
-                  backgroundColor: '#0F8B7D',
-                  borderColor: '#0B6B60',
-                  color: '#FFFFFF',
-                  ['--lip-color' as string]: '#09554C',
-                }}
-              >
-                <TelegramStarIcon size={17} />
-                <span className="num-tabular">
-                  {busySku === proItem.sku ? '...' : proItem.starsPrice.toLocaleString()}
-                </span>
-              </button>
-            </div>
-
-            {wallet.isPro && (
-              <div className="mt-2.5 pt-2 border-t border-slate-700/70 flex items-center justify-between text-[11px] font-semibold text-teal-300 num-tabular">
-                <span>
-                  Today: {wallet.proDailyGoldRemaining ?? 5}/{wallet.proDailyGoldMax ?? 5} Gold
-                </span>
-                <span>
-                  {wallet.proDailySilverRemaining ?? 10}/{wallet.proDailySilverMax ?? 10} Silver left
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* 5 Golden Ticket Packs + Streak Freeze */}
+          {/* 5 Golden Ticket Packs */}
           <section className="space-y-2">
-            {regularCatalog.map((item) => {
-              const isFreeze = item.streakFreezes > 0;
-              const disabledFreeze = isFreeze && isFreezeFull;
+            {goldenCatalog.map((item) => {
               const copy = SHORT_SKU_COPY[item.sku] || {
                 title: item.title,
                 subtitle: item.description,
@@ -330,25 +289,7 @@ export function ShopView({
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div className="w-11 h-11 flex items-center justify-center shrink-0 overflow-visible">
-                      {isFreeze ? (
-                        <img
-                          src={STREAK_FRONT_ASSETS.frozen}
-                          alt="Streak Freeze"
-                          width={44}
-                          height={44}
-                          decoding="async"
-                          draggable={false}
-                          className="shrink-0 object-contain select-none pointer-events-none"
-                          style={{
-                            width: 44,
-                            height: 44,
-                            transform: 'scale(1.2)',
-                            filter: 'drop-shadow(0 2px 5px rgba(15, 23, 42, 0.12))',
-                          }}
-                        />
-                      ) : (
-                        <TicketPackIcon variant="gold" count={item.goldenTickets} size={44} />
-                      )}
+                      <TicketPackIcon variant="gold" count={item.goldenTickets} size={44} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-nowrap min-w-0">
@@ -362,40 +303,28 @@ export function ShopView({
                         )}
                       </div>
                       <p className="text-[11px] font-medium text-slate-500 leading-snug mt-0.5 whitespace-nowrap truncate">
-                        {isFreeze
-                          ? `${copy.subtitle} · ${effectiveFreezes}/2`
-                          : copy.subtitle}
+                        {copy.subtitle}
                       </p>
                     </div>
                   </div>
 
-                  {disabledFreeze ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="h-9 px-3 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-400 shrink-0 whitespace-nowrap cursor-not-allowed"
-                    >
-                      Max 2/2
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busySku !== null}
-                      onClick={() => handleBuySku(item)}
-                      className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-                      style={{
-                        backgroundColor: '#0F172A',
-                        borderColor: '#1E293B',
-                        color: '#FFFFFF',
-                        ['--lip-color' as string]: '#020617',
-                      }}
-                    >
-                      <TelegramStarIcon size={18} />
-                      <span className="num-tabular">
-                        {busySku === item.sku ? '...' : item.starsPrice}
-                      </span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={busySku !== null}
+                    onClick={() => handleBuySku(item)}
+                    className="tactile-25d tactile-25d-interactive h-9 px-3.5 rounded-xl text-[12.5px] font-extrabold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                    style={{
+                      backgroundColor: '#0F172A',
+                      borderColor: '#1E293B',
+                      color: '#FFFFFF',
+                      ['--lip-color' as string]: '#020617',
+                    }}
+                  >
+                    <TelegramStarIcon size={18} />
+                    <span className="num-tabular">
+                      {busySku === item.sku ? '...' : item.starsPrice}
+                    </span>
+                  </button>
                 </div>
               );
             })}

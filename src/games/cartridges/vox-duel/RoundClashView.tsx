@@ -168,6 +168,29 @@ export function RoundClashView({
               )}
             </div>
             <p className="text-[12px] font-medium text-[#64748B] truncate pt-0.5">{topicTitle}</p>
+            {(roundScore.questionSource === 'backup' ||
+              roundScore.askerTimedOut ||
+              roundScore.answererTimedOut ||
+              roundScore.askerSpeechMode === 'text_only' ||
+              roundScore.answererSpeechMode === 'text_only') && (
+              <div className="flex items-center justify-center gap-1.5 flex-wrap pt-0.5">
+                {roundScore.questionSource === 'backup' && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-semibold text-[#475569]">
+                    Topic Question
+                  </span>
+                )}
+                {(roundScore.askerTimedOut || roundScore.answererTimedOut) && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#FFFBEB] border border-[#FDE68A] text-[10px] font-semibold text-[#92400E]">
+                    Timed Out
+                  </span>
+                )}
+                {(roundScore.askerSpeechMode === 'text_only' || roundScore.answererSpeechMode === 'text_only') && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10px] font-semibold text-[#64748B]">
+                    No Voice
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-center gap-2 pt-0.5">
               {outcome.isTie ? (
                 <Scale className="w-5 h-5 text-[#0284C7]" strokeWidth={2} />

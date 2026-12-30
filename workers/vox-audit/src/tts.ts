@@ -4,6 +4,7 @@
 // - Sanitizes HTML, URLs, control chars, newlines, emojis; enforces <= 240 chars
 // - Deterministic 24h Edge Cache key: tts-q:v1|<modelId>|<normalizedLowerText>
 import type { WorkersAiBinding } from './env';
+import { containsUnsafeText } from './safety';
 
 export const TTS_MODEL = '@cf/deepgram/aura-2-en';
 export const TTS_SPEAKER = 'luna';
@@ -13,7 +14,7 @@ export const TTS_CACHE_TTL_SEC = 86_400; // 24h
 export function sanitizeTtsQuestionText(raw: unknown): {
   ok: boolean;
   text: string;
-  reason?: 'empty' | 'too_long';
+  reason?: 'empty' | 'too_long' | 'unsafe';
 } {
   const input = String(raw ?? '');
   const cleaned = input
@@ -29,6 +30,9 @@ export function sanitizeTtsQuestionText(raw: unknown): {
   }
   if (cleaned.length > TTS_MAX_CHARS) {
     return { ok: false, text: cleaned.slice(0, TTS_MAX_CHARS), reason: 'too_long' };
+  }
+  if (containsUnsafeText(cleaned)) {
+    return { ok: false, text: '', reason: 'unsafe' };
   }
   return { ok: true, text: cleaned };
 }

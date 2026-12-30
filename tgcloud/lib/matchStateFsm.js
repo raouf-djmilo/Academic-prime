@@ -19,7 +19,7 @@ export const MATCH_PHASES = [
 
 export const FSM_TIMING = {
   ROUND_INTRO_MS: 7500,
-  TURN_GRACE_MS: 18000,
+  TURN_GRACE_MS: 24000,
   RESULT_HOLD_MS: 10000,
   RESULT_EXTEND_MS: 12000,
   RESULT_MAX_HOLD_MS: 22000,
@@ -118,6 +118,24 @@ function buildRoundHistoryEntry(state, nowMs) {
     : state.answererTurn?.qaMatchScore !== undefined
     ? Math.max(0, Math.min(100, Math.round(Number(state.answererTurn.qaMatchScore))))
     : undefined;
+  const askerChMult = Math.max(1.0, Math.min(1.75, Number(aAudit?.challengeOutcome?.coinMultiplier || 1.0)));
+  const ansChMult = Math.max(1.0, Math.min(1.75, Number(ansAudit?.challengeOutcome?.coinMultiplier || 1.0)));
+  const askerNonSpeech = aAudit?.cappedReason === 'non_speech';
+  const ansNonSpeech = ansAudit?.cappedReason === 'non_speech';
+  const askerUnsafe = Boolean(aAudit?.unsafe);
+  const ansUnsafe = Boolean(ansAudit?.unsafe);
+  const askerLowTask = aAudit?.topic?.score !== undefined && Number(aAudit.topic.score) < 30;
+  const ansLowTask = ansAudit?.qaMatchScore !== undefined && Number(ansAudit.qaMatchScore) < 30;
+  const voidForIrt = Boolean(
+    state.askerTurn?.timedOut ||
+      state.answererTurn?.timedOut ||
+      askerNonSpeech ||
+      ansNonSpeech ||
+      askerUnsafe ||
+      ansUnsafe ||
+      (askerLowTask && ansLowTask)
+  );
+  const questionSource = state.questionSource === 'backup' ? 'backup' : 'player';
   return {
     round: rNum,
     roundIndex: state.roundIndex,
@@ -127,6 +145,18 @@ function buildRoundHistoryEntry(state, nowMs) {
     challengeTier: Number(state.challengeTier || 1),
     challengeClearedCount: chCleared,
     challengeCoinMultiplier: chMult,
+    askerChallengeMult: askerChMult,
+    answererChallengeMult: ansChMult,
+    askerTimedOut: Boolean(state.askerTurn?.timedOut),
+    answererTimedOut: Boolean(state.answererTurn?.timedOut),
+    askerSpeechMode: aAudit?.speechMode,
+    answererSpeechMode: ansAudit?.speechMode,
+    askerNonSpeech,
+    answererNonSpeech: ansNonSpeech,
+    askerUnsafe,
+    answererUnsafe: ansUnsafe,
+    questionSource,
+    voidForIrt,
     askerUserId: String(state.askerId || ''),
     answererUserId: String(state.answererId || ''),
     askerScore,
@@ -145,9 +175,12 @@ function buildRoundHistoryEntry(state, nowMs) {
     answererWpm: Number(state.answererTurn?.wpm || 0),
     askerSkills: aAudit?.turnSkills || undefined,
     answererSkills: ansAudit?.turnSkills || undefined,
-    // Strictly raw question & raw answer snippet (zero rewrites/fixes leaked in shared Q&A Recap)
-    questionText: String(state.askerTurn?.writtenText || state.lockedQuestion || '').slice(0, 260),
-    answerText: String(state.answererTurn?.writtenText || '').slice(0, 280),
+    // When replaced by topic backup question, Q&A Recap MUST show backupQuestion (never raw toxic/nonsense text!)
+    questionText:
+      questionSource === 'backup'
+        ? String(state.lockedQuestion || '').slice(0, 260)
+        : String(state.askerTurn?.writtenText || state.lockedQuestion || '').slice(0, 260),
+    answerText: ansUnsafe ? '' : String(state.answererTurn?.writtenText || '').slice(0, 280),
     completedAt: nowMs,
   };
 }
@@ -302,6 +335,8 @@ function advanceOneTimedStep(state, manifest, nowMs) {
         challengeId: String(nextSched?.challengeId || ''),
         challengeTier: Number(nextSched?.challengeTier || Math.min(5, nextIdx + 1)),
         lockedQuestion: '',
+        questionSource: 'player',
+        questionQuality: 'valid',
         askerTurn: null,
         answererTurn: null,
         askerSubStep: 'write',
@@ -397,16 +432,26 @@ export function applyMatchAction({
           return { ok: false, changed: auto.advanced, errorCode: 'NOT_ACTIVE_ACTOR', error: 'Only the Asker can submit this question.', state: curr };
         }
         const compactTurn = sanitizeCompactTurn(payload.turn, 'asker', nowMs);
+        const turnIsUnsafe = Boolean(compactTurn.auditJson?.unsafe);
         const rawQ = String(
-          payload.lockedQuestion || compactTurn.suggestedUpgrade || compactTurn.writtenText || ''
+          payload.lockedQuestion || (turnIsUnsafe ? '' : compactTurn.writtenText) || ''
         )
           .trim()
           .slice(0, 260);
+        const qSource = payload.questionSource === 'backup' || (turnIsUnsafe && !payload.lockedQuestion) ? 'backup' : 'player';
+        const qQuality =
+          qSource === 'backup' || payload.questionQuality === 'backup'
+            ? 'backup'
+            : payload.questionQuality === 'weak'
+            ? 'weak'
+            : 'valid';
         const next = {
           ...curr,
           seq: curr.seq + 1,
           phase: 'ASKER_RESULT',
           lockedQuestion: rawQ || 'What do you think about this topic?',
+          questionSource: qSource,
+          questionQuality: qQuality,
           askerTurn: compactTurn,
           resultExtended: false,
           phaseStartedAt: nowMs,
@@ -634,6 +679,8 @@ export function redactTurnForOpponent(turn) {
         feedbackItems: [],
         tip: '',
         cappedReason: null,
+        unsafe: undefined,
+        questionReplaced: undefined,
         turnSkills: { failedSkills: [], passedSkills: [] },
         challengeOutcome: audit.challengeOutcome
           ? {

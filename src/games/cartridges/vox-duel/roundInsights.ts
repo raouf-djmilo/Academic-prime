@@ -32,8 +32,10 @@ export function formatCappedReasonLabel(
       return 'Capped at 30 · No clear English speech heard';
     case 'low_speaking':
       return 'Capped at 30 · Speaking clarity too low';
+    case 'voice_mismatch':
+      return 'Capped at 40 · Spoken words differed from written text';
     case 'low_task':
-      return 'Capped at 35 · Off-topic or echo reply';
+      return 'Task relevance too low · Stay closer to the topic';
     default:
       return null;
   }

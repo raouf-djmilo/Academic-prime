@@ -228,12 +228,16 @@ export type SpeechScoringMode = 'gemini_audio' | 'text_only' | 'stt_dsp' | 'acou
 export type CappedReason =
   | 'non_speech'
   | 'low_speaking'
+  | 'voice_mismatch'
   | 'low_task'
   | 'error_density'
   | 'ql_broken'
   | 'ql_closed'
   | 'challenge_miss'
   | 'no_audio';
+
+export type QuestionSourceKind = 'player' | 'backup';
+export type QuestionQualityTag = 'valid' | 'weak' | 'backup';
 
 export interface AskerAuditResult {
   overallScore: number; // 0..100
@@ -255,6 +259,8 @@ export interface AskerAuditResult {
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
   cappedReason?: CappedReason | null;
+  unsafe?: boolean;
+  questionReplaced?: boolean;
   pronunciationWords?: string[];
   challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
@@ -286,6 +292,8 @@ export interface AnswerAuditResult {
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
   cappedReason?: CappedReason | null;
+  unsafe?: boolean;
+  questionReplaced?: boolean;
   pronunciationWords?: string[];
   challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
@@ -317,6 +325,18 @@ export interface VoxRoundScore {
   challengeTier?: number;
   challengeClearedCount?: number;
   challengeCoinMultiplier?: number;
+  askerChallengeMult?: number;
+  answererChallengeMult?: number;
+  askerTimedOut?: boolean;
+  answererTimedOut?: boolean;
+  askerSpeechMode?: SpeechScoringMode;
+  answererSpeechMode?: SpeechScoringMode;
+  askerNonSpeech?: boolean;
+  answererNonSpeech?: boolean;
+  askerUnsafe?: boolean;
+  answererUnsafe?: boolean;
+  questionSource?: QuestionSourceKind;
+  voidForIrt?: boolean;
   questionText: string;
   answerText: string;
 }

@@ -518,6 +518,11 @@ export function RoundVerdictView({
               <span>{cappedReasonText}</span>
             </div>
           )}
+          {privacyMode === 'owner' && isAsker && (auditResult as AskerAuditResult).questionReplaced && (
+            <p className="text-[11px] font-medium text-[#64748B] px-1">
+              Round continued with a topic question.
+            </p>
+          )}
 
           {/* Server-Grounded 3-Criterion Diagnostic Strip (owner only, zero invented guesses) */}
           {criteriaChips.length > 0 && (

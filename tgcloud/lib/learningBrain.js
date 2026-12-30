@@ -282,7 +282,10 @@ export function pickWeakestSkill(memory, nowMs = Date.now(), options = {}) {
  */
 export function computeRoundDifficultyBeta(config = {}, topicBeta = 0, challengeTier = 1) {
   const paceBeta = config?.paceMode === 'blitz' ? 0.45 : 0.0;
-  const parsedTopicBeta = Number.isFinite(Number(topicBeta)) ? clamp(Number(topicBeta), -1.5, 1.5) : 0;
+  const hasTopicBeta = Number.isFinite(Number(topicBeta)) && Number(topicBeta) !== 0;
+  const ladderFallback =
+    config?.ladderMode === 'pro' ? 0.55 : config?.ladderMode === 'relaxed' ? -0.35 : 0.0;
+  const parsedTopicBeta = hasTopicBeta ? clamp(Number(topicBeta), -1.5, 1.5) : ladderFallback;
   const parsedTier = Number.isFinite(Number(challengeTier)) ? clamp(Math.round(Number(challengeTier)), 1, 5) : 1;
   const tierBeta = (parsedTier - 1) * 0.08;
   return Number(clamp(paceBeta + parsedTopicBeta + tierBeta, -1.5, 1.8).toFixed(3));

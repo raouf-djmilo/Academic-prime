@@ -30,7 +30,7 @@ import {
   textContainsWordOrStem,
 } from './challengeEngine';
 import type { ChallengeSpec, LadderMode } from './challengeMatrix';
-import { hasQuestionCue, tokenizeWords } from './textUtils';
+import { hasQuestionCue, runStage0TextGate, tokenizeWords } from './textUtils';
 import { VOX_MAX_RECORD_SEC } from './voiceCapture';
 import type { AskerAuditResult, TopicCard, VoxPhase } from './types';
 
@@ -189,7 +189,14 @@ export function AskerStageView({
   }, [questionText]);
 
   const wordCount = useMemo(() => tokenizeWords(questionText).length, [questionText]);
-  const canLock = wordCount >= 3 && wordCount <= 26;
+  const stage0Check = useMemo(
+    () =>
+      wordCount >= 3 && wordCount <= 26
+        ? runStage0TextGate({ role: 'asker', text: questionText, enforceConfirmMin: true })
+        : { ok: false },
+    [questionText, wordCount]
+  );
+  const canLock = wordCount >= 3 && wordCount <= 26 && stage0Check.ok;
   const showSoftQuestionTip = wordCount >= 3 && !hasQuestionCue(questionText);
 
   const liveChallengeEval = useMemo(
@@ -248,6 +255,8 @@ export function AskerStageView({
   const disabledHint =
     wordCount > 26
       ? 'Keep it concise — 26 words maximum.'
+      : wordCount >= 3 && !stage0Check.ok && stage0Check.reason
+      ? stage0Check.reason
       : 'Write at least 3 words to confirm your question.';
 
   const insertWordIntoQuestion = (word: string) => {

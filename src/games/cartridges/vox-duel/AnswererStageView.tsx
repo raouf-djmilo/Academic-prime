@@ -33,7 +33,7 @@ import {
 } from './challengeEngine';
 import type { ChallengeSpec, LadderMode } from './challengeMatrix';
 import { extractAnswerTurnContext } from './answerIntent';
-import { tokenizeWords } from './textUtils';
+import { runStage0TextGate, tokenizeWords } from './textUtils';
 import { VOX_MAX_RECORD_SEC } from './voiceCapture';
 import type { AnswerAuditResult, TopicCard, VoxPhase } from './types';
 
@@ -47,6 +47,7 @@ interface AnswererStageViewProps {
   challenge?: ChallengeSpec | null;
   questionToAnswer: string;
   questionAudioUrl?: string | null;
+  questionIsTopicBackup?: boolean;
   askerLabel: string;
   askerUserId?: string;
   askerAvatarUrl?: string;
@@ -144,6 +145,7 @@ export function AnswererStageView({
   challenge = null,
   questionToAnswer,
   questionAudioUrl = null,
+  questionIsTopicBackup = false,
   askerLabel,
   askerUserId = 'asker',
   askerAvatarUrl,
@@ -288,7 +290,19 @@ export function AnswererStageView({
     () => extractAnswerTurnContext(questionToAnswer),
     [questionToAnswer]
   );
-  const canLock = wordCount >= 6 && wordCount <= 35;
+  const stage0Check = useMemo(
+    () =>
+      wordCount >= 6 && wordCount <= 35
+        ? runStage0TextGate({
+            role: 'answerer',
+            text: answerText,
+            questionContext: questionToAnswer,
+            enforceConfirmMin: true,
+          })
+        : { ok: false },
+    [answerText, wordCount, questionToAnswer]
+  );
+  const canLock = wordCount >= 6 && wordCount <= 35 && stage0Check.ok;
   const wordsRemaining = Math.max(0, 6 - wordCount);
   const wordsOver = Math.max(0, wordCount - 35);
 
@@ -568,6 +582,8 @@ export function AnswererStageView({
       ? `Write ${wordsRemaining} more ${wordsRemaining === 1 ? 'word' : 'words'}`
       : wordsOver > 0
       ? `Remove ${wordsOver} ${wordsOver === 1 ? 'word' : 'words'}`
+      : !stage0Check.ok && stage0Check.reason
+      ? 'Fix Answer to Confirm'
       : 'Confirm Answer';
 
   const starterLines = LADDER_STARTER_TEMPLATES[resolvedLadder] || LADDER_STARTER_TEMPLATES.standard;
@@ -672,7 +688,9 @@ export function AnswererStageView({
               </div>
             </div>
             <span className="text-[10.5px] font-bold uppercase tracking-[0.04em] text-[#047857] leading-snug truncate">
-              {cleanAskerDisplayLabel(askerLabel)} · {topic.domain || topic.category}
+              {questionIsTopicBackup
+                ? `Topic Question · ${topic.domain || topic.category}`
+                : `${cleanAskerDisplayLabel(askerLabel)} · ${topic.domain || topic.category}`}
             </span>
           </div>
 
@@ -933,20 +951,27 @@ export function AnswererStageView({
           }`}
         >
           {phase === 'ANSWERER_WRITE' && (
-            <button
-              type="button"
-              disabled={!canLock}
-              onClick={onLockAnswer}
-              className={`w-full h-[48px] rounded-2xl text-[14px] font-black tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
-                canLock
-                  ? 'tactile-25d tactile-25d-interactive bg-[#22C55E] border-[#16A34A] text-white uppercase'
-                  : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
-              }`}
-              style={canLock ? { ['--lip-color' as string]: '#16A34A' } : undefined}
-            >
-              {canLock && <Lock className="w-4 h-4" strokeWidth={2.2} />}
-              <span>{primaryCtaLabel}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={!canLock}
+                onClick={onLockAnswer}
+                className={`w-full h-[48px] rounded-2xl text-[14px] font-black tracking-wide inline-flex items-center justify-center gap-2 transition-colors ${
+                  canLock
+                    ? 'tactile-25d tactile-25d-interactive bg-[#22C55E] border-[#16A34A] text-white uppercase'
+                    : 'bg-[#E2E8F0] text-[#64748B] cursor-not-allowed'
+                }`}
+                style={canLock ? { ['--lip-color' as string]: '#16A34A' } : undefined}
+              >
+                {canLock && <Lock className="w-4 h-4" strokeWidth={2.2} />}
+                <span>{primaryCtaLabel}</span>
+              </button>
+              {wordsRemaining === 0 && wordsOver === 0 && !stage0Check.ok && stage0Check.reason && !keyboardOpen && (
+                <p className="text-[11px] font-medium text-[#B45309] text-center pt-1">
+                  {stage0Check.reason}
+                </p>
+              )}
+            </>
           )}
 
           {phase === 'ANSWERER_SPEAK' && (

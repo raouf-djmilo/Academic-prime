@@ -88,6 +88,59 @@ export function containsTokenOrStem(tokens: string[], target: string): boolean {
   return tokens.some((t) => variants.has(t));
 }
 
+/**
+ * Normalizes obfuscated leetspeak/symbol-split taboo evasions ("h0me", "tr1p", "f*iend", "h.o.m.e").
+ */
+export function extractNormalizedTabooTokens(rawText: string): string[] {
+  let collapsed = String(rawText || '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'");
+  for (let i = 0; i < 6; i += 1) {
+    const next = collapsed.replace(/([a-z0-9@$])[.*_\-]+([a-z0-9@$])/g, '$1$2');
+    if (next === collapsed) break;
+    collapsed = next;
+  }
+  const spaced = collapsed
+    .replace(/0/g, 'o')
+    .replace(/1/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/5/g, 's')
+    .replace(/7/g, 't')
+    .replace(/@/g, 'a')
+    .replace(/\$/g, 's')
+    .replace(/[^a-z'\s]/g, ' ')
+    .replace(/'/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return spaced ? spaced.split(' ').filter(Boolean) : [];
+}
+
+function containsTabooWord(rawText: string, tokens: string[], tabooWord: string): boolean {
+  if (containsTokenOrStem(tokens, tabooWord)) return true;
+  const normTokens = extractNormalizedTabooTokens(rawText);
+  if (containsTokenOrStem(normTokens, tabooWord)) return true;
+  // Also catch single-char asterisk replacement (e.g. "f*iend" -> "f?iend" vs "friend")
+  const cleanTarget = String(tabooWord || '').toLowerCase().trim();
+  if (cleanTarget.length >= 4) {
+    const rawParts = String(rawText || '').toLowerCase().split(/\s+/);
+    for (const part of rawParts) {
+      const bare = part.replace(/[^a-z*]/g, '');
+      if (bare.includes('*') && bare.length === cleanTarget.length) {
+        let match = true;
+        for (let i = 0; i < bare.length; i += 1) {
+          if (bare[i] !== '*' && bare[i] !== cleanTarget[i]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function textContainsWordOrStem(text: string, target: string): boolean {
   return containsTokenOrStem(tokenizeWords(text), target);
 }
@@ -280,7 +333,7 @@ export function evaluateLocalChallenge(params: {
 
     case 'taboo_single':
     case 'taboo_double': {
-      const hit = forbiddenWords.find((w) => containsTokenOrStem(tokens, w));
+      const hit = forbiddenWords.find((w) => containsTabooWord(trimmed, tokens, w));
       if (hit) {
         return {
           status: 'fail',
@@ -326,7 +379,7 @@ export function evaluateLocalChallenge(params: {
     }
 
     case 'boss_past_taboo': {
-      const hit = forbiddenWords.find((w) => containsTokenOrStem(tokens, w));
+      const hit = forbiddenWords.find((w) => containsTabooWord(trimmed, tokens, w));
       if (hit) {
         return {
           status: 'fail',

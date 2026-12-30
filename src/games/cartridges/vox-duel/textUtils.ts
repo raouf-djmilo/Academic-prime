@@ -127,6 +127,8 @@ export function computeSimpleEchoRatio(questionText: string, answerText: string)
   return Number((hits / aTokens.length).toFixed(3));
 }
 
+import { containsUnsafeText } from './safety';
+
 export const HLR_SKILL_LABELS: Record<string, string> = {
   spelling: 'Spelling',
   pos_verb_slot: 'Verb Forms',
@@ -175,6 +177,168 @@ export function hasQuestionCue(raw: string): boolean {
   return /^(what|when|where|who|whom|whose|which|why|how|do|does|did|is|are|was|were|am|have|has|had|will|would|can|could|should|may|might)\b/i.test(
     trimmed
   );
+}
+
+const URL_OR_PROMO_RE = /(https?:\/\/\S+|www\.\S+|t\.me\/\S+|@[a-z0-9_]{3,}|\b\d[\d\s\-()]{6,}\d\b)/i;
+const ENGLISH_FUNC_WORDS = new Set([
+  'the', 'a', 'an', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'to', 'of', 'in', 'on', 'for',
+  'with', 'and', 'or', 'but', 'if', 'because', 'what', 'why', 'how', 'when', 'where', 'which', 'who',
+  'you', 'your', 'i', 'my', 'me', 'we', 'our', 'they', 'their', 'it', 'its', 'this', 'that', 'can',
+  'could', 'would', 'should', 'will', 'have', 'has', 'had', 'not', 'very', 'more', 'most', 'about',
+  'from', 'into', 'like', 'prefer', 'think', 'believe', 'usually', 'often',
+]);
+const ARABIZI_FRENCH_MARKERS = new Set([
+  'kifach', 'rak', 'rani', 'machi', 'bezaf', 'bezzaf', 'khoya', 'kho', 'wach', 'lyoum', 'chhal',
+  'bghit', 'dial', 'dyal', 'nta', 'nti', 'haka', 'bzzaf', 'marak', 'saha', 'sahit', 'pourquoi',
+  'comment', 'avec', 'suis', 'dans', 'mais', 'tres', 'bonjour', 'salut', 'merci', 'estce', 'parce',
+  'nous', 'vous', 'sont', 'pour', 'cest', 'quoi', 'quand', 'votre', 'notre', 'aussi', 'toujours',
+]);
+
+export function hasUrlOrPromo(raw: string): boolean {
+  return URL_OR_PROMO_RE.test(String(raw || ''));
+}
+
+export function detectNonEnglishDraft(raw: string): boolean {
+  const words = tokenizeWords(raw);
+  if (words.length < 2) return false;
+  let enHits = 0;
+  let nonEnHits = 0;
+  for (const w of words) {
+    if (ENGLISH_FUNC_WORDS.has(w)) enHits += 1;
+    if (ARABIZI_FRENCH_MARKERS.has(w)) nonEnHits += 1;
+  }
+  // Strictly zero English function words + >=2 clear non-English markers (zero false positives)
+  return enHits === 0 && nonEnHits >= 2;
+}
+
+export function isBareDontKnowAnswer(raw: string): boolean {
+  const norm = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return false;
+  return /^(i\s+(don'?t|do\s+not)\s+know|idk|i\s+dunno|no\s+idea|nothing|i\s+have\s+no\s+idea|not\s+sure|i\s+(don'?t|do\s+not)\s+know\s+(nothing|anything))\.?$/i.test(
+    norm
+  );
+}
+
+export function computeUniqueRatio(tokens: string[]): number {
+  if (tokens.length === 0) return 0;
+  return Number((new Set(tokens).size / tokens.length).toFixed(3));
+}
+
+export interface Stage0Result {
+  ok: boolean;
+  code?:
+    | 'too_short'
+    | 'unsafe'
+    | 'url_promo'
+    | 'non_alpha'
+    | 'gibberish'
+    | 'low_variety'
+    | 'non_english'
+    | 'not_question'
+    | 'bare_idk'
+    | 'echo';
+  reason?: string;
+}
+
+/**
+ * Shared 0-Token Stage-0 Gate (<1ms) used at Confirm & before calling Worker.
+ * NEVER rejects off-topic by keywords — semantic topic relevance stays with Gemini.
+ */
+export function runStage0TextGate(params: {
+  role: 'asker' | 'answerer';
+  text: string;
+  questionContext?: string;
+  enforceConfirmMin?: boolean;
+}): Stage0Result {
+  const trimmed = String(params.text || '').trim();
+  const words = tokenizeWords(trimmed);
+  const minWords = params.enforceConfirmMin ? (params.role === 'asker' ? 3 : 6) : 3;
+
+  if (containsUnsafeText(trimmed)) {
+    return {
+      ok: false,
+      code: 'unsafe',
+      reason: 'Please keep your message respectful and classroom-safe.',
+    };
+  }
+  if (hasUrlOrPromo(trimmed)) {
+    return {
+      ok: false,
+      code: 'url_promo',
+      reason: 'Links, handles, and phone numbers are not allowed.',
+    };
+  }
+  if (params.role === 'answerer' && isBareDontKnowAnswer(trimmed)) {
+    return {
+      ok: false,
+      code: 'bare_idk',
+      reason: 'Share a short reason or opinion instead of just "I don\'t know".',
+    };
+  }
+  if (words.length < minWords) {
+    return {
+      ok: false,
+      code: 'too_short',
+      reason:
+        params.role === 'asker'
+          ? 'Write at least 3 words to form a clear question.'
+          : 'Write a fuller sentence (at least 6 words) to answer clearly.',
+    };
+  }
+  const alphaWords = words.filter((w) => /[a-z]{2,}/i.test(w));
+  if (alphaWords.length < 2) {
+    return {
+      ok: false,
+      code: 'non_alpha',
+      reason: 'Use real English words instead of only numbers.',
+    };
+  }
+  if (detectNonEnglishDraft(trimmed)) {
+    return {
+      ok: false,
+      code: 'non_english',
+      reason: 'Please write your response in English.',
+    };
+  }
+  if (isGibberishText(trimmed)) {
+    return {
+      ok: false,
+      code: 'gibberish',
+      reason: 'Please write a real English sentence before locking.',
+    };
+  }
+  if (words.length >= 6 && computeUniqueRatio(words) < 0.4) {
+    return {
+      ok: false,
+      code: 'low_variety',
+      reason: 'Avoid repeating the same words — add a complete idea.',
+    };
+  }
+  if (params.role === 'asker' && !hasQuestionCue(trimmed)) {
+    return {
+      ok: false,
+      code: 'not_question',
+      reason: 'Ask a question (start with What/Why/How/Do/Is or end with "?").',
+    };
+  }
+  if (params.role === 'answerer' && params.questionContext) {
+    const qWords = tokenizeWords(params.questionContext);
+    const qSet = new Set(qWords);
+    const echoRatio = computeSimpleEchoRatio(params.questionContext, trimmed);
+    const novelContentWords = words.filter((w) => w.length >= 4 && !qSet.has(w)).length;
+    if (qWords.length >= 3 && echoRatio >= 0.83 && words.length <= qWords.length + 2 && novelContentWords < 2) {
+      return {
+        ok: false,
+        code: 'echo',
+        reason: 'Echo penalty: add your own fresh details instead of repeating the question.',
+      };
+    }
+  }
+  return { ok: true };
 }
 
 export interface LcsAlignmentEntry {

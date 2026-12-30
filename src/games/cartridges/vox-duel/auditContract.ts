@@ -8,10 +8,9 @@
 import { getTelegramWebApp } from '../../../services/tgServerless';
 import {
   buildOrderedLcsAlignments,
-  computeSimpleEchoRatio,
-  isGibberishText,
   isNonSpeechTranscript,
   isRemovalFix,
+  runStage0TextGate,
   tokenizeWords,
 } from './textUtils';
 import { evaluateLocalChallenge, formatResolvedChallengeWords } from './challengeEngine';
@@ -31,7 +30,7 @@ import type {
   WritingAuditResult,
 } from './types';
 
-export const VOX_AUDIT_TIMEOUT_MS = 8500;
+export const VOX_AUDIT_TIMEOUT_MS = 6500;
 export const VOX_MIN_AUDIO_BYTES = 2048;
 export const VOX_MIN_AUDIO_SEC = 0.5;
 export const VOX_MAX_AUDIO_BYTES = 262_144; // 256 KB hard cap matching Worker v32.1
@@ -127,6 +126,7 @@ export interface GeminiCompactAudit {
   er: string[];
   fl?: number;
   cr?: CappedReason | null;
+  unsafe?: boolean;
   ch?: {
     id: string;
     cleared: boolean;
@@ -145,6 +145,7 @@ export interface TurnAuditRequest {
   challenge?: ChallengeSpec | null;
   taskSpec?: TaskSpec;
   questionContext?: string;
+  questionQuality?: 'valid' | 'weak' | 'backup';
   writtenText: string;
   spokenText: string;
   audioBlob?: Blob | null;
@@ -321,7 +322,8 @@ function buildPreGateResponse(
   reason: string,
   errorKey: HlrSkillKey,
   overallScore: number,
-  qaMatchScore = 0
+  qaMatchScore = 0,
+  isUnsafe = false
 ): TurnAuditResponse {
   const ast = buildQuickAst(req.role, req.writtenText);
   const issue: GrammarIssue = {
@@ -373,6 +375,7 @@ function buildPreGateResponse(
     tip: reason,
     engine: 'pre-gate',
     coherenceProbability: 0.25,
+    unsafe: isUnsafe || undefined,
     turnSkills,
   };
 
@@ -444,46 +447,28 @@ function buildPreGateResponse(
  * BEFORE spending any bandwidth or Gemini tokens.
  */
 export function runZeroTokenPreGate(req: TurnAuditRequest): TurnAuditResponse | null {
-  const trimmed = String(req.writtenText || '').trim();
-  const words = tokenizeWords(trimmed);
+  const stage0 = runStage0TextGate({
+    role: req.role,
+    text: req.writtenText,
+    questionContext: req.questionContext,
+    enforceConfirmMin: false,
+  });
+  if (stage0.ok) return null;
 
-  if (words.length < 3) {
-    return buildPreGateResponse(
-      req,
-      req.role === 'asker'
-        ? 'Write at least 3 words to form a clear question.'
-        : 'Write a fuller sentence (at least 6 words) to answer clearly.',
-      'incomplete_sentence',
-      18,
-      18
-    );
+  const reason = stage0.reason || 'Please write a clear English sentence before locking.';
+  if (stage0.code === 'too_short' || stage0.code === 'bare_idk') {
+    return buildPreGateResponse(req, reason, 'incomplete_sentence', 18, 18);
   }
-
-  if (isGibberishText(trimmed)) {
-    return buildPreGateResponse(
-      req,
-      'Please write a real English sentence before locking.',
-      'word_order',
-      12,
-      10
-    );
+  if (stage0.code === 'unsafe' || stage0.code === 'url_promo') {
+    return buildPreGateResponse(req, reason, 'word_order', 10, 10, stage0.code === 'unsafe');
   }
-
-  if (req.role === 'answerer' && req.questionContext) {
-    const qWords = tokenizeWords(req.questionContext);
-    const echoRatio = computeSimpleEchoRatio(req.questionContext, trimmed);
-    if (qWords.length >= 3 && echoRatio >= 0.88 && words.length <= qWords.length + 1) {
-      return buildPreGateResponse(
-        req,
-        'Echo penalty: add your own fresh details instead of repeating the question.',
-        'word_order',
-        22,
-        20
-      );
-    }
+  if (stage0.code === 'echo') {
+    return buildPreGateResponse(req, reason, 'word_order', 22, 20);
   }
-
-  return null;
+  if (stage0.code === 'not_question') {
+    return buildPreGateResponse(req, reason, 'question_format', 22, 0);
+  }
+  return buildPreGateResponse(req, reason, 'word_order', 12, 10);
 }
 
 export function extractGeminiFixPairs(fxList: string[] = []): Array<{ wrong: string; fix: string }> {
@@ -770,6 +755,7 @@ export function adaptGeminiAuditToTurnResponse(
     coherenceProbability: cohProb,
     qualityLevel,
     cappedReason: gemini.cr ?? (hasAudio ? null : 'no_audio'),
+    unsafe: Boolean(gemini.unsafe),
     pronunciationWords,
     challengeOutcome,
     turnSkills,
@@ -922,8 +908,12 @@ async function postAuditForm(
         const json = (await resp.json()) as Record<string, unknown>;
         return { ok: true, status: resp.status, json };
       }
-      if ((resp.status >= 500 || resp.status === 429) && attempt === 0) {
+      if (resp.status >= 500 && attempt === 0) {
         await new Promise((r) => setTimeout(r, 400 + Math.floor(Math.random() * 200)));
+        continue;
+      }
+      if (resp.status === 429 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1200));
         continue;
       }
       const errJson = (await resp.json().catch(() => ({}))) as { error?: string; code?: string };
@@ -989,6 +979,7 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   form.set('writtenText', req.writtenText.trim());
   if (req.role === 'answerer' && req.questionContext) {
     form.set('questionContext', req.questionContext.trim());
+    if (req.questionQuality) form.set('questionQuality', req.questionQuality);
   }
   if (req.roomCode) form.set('roomCode', req.roomCode);
   if (req.round) form.set('round', String(req.round));
@@ -1151,7 +1142,12 @@ export async function verifyShadowSpeechAsync(params: {
  */
 export async function fetchQuestionTtsBlobUrl(
   rawQuestionText: string,
-  signal?: AbortSignal
+  opts?: {
+    roomCode?: string;
+    round?: number;
+    auditPass?: unknown;
+    signal?: AbortSignal;
+  }
 ): Promise<string | null> {
   const cleaned = String(rawQuestionText || '')
     .replace(/<[^>]*>/g, ' ')
@@ -1169,7 +1165,7 @@ export async function fetchQuestionTtsBlobUrl(
   const localCtrl = new AbortController();
   const timeout = window.setTimeout(() => localCtrl.abort(), 5000);
   const onOuterAbort = () => localCtrl.abort();
-  signal?.addEventListener('abort', onOuterAbort, { once: true });
+  opts?.signal?.addEventListener('abort', onOuterAbort, { once: true });
 
   try {
     const resp = await fetch(`${baseUrl}/tts-question`, {
@@ -1178,19 +1174,24 @@ export async function fetchQuestionTtsBlobUrl(
         'Content-Type': 'application/json',
         ...(initData ? { 'X-Telegram-Init-Data': initData } : {}),
       },
-      body: JSON.stringify({ text: cleaned }),
+      body: JSON.stringify({
+        text: cleaned,
+        roomCode: opts?.roomCode,
+        round: opts?.round,
+        auditPass: opts?.auditPass,
+      }),
       signal: localCtrl.signal,
     });
     if (!resp.ok) return null;
     const cType = String(resp.headers.get('content-type') || '').toLowerCase();
     if (!cType.includes('audio')) return null;
     const blob = await resp.blob();
-    if (blob.size <= 256 || signal?.aborted) return null;
+    if (blob.size <= 256 || opts?.signal?.aborted) return null;
     return URL.createObjectURL(blob);
   } catch {
     return null;
   } finally {
     window.clearTimeout(timeout);
-    signal?.removeEventListener('abort', onOuterAbort);
+    opts?.signal?.removeEventListener('abort', onOuterAbort);
   }
 }

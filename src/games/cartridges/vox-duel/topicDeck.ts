@@ -863,6 +863,75 @@ export function pickRoundTopic(
 
 const _ephemeralById = new Map<string, TopicCard>();
 
+const KEEP_UPPER_WORDS = new Set(['ai', 'vr', 'id', 'uk', 'us', 'tv', 'stem', 'fire', 'bnpl']);
+
+function formatTopicPhraseForQuestion(rawTitle: string): string {
+  const cleaned = String(rawTitle || '')
+    .replace(/[?.!]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'this topic';
+  return cleaned
+    .split(' ')
+    .map((w) => {
+      const bare = w.toLowerCase().replace(/[^a-z]/g, '');
+      if (KEEP_UPPER_WORDS.has(bare)) return w.toUpperCase();
+      return w.toLowerCase();
+    })
+    .join(' ');
+}
+
+/**
+ * Deterministic Canonical Backup Question (0 tokens, zero topics-300 bloat).
+ * Guarantees a complete, grammatically valid English question ending in "?"
+ * calibrated to topic.title + cognitiveTask + ladder (NEVER an imperative starterCue).
+ */
+export function getCanonicalBackupQuestion(
+  topic: TopicCard,
+  ladder?: 'relaxed' | 'standard' | 'pro'
+): string {
+  const effectiveLadder = ladder || topic?.ladder || 'standard';
+  const cue = String(topic?.starterCue || topic?.exampleStarter || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isCleanFullQuestion =
+    cue.endsWith('?') &&
+    !cue.includes('...') &&
+    !/^ask\b/i.test(cue) &&
+    cue.length >= 18 &&
+    cue.length <= 120 &&
+    /^(what|when|where|who|which|why|how|do|does|did|is|are|was|were|can|could|will|would|should|have|has)\b/i.test(
+      cue
+    );
+  if (isCleanFullQuestion) return cue;
+
+  const phrase = formatTopicPhraseForQuestion(topic?.title || 'this topic');
+  const task = topic?.cognitiveTask || 'reason';
+
+  if (effectiveLadder === 'relaxed') {
+    if (task === 'habit' || task === 'preference') {
+      return `How do you usually feel about ${phrase} in your daily life?`;
+    }
+    return `What do you think about ${phrase}, and why?`;
+  }
+  if (effectiveLadder === 'pro') {
+    if (task === 'tradeoff' || task === 'policy') {
+      return `What long-term tradeoffs should society weigh regarding ${phrase}?`;
+    }
+    if (task === 'compare') {
+      return `How should we balance competing perspectives on ${phrase}?`;
+    }
+    return `To what extent does ${phrase} shape long-term outcomes for society?`;
+  }
+  if (task === 'compare' || task === 'tradeoff') {
+    return `What are the main advantages and challenges of ${phrase} today?`;
+  }
+  if (task === 'policy') {
+    return `How should communities approach ${phrase} over the next few years?`;
+  }
+  return `How does ${phrase} affect everyday life, and why does it matter?`;
+}
+
 /**
  * Registers ephemeral room-scoped custom debate nodes (id: "cst_<roomCode>_r<idx>").
  * Strictly isolated from the global 300-topic catalog (zero zombie topics).

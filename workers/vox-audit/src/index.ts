@@ -30,6 +30,7 @@ import {
   sanitizeTtsQuestionText,
   synthesizeQuestionSpeech,
 } from './tts';
+import { containsUnsafeText } from './safety';
 import echoClipsPrivateJson from './echoClipsPrivate.json';
 
 interface PrivateEchoClipRecord {
@@ -322,13 +323,40 @@ export default {
         return jsonWithCors({ ok: false, error: 'Invalid JSON body' }, 400, corsHeaders);
       }
 
+      // Require valid active-room auditPass for client calls (prevents off-game aura-2-en drain!)
+      if (!callerKey.startsWith('srv:')) {
+        const ttsRoomCode = String(body.roomCode || '').trim().slice(0, 32);
+        const ttsRound = Math.max(1, Math.min(6, Math.round(Number(body.round || 1))));
+        const passCheck = await verifySignedAuditPass({
+          rawPass: typeof body.auditPass === 'string' ? body.auditPass : body.auditPass ? JSON.stringify(body.auditPass) : null,
+          secret: signingSecret,
+          expectedUserId: callerKey.replace(/^uid:/, ''),
+          expectedRoomCode: ttsRoomCode || undefined,
+          expectedRound: ttsRound,
+          expectedGameId: 'vox-duel',
+        });
+        if (!passCheck.ok) {
+          return jsonWithCors(
+            { ok: false, code: 'ERR_AUTH', error: 'Active room pass required for clear voice.' },
+            403,
+            corsHeaders
+          );
+        }
+      }
+
       // Privacy invariant: strictly read raw `text` only — ignore any rewrite/fix/correction fields
       const sanitized = sanitizeTtsQuestionText(body.text);
       if (!sanitized.ok) {
         return jsonWithCors(
           {
             ok: false,
-            error: sanitized.reason === 'too_long' ? 'Question exceeds 240 chars' : 'Missing question text',
+            code: sanitized.reason === 'unsafe' ? 'ERR_UNSAFE' : 'ERR_BAD_REQ',
+            error:
+              sanitized.reason === 'too_long'
+                ? 'Question exceeds 240 chars'
+                : sanitized.reason === 'unsafe'
+                ? 'Question blocked by safety check'
+                : 'Missing question text',
           },
           400,
           corsHeaders
@@ -920,6 +948,9 @@ export default {
     const chResolvedWords = sanitizePromptField(form.get('chResolvedWords'), 64) || undefined;
     const writtenText = sanitizePromptField(form.get('writtenText'), 320);
     const questionContext = sanitizePromptField(form.get('questionContext'), 300);
+    const rawQQ = String(form.get('questionQuality') || '').trim().toLowerCase();
+    const questionQuality: 'valid' | 'weak' | 'backup' | undefined =
+      rawQQ === 'weak' || rawQQ === 'backup' || rawQQ === 'valid' ? rawQQ : undefined;
     const wpm = Math.max(0, Math.min(350, Math.round(Number(form.get('wpm') || 0))));
     const activeSecRaw = form.get('activeSec');
     const longPausesRaw = form.get('longPauses');
@@ -944,6 +975,40 @@ export default {
 
     if (!writtenText || !topicTitle) {
       return jsonWithCors({ ok: false, error: 'Missing writtenText or topicTitle' }, 400, corsHeaders);
+    }
+
+    // 0-token safety guard before cache/Whisper/Gemini (never waste quota on abusive text)
+    if (containsUnsafeText(writtenText)) {
+      return jsonWithCors(
+        {
+          ok: true,
+          mode: 'audit',
+          model,
+          elapsedMs: Date.now() - startedAt,
+          result: {
+            sc: 10,
+            wr: 10,
+            sp: 0,
+            tp: 0,
+            qa: 0,
+            vm: 0,
+            ql: 1,
+            pw: [],
+            fx: [],
+            up: '',
+            tr: '',
+            nt: 'Please keep questions and answers respectful.',
+            nc: 'task',
+            er: ['word_order'],
+            fl: 0,
+            cr: 'low_task',
+            unsafe: true,
+          },
+        },
+        200,
+        corsHeaders,
+        { 'X-Audit-Guard': 'UNSAFE' }
+      );
     }
 
     const chId = String(form.get('chId') || '').trim().slice(0, 40);
@@ -992,7 +1057,7 @@ export default {
       })
     );
     const cache = caches.default;
-    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v42_7/audit/${digest}`, { method: 'GET' });
+    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v42_8/audit/${digest}`, { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
       const body = await cached.text();
@@ -1024,6 +1089,7 @@ export default {
       chResolvedWords,
       writtenText,
       questionContext,
+      questionQuality,
       challenge,
       durationSec,
       wpm,

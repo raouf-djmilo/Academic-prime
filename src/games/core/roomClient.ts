@@ -1055,6 +1055,8 @@ export async function sendMatchAction(params: {
   role?: 'asker' | 'answerer';
   roundIndex?: number;
   lockedQuestion?: string;
+  questionSource?: 'player' | 'backup';
+  questionQuality?: 'valid' | 'weak' | 'backup';
   turn?: Record<string, unknown>;
   subStep?: 'write' | 'speak' | 'audit';
 }): Promise<{

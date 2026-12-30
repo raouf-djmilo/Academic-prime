@@ -109,6 +109,8 @@ export interface ServerMatchState {
   challengeId: string;
   challengeTier: number;
   lockedQuestion: string;
+  questionSource?: 'player' | 'backup';
+  questionQuality?: 'valid' | 'weak' | 'backup';
   askerTurn: ServerMatchTurnSummary | null;
   answererTurn: ServerMatchTurnSummary | null;
   askerSubStep?: 'write' | 'speak' | 'audit';

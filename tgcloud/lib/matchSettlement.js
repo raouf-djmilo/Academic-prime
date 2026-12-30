@@ -25,7 +25,7 @@ import {
   pickWeakestSkill,
   updateBirdbrain,
 } from './learningBrain.js';
-import { getTopicBeta } from './topicIndex500.js';
+import { getTopicBeta } from './topicIndex300.js';
 
 export { validateSettlementSanityBounds };
 import {
@@ -125,16 +125,32 @@ function aggregatePlayerMetrics(rounds, userIdStr) {
   let wpmSum = 0;
   let wpmCount = 0;
   let roundsWon = 0;
+  let chMultSum = 0;
+  let chMultCount = 0;
+  let sabotageTurns = 0;
+  let irtScoreWeightedSum = 0;
+  let irtWeightSum = 0;
 
   for (const r of rounds || []) {
     const askerId = String(r.askerUserId ?? r.askerId ?? '');
     const answererId = String(r.answererUserId ?? r.answererId ?? '');
     const askerScore = Math.max(0, Math.min(100, Number(r.askerScore || 0)));
     const answererScore = Math.max(0, Math.min(100, Number(r.answererScore || 0)));
+    const roundVoid = Boolean(r.voidForIrt);
 
     if (askerId === userIdStr) {
       totalScore += askerScore;
       scoreTurns += 1;
+      const mult = Math.max(1.0, Math.min(1.75, Number(r.askerChallengeMult ?? r.challengeCoinMultiplier ?? 1.0)));
+      chMultSum += mult;
+      chMultCount += 1;
+      const isSabotage = Boolean(r.askerTimedOut || r.askerNonSpeech || r.askerUnsafe);
+      if (isSabotage) sabotageTurns += 1;
+      if (!roundVoid && !isSabotage) {
+        const w = r.askerSpeechMode === 'text_only' ? 0.25 : 1.0;
+        irtScoreWeightedSum += askerScore * w;
+        irtWeightSum += w;
+      }
       if (Number.isFinite(Number(r.askerAccuracy)) && Number(r.askerAccuracy) > 0) {
         accSum += Number(r.askerAccuracy);
         accCount += 1;
@@ -148,6 +164,16 @@ function aggregatePlayerMetrics(rounds, userIdStr) {
     if (answererId === userIdStr) {
       totalScore += answererScore;
       scoreTurns += 1;
+      const mult = Math.max(1.0, Math.min(1.75, Number(r.answererChallengeMult ?? r.challengeCoinMultiplier ?? 1.0)));
+      chMultSum += mult;
+      chMultCount += 1;
+      const isSabotage = Boolean(r.answererTimedOut || r.answererNonSpeech || r.answererUnsafe);
+      if (isSabotage) sabotageTurns += 1;
+      if (!roundVoid && !isSabotage) {
+        const w = r.answererSpeechMode === 'text_only' ? 0.25 : 1.0;
+        irtScoreWeightedSum += answererScore * w;
+        irtWeightSum += w;
+      }
       if (Number.isFinite(Number(r.answererAccuracy)) && Number(r.answererAccuracy) > 0) {
         accSum += Number(r.answererAccuracy);
         accCount += 1;
@@ -163,6 +189,11 @@ function aggregatePlayerMetrics(rounds, userIdStr) {
   const avgRoundScore = scoreTurns > 0 ? totalScore / scoreTurns : 0;
   const avgAccuracy = accCount > 0 ? Math.round(accSum / accCount) : 0;
   const avgWpm = wpmCount > 0 ? Math.round(wpmSum / wpmCount) : 0;
+  const ownChallengeMult = chMultCount > 0 ? Number((chMultSum / chMultCount).toFixed(3)) : 1.0;
+  // Sabotage penalty ONLY for deliberate timedOut / non_speech / unsafe >= 50% (NEVER sincere off-topic beginners!)
+  const isDeliberateSabotage = scoreTurns > 0 && sabotageTurns / scoreTurns >= 0.5;
+  const irtAvgScore = irtWeightSum > 0 ? irtScoreWeightedSum / irtWeightSum : null;
+  const irtWeight = irtWeightSum;
   return {
     totalScore: Math.round(totalScore),
     avgRoundScore,
@@ -170,6 +201,10 @@ function aggregatePlayerMetrics(rounds, userIdStr) {
     avgWpm,
     roundsWon,
     turns: scoreTurns,
+    ownChallengeMult,
+    isDeliberateSabotage,
+    irtAvgScore,
+    irtWeight,
   };
 }
 
@@ -192,30 +227,21 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
   const config = normalizeVoxMatchConfig(payload.config || {});
   const durationSec = Math.max(0, Math.round(Number(payload.durationSec || 0)));
 
-  const avgChallengeMult =
-    rawRounds.length > 0
-      ? Math.max(
-          1.0,
-          Math.min(
-            1.75,
-            rawRounds.reduce((s, r) => s + Math.max(1.0, Math.min(1.75, Number(r.challengeCoinMultiplier || 1.0))), 0) /
-              rawRounds.length
-          )
-        )
-      : 1.0;
-
   if (isSolo) {
     const uid = Number(actorUserId);
     const uidStr = String(uid);
     const metrics = aggregatePlayerMetrics(rawRounds, uidStr);
-    const reward = computeMatchRewards({
+    const rawSoloReward = computeMatchRewards({
       outcome: 'draw',
       avgRoundScore: metrics.avgRoundScore,
       totalRounds: config.totalRounds,
       paceMode: config.paceMode,
       isSolo: true,
-      challengeCoinMultiplier: avgChallengeMult,
+      challengeCoinMultiplier: metrics.ownChallengeMult,
     });
+    const reward = metrics.isDeliberateSabotage
+      ? { ...rawSoloReward, tokens: 0, xp: Math.max(1, Math.round(rawSoloReward.xp * 0.2)) }
+      : rawSoloReward;
 
     const profileRow = await ensureProfileRow(dbClient, uid, now);
     const prevRounds = Number(profileRow?.roundsPlayed || 0);
@@ -239,17 +265,37 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       rawRounds.length > 0
         ? rawRounds.reduce((s, r) => s + Math.max(1, Math.min(5, Number(r.challengeTier || 1))), 0) / rawRounds.length
         : 1;
-    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5, avgTier);
-    const bird = updateBirdbrain(
-      { skillTheta: profileRow?.skillTheta, estimatedBand: profileRow?.estimatedBand },
-      { scoreNorm: metrics.avgRoundScore / 100, beta, totalTurns: prevRounds + metrics.turns }
-    );
+    const beta = computeRoundDifficultyBeta(config, avgTopicBeta, avgTier);
+    const bird =
+      metrics.irtAvgScore !== null && metrics.irtWeight > 0
+        ? updateBirdbrain(
+            { skillTheta: profileRow?.skillTheta, estimatedBand: profileRow?.estimatedBand },
+            {
+              scoreNorm: metrics.irtAvgScore / 100,
+              beta,
+              totalTurns: prevRounds + metrics.irtWeight,
+            }
+          )
+        : {
+            skillTheta: Number.isFinite(Number(profileRow?.skillTheta))
+              ? Number(profileRow.skillTheta)
+              : BIRDBRAIN_PARAMS.defaultTheta,
+            estimatedBand: Number.isFinite(Number(profileRow?.estimatedBand))
+              ? Number(profileRow.estimatedBand)
+              : estimateIeltsBand(BIRDBRAIN_PARAMS.defaultTheta),
+            prevBand: Number.isFinite(Number(profileRow?.estimatedBand))
+              ? Number(profileRow.estimatedBand)
+              : estimateIeltsBand(BIRDBRAIN_PARAMS.defaultTheta),
+            deltaBand: 0,
+          };
     let nextHlr = normalizeHlrMemory(profileRow?.hlrMemoryJson);
     for (const r of rawRounds) {
-      if (String(r.askerUserId ?? r.askerId ?? '') === uidStr && r.askerSkills) {
+      const skipAskerHlr = Boolean(r.voidForIrt || r.askerTimedOut || r.askerNonSpeech || r.askerUnsafe);
+      const skipAnsHlr = Boolean(r.voidForIrt || r.answererTimedOut || r.answererNonSpeech || r.answererUnsafe);
+      if (String(r.askerUserId ?? r.askerId ?? '') === uidStr && r.askerSkills && !skipAskerHlr) {
         nextHlr = applyTurnSkillsToHlr(nextHlr, r.askerSkills, now);
       }
-      if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills) {
+      if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills && !skipAnsHlr) {
         nextHlr = applyTurnSkillsToHlr(nextHlr, r.answererSkills, now);
       }
     }
@@ -349,12 +395,9 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
   const p1Metrics = aggregatePlayerMetrics(rawRounds, String(player1Id));
   const p2Metrics = aggregatePlayerMetrics(rawRounds, String(player2Id));
 
-  const p1Total = Number.isFinite(Number(payload.player1Total))
-    ? Math.max(0, Math.round(Number(payload.player1Total)))
-    : p1Metrics.totalScore;
-  const p2Total = Number.isFinite(Number(payload.player2Total))
-    ? Math.max(0, Math.round(Number(payload.player2Total)))
-    : p2Metrics.totalScore;
+  // Server-authoritative PvP totals: ALWAYS derive from rawRounds when present (never trust spoofed client player1Total/player2Total!)
+  const p1Total = rawRounds.length > 0 ? p1Metrics.totalScore : Math.max(0, Math.round(Number(payload.player1Total || 0)));
+  const p2Total = rawRounds.length > 0 ? p2Metrics.totalScore : Math.max(0, Math.round(Number(payload.player2Total || 0)));
 
   const winnerId = p1Total > p2Total ? player1Id : p2Total > p1Total ? player2Id : null;
   const p1Outcome = winnerId === null ? 'draw' : winnerId === player1Id ? 'win' : 'loss';
@@ -364,22 +407,28 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
   const p1Avg = p1Metrics.turns > 0 ? p1Metrics.avgRoundScore : p1Total / effectiveRounds;
   const p2Avg = p2Metrics.turns > 0 ? p2Metrics.avgRoundScore : p2Total / effectiveRounds;
 
-  const p1Reward = computeMatchRewards({
+  const p1RawReward = computeMatchRewards({
     outcome: p1Outcome,
     avgRoundScore: p1Avg,
     totalRounds: config.totalRounds,
     paceMode: config.paceMode,
     isSolo: false,
-    challengeCoinMultiplier: avgChallengeMult,
+    challengeCoinMultiplier: p1Metrics.ownChallengeMult,
   });
-  const p2Reward = computeMatchRewards({
+  const p2RawReward = computeMatchRewards({
     outcome: p2Outcome,
     avgRoundScore: p2Avg,
     totalRounds: config.totalRounds,
     paceMode: config.paceMode,
     isSolo: false,
-    challengeCoinMultiplier: avgChallengeMult,
+    challengeCoinMultiplier: p2Metrics.ownChallengeMult,
   });
+  const p1Reward = p1Metrics.isDeliberateSabotage
+    ? { ...p1RawReward, tokens: 0, xp: Math.max(1, Math.round(p1RawReward.xp * 0.2)) }
+    : p1RawReward;
+  const p2Reward = p2Metrics.isDeliberateSabotage
+    ? { ...p2RawReward, tokens: 0, xp: Math.max(1, Math.round(p2RawReward.xp * 0.2)) }
+    : p2RawReward;
 
   const matchId = `m_${roomCode}_${now}`;
 
@@ -503,17 +552,37 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       rawRounds.length > 0
         ? rawRounds.reduce((s, r) => s + Math.max(1, Math.min(5, Number(r.challengeTier || 1))), 0) / rawRounds.length
         : 1;
-    const beta = computeRoundDifficultyBeta(config, avgTopicBeta * 0.5, avgTier);
-    const bird = updateBirdbrain(
-      { skillTheta: row?.skillTheta, estimatedBand: row?.estimatedBand },
-      { scoreNorm: metrics.avgRoundScore / 100, beta, totalTurns: prevRounds + metrics.turns }
-    );
+    const beta = computeRoundDifficultyBeta(config, avgTopicBeta, avgTier);
+    const bird =
+      metrics.irtAvgScore !== null && metrics.irtWeight > 0
+        ? updateBirdbrain(
+            { skillTheta: row?.skillTheta, estimatedBand: row?.estimatedBand },
+            {
+              scoreNorm: metrics.irtAvgScore / 100,
+              beta,
+              totalTurns: prevRounds + metrics.irtWeight,
+            }
+          )
+        : {
+            skillTheta: Number.isFinite(Number(row?.skillTheta))
+              ? Number(row.skillTheta)
+              : BIRDBRAIN_PARAMS.defaultTheta,
+            estimatedBand: Number.isFinite(Number(row?.estimatedBand))
+              ? Number(row.estimatedBand)
+              : estimateIeltsBand(BIRDBRAIN_PARAMS.defaultTheta),
+            prevBand: Number.isFinite(Number(row?.estimatedBand))
+              ? Number(row.estimatedBand)
+              : estimateIeltsBand(BIRDBRAIN_PARAMS.defaultTheta),
+            deltaBand: 0,
+          };
     let nextHlr = normalizeHlrMemory(row?.hlrMemoryJson);
     for (const r of rawRounds) {
-      if (String(r.askerUserId ?? r.askerId ?? '') === uidStr && r.askerSkills) {
+      const skipAskerHlr = Boolean(r.voidForIrt || r.askerTimedOut || r.askerNonSpeech || r.askerUnsafe);
+      const skipAnsHlr = Boolean(r.voidForIrt || r.answererTimedOut || r.answererNonSpeech || r.answererUnsafe);
+      if (String(r.askerUserId ?? r.askerId ?? '') === uidStr && r.askerSkills && !skipAskerHlr) {
         nextHlr = applyTurnSkillsToHlr(nextHlr, r.askerSkills, now);
       }
-      if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills) {
+      if (String(r.answererUserId ?? r.answererId ?? '') === uidStr && r.answererSkills && !skipAnsHlr) {
         nextHlr = applyTurnSkillsToHlr(nextHlr, r.answererSkills, now);
       }
     }

@@ -26,7 +26,8 @@ import { WatcherStageView } from './WatcherStageView';
 import { auditTurnAsync, fetchQuestionTtsBlobUrl, type TaskSpec } from './auditContract';
 import { buildOpponentSummaryVerdict } from './verdictPrivacy';
 import { extractTurnSkillSignals } from './shadowClient';
-import { tokenizeWords } from './textUtils';
+import { containsUnsafeText } from './safety';
+import { isNonSpeechTranscript, tokenizeWords } from './textUtils';
 import { useVoxLiveSync } from './liveSyncBridge';
 import {
   ROUND_CLASH_MS,
@@ -54,6 +55,7 @@ import { pushRecentId, readRecentIds } from './challengeEngine';
 import {
   buildCustomTopicCard,
   clearEphemeralTopics,
+  getCanonicalBackupQuestion,
   getTopicById,
   loadTopics300Lazy,
   pickRoundTopic,
@@ -70,6 +72,8 @@ import type {
   AcousticMetricsInput,
   AnswerAuditResult,
   AskerAuditResult,
+  QuestionQualityTag,
+  QuestionSourceKind,
   TopicCard,
   VoxPhase,
   VoxRoundScore,
@@ -211,6 +215,15 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [verdictCountdownSec, setVerdictCountdownSec] = useState<number | null>(null);
   const [questionAudioUrl, setQuestionAudioUrl] = useState<string | null>(null);
   const questionAudioUrlRef = useRef<string | null>(null);
+  const [roundQuestionSource, setRoundQuestionSource] = useState<QuestionSourceKind>('player');
+  const roundQuestionSourceRef = useRef<QuestionSourceKind>('player');
+  roundQuestionSourceRef.current = roundQuestionSource;
+  const [roundQuestionQuality, setRoundQuestionQuality] = useState<QuestionQualityTag>('valid');
+  const roundQuestionQualityRef = useRef<QuestionQualityTag>('valid');
+  roundQuestionQualityRef.current = roundQuestionQuality;
+  const [roundBackupQuestion, setRoundBackupQuestion] = useState('');
+  const roundBackupQuestionRef = useRef('');
+  roundBackupQuestionRef.current = roundBackupQuestion;
 
   const getAskerForRound = useCallback(
     (rNum: number) => {
@@ -352,17 +365,38 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const getLocalLiveLevel = useCallback(() => recorderRef.current?.getLiveLevel() ?? 0, []);
   const getRemoteLiveLevel = useCallback(() => remoteLevelRef.current, []);
 
-  // Strict v2.4 privacy: expose ONLY the Asker's raw locked question (NEVER suggestedUpgrade / correctedText)
+  const activeQuestionSource: QuestionSourceKind =
+    !isSolo && serverMatchState?.questionSource === 'backup'
+      ? 'backup'
+      : roundQuestionSource;
+  const activeQuestionQuality: QuestionQualityTag =
+    !isSolo && serverMatchState?.questionQuality
+      ? serverMatchState.questionQuality
+      : roundQuestionQuality;
+
+  // Strict v2.4/v2.8 privacy: expose ONLY the safe raw locked question (or backup Topic Question if replaced)
   const questionForAnswerer = useMemo(() => {
     if (!isSolo && serverMatchState?.lockedQuestion) return serverMatchState.lockedQuestion;
+    if (roundQuestionSource === 'backup' && roundBackupQuestion) return roundBackupQuestion;
     return askerOriginalText || questionText;
-  }, [isSolo, serverMatchState?.lockedQuestion, askerOriginalText, questionText]);
+  }, [
+    isSolo,
+    serverMatchState?.lockedQuestion,
+    roundQuestionSource,
+    roundBackupQuestion,
+    askerOriginalText,
+    questionText,
+  ]);
 
-  // Pre-fetch Clear Voice MP3 ObjectURL silently before Listen tap (zero await delay on iOS WKWebView)
+  // Pre-fetch Clear Voice MP3 ObjectURL strictly AFTER valid/backup resolution (never poison aura-2-en!)
   useEffect(() => {
+    const hasResolvedQuestion =
+      phase === 'ANSWERER_WRITE' ||
+      phase === 'ANSWERER_SPEAK' ||
+      (phase === 'ASKER_VERDICT' && Boolean(askerAudit || serverMatchState?.lockedQuestion));
+    const safeText = questionForAnswerer ? questionForAnswerer.trim() : '';
     const shouldPreload =
-      (phase === 'ANSWERER_WRITE' || phase === 'ANSWERER_SPEAK' || phase === 'ASKER_VERDICT') &&
-      Boolean(questionForAnswerer && questionForAnswerer.trim().length >= 3);
+      hasResolvedQuestion && safeText.length >= 3 && !containsUnsafeText(safeText);
     if (!shouldPreload) {
       if (questionAudioUrlRef.current) {
         URL.revokeObjectURL(questionAudioUrlRef.current);
@@ -372,7 +406,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       return;
     }
     const ctrl = new AbortController();
-    fetchQuestionTtsBlobUrl(questionForAnswerer, ctrl.signal).then((url) => {
+    fetchQuestionTtsBlobUrl(safeText, {
+      roomCode: sdk.room.roomCode,
+      round,
+      auditPass: sdk.room.config?.auditPass,
+      signal: ctrl.signal,
+    }).then((url) => {
       if (ctrl.signal.aborted) {
         if (url) URL.revokeObjectURL(url);
         return;
@@ -386,7 +425,15 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     return () => {
       ctrl.abort();
     };
-  }, [phase, questionForAnswerer]);
+  }, [
+    phase,
+    questionForAnswerer,
+    askerAudit,
+    serverMatchState?.lockedQuestion,
+    sdk.room.roomCode,
+    sdk.room.config?.auditPass,
+    round,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -400,9 +447,33 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const recordRoundSnapshot = useCallback(
     (finalAnswerAudit: AnswerAuditResult | null, ansText: string) => {
       const aAudit = askerAuditRef.current;
-      // Strictly raw locked question (never leak private suggestedUpgrade / correctedText)
+      const qSource: QuestionSourceKind =
+        !isSolo && serverMatchState?.questionSource === 'backup'
+          ? 'backup'
+          : roundQuestionSourceRef.current;
+      const safeBackupQ = roundBackupQuestionRef.current || serverMatchState?.lockedQuestion || '';
       const rawQuestionText =
-        askerOriginalTextRef.current || serverMatchState?.lockedQuestion || questionTextRef.current;
+        qSource === 'backup' && safeBackupQ
+          ? safeBackupQ
+          : askerOriginalTextRef.current || serverMatchState?.lockedQuestion || questionTextRef.current;
+      const askerUnsafe = Boolean(aAudit?.unsafe);
+      const answererUnsafe = Boolean(finalAnswerAudit?.unsafe);
+      const askerNonSpeech = aAudit?.cappedReason === 'non_speech';
+      const answererNonSpeech = finalAnswerAudit?.cappedReason === 'non_speech';
+      const askerTimedOut = !aAudit || Boolean(serverMatchState?.askerTurn?.timedOut);
+      const answererTimedOut = !finalAnswerAudit || Boolean(serverMatchState?.answererTurn?.timedOut);
+      const askerLowTask = aAudit?.topic?.score !== undefined && aAudit.topic.score < 30;
+      const ansLowTask =
+        finalAnswerAudit?.qaMatchScore !== undefined && finalAnswerAudit.qaMatchScore < 30;
+      const voidForIrt = Boolean(
+        askerTimedOut ||
+          answererTimedOut ||
+          askerNonSpeech ||
+          answererNonSpeech ||
+          askerUnsafe ||
+          answererUnsafe ||
+          (askerLowTask && ansLowTask)
+      );
       const snap: VoxRoundScore = {
         round,
         topicId: topic.id,
@@ -436,15 +507,39 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           aAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
           finalAnswerAudit?.challengeOutcome?.coinMultiplier ?? 1.0
         ),
+        askerChallengeMult: aAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
+        answererChallengeMult: finalAnswerAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
+        askerTimedOut,
+        answererTimedOut,
+        askerSpeechMode: aAudit?.speechMode,
+        answererSpeechMode: finalAnswerAudit?.speechMode,
+        askerNonSpeech,
+        answererNonSpeech,
+        askerUnsafe,
+        answererUnsafe,
+        questionSource: qSource,
+        voidForIrt,
         questionText: rawQuestionText,
-        answerText: ansText,
+        answerText: answererUnsafe ? '' : ansText,
       };
       setRoundScores((prev) => {
         const filtered = prev.filter((r) => r.round !== round);
         return [...filtered, snap].sort((a, b) => a.round - b.round);
       });
     },
-    [round, topic.id, topic.title, activeAskerId, activeAnswererId, activeChallenge, serverMatchState?.lockedQuestion]
+    [
+      round,
+      topic.id,
+      topic.title,
+      activeAskerId,
+      activeAnswererId,
+      activeChallenge,
+      isSolo,
+      serverMatchState?.lockedQuestion,
+      serverMatchState?.questionSource,
+      serverMatchState?.askerTurn?.timedOut,
+      serverMatchState?.answererTurn?.timedOut,
+    ]
   );
 
   const handleIncomingPacket = useCallback(
@@ -459,9 +554,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         if (packet.round !== roundRef.current) {
           setRound(packet.round);
           setQuestionText(packet.questionText || '');
-          setAnswerText(packet.answerText || '');
+          setAnswerText('');
           setAskerAudit(null);
           setAnswerAudit(null);
+          setRoundQuestionSource('player');
+          setRoundQuestionQuality('valid');
+          setRoundBackupQuestion('');
           setIsLocked(false);
           setIsRecording(false);
           remoteLevelRef.current = 0;
@@ -624,12 +722,32 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         setAnswerText('');
         setAskerAudit(null);
         setAnswerAudit(null);
+        setRoundQuestionSource(ms.questionSource === 'backup' ? 'backup' : 'player');
+        setRoundQuestionQuality(
+          ms.questionQuality === 'backup' || ms.questionQuality === 'weak'
+            ? ms.questionQuality
+            : 'valid'
+        );
+        setRoundBackupQuestion(ms.questionSource === 'backup' ? ms.lockedQuestion || '' : '');
         setIsLocked(false);
         setIsRecording(false);
         remoteLevelRef.current = 0;
         setRecordElapsedSec(0);
         setSilenceAlert(false);
         setMicError(null);
+      } else {
+        if (ms.questionSource === 'backup') {
+          setRoundQuestionSource('backup');
+          roundQuestionSourceRef.current = 'backup';
+          if (ms.lockedQuestion) {
+            setRoundBackupQuestion(ms.lockedQuestion);
+            roundBackupQuestionRef.current = ms.lockedQuestion;
+          }
+        }
+        if (ms.questionQuality) {
+          setRoundQuestionQuality(ms.questionQuality);
+          roundQuestionQualityRef.current = ms.questionQuality;
+        }
       }
 
       if (ms.topicId) {
@@ -654,6 +772,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         askerOriginalTextRef.current = '';
         setAskerOriginalText('');
         setQuestionText('');
+        setRoundQuestionSource('player');
+        roundQuestionSourceRef.current = 'player';
+        setRoundQuestionQuality('valid');
+        roundQuestionQualityRef.current = 'valid';
+        setRoundBackupQuestion('');
+        roundBackupQuestionRef.current = '';
       }
 
       if (Array.isArray(ms.roundHistory) && ms.roundHistory.length > 0) {
@@ -940,8 +1064,38 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         pendingAuditRef.current = null;
         clearDraft(round, 'asker');
         const turnSkills = extractTurnSkillSignals(res);
+        const origWritten = (askerOriginalTextRef.current || questionTextRef.current).trim().replace(/\s+/g, ' ');
+        const isUnsafe = Boolean(res.rawAskerAudit.unsafe || containsUnsafeText(origWritten));
+        const isNonSpeech =
+          res.rawAskerAudit.cappedReason === 'non_speech' ||
+          (res.rawAskerAudit.speechMode !== 'text_only' &&
+            isNonSpeechTranscript(res.rawAskerAudit.transcriptUsed));
+        const shouldReplace = Boolean(
+          isUnsafe ||
+            res.rawAskerAudit.topic.score < 30 ||
+            !res.rawAskerAudit.gate.passed ||
+            isNonSpeech
+        );
+        const qSource: QuestionSourceKind = shouldReplace ? 'backup' : 'player';
+        const qQuality: QuestionQualityTag = shouldReplace
+          ? 'backup'
+          : res.rawAskerAudit.topic.score < 40
+          ? 'weak'
+          : 'valid';
+        const lockedQ = shouldReplace
+          ? getCanonicalBackupQuestion(topic, matchConfig.ladderMode || 'standard')
+          : origWritten;
+        setRoundQuestionSource(qSource);
+        roundQuestionSourceRef.current = qSource;
+        setRoundQuestionQuality(qQuality);
+        roundQuestionQualityRef.current = qQuality;
+        setRoundBackupQuestion(shouldReplace ? lockedQ : '');
+        roundBackupQuestionRef.current = shouldReplace ? lockedQ : '';
+
         const verdict: AskerAuditResult = {
           ...res.rawAskerAudit,
+          unsafe: isUnsafe || undefined,
+          questionReplaced: shouldReplace || undefined,
           engine: res.engine,
           coherenceProbability: res.coherenceProbability,
           turnSkills,
@@ -954,9 +1108,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         setPhaseEndsAt(holdEndsAt);
         setPhase('ASKER_VERDICT');
         if (!isSolo) {
-          // Strict v2.4 privacy: share ONLY raw locked question (NEVER suggestedUpgrade / correctedText)
-          const origWritten = (askerOriginalTextRef.current || questionTextRef.current).trim().replace(/\s+/g, ' ');
-          const lockedQ = origWritten;
+          // Strict v2.4/v2.8 privacy: share ONLY safe raw locked question or neutral Topic Question backup
           sendPacket({
             t: 'vox_verdict',
             round,
@@ -971,6 +1123,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
               expectedSeq: localSeqRef.current,
               role: 'asker',
               lockedQuestion: lockedQ,
+              questionSource: qSource,
+              questionQuality: qQuality,
               turn: {
                 role: 'asker',
                 overallScore: verdict.overallScore,
@@ -982,7 +1136,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
                 qualityLevel: verdict.qualityLevel || 2,
                 transcript: verdict.transcriptUsed || '',
                 suggestedUpgrade: verdict.writing.suggestedUpgrade || '',
-                writtenText: origWritten,
+                writtenText: isUnsafe ? '' : origWritten,
                 note: verdict.tip || '',
                 audit: verdict as unknown as Record<string, unknown>,
               },
@@ -1012,7 +1166,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         auditInFlightRef.current = false;
       }
     },
-    [topic, activeChallenge, writeTotalSec, isSolo, sendPacket, round, sdk.audio, sdk.room.roomCode, activeAskerId, activeAnswererId, applyServerMatchState, clearDraft]
+    [topic, matchConfig.ladderMode, activeChallenge, writeTotalSec, isSolo, sendPacket, round, sdk.audio, sdk.room.roomCode, sdk.room.config?.auditPass, activeAskerId, activeAnswererId, applyServerMatchState, clearDraft]
   );
 
   const runAnswererAudit = useCallback(
@@ -1045,6 +1199,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           challenge: activeChallenge,
           taskSpec: activeTaskSpecRef.current,
           questionContext: questionForAnswerer,
+          questionQuality: activeQuestionQuality,
           writtenText: answerTextRef.current,
           spokenText: finalTranscript,
           audioBlob,
@@ -1105,7 +1260,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
                 qualityLevel: verdict.qualityLevel || 2,
                 transcript: verdict.transcriptUsed || '',
                 suggestedUpgrade: verdict.writing.suggestedUpgrade || '',
-                writtenText: answerTextRef.current,
+                writtenText: verdict.unsafe ? '' : answerTextRef.current,
                 note: verdict.tip || '',
                 audit: verdict as unknown as Record<string, unknown>,
               },
@@ -1137,7 +1292,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         auditInFlightRef.current = false;
       }
     },
-    [topic, activeChallenge, questionForAnswerer, writeTotalSec, isSolo, sendPacket, round, recordRoundSnapshot, sdk.audio, sdk.room.roomCode, activeAskerId, activeAnswererId, applyServerMatchState, clearDraft]
+    [topic, matchConfig.ladderMode, activeChallenge, questionForAnswerer, activeQuestionQuality, writeTotalSec, isSolo, sendPacket, round, recordRoundSnapshot, sdk.audio, sdk.room.roomCode, sdk.room.config?.auditPass, activeAskerId, activeAnswererId, applyServerMatchState, clearDraft]
   );
 
   const flashPasteWarning = useCallback((msg: string) => {
@@ -1425,9 +1580,35 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     }
     const aAudit = askerAuditRef.current;
     const ansAudit = answerAuditRef.current;
-    const rawQ = (askerOriginalTextRef.current || serverMatchState?.lockedQuestion || questionTextRef.current)
+    const qSource: QuestionSourceKind =
+      !isSolo && serverMatchState?.questionSource === 'backup'
+        ? 'backup'
+        : roundQuestionSourceRef.current;
+    const safeBackupQ = roundBackupQuestionRef.current || serverMatchState?.lockedQuestion || '';
+    const rawQ = (
+      qSource === 'backup' && safeBackupQ
+        ? safeBackupQ
+        : askerOriginalTextRef.current || serverMatchState?.lockedQuestion || questionTextRef.current
+    )
       .trim()
       .replace(/\s+/g, ' ');
+    const askerUnsafe = Boolean(aAudit?.unsafe);
+    const answererUnsafe = Boolean(ansAudit?.unsafe);
+    const askerNonSpeech = aAudit?.cappedReason === 'non_speech';
+    const answererNonSpeech = ansAudit?.cappedReason === 'non_speech';
+    const askerTimedOut = !aAudit;
+    const answererTimedOut = !ansAudit;
+    const askerLowTask = aAudit?.topic?.score !== undefined && aAudit.topic.score < 30;
+    const ansLowTask = ansAudit?.qaMatchScore !== undefined && ansAudit.qaMatchScore < 30;
+    const voidForIrt = Boolean(
+      askerTimedOut ||
+        answererTimedOut ||
+        askerNonSpeech ||
+        answererNonSpeech ||
+        askerUnsafe ||
+        answererUnsafe ||
+        (askerLowTask && ansLowTask)
+    );
     if (activeChallenge?.id) pushRecentId('challenges', activeChallenge.id);
     pushRecentId('topics', topic.id);
     const snap: VoxRoundScore = {
@@ -1461,8 +1642,20 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         aAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
         ansAudit?.challengeOutcome?.coinMultiplier ?? 1.0
       ),
+      askerChallengeMult: aAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
+      answererChallengeMult: ansAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
+      askerTimedOut,
+      answererTimedOut,
+      askerSpeechMode: aAudit?.speechMode,
+      answererSpeechMode: ansAudit?.speechMode,
+      askerNonSpeech,
+      answererNonSpeech,
+      askerUnsafe,
+      answererUnsafe,
+      questionSource: qSource,
+      voidForIrt,
       questionText: rawQ,
-      answerText: answerTextRef.current,
+      answerText: answererUnsafe ? '' : answerTextRef.current,
     };
     setRoundScores((prev) => {
       const filtered = prev.filter((r) => r.round !== round);
@@ -2181,6 +2374,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             challenge={activeChallenge}
             questionToAnswer={questionForAnswerer}
             questionAudioUrl={questionAudioUrl}
+            questionIsTopicBackup={activeQuestionSource === 'backup'}
             askerLabel={isSolo ? 'Your Question' : askerParticipant?.displayName || 'Friend'}
             askerUserId={askerParticipant?.userId || sdk.currentUser.telegramId}
             askerAvatarUrl={askerParticipant?.avatarUrl}

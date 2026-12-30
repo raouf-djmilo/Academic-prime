@@ -5,6 +5,7 @@
 // - Stem-collision repair between tabooWords and powerWord/helperWords
 // - 0ms deterministic academic fallback on timeout (4.5s) or 5xx/parse errors
 import { DEFAULT_GEMINI_MODEL, sanitizePromptField } from './gemini';
+import { UNSAFE_TERMS_RE } from './safety';
 
 export type LadderMode = 'relaxed' | 'standard' | 'pro';
 export type CognitiveTask = 'preference' | 'habit' | 'compare' | 'reason' | 'tradeoff' | 'policy';
@@ -65,9 +66,6 @@ const STOP_WORDS = new Set([
   'there', 'they', 'some', 'more', 'most', 'very', 'just', 'like', 'also', 'does', 'versus',
   'between', 'around', 'under', 'after', 'before', 'make', 'makes', 'people', 'really', 'only',
 ]);
-
-const UNSAFE_TERMS_RE =
-  /\b(porn|porno|nude|nudes|sex|explicit|rape|suicide|selfharm|self-harm|murder|bomb|terrorist|kill\s+myself|hate\s+speech|slur)\b/i;
 
 const FALLBACK_WORD_POOL: Record<LadderMode, string[]> = {
   relaxed: [
@@ -285,7 +283,7 @@ export function buildDeterministicCustomPack(params: {
   }> = [
     {
       title: `${label} Basics`,
-      angle: clampAngle(`Your personal view on ${shortPhrase}.`, 'Share your personal view.'),
+      angle: clampAngle(`Core view on ${clampTitle(sanitized.text, shortPhrase)}.`, 'Share your personal view.'),
       starter: 'How does this show up in your daily life?',
       powerIdx: 0,
       h1Idx: 1,
@@ -294,7 +292,7 @@ export function buildDeterministicCustomPack(params: {
     },
     {
       title: `Why ${label}`,
-      angle: clampAngle(`Main reasons behind ${shortPhrase}.`, 'Explore key causes and motives.'),
+      angle: clampAngle(`Main reasons behind ${clampTitle(sanitized.text, shortPhrase)}.`, 'Explore key causes and motives.'),
       starter: 'Why do you think people choose this?',
       powerIdx: 3,
       h1Idx: 4,

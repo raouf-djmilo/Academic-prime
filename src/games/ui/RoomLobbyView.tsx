@@ -112,18 +112,21 @@ interface RoomLobbyViewProps {
   onKickPlayer?: (userId: string, displayName: string) => void;
   onAddFriend?: (userId: string) => void;
   onAcceptIncomingFriend?: (userId: string) => void;
-  onUpdateConfig?: (patch: {
-    roomTier?: RoomTier;
-    totalRounds?: VoxTotalRounds | EchoTotalRounds;
-    roleMode?: VoxRoleMode;
-    paceMode?: VoxPaceMode;
-    ladderMode?: VoxLadderMode;
-    topicCategory?: VoxTopicCategory;
-    customIdea?: string;
-    difficulty?: EchoDifficulty;
-    displayMode?: EchoDisplayMode;
-    accentFilter?: 'mixed' | 'US' | 'UK';
-  }) => void;
+  onUpdateConfig?: (
+    patch: {
+      roomTier?: RoomTier;
+      totalRounds?: VoxTotalRounds | EchoTotalRounds;
+      roleMode?: VoxRoleMode;
+      paceMode?: VoxPaceMode;
+      ladderMode?: VoxLadderMode;
+      topicCategory?: VoxTopicCategory;
+      customIdea?: string;
+      difficulty?: EchoDifficulty;
+      displayMode?: EchoDisplayMode;
+      accentFilter?: 'mixed' | 'US' | 'UK';
+    },
+    opts?: { silent?: boolean; flush?: boolean }
+  ) => void | Promise<boolean | void>;
   onInvite: () => void;
   onToggleReady: (nextReady: boolean) => void;
   onStart: (soloMode?: boolean) => void;
@@ -249,7 +252,66 @@ export function RoomLobbyView({
       : matchConfig.ladderMode === 'relaxed'
         ? 'Relaxed'
         : 'Standard';
-  const customIdeaText = String(matchConfig.customIdea || '');
+  const normalizeIdeaForServer = (raw: string) =>
+    String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 96);
+
+  const serverCustomIdea = String(room.config?.customIdea ?? '');
+  const [ideaDraft, setIdeaDraft] = useState<string>(() => serverCustomIdea);
+  const ideaDraftRef = useRef<string>(serverCustomIdea);
+  const isIdeaFocusedRef = useRef<boolean>(false);
+  const ideaDirtyRef = useRef<boolean>(false);
+  const lastSentIdeaNormRef = useRef<string>(normalizeIdeaForServer(serverCustomIdea));
+  const ideaDebounceTimerRef = useRef<number | null>(null);
+  const ideaInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setIdeaDraft(serverCustomIdea);
+    ideaDraftRef.current = serverCustomIdea;
+    ideaDirtyRef.current = false;
+    lastSentIdeaNormRef.current = normalizeIdeaForServer(serverCustomIdea);
+  }, [room.roomCode]);
+
+  // Never let background polling or server echoes overwrite local draft while typing/dirty
+  useEffect(() => {
+    if (isIdeaFocusedRef.current || ideaDirtyRef.current) return;
+    setIdeaDraft(serverCustomIdea);
+    ideaDraftRef.current = serverCustomIdea;
+    lastSentIdeaNormRef.current = normalizeIdeaForServer(serverCustomIdea);
+  }, [serverCustomIdea]);
+
+  useEffect(() => {
+    return () => {
+      if (ideaDebounceTimerRef.current !== null) {
+        window.clearTimeout(ideaDebounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const commitIdeaDraft = async (rawText: string, flush = false) => {
+    if (ideaDebounceTimerRef.current !== null) {
+      window.clearTimeout(ideaDebounceTimerRef.current);
+      ideaDebounceTimerRef.current = null;
+    }
+    const nextNorm = normalizeIdeaForServer(rawText);
+    ideaDirtyRef.current = false;
+    if (nextNorm === lastSentIdeaNormRef.current) {
+      if (flush) {
+        await onUpdateConfig?.({}, { silent: true, flush: true });
+      }
+      return;
+    }
+    lastSentIdeaNormRef.current = nextNorm;
+    await onUpdateConfig?.({ customIdea: nextNorm }, { silent: true, flush });
+  };
+
+  const handleStartMatchClick = async (soloMode?: boolean) => {
+    if (isVoxDuel && isHost && isGoldRoom) {
+      await commitIdeaDraft(ideaDraftRef.current, true);
+    }
+    onStart(soloMode);
+  };
+
+  const customIdeaText = isHost && isVoxDuel && isGoldRoom ? ideaDraft : String(matchConfig.customIdea || '');
   const customIdeaWordCount = countCustomIdeaWords(customIdeaText);
   const isCustomIdeaActive = customIdeaWordCount >= 3;
   const [ideaDropdownOpen, setIdeaDropdownOpen] = useState(false);
@@ -262,8 +324,8 @@ export function RoomLobbyView({
     }
   }, [ideaDropdownOpen]);
   const filteredIdeaHistory = useMemo(
-    () => filterCustomIdeaHistory(ideaHistory, customIdeaText, 5),
-    [ideaHistory, customIdeaText]
+    () => filterCustomIdeaHistory(ideaHistory, ideaDraft, 5),
+    [ideaHistory, ideaDraft]
   );
 
   const isMicOff = snapshot.mode === 'muted';
@@ -1240,11 +1302,16 @@ export function RoomLobbyView({
                             >
                               <button
                                 type="button"
-                                onMouseDown={(e) => {
+                                onPointerDown={(e) => {
                                   e.preventDefault();
-                                  onUpdateConfig?.({ customIdea: item.text });
+                                  setIdeaDraft(item.text);
+                                  ideaDraftRef.current = item.text;
+                                  ideaDirtyRef.current = false;
                                   setIdeaDropdownOpen(false);
+                                  commitIdeaDraft(item.text, true);
+                                  ideaInputRef.current?.blur();
                                 }}
+                                onMouseDown={(e) => e.preventDefault()}
                                 className="flex-1 min-w-0 text-left flex items-center justify-between gap-2"
                               >
                                 <span className="text-[11.5px] font-medium text-[#0F172A] truncate">
@@ -1257,10 +1324,11 @@ export function RoomLobbyView({
                               <button
                                 type="button"
                                 aria-label={`Remove ${item.text}`}
-                                onMouseDown={(e) => {
+                                onPointerDown={(e) => {
                                   e.preventDefault();
                                   setIdeaHistory(removeCustomIdeaHistoryItem(item.norm));
                                 }}
+                                onMouseDown={(e) => e.preventDefault()}
                                 className="w-5 h-5 rounded-full text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0"
                               >
                                 <X className="w-3 h-3" strokeWidth={2.2} />
@@ -1271,38 +1339,79 @@ export function RoomLobbyView({
                       </div>
                     )}
                     <input
+                      ref={ideaInputRef}
                       type="text"
                       maxLength={96}
-                      value={customIdeaText}
-                      onFocus={() => setIdeaDropdownOpen(true)}
-                      onBlur={() => setIdeaDropdownOpen(false)}
+                      enterKeyHint="done"
+                      value={ideaDraft}
+                      onFocus={() => {
+                        isIdeaFocusedRef.current = true;
+                        setIdeaDropdownOpen(true);
+                      }}
+                      onBlur={() => {
+                        isIdeaFocusedRef.current = false;
+                        setIdeaDropdownOpen(false);
+                        commitIdeaDraft(ideaDraftRef.current);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitIdeaDraft(ideaDraftRef.current, true);
+                          e.currentTarget.blur();
+                        }
+                      }}
                       onChange={(e) => {
-                        onUpdateConfig?.({ customIdea: e.target.value });
+                        const next = e.target.value;
+                        setIdeaDraft(next);
+                        ideaDraftRef.current = next;
+                        ideaDirtyRef.current = true;
                         if (!ideaDropdownOpen) setIdeaDropdownOpen(true);
+                        if (ideaDebounceTimerRef.current !== null) {
+                          window.clearTimeout(ideaDebounceTimerRef.current);
+                        }
+                        ideaDebounceTimerRef.current = window.setTimeout(() => {
+                          ideaDebounceTimerRef.current = null;
+                          commitIdeaDraft(ideaDraftRef.current);
+                        }, 1300);
                       }}
                       placeholder="Optional custom debate idea (3-12 words)..."
-                      className={`w-full h-9 rounded-2xl border border-slate-200 focus:border-[#0F8B7D] focus:outline-none bg-slate-50 pl-3 ${
-                        customIdeaText ? 'pr-8' : 'pr-3'
-                      } text-[12px] font-medium text-[#0F172A] placeholder:text-slate-400`}
+                      className={`w-full h-10 rounded-2xl border border-slate-200 focus:border-[#0F8B7D] focus:outline-none bg-slate-50 pl-3 ${
+                        ideaDraft ? 'pr-9' : 'pr-3'
+                      } text-[16px] font-medium text-[#0F172A] placeholder:text-[13px] placeholder:text-slate-400`}
                     />
-                    {customIdeaText && (
+                    {ideaDraft && (
                       <button
                         type="button"
                         aria-label="Clear custom debate idea"
-                        onMouseDown={(e) => {
+                        onPointerDown={(e) => {
                           e.preventDefault();
-                          onUpdateConfig?.({ customIdea: '' });
+                          setIdeaDraft('');
+                          ideaDraftRef.current = '';
+                          ideaDirtyRef.current = false;
+                          commitIdeaDraft('', true);
                         }}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-600 flex items-center justify-center"
+                        onMouseDown={(e) => e.preventDefault()}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-600 flex items-center justify-center"
                       >
                         <X className="w-3 h-3" strokeWidth={2.4} />
                       </button>
                     )}
                   </div>
-                  {isCustomIdeaActive && (
-                    <p className="text-[10.5px] font-semibold text-[#0284C7] px-1 num-tabular">
-                      {matchConfig.totalRounds} unique {matchConfig.totalRounds === 1 ? 'angle' : 'angles'} · {lobbyLadderTag}
-                    </p>
+                  {(isCustomIdeaActive || customIdeaWordCount > 0) && (
+                    <div className="flex items-center justify-between gap-2 px-1 text-[10.5px] font-semibold num-tabular">
+                      <span className={isCustomIdeaActive ? 'text-[#0284C7]' : 'text-slate-400'}>
+                        {isCustomIdeaActive
+                          ? `${matchConfig.totalRounds} unique ${matchConfig.totalRounds === 1 ? 'angle' : 'angles'} · ${lobbyLadderTag}`
+                          : 'Add at least 3 words to activate custom debate'}
+                      </span>
+                      <span
+                        className={
+                          customIdeaWordCount > 12 ? 'text-[#DC2626] shrink-0' : 'text-slate-400 shrink-0'
+                        }
+                      >
+                        {customIdeaWordCount}/12 words
+                      </span>
+                    </div>
                   )}
                 </div>
               ) : (
@@ -1455,7 +1564,7 @@ export function RoomLobbyView({
               <button
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
-                onClick={() => onStart(false)}
+                onClick={() => handleStartMatchClick(false)}
                 className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${isGuestReady
                     ? 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white active:scale-[0.98]'
                     : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
@@ -1500,7 +1609,7 @@ export function RoomLobbyView({
                 <button
                   type="button"
                   disabled={busyLobbyAction}
-                  onClick={() => onStart(true)}
+                  onClick={() => handleStartMatchClick(true)}
                   className="w-full h-12 rounded-2xl bg-[#0F8B7D] hover:bg-[#0D7A6D] border border-[#0F8B7D] text-white text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
                 >
                   <Play className="w-4 h-4" strokeWidth={1.75} />
@@ -1532,7 +1641,7 @@ export function RoomLobbyView({
               <button
                 type="button"
                 disabled={!isGuestReady || busyLobbyAction}
-                onClick={() => onStart(false)}
+                onClick={() => handleStartMatchClick(false)}
                 className={`w-full h-12 rounded-2xl border text-[13.5px] font-bold uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-transform ${isGuestReady
                     ? 'bg-[#0F8B7D] hover:bg-[#0D7A6D] border-[#0F8B7D] text-white active:scale-[0.98]'
                     : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'

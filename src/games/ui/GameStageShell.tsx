@@ -131,6 +131,8 @@ export function GameStageShell({
   const lastSeenConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
   const lastConfirmedRoomConfigRef = useRef<Record<string, unknown>>({ ...(initialRoom.config || {}) });
   const configDebounceRef = useRef<number | null>(null);
+  const configInFlightRef = useRef<Promise<boolean> | null>(null);
+  const pendingConfigSilentRef = useRef<boolean>(false);
   const pendingConfigPatchRef = useRef<{
     roomTier?: RoomTier;
     totalRounds?: VoxTotalRounds | number;
@@ -334,13 +336,13 @@ export function GameStageShell({
               window.clearTimeout(noticeClearTimerRef.current);
             }
             noticeClearTimerRef.current = window.setTimeout(() => setConfigNotice(null), 5000);
-          } else if (isHostUser && configDebounceRef.current === null) {
+          } else if (isHostUser && configDebounceRef.current === null && configInFlightRef.current === null) {
             lastConfirmedRoomConfigRef.current = { ...nextCfg };
             lastConfigVersionRef.current = nextVer;
             lastSeenConfigRef.current = { ...nextCfg };
           }
-          // Avoid overwriting host optimistic state while a 220ms debounced write is pending
-          if (isHostUser && configDebounceRef.current !== null) {
+          // Avoid overwriting host optimistic state while a debounced or in-flight write is pending
+          if (isHostUser && (configDebounceRef.current !== null || configInFlightRef.current !== null)) {
             return;
           }
           setRoom(res.room);
@@ -720,50 +722,96 @@ export function GameStageShell({
                     setBusyLobbyAction(false);
                   }
                 }}
-                onUpdateConfig={(patch) => {
-                  haptics.tap('light');
-                  // Optimistic immediate UI update for rapid Host taps (2 -> 4 -> 6)
-                  pendingConfigPatchRef.current = {
-                    ...pendingConfigPatchRef.current,
-                    ...patch,
-                  };
-                  setRoom((prev) => ({
-                    ...prev,
-                    config: {
-                      ...(prev.config || {}),
-                      ...patch,
-                    },
-                  }));
-                  if (configDebounceRef.current !== null) {
-                    window.clearTimeout(configDebounceRef.current);
+                onUpdateConfig={async (patch, opts) => {
+                  const silent = Boolean(opts?.silent);
+                  const flush = Boolean(opts?.flush);
+                  const normIdea = (v: unknown) =>
+                    String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, 96);
+
+                  const patchKeys = Object.keys(patch);
+                  if (patchKeys.length > 0) {
+                    const prevNormIdea = normIdea(lastConfirmedRoomConfigRef.current.customIdea);
+                    const nextNormIdea =
+                      patch.customIdea !== undefined ? normIdea(patch.customIdea) : prevNormIdea;
+                    // Guard against redundant customIdea saves that bump configVersion or unready Guest
+                    if (
+                      patchKeys.length === 1 &&
+                      patchKeys[0] === 'customIdea' &&
+                      nextNormIdea === prevNormIdea &&
+                      Object.keys(pendingConfigPatchRef.current).length === 0
+                    ) {
+                      if (flush && configInFlightRef.current) {
+                        await configInFlightRef.current;
+                      }
+                      return true;
+                    }
+                    if (!silent) haptics.tap('light');
+                    pendingConfigPatchRef.current = {
+                      ...pendingConfigPatchRef.current,
+                      ...(patch.customIdea !== undefined ? { customIdea: nextNormIdea } : patch),
+                    };
+                    if (patch.customIdea !== undefined && Object.keys(patch).length > 1) {
+                      pendingConfigPatchRef.current = {
+                        ...pendingConfigPatchRef.current,
+                        ...patch,
+                        customIdea: nextNormIdea,
+                      };
+                    }
+                    setRoom((prev) => ({
+                      ...prev,
+                      config: {
+                        ...(prev.config || {}),
+                        ...patch,
+                        ...(patch.customIdea !== undefined ? { customIdea: nextNormIdea } : {}),
+                      },
+                    }));
+                    pendingConfigSilentRef.current =
+                      pendingConfigSilentRef.current ? silent : silent && Object.keys(pendingConfigPatchRef.current).every((k) => k === 'customIdea');
                   }
-                  configDebounceRef.current = window.setTimeout(async () => {
+
+                  const executePatchNow = async (): Promise<boolean> => {
+                    if (configInFlightRef.current) {
+                      await configInFlightRef.current;
+                    }
                     const mergedPatch = { ...pendingConfigPatchRef.current };
                     pendingConfigPatchRef.current = {};
-                    configDebounceRef.current = null;
-                    setBusyLobbyAction(true);
-                    try {
-                      const res = await updateRoomConfig({
-                        roomCode: room.roomCode,
-                        currentUserId: currentUser.telegramId,
-                        ...mergedPatch,
-                      });
-                      if (res.wallet) onWalletPatched?.(res.wallet);
-                      if (res.ok && res.room) {
-                        const confirmedCfg = { ...(res.room.config || {}) };
-                        lastConfigVersionRef.current = Math.max(
-                          1,
-                          Number(confirmedCfg.configVersion || 1)
-                        );
-                        lastSeenConfigRef.current = confirmedCfg;
-                        lastConfirmedRoomConfigRef.current = confirmedCfg;
-                        setRoom(res.room);
-                        onRoomUpdatedRef.current(res.room);
-                        if (res.guestUnreadied) {
-                          flashHint('Settings updated — waiting for opponent to confirm Ready.');
+                    const runSilent = pendingConfigSilentRef.current;
+                    pendingConfigSilentRef.current = false;
+                    if (Object.keys(mergedPatch).length === 0) {
+                      return true;
+                    }
+                    const keys = Object.keys(mergedPatch);
+                    if (
+                      keys.length === 1 &&
+                      keys[0] === 'customIdea' &&
+                      normIdea(mergedPatch.customIdea) === normIdea(lastConfirmedRoomConfigRef.current.customIdea)
+                    ) {
+                      return true;
+                    }
+                    if (!runSilent) setBusyLobbyAction(true);
+                    const reqPromise = (async (): Promise<boolean> => {
+                      try {
+                        const res = await updateRoomConfig({
+                          roomCode: room.roomCode,
+                          currentUserId: currentUser.telegramId,
+                          ...mergedPatch,
+                        });
+                        if (res.wallet) onWalletPatched?.(res.wallet);
+                        if (res.ok && res.room) {
+                          const confirmedCfg = { ...(res.room.config || {}) };
+                          lastConfigVersionRef.current = Math.max(
+                            1,
+                            Number(confirmedCfg.configVersion || 1)
+                          );
+                          lastSeenConfigRef.current = confirmedCfg;
+                          lastConfirmedRoomConfigRef.current = confirmedCfg;
+                          setRoom(res.room);
+                          onRoomUpdatedRef.current(res.room);
+                          if (res.guestUnreadied) {
+                            flashHint('Settings updated — waiting for opponent to confirm Ready.');
+                          }
+                          return true;
                         }
-                      } else {
-                        // Roll back cleanly to last confirmed server config
                         const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
                         setRoom((prev) => ({ ...prev, config: rollbackCfg }));
                         if (
@@ -776,15 +824,36 @@ export function GameStageShell({
                         } else {
                           flashHint('Could not save match settings — reverted.');
                         }
+                        return false;
+                      } catch {
+                        const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
+                        setRoom((prev) => ({ ...prev, config: rollbackCfg }));
+                        flashHint('Network error — match settings reverted.');
+                        return false;
+                      } finally {
+                        configInFlightRef.current = null;
+                        if (!runSilent) setBusyLobbyAction(false);
                       }
-                    } catch {
-                      const rollbackCfg = { ...lastConfirmedRoomConfigRef.current };
-                      setRoom((prev) => ({ ...prev, config: rollbackCfg }));
-                      flashHint('Network error — match settings reverted.');
-                    } finally {
-                      setBusyLobbyAction(false);
-                    }
+                    })();
+                    configInFlightRef.current = reqPromise;
+                    return reqPromise;
+                  };
+
+                  if (configDebounceRef.current !== null) {
+                    window.clearTimeout(configDebounceRef.current);
+                    configDebounceRef.current = null;
+                  }
+                  if (flush) {
+                    return executePatchNow();
+                  }
+                  if (Object.keys(pendingConfigPatchRef.current).length === 0) {
+                    return true;
+                  }
+                  configDebounceRef.current = window.setTimeout(() => {
+                    configDebounceRef.current = null;
+                    executePatchNow();
                   }, 220);
+                  return true;
                 }}
                 onAddFriend={async (targetUserId) => {
                   haptics.tap('light');
@@ -856,6 +925,36 @@ export function GameStageShell({
                   setBusyLobbyAction(true);
                   haptics.tap('medium');
                   try {
+                    if (configInFlightRef.current) {
+                      await configInFlightRef.current;
+                    }
+                    if (configDebounceRef.current !== null || Object.keys(pendingConfigPatchRef.current).length > 0) {
+                      if (configDebounceRef.current !== null) {
+                        window.clearTimeout(configDebounceRef.current);
+                        configDebounceRef.current = null;
+                      }
+                      const flushedPatch = { ...pendingConfigPatchRef.current };
+                      pendingConfigPatchRef.current = {};
+                      if (Object.keys(flushedPatch).length > 0) {
+                        const cfgRes = await updateRoomConfig({
+                          roomCode: room.roomCode,
+                          currentUserId: currentUser.telegramId,
+                          ...flushedPatch,
+                        });
+                        if (cfgRes.wallet) onWalletPatched?.(cfgRes.wallet);
+                        if (!cfgRes.ok) {
+                          flashHint(cfgRes.error || 'Could not save match settings before starting.');
+                          return;
+                        }
+                        if (cfgRes.room) {
+                          const confirmedCfg = { ...(cfgRes.room.config || {}) };
+                          lastConfigVersionRef.current = Math.max(1, Number(confirmedCfg.configVersion || 1));
+                          lastSeenConfigRef.current = confirmedCfg;
+                          lastConfirmedRoomConfigRef.current = confirmedCfg;
+                          setRoom(cfgRes.room);
+                        }
+                      }
+                    }
                     const res = await startGameRoom({
                       roomCode: room.roomCode,
                       soloMode,

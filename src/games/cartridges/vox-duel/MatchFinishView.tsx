@@ -1,6 +1,6 @@
 // Luminous Slate Apple x Gemini Match Finish View (Revision 58)
 // - Full avatarDeco skin parity (w-16 h-16 safe zones) matching RoundIntroView, RoundClashView & VoiceGlassDock
-// - Clean Lucide icons + tactile 2.5D safe-area footer CTAs (Rematch & Back to Arena)
+// - Authentic 4-point GeminiStarIcon + tactile 2.5D safe-area footer CTAs (Rematch & Back to Arena)
 // - 3 flat white hairline sheets (#FFFFFF, 1px #E2E8F0, divide-x / divide-y — zero nested bordered boxes!)
 // - Decisive outcome header (Victory / Draw / {Name} Wins) + clean neutral opponent label
 // - Unambiguous 3-column stat strip + richer academic Round Breakdown (Accuracy, WPM, Asker/Answerer scores)
@@ -90,10 +90,10 @@ export function MatchFinishView({
   const headerTitle = isSolo
     ? 'Practice Complete'
     : isWin
-    ? 'Victory'
-    : isDraw
-    ? 'Draw'
-    : shortWinnerName;
+      ? 'Victory'
+      : isDraw
+        ? 'Draw'
+        : shortWinnerName;
 
   const profile: GameProfile | undefined = settlement?.gameProfile;
   const rankProgress = computeRankProgress(profile?.arcadeXp ?? 0);
@@ -133,11 +133,17 @@ export function MatchFinishView({
   );
   const anySkinned = Boolean(myDeco || oppDeco);
 
+  const ladderLabel =
+    config.ladderMode === 'pro'
+      ? 'Pro'
+      : config.ladderMode === 'relaxed'
+      ? 'Relaxed'
+      : 'Standard';
   const rulesLabel = isSolo
-    ? `${totalRoundsCount}R · Solo · ${config.paceMode === 'blitz' ? 'Blitz' : 'Classic'}`
+    ? `${totalRoundsCount}R · Solo · ${config.paceMode === 'blitz' ? 'Blitz' : 'Classic'} · ${ladderLabel}`
     : `${totalRoundsCount}R · ${config.roleMode === 'random' ? 'Random' : '1-by-1 Swap'} · ${
         config.paceMode === 'blitz' ? 'Blitz' : 'Classic'
-      }`;
+      } · ${ladderLabel}`;
 
   return (
     <div className="flex flex-col flex-1 gap-3 pt-1">
@@ -152,13 +158,12 @@ export function MatchFinishView({
           <div className="px-5 pt-5 pb-4 space-y-4">
             <div className="space-y-1.5">
               <div
-                className={`w-11 h-11 rounded-2xl mx-auto flex items-center justify-center ${
-                  isWin
-                    ? 'bg-[#ECFDF5] text-[#059669]'
-                    : isDraw
+                className={`w-11 h-11 rounded-2xl mx-auto flex items-center justify-center ${isWin
+                  ? 'bg-[#ECFDF5] text-[#059669]'
+                  : isDraw
                     ? 'bg-[#EFF6FF] text-[#4F46E5]'
                     : 'bg-[#F8FAFC] text-[#475569]'
-                }`}
+                  }`}
               >
                 {isWin ? (
                   <Crown className="w-5 h-5" strokeWidth={1.8} />
@@ -170,9 +175,8 @@ export function MatchFinishView({
                 {rulesLabel}
               </p>
               <h2
-                className={`text-[24px] font-semibold tracking-[-0.02em] leading-tight ${
-                  isWin ? 'text-[#059669]' : isDraw ? 'text-[#4F46E5]' : 'text-[#0F172A]'
-                }`}
+                className={`text-[24px] font-semibold tracking-[-0.02em] leading-tight ${isWin ? 'text-[#059669]' : isDraw ? 'text-[#4F46E5]' : 'text-[#0F172A]'
+                  }`}
               >
                 {headerTitle}
               </h2>
@@ -203,9 +207,8 @@ export function MatchFinishView({
               <div className="rounded-2xl bg-[#F8FAFC] px-3 py-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
                 <div className="flex flex-col items-center min-w-0">
                   <div
-                    className={`flex items-center justify-center overflow-visible ${
-                      anySkinned ? 'w-16 h-16' : 'w-14 h-14'
-                    }`}
+                    className={`flex items-center justify-center overflow-visible ${anySkinned ? 'w-16 h-16' : 'w-14 h-14'
+                      }`}
                   >
                     <PlayerAvatar
                       userId={myParticipant?.userId || currentUserId}
@@ -236,9 +239,8 @@ export function MatchFinishView({
 
                 <div className="flex flex-col items-center min-w-0">
                   <div
-                    className={`flex items-center justify-center overflow-visible ${
-                      anySkinned ? 'w-16 h-16' : 'w-14 h-14'
-                    }`}
+                    className={`flex items-center justify-center overflow-visible ${anySkinned ? 'w-16 h-16' : 'w-14 h-14'
+                      }`}
                   >
                     <PlayerAvatar
                       userId={opponent?.userId || 'opponent'}
@@ -447,11 +449,10 @@ export function MatchFinishView({
                       </p>
                       {rs.challengeId && (
                         <span
-                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none ${
-                            rsChCleared > 0
-                              ? 'bg-[#ECFDF5] text-[#047857]'
-                              : 'bg-[#FFFBEB] text-[#B45309]'
-                          }`}
+                          className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold leading-none ${rsChCleared > 0
+                            ? 'bg-[#ECFDF5] text-[#047857]'
+                            : 'bg-[#FFFBEB] text-[#B45309]'
+                            }`}
                         >
                           {rsChCleared > 0 ? `${rsChCleared} cleared` : 'Missed'}
                         </span>

@@ -10,7 +10,7 @@ import { ArrowRight, Award, Check, Crown, Mic, PenLine, Scale } from 'lucide-rea
 import { resolveEffectiveBundleAssets } from '../../core/cardThemes';
 import { PlayerAvatar } from '../../ui/PlayerAvatar';
 import { resolveRoundClashWinner } from './lockstepFsm';
-import type { GameParticipant } from '../../core/types';
+import type { GameParticipant, VoxLadderMode } from '../../core/types';
 import type { VoxRoundScore } from './types';
 
 // Round summary view uses Lucide icons only (zero AI/dev branding).
@@ -18,6 +18,7 @@ import type { VoxRoundScore } from './types';
 interface RoundClashViewProps {
   round: number;
   totalRounds: number;
+  ladderMode?: VoxLadderMode;
   topicTitle: string;
   roundScore: VoxRoundScore;
   asker: GameParticipant | null;
@@ -43,6 +44,7 @@ interface RoundClashViewProps {
 export function RoundClashView({
   round,
   totalRounds,
+  ladderMode,
   topicTitle,
   roundScore,
   asker,
@@ -132,6 +134,11 @@ export function RoundClashView({
               <span className="h-6 px-3 rounded-full bg-[#0F172A] text-white text-[10px] font-bold uppercase tracking-[0.06em] inline-flex items-center num-tabular">
                 Round {round} of {totalRounds} Complete
               </span>
+              {ladderMode && (
+                <span className="h-6 px-2.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[#475569] text-[10px] font-semibold inline-flex items-center">
+                  {ladderMode === 'pro' ? 'Pro' : ladderMode === 'relaxed' ? 'Relaxed' : 'Standard'}
+                </span>
+              )}
               {!isFinalRound && (
                 <span
                   className={`h-6 px-2.5 rounded-full text-[10.5px] font-bold inline-flex items-center gap-1 border num-tabular ${

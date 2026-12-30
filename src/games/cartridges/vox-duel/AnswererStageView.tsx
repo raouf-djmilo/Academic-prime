@@ -882,6 +882,7 @@ export function AnswererStageView({
             role="answerer"
             auditResult={auditResult}
             writtenText={answerText}
+            ladderMode={resolvedLadder}
             onContinue={onCompleteTurn}
             continueLabel={completeLabel}
             transitionCountdownSec={transitionCountdownSec}

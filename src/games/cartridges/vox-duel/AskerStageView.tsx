@@ -87,12 +87,6 @@ const STAGE_STEPS = [
   { key: 'results', label: '3 Results' },
 ] as const;
 
-const LADDER_LABELS: Record<LadderMode, string> = {
-  relaxed: 'Relaxed',
-  standard: 'Standard',
-  pro: 'Pro',
-};
-
 const SHORT_ASKER_DIRECTIVES: Record<string, string> = {
   open_wh: 'Start with What, Why, How, Where, or When',
   personal_angle: 'Ask directly using "you" or "your"',
@@ -498,28 +492,30 @@ export function AskerStageView({
         </div>
       )}
 
-      {/* Zone 1: Clean Topic Anchor (Domain · Ladder + Crisp Title + 1-Line Angle) */}
+      {/* Zone 1: Clean Topic Anchor (Domain only — Ladder hidden in active play, enlarged Topic title) */}
       {(phase === 'ASKER_WRITE' || phase === 'ASKER_SPEAK') && (
-        <section className="flex flex-col gap-0.5 px-0.5">
-          <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-[#0284C7]">
+        <section className={`flex flex-col ${keyboardOpen ? 'gap-0.5' : 'gap-1'} px-0.5`}>
+          <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.05em] text-[#0284C7]">
             <PenLine className="w-3 h-3 shrink-0 text-[#0284C7]" strokeWidth={2.1} />
-            <span className="truncate">
-              {domainLabel} · {LADDER_LABELS[resolvedLadder]}
-            </span>
+            <span className="truncate">{domainLabel}</span>
           </div>
           <h2
             className={`font-black text-[#0F172A] tracking-[-0.025em] leading-tight ${
               phase === 'ASKER_WRITE'
                 ? keyboardOpen
-                  ? 'text-[19px]'
-                  : 'text-[21px]'
-                : 'text-[20px]'
+                  ? 'text-[20px]'
+                  : 'text-[24px]'
+                : 'text-[22px]'
             }`}
           >
             {topic.title}
           </h2>
           {phase === 'ASKER_WRITE' && showAngleLine && (
-            <p className="text-[12px] font-medium text-[#64748B] leading-snug">
+            <p
+              className={`font-medium text-[#475569] leading-snug ${
+                keyboardOpen ? 'text-[12px] line-clamp-1' : 'text-[12.5px]'
+              }`}
+            >
               {angleText}
             </p>
           )}
@@ -719,6 +715,7 @@ export function AskerStageView({
             role="asker"
             auditResult={auditResult}
             writtenText={questionText}
+            ladderMode={resolvedLadder}
             onContinue={onCompleteTurn}
             continueLabel={completeLabel}
             transitionCountdownSec={transitionCountdownSec}

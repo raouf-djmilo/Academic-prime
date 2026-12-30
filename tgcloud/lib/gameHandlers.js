@@ -2284,7 +2284,7 @@ export async function handleUpdateRoomConfig(ctx, payload = {}) {
       String(existingCfg.paceMode || 'classic') !== normalized.paceMode ||
       String(existingCfg.ladderMode || 'standard') !== normalized.ladderMode ||
       String(existingCfg.topicCategory || 'all') !== normalized.topicCategory ||
-      String(existingCfg.customIdea || '') !== normalized.customIdea;
+      String(existingCfg.customIdea || '').trim().replace(/\s+/g, ' ').slice(0, 96) !== normalized.customIdea;
 
   const baseVersion = Math.max(1, Number(existingCfg.configVersion || 1));
   const nextVersion = changed ? baseVersion + 1 : baseVersion;

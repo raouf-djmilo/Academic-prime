@@ -6,11 +6,13 @@ import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
 import { AudioLines, Clock, Eye, Headphones, Lock, Mic } from 'lucide-react';
 import { LiveWaveform120 } from './LiveWaveform120';
 import { RoundVerdictView } from './RoundVerdictView';
+import type { LadderMode } from './challengeMatrix';
 import type { AnswerAuditResult, AskerAuditResult, TopicCard, VoxPhase } from './types';
 
 interface WatcherStageViewProps {
   round: number;
   totalRounds?: number;
+  ladderMode?: LadderMode;
   scoreboard?: { myLabel: string; myTotal: number; oppLabel: string; oppTotal: number } | null;
   phase: VoxPhase;
   topic: TopicCard;
@@ -32,6 +34,7 @@ interface WatcherStageViewProps {
 export function WatcherStageView({
   round,
   totalRounds = 2,
+  ladderMode,
   scoreboard = null,
   phase,
   topic,
@@ -303,6 +306,7 @@ export function WatcherStageView({
             role={actorRole}
             auditResult={activeVerdict}
             writtenText=""
+            ladderMode={ladderMode}
             privacyMode="opponent"
             onContinue={onAcknowledgeContinue}
             continueLabel={continueLabel}

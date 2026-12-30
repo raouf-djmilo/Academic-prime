@@ -2052,6 +2052,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           key={`clash-r${round}`}
           round={round}
           totalRounds={effectiveTotalRounds}
+          ladderMode={matchConfig.ladderMode || 'standard'}
           topicTitle={topic.title}
           roundScore={currentSnap}
           asker={askerParticipant}
@@ -2179,6 +2180,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         <WatcherStageView
           round={round}
           totalRounds={effectiveTotalRounds}
+          ladderMode={matchConfig.ladderMode || 'standard'}
           scoreboard={scoreboard}
           phase={phase}
           topic={topic}
@@ -2271,6 +2273,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       <WatcherStageView
         round={round}
         totalRounds={effectiveTotalRounds}
+        ladderMode={matchConfig.ladderMode || 'standard'}
         scoreboard={scoreboard}
         phase={phase}
         topic={topic}

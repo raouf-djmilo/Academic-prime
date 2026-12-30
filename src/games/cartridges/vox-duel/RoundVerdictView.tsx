@@ -18,12 +18,14 @@ import {
 } from './textUtils';
 import { extractRecoverySkills } from './shadowClient';
 import { startVoxVoiceCapture, type VoiceCaptureController } from './voiceCapture';
+import type { LadderMode } from './challengeMatrix';
 import type { AnswerAuditResult, AskerAuditResult } from './types';
 
 interface RoundVerdictViewProps {
   role: 'asker' | 'answerer';
   auditResult: AskerAuditResult | AnswerAuditResult;
   writtenText?: string;
+  ladderMode?: LadderMode;
   privacyMode?: 'owner' | 'opponent';
   onContinue?: () => void;
   continueLabel?: string;
@@ -88,6 +90,7 @@ export function RoundVerdictView({
   role,
   auditResult,
   writtenText = '',
+  ladderMode,
   privacyMode = 'owner',
   onContinue,
   continueLabel,
@@ -439,12 +442,17 @@ export function RoundVerdictView({
               <h3 className="text-[24px] font-semibold text-[#0F172A] tracking-[-0.02em] leading-none">
                 {tier.label}
               </h3>
-              <div className="pt-0.5">
+              <div className="pt-0.5 flex items-center gap-1.5 flex-wrap">
                 <span
                   className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-none ${qualityBadge.cls}`}
                 >
                   {qualityBadge.label}
                 </span>
+                {ladderMode && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[10.5px] font-medium text-[#475569] leading-none">
+                    {ladderMode === 'pro' ? 'Pro' : ladderMode === 'relaxed' ? 'Relaxed' : 'Standard'}
+                  </span>
+                )}
               </div>
             </div>
 

@@ -1,11 +1,9 @@
-// Precision Cylindrical-Drum Round Intro Lobby (VoxDuel v2.5)
+// Precision Cylindrical-Drum Round Intro Lobby (VoxDuel v2.6)
 // - Fixed [You, Opponent] spatial order matching VoiceGlassDock (zero "Where am I?" confusion)
-// - 3 distinct deterministic role animations derived from roomSeed + round (ZERO Math.random()):
-//     * Fair Draw (1R or 1-by-1 R1): Spotlight Ping-Pong (~0.9s)
-//     * 1-by-1 Swap (R2+): Curved Lane Arcs on role pills (-14px / +14px) + 180deg swap spin
-//     * Random Draw (2R+): Fast Slot Shuffle (~1.1s, 5-6 decelerating hops) + 360deg Shuffle spin
-// - True 2D Cylindrical Drum projection via Framer Motion useMotionValue + useTransform
-//   (y = R*sin(d*step), scaleY = cos(d*step), opacity = cos^1.8 — zero rotateX WKWebView glitches!)
+// - Sequential beats strictly inside 7.5s server budget:
+//     * Role draw completes + holds beat (Fair/Random ~1.6-1.9s + 0.35s, Swap ~1.05s + 0.30s)
+//     * THEN 2D Cylindrical Drum spins for 2.65s ([0.22, 1, 0.36, 1]) leaving ~2-3s calm read
+// - Hides ladder badge (Relaxed/Standard/Pro) during gameplay intro; shown in Results views only
 // - Strict Custom Idea isolation: spins ONLY room customPreviewTitles (or direct Reveal Lock on 1 title)
 // - ZERO GeminiStarIcon, ZERO rainbow confetti, ZERO fake "Bonus" on x1.00, ZERO backdrop-blur, ZERO emojis
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -48,12 +46,6 @@ const OUTDOOR_TRAVEL_IDS = new Set([
   'mountains',
   'camping-nature',
 ]);
-
-const LADDER_BADGE_LABELS: Record<VoxLadderMode, string> = {
-  relaxed: 'RELAXED',
-  standard: 'STANDARD',
-  pro: 'PRO',
-};
 
 const SHORT_CHALLENGE_GOALS: Record<string, string> = {
   clean_classic: 'Goal: 75%+ clarity & steady pace',
@@ -129,7 +121,7 @@ const DrumSlotItem = React.memo(function DrumSlotItem({ title, index, progress }
   return (
     <m.div
       style={{ y, scaleY, opacity, height: REEL_ITEM_HEIGHT, top: REEL_PAD_Y }}
-      className="absolute left-0 right-0 flex items-center justify-center text-[17px] font-black text-[#0F172A] tracking-[-0.02em] truncate px-6 pointer-events-none select-none"
+      className="absolute left-0 right-0 flex items-center justify-center text-[18px] font-black text-[#0F172A] tracking-[-0.02em] truncate px-6 pointer-events-none select-none"
     >
       {title}
     </m.div>
@@ -286,7 +278,7 @@ export function RoundIntroView({
     endsAtRef.current = phaseEndsAt;
   }
   const initialRemainingMs = Math.max(0, endsAtRef.current - Date.now());
-  const skipAnimation = prefersReducedMotion || (phaseEndsAt !== null && initialRemainingMs < 1500);
+  const skipAnimation = prefersReducedMotion || (phaseEndsAt !== null && initialRemainingMs < 800);
 
   const [roleSettled, setRoleSettled] = useState<boolean>(isSolo || skipAnimation);
   const [spotlightSide, setSpotlightSide] = useState<0 | 1 | null>(null);
@@ -366,26 +358,26 @@ export function RoundIntroView({
     let activeAnim: ReturnType<typeof animate> | null = null;
     let roleDoneAtMs = 150;
 
-    // Step 1: Role animation (3 distinct deterministic modes)
+    // Step 1: Role animation (strictly sequential — finishes + holds beat before drum begins!)
     if (!isSolo) {
       if (isSwapArc) {
-        // Curved Lane Arcs run via Framer Motion for ~620ms
-        roleDoneAtMs = 740;
+        // Curved Lane Arcs run delay 0.12s + duration 1.05s = 1170ms, then 300ms hold beat
         timers.push(
           window.setTimeout(() => {
             setRoleSettled(true);
             haptics.tap('light');
-          }, roleDoneAtMs)
+          }, 1170)
         );
+        roleDoneAtMs = 1470;
       } else {
         const mode: 'fair' | 'random' = isRandomShuffle ? 'random' : 'fair';
         const seq = buildRoleDrawSequence(roomSeed, Math.max(0, round - 1), targetAskerSide, mode);
-        let t = 80;
+        let t = 100;
         seq.forEach((side, idx) => {
           const stepDelay =
             mode === 'random'
-              ? 110 + idx * 32
-              : 140 + idx * 45;
+              ? 190 + idx * 45
+              : 310 + idx * 55;
           timers.push(
             window.setTimeout(() => {
               setSpotlightSide(side);
@@ -398,18 +390,24 @@ export function RoundIntroView({
           );
           t += stepDelay;
         });
-        roleDoneAtMs = t + 140;
+        const settleAtMs = t;
+        // Lock winner highlight cleanly and hold for a 350ms beat before drum starts
+        timers.push(
+          window.setTimeout(() => {
+            setRoleSettled(true);
+          }, settleAtMs)
+        );
+        roleDoneAtMs = settleAtMs + 350;
         timers.push(
           window.setTimeout(() => {
             setSpotlightSide(null);
-            setRoleSettled(true);
           }, roleDoneAtMs)
         );
       }
     }
 
-    // Step 2: Topic Drum projection spin (or direct Reveal Lock on single Custom Idea title)
-    const drumStartMs = roleDoneAtMs + 60;
+    // Step 2: Topic Drum projection spin (starts strictly AFTER role animation + beat pause!)
+    const drumStartMs = roleDoneAtMs + 40;
     if (isRevealLockOnly) {
       timers.push(
         window.setTimeout(() => {
@@ -418,23 +416,23 @@ export function RoundIntroView({
           setRingGlowActive(true);
           haptics.success();
           timers.push(window.setTimeout(() => setRingGlowActive(false), 900));
-        }, drumStartMs + 280)
+        }, drumStartMs + 360)
       );
     } else {
-      const spinDurSec = 1.95;
+      const spinDurSec = 2.65;
       timers.push(
         window.setTimeout(() => {
           // Decelerating tactile ticks for the last 3 slots
-          timers.push(window.setTimeout(() => haptics.tap('light'), 1050));
-          timers.push(window.setTimeout(() => haptics.tap('light'), 1380));
-          timers.push(window.setTimeout(() => haptics.tap('light'), 1690));
+          timers.push(window.setTimeout(() => haptics.tap('light'), 1550));
+          timers.push(window.setTimeout(() => haptics.tap('light'), 1980));
+          timers.push(window.setTimeout(() => haptics.tap('light'), 2380));
 
           activeAnim = animate(drumProgress, finalDrumIndex + 0.08, {
             duration: spinDurSec,
-            ease: [0.12, 0.92, 0.2, 1.0],
+            ease: [0.22, 1, 0.36, 1],
             onComplete: () => {
               activeAnim = animate(drumProgress, finalDrumIndex, {
-                duration: 0.22,
+                duration: 0.24,
                 ease: 'easeOut',
                 onComplete: () => {
                   setReelSettled(true);
@@ -459,7 +457,6 @@ export function RoundIntroView({
   const progressPct = Math.max(0, Math.min(100, (remainingMs / ROUND_INTRO_MS) * 100));
   const showMiniScoreboard = !isSolo && round >= 2 && Boolean(scoreboard);
   const domainLabel = resolveTopicDomainLabel(topic);
-  const ladderLabel = LADDER_BADGE_LABELS[topic.ladder || ladderMode || 'standard'];
 
   const leftDeco = resolveEffectiveBundleAssets(
     leftParticipant?.profileCardTheme,
@@ -571,10 +568,10 @@ export function RoundIntroView({
                 }
                 transition={
                   isRandomShuffle
-                    ? { duration: 0.95, ease: [0.16, 1, 0.3, 1] }
+                    ? { duration: 1.55, ease: [0.22, 1, 0.36, 1] }
                     : isSwapArc
-                    ? { delay: 0.08, duration: 0.56, ease: [0.22, 1, 0.36, 1] }
-                    : { duration: 0.5 }
+                    ? { delay: 0.12, duration: 1.02, ease: [0.22, 1, 0.36, 1] }
+                    : { duration: 0.65 }
                 }
                 className="w-8 h-8 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[#0284C7] shrink-0"
               >
@@ -617,7 +614,7 @@ export function RoundIntroView({
                 }
                 transition={
                   isSwapArc
-                    ? { delay: 0.1, duration: 0.58, ease: [0.22, 1, 0.36, 1] }
+                    ? { delay: 0.12, duration: 1.05, ease: [0.22, 1, 0.36, 1] }
                     : { duration: 0.24, ease: 'easeOut' }
                 }
                 style={{ willChange: reelSettled ? 'auto' : 'transform, opacity' }}
@@ -646,7 +643,7 @@ export function RoundIntroView({
                 }
                 transition={
                   isSwapArc
-                    ? { delay: 0.1, duration: 0.58, ease: [0.22, 1, 0.36, 1] }
+                    ? { delay: 0.12, duration: 1.05, ease: [0.22, 1, 0.36, 1] }
                     : { delay: roleSettled ? 0.08 : 0, duration: 0.24, ease: 'easeOut' }
                 }
                 style={{ willChange: reelSettled ? 'auto' : 'transform, opacity' }}
@@ -657,11 +654,11 @@ export function RoundIntroView({
           </div>
         )}
 
-        {/* Unified Domain · Ladder Header + 2D Cylindrical Drum Viewport */}
+        {/* Clean Domain Header (Ladder hidden in gameplay) + 2D Cylindrical Drum Viewport */}
         <div className="relative pt-0.5 space-y-2">
           <div className="flex items-center justify-center gap-1.5">
-            <span className="text-[10px] font-black uppercase tracking-[0.06em] text-[#0284C7]">
-              {domainLabel} · {ladderLabel}
+            <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#0284C7]">
+              {domainLabel}
             </span>
           </div>
 
@@ -711,7 +708,7 @@ export function RoundIntroView({
                   initial={skipAnimation ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.94 }}
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex items-center justify-center text-[17px] font-black text-[#0F172A] tracking-[-0.02em] truncate px-6"
+                  className="flex items-center justify-center text-[18px] font-black text-[#0F172A] tracking-[-0.02em] truncate px-6"
                   style={{ height: REEL_ITEM_HEIGHT, marginTop: REEL_PAD_Y }}
                 >
                   {topic.title}
@@ -735,7 +732,7 @@ export function RoundIntroView({
               initial={false}
               animate={{ opacity: reelSettled || skipAnimation ? 1 : 0, y: reelSettled || skipAnimation ? 0 : 4 }}
               transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="text-[12px] font-medium text-[#475569] leading-snug line-clamp-1"
+              className="text-[12.5px] font-medium text-[#334155] leading-snug line-clamp-1"
             >
               {topic.angle || topic.ideaPrompt || topic.hint}
             </m.p>

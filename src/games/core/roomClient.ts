@@ -1207,14 +1207,15 @@ export async function updateRoomConfig(params: {
       nextTier === 'gold' && (params.paceMode ?? existing.paceMode) === 'blitz' ? 'blitz' : 'classic';
     const ladderRaw = params.ladderMode ?? existing.ladderMode;
     const ladderMode = nextTier === 'gold' && ladderRaw === 'pro' ? 'pro' : ladderRaw === 'relaxed' ? 'relaxed' : 'standard';
-    const customIdea = nextTier === 'gold' ? String(params.customIdea ?? existing.customIdea ?? '').slice(0, 80) : '';
+    const customIdea = nextTier === 'gold' ? String(params.customIdea ?? existing.customIdea ?? '').trim().replace(/\s+/g, ' ').slice(0, 96) : '';
+    const existingNormIdea = String(existing.customIdea || '').trim().replace(/\s+/g, ' ').slice(0, 96);
     changed =
       String(existing.roomTier || 'silver') !== nextTier ||
       Number(existing.totalRounds || 2) !== totalRounds ||
       String(existing.roleMode || 'one_by_one') !== roleMode ||
       String(existing.paceMode || 'classic') !== paceMode ||
       String(existing.ladderMode || 'standard') !== ladderMode ||
-      String(existing.customIdea || '') !== customIdea;
+      existingNormIdea !== customIdea;
     nextFields = { roomTier: nextTier, maxSeats: 2, totalRounds, roleMode, paceMode, ladderMode, customIdea };
   }
 

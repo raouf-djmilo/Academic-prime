@@ -2004,7 +2004,15 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           isSolo={isSolo}
           topic={topic}
           topicCategory={matchConfig.topicCategory}
+          customPreviewTitles={
+            matchManifest?.customPreviewTitles ||
+            matchManifest?.customTopics?.map((c) => String(c.title || '')).filter(Boolean) ||
+            null
+          }
           challenge={activeChallenge}
+          currentUserId={sdk.currentUser.telegramId}
+          myParticipant={myParticipant}
+          opponent={opponent}
           asker={askerParticipant}
           answerer={answererParticipant}
           isMyAskerTurn={isMyAskerTurn}

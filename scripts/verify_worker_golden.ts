@@ -1602,11 +1602,11 @@ async function main(): Promise<void> {
   );
   assert.ok(
     !introNoComments38.includes('AudioContext') &&
-      introNoComments38.includes('haptics.tap(style)') &&
+      introNoComments38.includes('haptics.tap(') &&
       introNoComments38.includes("'light'") &&
       introNoComments38.includes("'medium'") &&
-      introNoComments38.includes('onAnimationComplete') &&
-      introNoComments38.includes("reelSettled ? 'auto' : 'transform'"),
+      introNoComments38.includes('onComplete:') &&
+      introNoComments38.includes("reelSettled ? 'auto' : 'transform, opacity'"),
     'RoundIntroView must use zero AudioContext, decelerating Telegram Haptics, and release willChange after settle'
   );
 
@@ -1873,17 +1873,18 @@ async function main(): Promise<void> {
       shellSrc37.includes('kickGamePlayer'),
     'Rev 50 Tranche 1 must ship host-only kick endpoint, PLAYER_KICKED eviction, and PlayerProfileModal avatarDeco skin parity'
   );
-  // Revision 52 Tranche 3: RoundIntroView skin parity, drum viewport, outdoor label & clean challenge strip
+  // Revision 52 Tranche 3 + VoxDuel v2.5: RoundIntroView skin parity, cylindrical 2D drum, outdoor label & honest challenge strip
   const introSrc52 = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/RoundIntroView.tsx'), 'utf8');
   assert.ok(
     introSrc52.includes('resolveEffectiveBundleAssets') &&
       introSrc52.includes('decorationUrl={decoUrl}') &&
       introSrc52.includes('Travel & Nature') &&
       introSrc52.includes('REEL_WINDOW_HEIGHT = 112') &&
-      introSrc52.includes('GeminiStarIcon') &&
-      introSrc52.includes('pa-confetti-piece') &&
+      introSrc52.includes('DRUM_RADIUS') &&
+      !stripComments(introSrc52).includes('GeminiStarIcon') &&
+      !stripComments(introSrc52).includes('pa-confetti-piece') &&
       introSrc52.includes('tactile-25d tactile-25d-interactive'),
-    'Rev 53 must render md avatarDeco skins, GeminiStarIcon, 112px casino carousel, pure-CSS confetti burst, and tactile Skip button'
+    'RoundIntroView v2.5 must render md avatarDeco skins, 2D cylindrical drum, zero GeminiStarIcon/confetti, and tactile Skip button'
   );
   // Revision 54 + Vox Duel v2: Clean Write stage (pure Lucide icons, unified mission strip, tappable helper/power chips, tactile buttons)
   assert.ok(

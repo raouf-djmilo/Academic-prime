@@ -299,6 +299,7 @@ export function buildMatchManifest({
   ladderMode = 'standard',
   customIdea = '',
   customTopics = null,
+  customPreviewTitles = null,
   topicIds = VOX_TOPIC_IDS,
   avgTheta = null,
   topicCategory = 'all',
@@ -396,6 +397,9 @@ export function buildMatchManifest({
     topicCategory: hasCustomTopics ? 'Custom' : normalizedDomain,
     customIdea: cleanCustomIdea,
     ...(hasCustomTopics ? { customTopics: customTopics.slice(0, n) } : {}),
+    ...(hasCustomTopics && Array.isArray(customPreviewTitles) && customPreviewTitles.length > 0
+      ? { customPreviewTitles: customPreviewTitles.slice(0, 6) }
+      : {}),
     schedule,
     createdAt,
   };

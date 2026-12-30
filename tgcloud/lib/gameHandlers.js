@@ -1802,6 +1802,10 @@ async function resolveCustomTopicsForStart({
               ok: true,
               source: data.source || 'gemini',
               cacheStatus: cacheStatus || 'MISS',
+              customPreviewTitles: data.rounds
+                .map((r) => String(r?.title || '').trim())
+                .filter(Boolean)
+                .slice(0, 6),
               customTopics: stampEphemeralRoomNodes({
                 rounds: data.rounds,
                 roomCode,
@@ -1838,6 +1842,10 @@ async function resolveCustomTopicsForStart({
     ok: true,
     source: 'fallback',
     cacheStatus: 'BYPASS',
+    customPreviewTitles: fb.rounds
+      .map((r) => String(r?.title || '').trim())
+      .filter(Boolean)
+      .slice(0, 6),
     customTopics: stampEphemeralRoomNodes({
       rounds: fb.rounds,
       roomCode,
@@ -1929,6 +1937,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
 
   // Resolve & safety-check Custom Debate Idea BEFORE ticket debit (0 zombie topics, 0 lost tickets on reject!)
   let resolvedCustomTopics = null;
+  let resolvedCustomPreviewTitles = null;
   if (
     roomRow.gameId === 'vox-duel' &&
     !isSoloRun &&
@@ -1954,6 +1963,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
       };
     }
     resolvedCustomTopics = packRes.customTopics;
+    resolvedCustomPreviewTitles = packRes.customPreviewTitles || null;
   }
 
   let effectiveRoomTier = requestedRoomTier;
@@ -2054,6 +2064,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
           ladderMode: normalizedVox.ladderMode,
           customIdea: normalizedVox.customIdea,
           customTopics: resolvedCustomTopics,
+          customPreviewTitles: resolvedCustomPreviewTitles,
           avgTheta,
           topicCategory: normalizedVox.topicCategory,
           recentTopicIds,

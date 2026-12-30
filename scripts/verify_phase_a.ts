@@ -2102,13 +2102,13 @@ function testRevision26Step2(): void {
       introSrc.includes('REEL_ITEM_HEIGHT = 44') &&
       introSrc.includes('maskImage') &&
       introSrc.includes('useReducedMotion') &&
-      introSrc.includes('perspective: 1000') &&
-      introSrc.includes('rotateY: 360') &&
+      introSrc.includes('DRUM_ANGLE_STEP') &&
+      introSrc.includes('buildRoleDrawSequence(') &&
       introSrc.includes('isSwapArc') &&
       introSrc.includes('isSolo && onSkip') &&
-      introSrc.includes('haptics.tap(style)') &&
+      introSrc.includes("haptics.tap('light')") &&
       introSrc.includes('pickTopicReelCandidates('),
-    'RoundIntroView must implement Rev 38 zero-heat cinematic choreography, 7-topic 44px masked reel, 3D flip, swap arc, decelerating haptics, Solo-only skip, and reduced motion'
+    'RoundIntroView must implement v2.5 cylindrical 2D drum, deterministic role draw, curved swap arcs, decelerating haptics, Solo-only skip, and reduced motion'
   );
 
   // 3) Sync & AnimatePresence handoff in VoxDuel index.tsx

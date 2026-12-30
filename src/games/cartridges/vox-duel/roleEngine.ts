@@ -46,6 +46,7 @@ export interface MatchManifest {
   topicCategory?: string;
   customIdea?: string;
   customTopics?: Partial<TopicCard>[];
+  customPreviewTitles?: string[];
   schedule: RoundAssignment[];
   createdAt: number;
 }

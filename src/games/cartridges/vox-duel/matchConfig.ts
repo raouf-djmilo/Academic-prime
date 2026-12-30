@@ -208,8 +208,35 @@ export function buildMatchSchedule(params: {
 }
 
 /**
- * Picks distinct TopicCards from the active 150-idea pool for the Topic Reel animation,
- * always landing deterministically on `targetTopic` (or seeded round topic).
+ * Deterministic Spotlight Ping-Pong / Random Shuffle jump sequence (0 = Left/You, 1 = Right/Opponent).
+ * Always derived from roomSeed + roundIndex (ZERO Math.random()) and guaranteed to end on targetSide.
+ */
+export function buildRoleDrawSequence(
+  roomSeed: number,
+  roundIndex: number,
+  targetSide: 0 | 1,
+  mode: 'fair' | 'random'
+): Array<0 | 1> {
+  const rng = createSeededRng(((roomSeed >>> 0) ^ Math.imul(roundIndex + 1, 0x27d4eb2d)) >>> 0);
+  const hops = mode === 'random' ? 5 + (rng() < 0.5 ? 1 : 0) : 4;
+  const startSide: 0 | 1 = rng() < 0.5 ? 0 : 1;
+  const seq: Array<0 | 1> = [];
+  for (let i = 0; i < hops - 1; i += 1) {
+    seq.push(((startSide + i) % 2) as 0 | 1);
+  }
+  if (seq.length > 0 && seq[seq.length - 1] === targetSide) {
+    seq[seq.length - 1] = (1 - targetSide) as 0 | 1;
+  }
+  seq.push(targetSide);
+  return seq;
+}
+
+/**
+ * Picks distinct TopicCards for the Topic Reel drum animation,
+ * always landing deterministically on `targetTopic`.
+ * - When `targetTopic.isCustomIdea === true`, strictly spins ONLY the room's own
+ *   custom debate titles (`customPreviewTitles`) and NEVER leaks topics-300 entries.
+ * - If only 1 unique custom title exists, returns `[targetTopic]` (direct Reveal Lock).
  */
 export function pickTopicReelCandidates(
   roomSeed: number,
@@ -217,10 +244,35 @@ export function pickTopicReelCandidates(
   count = 3,
   targetTopic?: TopicCard | null,
   category?: string,
-  ladder?: VoxLadderMode
+  ladder?: VoxLadderMode,
+  customPreviewTitles?: string[] | null
 ): TopicCard[] {
   const effectiveLadder = ladder || targetTopic?.ladder;
   const target = targetTopic || pickRoundTopic(roomSeed, roundIndex, category, effectiveLadder);
+
+  if (target.isCustomIdea) {
+    const seen = new Set<string>([target.title.trim().toLowerCase()]);
+    const altTitles: string[] = [];
+    for (const raw of customPreviewTitles || []) {
+      const t = String(raw || '').trim();
+      const key = t.toLowerCase();
+      if (!t || seen.has(key)) continue;
+      seen.add(key);
+      altTitles.push(t);
+    }
+    if (altTitles.length === 0) {
+      return [target];
+    }
+    const rng = createSeededRng(((roomSeed >>> 0) ^ Math.imul(roundIndex + 1, 0x85ebca6b)) >>> 0);
+    const shuffled = seededShuffle(altTitles, rng);
+    const decoys: TopicCard[] = shuffled.slice(0, Math.max(0, Math.floor(count) - 1)).map((title, idx) => ({
+      ...target,
+      id: `${target.id}-preview-${idx}`,
+      title,
+    }));
+    return [...decoys, target];
+  }
+
   const rng = createSeededRng(((roomSeed >>> 0) ^ Math.imul(roundIndex + 1, 0x85ebca6b)) >>> 0);
   const activePool = getActiveTopicPool(category, effectiveLadder);
   const targetDomain = normalizeTopicDomain(target.domain || target.category);

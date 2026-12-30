@@ -506,7 +506,9 @@ export function RoundVerdictView({
               </span>
               <span className="font-medium text-right num-tabular whitespace-normal break-words">
                 {auditResult.challengeOutcome.cleared
-                  ? `Cleared (+${auditResult.challengeOutcome.bonusPts} · x${auditResult.challengeOutcome.coinMultiplier.toFixed(2)})`
+                  ? auditResult.challengeOutcome.coinMultiplier > 1
+                    ? `Cleared (+${auditResult.challengeOutcome.bonusPts} · x${auditResult.challengeOutcome.coinMultiplier.toFixed(2)} Coins)`
+                    : `Cleared (+${auditResult.challengeOutcome.bonusPts} · Standard)`
                   : `Missed${auditResult.challengeOutcome.note ? ` — ${auditResult.challengeOutcome.note}` : ''}`}
               </span>
             </div>

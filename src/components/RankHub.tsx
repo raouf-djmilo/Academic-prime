@@ -1,7 +1,7 @@
-// Rank v1.1 — Founders Season / Arena Ladder (Tactile Duolingo-inspired Material UI)
-// - 3-Trophy Triangle Carousel: Friends (left) <-> Global (center) <-> Divisions (right)
-// - Safe 2D Framer Motion projection (LazyMotion scoped inside lazy chunk, ZERO index.js bloat)
-// - Tactile thick progress bar (h-4, sunken track, darker bottom lip, crisp glossy white top sheen)
+// Rank v1.2 — Founders Season / Arena Ladder (Matches Home tab soft light Duolingo theme!)
+// - Fixed 3-cup selector bar: Friends (left) · Global (center) · Divisions (right) — zero rotation!
+// - Uses exact Home .tactile-25d surfaces (crisp 1px border + soft 3px lip, zero heavy dark blocks!)
+// - Bright light pastel colors only (Sky #1CB0F6, Green #58CC02, Gold #FFC800, Purple #CE82FF)
 // - Strictly SP-based (ZERO XP, ZERO Master, ZERO backdrop-blur, ZERO emojis, ZERO dev/AI copy)
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, m, useReducedMotion } from 'framer-motion';
@@ -42,46 +42,71 @@ export interface RankHubProps {
 
 const TIER_STYLES: Record<
   RankTier,
-  { badge: string; barFill: string; barLip: string; card: string; accentText: string; tagline: string }
+  {
+    badgeBg: string;
+    badgeBorder: string;
+    badgeText: string;
+    barBg: string;
+    cardBg: string;
+    cardBorder: string;
+    cardLip: string;
+    accentText: string;
+    tagline: string;
+  }
 > = {
   Bronze: {
-    badge: 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]',
-    barFill: 'bg-[#F59E0B]',
-    barLip: 'border-[#B45309]',
-    card: 'bg-[#FFFBEB] border-[#FCD34D] text-[#92400E]',
-    accentText: 'text-[#B45309]',
+    badgeBg: '#FFF7ED',
+    badgeBorder: '#FED7AA',
+    badgeText: '#C2410C',
+    barBg: '#F5A642',
+    cardBg: '#FFFBF5',
+    cardBorder: '#FED7AA',
+    cardLip: '#FDBA74',
+    accentText: '#C2410C',
     tagline: 'Entry division for every challenger.',
   },
   Silver: {
-    badge: 'bg-[#F1F5F9] text-[#334155] border-[#CBD5E1]',
-    barFill: 'bg-[#64748B]',
-    barLip: 'border-[#475569]',
-    card: 'bg-[#F8FAFC] border-[#CBD5E1] text-[#334155]',
-    accentText: 'text-[#475569]',
+    badgeBg: '#F1F5F9',
+    badgeBorder: '#CBD5E1',
+    badgeText: '#475569',
+    barBg: '#94A3B8',
+    cardBg: '#F8FAFC',
+    cardBorder: '#CBD5E1',
+    cardLip: '#CBD5E1',
+    accentText: '#475569',
     tagline: 'Consistent match play and clear voice.',
   },
   Gold: {
-    badge: 'bg-[#FFFBEB] text-[#A16207] border-[#FCD34D]',
-    barFill: 'bg-[#FFC800]',
-    barLip: 'border-[#D97706]',
-    card: 'bg-[#FEFCE8] border-[#FACC15] text-[#A16207]',
-    accentText: 'text-[#A16207]',
+    badgeBg: '#FFFBEB',
+    badgeBorder: '#FDE68A',
+    badgeText: '#B45309',
+    barBg: '#FFC800',
+    cardBg: '#FFFDF0',
+    cardBorder: '#FDE68A',
+    cardLip: '#F5B400',
+    accentText: '#B45309',
     tagline: 'Strong questions and confident answers.',
   },
   Platinum: {
-    badge: 'bg-[#ECFEFF] text-[#0E7490] border-[#A5F3FC]',
-    barFill: 'bg-[#06B6D4]',
-    barLip: 'border-[#0E7490]',
-    card: 'bg-[#ECFEFF] border-[#67E8F9] text-[#0E7490]',
-    accentText: 'text-[#0E7490]',
+    badgeBg: '#ECFEFF',
+    badgeBorder: '#A5F3FC',
+    badgeText: '#0E7490',
+    barBg: '#22D3EE',
+    cardBg: '#F2FEFF',
+    cardBorder: '#A5F3FC',
+    cardLip: '#67E8F9',
+    accentText: '#0E7490',
     tagline: 'Sharp control across live Arena rounds.',
   },
   Diamond: {
-    badge: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD]',
-    barFill: 'bg-[#2563EB]',
-    barLip: 'border-[#1E40AF]',
-    card: 'bg-[#EFF6FF] border-[#60A5FA] text-[#1D4ED8]',
-    accentText: 'text-[#1D4ED8]',
+    badgeBg: '#F0FAFF',
+    badgeBorder: '#7DD3FC',
+    badgeText: '#0284C7',
+    barBg: '#1CB0F6',
+    cardBg: '#F0FAFF',
+    cardBorder: '#7DD3FC',
+    cardLip: '#38BDF8',
+    accentText: '#0284C7',
     tagline: 'Top Arena standing on Founders Season.',
   },
 };
@@ -91,32 +116,32 @@ function formatDivisionRange(minSp: number, maxSp: number | null): string {
   return `${minSp.toLocaleString()}–${maxSp.toLocaleString()} SP`;
 }
 
-function TactileProgressBar({
+function SoftProgressBar({
   pct,
-  tier,
+  color,
   reducedMotion,
 }: {
   pct: number;
-  tier: RankTier;
+  color: string;
   reducedMotion: boolean;
 }) {
-  const style = TIER_STYLES[tier];
-  const clamped = Math.max(8, Math.min(100, Math.round(pct)));
+  const clamped = Math.max(6, Math.min(100, Math.round(pct)));
   return (
-    <div className="relative h-[18px] w-full rounded-full bg-[#E2E8F0] border-2 border-[#CBD5E1] overflow-hidden p-[1px]">
+    <div className="h-3.5 w-full rounded-full bg-[#EDF1F5] overflow-hidden p-[2px]">
       <m.div
-        initial={{ width: reducedMotion ? `${clamped}%` : '8%' }}
+        initial={{ width: reducedMotion ? `${clamped}%` : '6%' }}
         animate={{ width: `${clamped}%` }}
         transition={
           reducedMotion
             ? { duration: 0.1 }
-            : { type: 'spring', stiffness: 160, damping: 22 }
+            : { type: 'spring', stiffness: 170, damping: 24 }
         }
-        className={`relative h-full rounded-full border-b-[3px] ${style.barFill} ${style.barLip}`}
+        className="relative h-full rounded-full"
+        style={{ backgroundColor: color }}
       >
         <span
           aria-hidden="true"
-          className="absolute top-[2px] left-2 right-2 h-[4px] rounded-full bg-white/45 pointer-events-none"
+          className="absolute top-[2px] left-1.5 right-1.5 h-[3px] rounded-full bg-white/50 pointer-events-none"
         />
       </m.div>
     </div>
@@ -198,26 +223,27 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
     if (!entry) return <div className="min-w-0" />;
     const isFirst = position === 1;
     const isSecond = position === 2;
-    const pedestalCls = isFirst
-      ? 'bg-[#FFFBEB] border-[#FCD34D] border-b-[#F59E0B] pt-4 pb-3 -mt-2'
-      : isSecond
-      ? 'bg-[#F8FAFC] border-[#CBD5E1] border-b-[#94A3B8] pt-3 pb-2.5 mt-2'
-      : 'bg-[#FFF7ED] border-[#FDBA74] border-b-[#EA580C]/70 pt-3 pb-2.5 mt-2';
-    const medalCls = isFirst
-      ? 'bg-[#FEF3C7] text-[#B45309] border-[#FCD34D]'
-      : isSecond
-      ? 'bg-[#E2E8F0] text-[#334155] border-[#CBD5E1]'
-      : 'bg-[#FFEDD5] text-[#C2410C] border-[#FDBA74]';
+    const bg = isFirst ? '#FFFDF0' : isSecond ? '#F8FAFC' : '#FFFBF5';
+    const border = isFirst ? '#FDE68A' : isSecond ? '#CBD5E1' : '#FED7AA';
+    const lip = isFirst ? '#F5B400' : isSecond ? '#CBD5E1' : '#FDBA74';
+    const medalBg = isFirst ? '#FEF3C7' : isSecond ? '#E2E8F0' : '#FFEDD5';
+    const medalText = isFirst ? '#B45309' : isSecond ? '#475569' : '#C2410C';
 
     return (
       <div
         key={`podium-${position}`}
-        className={`min-w-0 rounded-2xl border-2 border-b-[4px] px-2 flex flex-col items-center text-center ${pedestalCls} ${
-          entry.isMe ? 'ring-2 ring-[#0EA5E9]/45' : ''
-        }`}
+        className={`tactile-25d min-w-0 rounded-[20px] px-2 flex flex-col items-center text-center ${
+          isFirst ? 'pt-3.5 pb-3 -mt-2' : 'pt-2.5 pb-2.5 mt-2'
+        } ${entry.isMe ? 'ring-2 ring-[#1CB0F6]/40' : ''}`}
+        style={{
+          backgroundColor: bg,
+          borderColor: border,
+          ['--lip-color' as string]: lip,
+        }}
       >
         <div
-          className={`mb-1.5 px-2 py-0.5 rounded-full border text-[10px] font-black inline-flex items-center gap-0.5 num-tabular ${medalCls}`}
+          className="mb-1.5 px-2 py-0.5 rounded-full text-[10px] font-black inline-flex items-center gap-0.5 num-tabular"
+          style={{ backgroundColor: medalBg, color: medalText }}
         >
           {isFirst && <Crown className="w-2.5 h-2.5" strokeWidth={2.4} />}
           <span>#{position}</span>
@@ -233,13 +259,13 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
             showPresenceDot={false}
           />
         </div>
-        <p className="mt-1.5 w-full min-w-0 truncate text-[11.5px] font-extrabold text-[#0F172A]">
+        <p className="mt-1.5 w-full min-w-0 truncate text-[11.5px] font-extrabold text-[#3C3C3C]">
           {entry.isMe ? 'You' : entry.displayName}
         </p>
-        <p className="mt-0.5 text-[11.5px] font-black text-[#0284C7] num-tabular whitespace-nowrap">
+        <p className="mt-0.5 text-[11.5px] font-black text-[#1899D6] num-tabular whitespace-nowrap">
           {entry.sp.toLocaleString()} SP
         </p>
-        <p className="text-[9.5px] font-semibold text-[#64748B] truncate w-full">
+        <p className="text-[9.5px] font-bold text-[#777777] truncate w-full">
           {entry.rankTier}
         </p>
       </div>
@@ -247,7 +273,10 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
   };
 
   const renderMyRankCard = () => (
-    <section className="rounded-3xl bg-white border-2 border-[#E2E8F0] border-b-[4px] border-b-[#CBD5E1] p-4 space-y-3.5">
+    <section
+      className="tactile-25d rounded-[22px] p-4 space-y-3"
+      style={{ ['--lip-color' as string]: '#DCE4EC' }}
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-14 h-14 flex items-center justify-center shrink-0 overflow-visible">
@@ -263,26 +292,33 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
           </div>
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className={`px-2 py-0.5 rounded-full border-2 text-[10.5px] font-black leading-none ${myTierStyle.badge}`}>
+              <span
+                className="px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold leading-none"
+                style={{
+                  backgroundColor: myTierStyle.badgeBg,
+                  borderColor: myTierStyle.badgeBorder,
+                  color: myTierStyle.badgeText,
+                }}
+              >
                 {myTier}
               </span>
-              <span className="text-[11px] font-extrabold text-[#64748B] num-tabular">
+              <span className="text-[11px] font-bold text-[#777777] num-tabular">
                 {isUnranked ? 'Unranked' : myRank ? `#${myRank}` : 'Unranked'}
               </span>
             </div>
-            <p className="text-[22px] font-black text-[#0F172A] leading-none num-tabular">
+            <p className="text-[21px] font-black text-[#3C3C3C] leading-none num-tabular">
               {mySp.toLocaleString()}{' '}
-              <span className="text-[12.5px] font-black text-[#059669]">SP</span>
+              <span className="text-[12px] font-black text-[#58CC02]">SP</span>
             </p>
           </div>
         </div>
 
         {myBand !== null && (
-          <div className="rounded-2xl bg-[#F8FAFC] border-2 border-[#E2E8F0] px-2.5 py-1.5 text-center shrink-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-[0.04em] text-[#64748B]">
+          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1.5 text-center shrink-0">
+            <p className="text-[9px] font-extrabold uppercase tracking-[0.04em] text-[#777777]">
               Est. Band
             </p>
-            <p className="text-[14px] font-black text-[#0F172A] num-tabular leading-tight">
+            <p className="text-[14px] font-black text-[#3C3C3C] num-tabular leading-tight">
               {myBand.toFixed(1)}
             </p>
           </div>
@@ -290,8 +326,12 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
       </div>
 
       <div className="space-y-1.5">
-        <TactileProgressBar pct={progress.pct} tier={myTier} reducedMotion={prefersReducedMotion} />
-        <div className="flex items-center justify-between gap-2 text-[11.5px] font-bold text-[#64748B] num-tabular">
+        <SoftProgressBar
+          pct={progress.pct}
+          color={myTierStyle.barBg}
+          reducedMotion={prefersReducedMotion}
+        />
+        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#777777] num-tabular">
           <span className="min-w-0 truncate">
             {isUnranked
               ? 'Play VoxDuel or EchoArena to enter the ladder.'
@@ -310,26 +350,36 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
   );
 
   const renderStandingsPanel = (scope: LeaderboardScope) => (
-    <div className="space-y-3.5">
+    <div className="space-y-3">
       {renderMyRankCard()}
 
       {error && (
-        <div className="rounded-2xl bg-[#FFFBEB] border-2 border-[#FDE68A] border-b-[4px] border-b-[#F59E0B] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] font-bold text-[#92400E]">
+        <div
+          className="tactile-25d rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] font-bold text-[#B45309]"
+          style={{
+            backgroundColor: '#FFFBEB',
+            borderColor: '#FDE68A',
+            ['--lip-color' as string]: '#FCD34D',
+          }}
+        >
           <span>{error}</span>
           <button
             type="button"
             onClick={() => loadScope(scope, true)}
-            className="px-3 py-1 rounded-full bg-white border-2 border-[#FDE68A] text-[11px] font-black shrink-0"
+            className="px-2.5 py-1 rounded-full bg-white border border-[#FDE68A] text-[11px] font-extrabold shrink-0"
           >
             Retry
           </button>
         </div>
       )}
 
-      <section className="rounded-3xl bg-white border-2 border-[#E2E8F0] border-b-[4px] border-b-[#CBD5E1] p-4 space-y-4">
+      <section
+        className="tactile-25d rounded-[22px] p-4 space-y-3.5"
+        style={{ ['--lip-color' as string]: '#DCE4EC' }}
+      >
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 text-[10.5px] font-black uppercase tracking-[0.06em] text-[#64748B]">
-            <Shield className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2.2} />
+          <div className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-[#777777]">
+            <Shield className="w-3.5 h-3.5 text-[#1CB0F6]" strokeWidth={2.2} />
             <span>{scope === 'friends' ? 'Friends Standings' : 'Global Top 50'}</span>
           </div>
           {data && data.scope === scope && (
@@ -340,19 +390,19 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
         </div>
 
         {loading && entries.length === 0 ? (
-          <div className="space-y-2.5 py-1">
+          <div className="space-y-2 py-1">
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-14 rounded-2xl bg-[#F8FAFC] border-2 border-[#F1F5F9]" />
+              <div key={i} className="h-12 rounded-2xl bg-[#F8FAFC] border border-[#F1F5F9]" />
             ))}
           </div>
         ) : scope === 'friends' && (data?.activeFriendsCount ?? 0) === 0 ? (
           <div className="py-6 text-center space-y-3">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F0F9FF] border-2 border-[#BAE6FD] border-b-[4px] border-b-[#7DD3FC] flex items-center justify-center text-[#0284C7]">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F0FAFF] border border-[#BAE6FD] flex items-center justify-center text-[#1CB0F6]">
               <Users className="w-6 h-6" strokeWidth={2} />
             </div>
             <div className="space-y-1 max-w-xs mx-auto">
-              <p className="text-[15px] font-black text-[#0F172A]">No active friends yet</p>
-              <p className="text-[12.5px] font-medium text-[#64748B] leading-relaxed">
+              <p className="text-[14.5px] font-black text-[#3C3C3C]">No active friends yet</p>
+              <p className="text-[12.5px] font-medium text-[#777777] leading-relaxed">
                 Challenge a friend in VoxDuel or EchoArena to compare Season Points side by side.
               </p>
             </div>
@@ -360,8 +410,12 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
               <button
                 type="button"
                 onClick={onOpenGames}
-                className="tactile-25d tactile-25d-interactive h-11 px-6 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[13px] font-black inline-flex items-center gap-1.5"
-                style={{ ['--lip-color' as string]: '#0284C7' }}
+                className="tactile-25d tactile-25d-interactive h-10 px-6 rounded-2xl bg-[#1CB0F6] border-[#1899D6] text-white text-[12.5px] font-black inline-flex items-center gap-1.5"
+                style={{
+                  backgroundColor: '#1CB0F6',
+                  borderColor: '#1899D6',
+                  ['--lip-color' as string]: '#1899D6',
+                }}
               >
                 <Gamepad2 className="w-4 h-4" strokeWidth={2.2} />
                 <span>Go to Arena</span>
@@ -370,12 +424,12 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
           </div>
         ) : entries.length === 0 ? (
           <div className="py-6 text-center space-y-3">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#FFFBEB] border-2 border-[#FDE68A] border-b-[4px] border-b-[#F59E0B] flex items-center justify-center text-[#A16207]">
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-[#E5A400]">
               <Trophy className="w-6 h-6" strokeWidth={2} />
             </div>
             <div className="space-y-1 max-w-xs mx-auto">
-              <p className="text-[15px] font-black text-[#0F172A]">Standings are open</p>
-              <p className="text-[12.5px] font-medium text-[#64748B]">
+              <p className="text-[14.5px] font-black text-[#3C3C3C]">Standings are open</p>
+              <p className="text-[12.5px] font-medium text-[#777777]">
                 Complete your first match to claim a spot on the Founders Season ladder.
               </p>
             </div>
@@ -383,8 +437,12 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
               <button
                 type="button"
                 onClick={onOpenGames}
-                className="tactile-25d tactile-25d-interactive h-11 px-6 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[13px] font-black inline-flex items-center gap-1.5"
-                style={{ ['--lip-color' as string]: '#0284C7' }}
+                className="tactile-25d tactile-25d-interactive h-10 px-6 rounded-2xl text-white text-[12.5px] font-black inline-flex items-center gap-1.5"
+                style={{
+                  backgroundColor: '#1CB0F6',
+                  borderColor: '#1899D6',
+                  ['--lip-color' as string]: '#1899D6',
+                }}
               >
                 <Gamepad2 className="w-4 h-4" strokeWidth={2.2} />
                 <span>Go to Arena</span>
@@ -393,7 +451,7 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
           </div>
         ) : (
           <>
-            {/* Balanced Top 3 Podium (#2 left, #1 center elevated, #3 right) */}
+            {/* Fixed soft Top 3 Podium (#2 left, #1 center, #3 right) */}
             {podiumEntries.length > 0 && (
               <div className="grid grid-cols-3 items-end gap-2 pt-2">
                 {renderPodiumSlot(podiumEntries[1], 2)}
@@ -402,20 +460,18 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
               </div>
             )}
 
-            {/* Tactile Rows #4 -> #50 */}
+            {/* Clean flat-airy rows #4 -> #50 matching Home aesthetic */}
             {restEntries.length > 0 && (
-              <div className="space-y-2 pt-1">
+              <div className="divide-y divide-[#F1F5F9] border-t border-[#E2E8F0]">
                 {restEntries.map((entry) => (
                   <div
                     key={`row-${entry.rank}`}
-                    className={`py-2.5 px-3 flex items-center justify-between gap-2.5 rounded-2xl border-2 border-b-[4px] ${
-                      entry.isMe
-                        ? 'bg-[#F0F9FF] border-[#7DD3FC] border-b-[#0284C7]'
-                        : 'bg-white border-[#E2E8F0] border-b-[#CBD5E1]'
+                    className={`py-2.5 px-2.5 flex items-center justify-between gap-2.5 rounded-xl ${
+                      entry.isMe ? 'bg-[#F0FAFF] ring-1 ring-[#BAE6FD]' : ''
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span className="w-6 text-center text-[12px] font-black text-[#64748B] num-tabular shrink-0">
+                      <span className="w-6 text-center text-[12px] font-black text-[#94A3B8] num-tabular shrink-0">
                         {entry.rank}
                       </span>
                       <div className="shrink-0">
@@ -430,19 +486,19 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-extrabold text-[#0F172A] truncate">
+                        <p className="text-[13px] font-extrabold text-[#3C3C3C] truncate">
                           {entry.isMe ? 'You' : entry.displayName}
                         </p>
-                        <p className="text-[10.5px] font-bold text-[#64748B] num-tabular">
+                        <p className="text-[10.5px] font-bold text-[#777777] num-tabular">
                           {entry.rankTier} · {entry.wins}W
                         </p>
                       </div>
                     </div>
                     <div className="text-right shrink-0 num-tabular">
-                      <p className="text-[13px] font-black text-[#0F172A]">
+                      <p className="text-[13px] font-black text-[#3C3C3C]">
                         {entry.sp.toLocaleString()}
                       </p>
-                      <p className="text-[9.5px] font-black text-[#059669]">SP</p>
+                      <p className="text-[9.5px] font-black text-[#58CC02]">SP</p>
                     </div>
                   </div>
                 ))}
@@ -451,20 +507,20 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
 
             {/* Pinned My Rank Bar when ranked outside Top 50 */}
             {showPinnedMyRow && data?.myEntry && (
-              <div className="pt-2 border-t-2 border-[#F1F5F9]">
-                <div className="rounded-2xl bg-[#F0F9FF] border-2 border-[#7DD3FC] border-b-[4px] border-b-[#0284C7] px-3 py-2.5 flex items-center justify-between gap-2.5">
+              <div className="pt-2 border-t border-[#E2E8F0]">
+                <div className="rounded-2xl bg-[#F0FAFF] border border-[#BAE6FD] px-3 py-2.5 flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-[12px] font-black text-[#0284C7] num-tabular shrink-0">
+                    <span className="text-[12px] font-black text-[#1899D6] num-tabular shrink-0">
                       #{data.myEntry.rank}
                     </span>
                     <div className="min-w-0">
-                      <p className="text-[13px] font-extrabold text-[#0F172A] truncate">You</p>
-                      <p className="text-[10.5px] font-bold text-[#475569] num-tabular">
+                      <p className="text-[13px] font-extrabold text-[#3C3C3C] truncate">You</p>
+                      <p className="text-[10.5px] font-bold text-[#64748B] num-tabular">
                         {data.myEntry.rankTier} · {data.myEntry.wins}W
                       </p>
                     </div>
                   </div>
-                  <p className="text-[13px] font-black text-[#0284C7] num-tabular shrink-0">
+                  <p className="text-[13px] font-black text-[#1899D6] num-tabular shrink-0">
                     {data.myEntry.sp.toLocaleString()} SP
                   </p>
                 </div>
@@ -477,14 +533,17 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
   );
 
   const renderDivisionsPanel = () => (
-    <section className="space-y-3">
-      <div className="rounded-3xl bg-white border-2 border-[#E2E8F0] border-b-[4px] border-b-[#CBD5E1] p-4 space-y-1.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.06em] text-[#475569]">
-          <Award className="w-4 h-4 text-[#A16207]" strokeWidth={2.2} />
+    <section className="space-y-2.5">
+      <div
+        className="tactile-25d rounded-[22px] p-4 space-y-1"
+        style={{ ['--lip-color' as string]: '#DCE4EC' }}
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#777777]">
+          <Award className="w-4 h-4 text-[#CE82FF]" strokeWidth={2.2} />
           <span>Arena Divisions</span>
         </div>
-        <p className="text-[12.5px] font-medium text-[#64748B]">
-          Climb through five divisions using Season Points earned in live matches.
+        <p className="text-[12.5px] font-medium text-[#777777]">
+          Climb through five soft divisions with Season Points from live matches.
         </p>
       </div>
 
@@ -496,54 +555,66 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
           return (
             <div
               key={div.id}
-              className={`rounded-3xl border-2 border-b-[4px] p-4 space-y-2.5 ${style.card} ${
-                isCurrent ? 'ring-2 ring-[#0EA5E9]/45' : ''
-              }`}
+              className="tactile-25d rounded-[20px] p-3.5 space-y-2.5"
+              style={{
+                backgroundColor: isCurrent ? style.cardBg : '#FFFFFF',
+                borderColor: isCurrent ? style.cardBorder : '#E2E8F0',
+                ['--lip-color' as string]: isCurrent ? style.cardLip : '#E2E8F0',
+              }}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className={`w-8 h-8 rounded-xl bg-white border-2 flex items-center justify-center shrink-0 ${
-                      isCurrent ? 'border-[#0EA5E9]' : 'border-[#E2E8F0]'
-                    }`}
+                    className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: style.badgeBg,
+                      borderColor: style.badgeBorder,
+                      color: style.badgeText,
+                    }}
                   >
                     {div.id === 'Diamond' ? (
-                      <Crown className={`w-4 h-4 ${style.accentText}`} strokeWidth={2.2} />
+                      <Crown className="w-4 h-4" strokeWidth={2.2} />
                     ) : isCleared ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#059669]" strokeWidth={2.3} />
+                      <CheckCircle2 className="w-4 h-4 text-[#58CC02]" strokeWidth={2.3} />
                     ) : (
-                      <Shield className={`w-4 h-4 ${style.accentText}`} strokeWidth={2.1} />
+                      <Shield className="w-4 h-4" strokeWidth={2.1} />
                     )}
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <h2 className="text-[15px] font-black text-[#0F172A] leading-tight">
+                      <h2 className="text-[14.5px] font-black text-[#3C3C3C] leading-tight">
                         {div.id}
                       </h2>
                       {isCurrent && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#0EA5E9] text-white text-[9.5px] font-black uppercase tracking-wide leading-none">
+                        <span
+                          className="px-2 py-0.5 rounded-full text-white text-[9.5px] font-black uppercase tracking-wide leading-none"
+                          style={{ backgroundColor: '#1CB0F6' }}
+                        >
                           Current
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] font-semibold text-[#475569] truncate">
+                    <p className="text-[11px] font-semibold text-[#777777] truncate">
                       {style.tagline}
                     </p>
                   </div>
                 </div>
-                <span className={`text-[11.5px] font-black num-tabular whitespace-nowrap shrink-0 ${style.accentText}`}>
+                <span
+                  className="text-[11px] font-black num-tabular whitespace-nowrap shrink-0"
+                  style={{ color: style.accentText }}
+                >
                   {formatDivisionRange(div.minSp, div.maxSp)}
                 </span>
               </div>
 
               {isCurrent && (
                 <div className="space-y-1 pt-0.5">
-                  <TactileProgressBar
+                  <SoftProgressBar
                     pct={progress.pct}
-                    tier={myTier}
+                    color={style.barBg}
                     reducedMotion={prefersReducedMotion}
                   />
-                  <div className="flex items-center justify-between text-[11px] font-bold text-[#475569] num-tabular">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-[#777777] num-tabular">
                     <span>
                       {progress.nextTier
                         ? `${mySp.toLocaleString()} / ${progress.ceilXp.toLocaleString()} SP`
@@ -563,14 +634,14 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
   );
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-28 space-y-3">
-      {/* Compact Header */}
+    <div className="max-w-lg mx-auto px-4 pt-4 pb-28 space-y-3.5">
+      {/* Clean Light Header matching Home */}
       <header className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[10.5px] font-black uppercase tracking-[0.08em] text-[#0284C7]">
+          <p className="eyebrow-track text-[#1CB0F6]">
             {data?.seasonLabel || 'Founders Season'}
           </p>
-          <h1 className="text-[24px] font-black text-[#0F172A] tracking-[-0.025em] leading-tight">
+          <h1 className="text-[22px] font-black text-[#3C3C3C] tracking-[-0.02em] leading-tight">
             {data?.ladderTitle || 'Arena Ladder'}
           </h1>
         </div>
@@ -579,14 +650,15 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
             type="button"
             onClick={() => loadScope(activeTab, true)}
             aria-label="Refresh standings"
-            className="w-9 h-9 rounded-full bg-white border-2 border-[#E2E8F0] border-b-[3px] border-b-[#CBD5E1] flex items-center justify-center text-[#475569] active:scale-95 shrink-0"
+            className="tactile-25d tactile-25d-interactive w-9 h-9 rounded-full flex items-center justify-center text-[#64748B] shrink-0"
+            style={{ ['--lip-color' as string]: '#DCE4EC' }}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} strokeWidth={2.2} />
           </button>
         )}
       </header>
 
-      {/* 3-Trophy Triangle Carousel (Friends <-> Global <-> Divisions) */}
+      {/* Fixed 3-Cup Selector Bar (Friends · Global · Divisions) */}
       <TrophyTriangleCarousel
         activeTab={activeTab}
         onChangeTab={handleTabChange}
@@ -594,22 +666,22 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
         isUnranked={isUnranked}
       />
 
-      {/* Active Section Panel with Directional Slide Transition */}
+      {/* Smooth directional content swap */}
       <AnimatePresence mode="wait" initial={false}>
         <m.div
           key={activeTab}
           initial={
             prefersReducedMotion
               ? { opacity: 0 }
-              : { opacity: 0, x: direction * 18 }
+              : { opacity: 0, x: direction * 12 }
           }
           animate={{ opacity: 1, x: 0 }}
           exit={
             prefersReducedMotion
               ? { opacity: 0 }
-              : { opacity: 0, x: direction * -18 }
+              : { opacity: 0, x: direction * -12 }
           }
-          transition={{ duration: prefersReducedMotion ? 0.1 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: prefersReducedMotion ? 0.1 : 0.16, ease: [0.22, 1, 0.36, 1] }}
         >
           {activeTab === 'divisions'
             ? renderDivisionsPanel()

@@ -229,6 +229,14 @@ async function main() {
   assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_global.webp')), 'trophy_global.webp must exist');
   assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_friends.webp')), 'trophy_friends.webp must exist');
   assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_divisions.webp')), 'trophy_divisions.webp must exist');
+  for (const tierSlug of ['bronze', 'silver', 'gold', 'platinum', 'diamond']) {
+    assert.ok(fs.existsSync(path.join(ROOT, `public/icons/rank/div_${tierSlug}.webp`)), `div_${tierSlug}.webp must exist`);
+    assert.ok(hubSrc.includes(`./icons/rank/div_${tierSlug}.webp`), `RankHub must render div_${tierSlug}.webp`);
+  }
+  assert.ok(hubSrc.includes('./icons/a7_coin_3d.webp'), 'RankHub Divisions must use official coin image icon');
+  assert.ok(hubSrc.includes('./icons/tickets/ticket_gold_') && hubSrc.includes('./icons/tickets/ticket_silver_'), 'RankHub Divisions must use official ticket image icons');
+  assert.ok(hubSrc.includes('goldTickets: 35') && hubSrc.includes('goldTickets: 50') && hubSrc.includes('silverTickets: 100') && hubSrc.includes('coins: 100000'), 'RankHub Division rewards must match exact Platinum/Diamond targets');
+  assert.ok(hubSrc.includes('View more') && hubSrc.includes('a.minSp - b.minSp'), 'RankHub Divisions must order Bronze -> Diamond with View more toggle');
 
   const trophySrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/RankTrophyIcon.tsx'), 'utf8'));
   assert.ok(trophySrc.includes('useId()'), 'RankTrophyIcon must scope SVG clipPath IDs via useId()');
@@ -251,7 +259,7 @@ async function main() {
   assert.ok(!hubSrc.includes('#${entry.rank}'), 'RankHub must NOT render # prefix or circle around rank number');
   assert.ok(!/backdrop-blur/.test(trophySrc) && !/backdrop-blur/.test(carouselSrc));
 
-  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV14=ok)');
+  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV15=ok)');
 }
 
 main();

@@ -10,10 +10,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
-  Crown,
   Gamepad2,
   RefreshCw,
-  Shield,
   Trophy,
   Users,
 } from 'lucide-react';
@@ -105,12 +103,119 @@ const LIGHT_SKIN_STYLES: Record<string, LightBarStyle> = {
   },
 };
 
-const SOFT_DIV_COLORS: Record<RankTier, { badgeBg: string; badgeText: string; lip: string; tagline: string }> = {
-  Bronze: { badgeBg: '#FEF3C7', badgeText: '#92400E', lip: '#FCD34D', tagline: 'Starting division.' },
-  Silver: { badgeBg: '#F1F5F9', badgeText: '#475569', lip: '#CBD5E1', tagline: 'Steady live matches.' },
-  Gold: { badgeBg: '#FEF9C3', badgeText: '#A16207', lip: '#FACC15', tagline: 'Strong speaking & Q&A.' },
-  Platinum: { badgeBg: '#E0F2FE', badgeText: '#0369A1', lip: '#7DD3FC', tagline: 'Consistent Arena play.' },
-  Diamond: { badgeBg: '#EFF6FF', badgeText: '#1D4ED8', lip: '#93C5FD', tagline: 'Top Founders standing.' },
+interface DivisionMeta {
+  level: number;
+  emblemSrc: string;
+  goldTicketSrc: string;
+  silverTicketSrc: string;
+  goldTickets: number;
+  silverTickets: number;
+  coins: number;
+  coinsShort: string;
+  surfaceCurrent: string;
+  border: string;
+  borderCurrent: string;
+  lip: string;
+  lipCurrent: string;
+  accentText: string;
+  tagline: string;
+  detail: string;
+}
+
+const COIN_ICON_SRC = './icons/a7_coin_3d.webp?v=418';
+
+// Exact progression: modest Gold tickets in Bronze/Silver/Gold, jump to 35 at Platinum, 50 at Diamond
+const DIVISION_META: Record<RankTier, DivisionMeta> = {
+  Bronze: {
+    level: 1,
+    emblemSrc: './icons/rank/div_bronze.webp',
+    goldTicketSrc: './icons/tickets/ticket_gold_1.webp',
+    silverTicketSrc: './icons/tickets/ticket_silver_5.webp',
+    goldTickets: 1,
+    silverTickets: 8,
+    coins: 2000,
+    coinsShort: '2K',
+    surfaceCurrent: '#FFFBF5',
+    border: '#F0D7BE',
+    borderCurrent: '#E6A96E',
+    lip: '#DFB995',
+    lipCurrent: '#C98245',
+    accentText: '#9A511D',
+    tagline: 'Starting division.',
+    detail: 'Begin your Arena climb by completing ranked VoxDuel or EchoArena matches to earn steady starter rewards.',
+  },
+  Silver: {
+    level: 2,
+    emblemSrc: './icons/rank/div_silver.webp',
+    goldTicketSrc: './icons/tickets/ticket_gold_5.webp',
+    silverTicketSrc: './icons/tickets/ticket_silver_15.webp',
+    goldTickets: 3,
+    silverTickets: 18,
+    coins: 6000,
+    coinsShort: '6K',
+    surfaceCurrent: '#F8FAFC',
+    border: '#CBD5E1',
+    borderCurrent: '#94A3B8',
+    lip: '#CBD5E1',
+    lipCurrent: '#64748B',
+    accentText: '#475569',
+    tagline: 'Steady live matches.',
+    detail: 'Stay consistent across weekly matches to unlock a larger Silver Ticket pack and triple your coin payout.',
+  },
+  Gold: {
+    level: 3,
+    emblemSrc: './icons/rank/div_gold.webp',
+    goldTicketSrc: './icons/tickets/ticket_gold_5.webp',
+    silverTicketSrc: './icons/tickets/ticket_silver_35.webp',
+    goldTickets: 8,
+    silverTickets: 35,
+    coins: 18000,
+    coinsShort: '18K',
+    surfaceCurrent: '#FFFDF2',
+    border: '#FDE68A',
+    borderCurrent: '#F59E0B',
+    lip: '#FCD34D',
+    lipCurrent: '#D97706',
+    accentText: '#A16207',
+    tagline: 'Strong speaking & Q&A.',
+    detail: 'Sharp answers and balanced speaking pace unlock a richer coin bank and a generous stack of Silver Tickets.',
+  },
+  Platinum: {
+    level: 4,
+    emblemSrc: './icons/rank/div_platinum.webp',
+    goldTicketSrc: './icons/tickets/ticket_gold_35.webp',
+    silverTicketSrc: './icons/tickets/ticket_silver_35.webp',
+    goldTickets: 35,
+    silverTickets: 60,
+    coins: 45000,
+    coinsShort: '45K',
+    surfaceCurrent: '#F4FAFF',
+    border: '#BAE6FD',
+    borderCurrent: '#38BDF8',
+    lip: '#93C5FD',
+    lipCurrent: '#0284C7',
+    accentText: '#0369A1',
+    tagline: 'Consistent Arena play.',
+    detail: 'The major Gold Ticket tier begins here with 35 Gold Tickets alongside 60 Silver Tickets and 45,000 Coins.',
+  },
+  Diamond: {
+    level: 5,
+    emblemSrc: './icons/rank/div_diamond.webp',
+    goldTicketSrc: './icons/tickets/ticket_gold_35.webp',
+    silverTicketSrc: './icons/tickets/ticket_silver_35.webp',
+    goldTickets: 50,
+    silverTickets: 100,
+    coins: 100000,
+    coinsShort: '100K',
+    surfaceCurrent: '#F5F9FF',
+    border: '#BFDBFE',
+    borderCurrent: '#3B82F6',
+    lip: '#93C5FD',
+    lipCurrent: '#2563EB',
+    accentText: '#1D4ED8',
+    tagline: 'Top Founders standing.',
+    detail: 'The highest Arena division. Claim the grand bundle of 50 Gold Tickets, 100 Silver Tickets, and 100,000 Coins.',
+  },
 };
 
 function formatDivisionRange(minSp: number, maxSp: number | null): string {
@@ -255,6 +360,7 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
     global: INITIAL_VISIBLE,
     friends: INITIAL_VISIBLE,
   });
+  const [expandedDiv, setExpandedDiv] = useState<RankTier | null>(null);
 
   const fallbackUser = useMemo(
     () => ({
@@ -329,7 +435,7 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
 
   const orderedDivisions = useMemo(() => {
     const list = activeData?.divisions || RANK_DIVISIONS;
-    return [...list].sort((a, b) => b.minSp - a.minSp);
+    return [...list].sort((a, b) => a.minSp - b.minSp);
   }, [activeData?.divisions]);
 
   const myTierMinSp = useMemo(() => {
@@ -520,47 +626,206 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
 
       <div className="space-y-2.5">
         {orderedDivisions.map((div) => {
-          const st = SOFT_DIV_COLORS[div.id];
+          const meta = DIVISION_META[div.id];
           const isCurrent = div.id === myTier;
           const isCleared = mySp >= div.minSp && div.minSp < myTierMinSp;
+          const isReached = isCurrent || isCleared;
+          const isExpanded = expandedDiv === div.id;
+          const spRemaining = Math.max(0, div.minSp - mySp);
+          const pctToTier = isReached
+            ? 100
+            : div.minSp > 0
+            ? Math.max(4, Math.min(99, Math.round((mySp / div.minSp) * 100)))
+            : 100;
+
           return (
             <div
               key={div.id}
-              className="tactile-25d rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2.5"
+              className="tactile-25d rounded-3xl overflow-hidden"
               style={{
-                backgroundColor: isCurrent ? '#F0F9FF' : '#FFFFFF',
-                borderColor: isCurrent ? '#7DD3FC' : '#E2E8F0',
-                ['--lip-color' as string]: isCurrent ? '#38BDF8' : st.lip,
+                backgroundColor: isCurrent ? meta.surfaceCurrent : '#FFFFFF',
+                borderColor: isCurrent ? meta.borderCurrent : meta.border,
+                ['--lip-color' as string]: isCurrent ? meta.lipCurrent : meta.lip,
               }}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: st.badgeBg, color: st.badgeText }}
-                >
-                  {div.id === 'Diamond' ? (
-                    <Crown className="w-4 h-4" strokeWidth={2.2} />
-                  ) : isCleared ? (
-                    <CheckCircle2 className="w-4 h-4 text-[#58CC02]" strokeWidth={2.2} />
-                  ) : (
-                    <Shield className="w-4 h-4" strokeWidth={2.1} />
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[13.5px] font-extrabold text-[#3C3C3C]">{div.id}</span>
-                    {isCurrent && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#1CB0F6] text-white text-[9px] font-black uppercase leading-none">
-                        Now
-                      </span>
-                    )}
+              {/* Main Bar Row */}
+              <div className="p-3 flex items-center gap-3">
+                {/* Bare Division Emblem — ZERO box/circle/background behind it */}
+                <img
+                  src={meta.emblemSrc}
+                  alt={`${div.id} Level ${meta.level}`}
+                  decoding="async"
+                  draggable={false}
+                  className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] object-contain shrink-0 pointer-events-none select-none"
+                />
+
+                {/* Right Column: Title + Range + View more toggle, then 3 compact reward image chips */}
+                <div className="flex-1 min-w-0 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[15.5px] font-black text-[#3C3C3C] leading-tight">
+                          {div.id}
+                        </span>
+                        {isCurrent && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#1CB0F6] text-white text-[9px] font-black uppercase leading-none">
+                            Now
+                          </span>
+                        )}
+                        {isCleared && (
+                          <CheckCircle2
+                            className="w-4 h-4 text-[#58CC02] shrink-0"
+                            strokeWidth={2.4}
+                            aria-label="Reached"
+                          />
+                        )}
+                      </div>
+                      <p className="text-[11px] font-bold text-[#777777] num-tabular leading-tight mt-0.5">
+                        {formatDivisionRange(div.minSp, div.maxSp)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedDiv((prev) => (prev === div.id ? null : div.id))}
+                      className="px-2.5 py-1 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] text-[#0284C7] text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer touch-manipulation"
+                    >
+                      <span>{isExpanded ? 'Less' : 'View more'}</span>
+                      <ChevronDown
+                        className="w-3.5 h-3.5"
+                        strokeWidth={2.5}
+                        style={{
+                          transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                          transition: 'transform 140ms ease-out',
+                        }}
+                      />
+                    </button>
                   </div>
-                  <p className="text-[11px] font-medium text-[#777777] truncate">{st.tagline}</p>
+
+                  {/* Compact Reward Strip with REAL Gold Ticket, Silver Ticket & Coin images */}
+                  <div className="flex items-center gap-1.5 flex-wrap num-tabular">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-black text-[#B45309] leading-none">
+                      <img
+                        src={meta.goldTicketSrc}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        draggable={false}
+                        className="w-[17px] h-[17px] object-contain shrink-0 pointer-events-none select-none"
+                      />
+                      <span>{meta.goldTickets}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#475569] leading-none">
+                      <img
+                        src={meta.silverTicketSrc}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        draggable={false}
+                        className="w-[17px] h-[17px] object-contain shrink-0 pointer-events-none select-none"
+                      />
+                      <span>{meta.silverTickets}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FEF9C3]/75 border border-[#FDE047] text-[11px] font-black text-[#92400E] leading-none">
+                      <img
+                        src={COIN_ICON_SRC}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        draggable={false}
+                        className="w-[16px] h-[16px] object-contain shrink-0 pointer-events-none select-none"
+                      />
+                      <span>{meta.coinsShort}</span>
+                    </span>
+                  </div>
                 </div>
               </div>
-              <span className="text-[11px] font-bold text-[#64748B] num-tabular whitespace-nowrap shrink-0">
-                {formatDivisionRange(div.minSp, div.maxSp)}
-              </span>
+
+              {/* Expandable Tier Details & Full Reward Breakdown */}
+              {isExpanded && (
+                <div className="rank-panel-in border-t border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-3 space-y-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold num-tabular">
+                      <span style={{ color: meta.accentText }}>Level {meta.level} Rewards</span>
+                      <span className="text-[#64748B]">
+                        {isReached ? 'Unlocked' : `${spRemaining.toLocaleString()} SP to go`}
+                      </span>
+                    </div>
+                    <div className="h-[6px] w-full rounded-full bg-[#E9EEF5] overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${pctToTier}%`,
+                          backgroundColor: isReached ? '#58CC02' : '#60A5FA',
+                          transition: 'width 240ms ease-out',
+                        }}
+                      />
+                    </div>
+                    <p className="text-[11.5px] font-medium text-[#64748B] leading-snug pt-0.5">
+                      {meta.detail}
+                    </p>
+                  </div>
+
+                  {/* 3-Column Full Reward Cards */}
+                  <div className="grid grid-cols-3 gap-2 num-tabular">
+                    <div className="rounded-2xl bg-white border border-[#FDE68A] px-2 py-2.5 flex flex-col items-center text-center gap-1">
+                      <img
+                        src={meta.goldTicketSrc}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        draggable={false}
+                        className="w-9 h-9 object-contain pointer-events-none select-none"
+                      />
+                      <span className="text-[13.5px] font-black text-[#B45309] leading-none">
+                        {meta.goldTickets.toLocaleString()}
+                      </span>
+                      <span className="text-[9.5px] font-bold text-[#92400E] leading-tight">
+                        {meta.goldTickets === 1 ? 'Gold Ticket' : 'Gold Tickets'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-white border border-[#CBD5E1] px-2 py-2.5 flex flex-col items-center text-center gap-1">
+                      <img
+                        src={meta.silverTicketSrc}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        draggable={false}
+                        className="w-9 h-9 object-contain pointer-events-none select-none"
+                      />
+                      <span className="text-[13.5px] font-black text-[#475569] leading-none">
+                        {meta.silverTickets.toLocaleString()}
+                      </span>
+                      <span className="text-[9.5px] font-bold text-[#64748B] leading-tight">
+                        Silver Tickets
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-white border border-[#FDE047] px-2 py-2.5 flex flex-col items-center text-center gap-1">
+                      <img
+                        src={COIN_ICON_SRC}
+                        alt=""
+                        aria-hidden="true"
+                        decoding="async"
+                        draggable={false}
+                        className="w-9 h-9 object-contain pointer-events-none select-none"
+                      />
+                      <span className="text-[13.5px] font-black text-[#92400E] leading-none">
+                        {meta.coins.toLocaleString()}
+                      </span>
+                      <span className="text-[9.5px] font-bold text-[#A16207] leading-tight">
+                        Coins
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-[10.5px] font-semibold text-[#94A3B8] text-center leading-tight">
+                    Season milestone preview · Claim opens at payout release.
+                  </p>
+                </div>
+              )}
             </div>
           );
         })}

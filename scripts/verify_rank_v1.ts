@@ -225,7 +225,22 @@ async function main() {
   const profileSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/ProfileHub.tsx'), 'utf8'));
   assert.ok(profileSrc.includes("'Lesson XP'"), 'ProfileHub must clarify Lesson XP vs Arena SP');
 
-  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok)');
+  // ── 5. Rank v1.1 Trophy Triangle Carousel & Tactile Material checks ───
+  const trophySrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/RankTrophyIcon.tsx'), 'utf8'));
+  assert.ok(trophySrc.includes('useId()'), 'RankTrophyIcon must scope SVG clipPath IDs via useId()');
+  assert.ok(!/keyhole|padlock|\block\b/i.test(trophySrc), 'RankTrophyIcon must NOT render any lock/keyhole on Divisions');
+
+  const carouselSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/TrophyTriangleCarousel.tsx'), 'utf8'));
+  assert.ok(carouselSrc.includes('touch-pan-y'), 'TrophyTriangleCarousel must keep touch-pan-y for vertical scroll');
+  assert.ok(!carouselSrc.includes('rotateY') && !carouselSrc.includes('preserve-3d'), 'Carousel must stay pure 2D GPU projection (no iOS WKWebView clipping)');
+  assert.ok(carouselSrc.includes('onPanEnd'), 'Carousel must support horizontal swipe');
+  assert.ok(carouselSrc.includes("role=\"tablist\"") && carouselSrc.includes("role=\"tab\""));
+
+  assert.ok(hubSrc.includes('TactileProgressBar') && hubSrc.includes('h-[18px]'), 'RankHub must render thick tactile progress bar');
+  assert.ok(hubSrc.includes('border-b-[4px]'), 'RankHub must use tactile material borders');
+  assert.ok(!/backdrop-blur/.test(trophySrc) && !/backdrop-blur/.test(carouselSrc));
+
+  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, trophyV11=ok)');
 }
 
 main();

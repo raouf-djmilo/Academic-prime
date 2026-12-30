@@ -2,24 +2,18 @@
 // - Full avatarDeco skin parity (w-16 h-16 safe zone) — zero crown/skin overlap!
 // - Academic round comparison strip (Accuracy, Pace WPM, Challenge status) explaining WHY the score won
 // - Fixes "You asks next" -> "You ask next", removes duplicate 5s timer clutter
-// - Uses authentic 4-point GeminiStarIcon + tactile 2.5D lip CTA buttons
+// - Clean Lucide icons + tactile 2.5D lip CTA buttons (zero AI/dev branding)
 // - ZERO backdrop-blur, ZERO rAF, ZERO emojis, safe-area bottom padding.
 import React, { useMemo } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Check, Crown, Mic, PenLine, Scale } from 'lucide-react';
+import { ArrowRight, Award, Check, Crown, Mic, PenLine, Scale } from 'lucide-react';
 import { resolveEffectiveBundleAssets } from '../../core/cardThemes';
 import { PlayerAvatar } from '../../ui/PlayerAvatar';
 import { resolveRoundClashWinner } from './lockstepFsm';
 import type { GameParticipant } from '../../core/types';
 import type { VoxRoundScore } from './types';
 
-function GeminiStarIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 2.2C12.55 7.45 16.55 11.45 21.8 12C16.55 12.55 12.55 16.55 12 21.8C11.45 16.55 7.45 12.55 2.2 12C7.45 11.45 11.45 7.45 12 2.2Z" />
-    </svg>
-  );
-}
+// Round summary view uses Lucide icons only (zero AI/dev branding).
 
 interface RoundClashViewProps {
   round: number;
@@ -304,7 +298,7 @@ export function RoundClashView({
           <div className="border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3 flex items-center justify-between gap-2.5 text-left">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-7 h-7 rounded-full bg-[#EFF6FF] border border-[#DBEAFE] flex items-center justify-center shrink-0">
-                <GeminiStarIcon className="w-3.5 h-3.5 text-[#0284C7]" />
+                <Award className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2} />
               </div>
               <div className="min-w-0">
                 <p className="text-[11.5px] font-bold text-[#0F172A] truncate">

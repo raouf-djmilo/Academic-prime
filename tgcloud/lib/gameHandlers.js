@@ -36,6 +36,7 @@ import {
   createInitialMatchState,
   isValidMatchState,
   maybeAutoAdvanceMatchState,
+  redactMatchStateForViewer,
 } from './matchStateFsm.js';
 import { handleSendFriendRequest, listFriendRequestsForUser } from './friendRequests.js';
 import { maybePurgeEmptyRoom, purgeRoomAtomic } from './gameRoomPurge.js';
@@ -263,7 +264,7 @@ async function loadPublicUserMap(userIds) {
   return map;
 }
 
-async function hydrateRoom(roomRow, now = Date.now()) {
+async function hydrateRoom(roomRow, now = Date.now(), viewerUserId = null) {
   if (!roomRow) return null;
 
   let status = roomRow.status;
@@ -424,6 +425,11 @@ async function hydrateRoom(roomRow, now = Date.now()) {
   });
 
   const parsedMatchState = safeParseJson(roomRow.matchStateJson, null);
+  const validMatchState = isValidMatchState(parsedMatchState) ? parsedMatchState : null;
+  const projectedMatchState =
+    validMatchState && viewerUserId !== null
+      ? redactMatchStateForViewer(validMatchState, viewerUserId)
+      : validMatchState;
   return {
     roomCode: roomRow.roomCode,
     gameId: roomRow.gameId,
@@ -433,7 +439,7 @@ async function hydrateRoom(roomRow, now = Date.now()) {
     hostDisconnected,
     seed: Number(roomRow.seed),
     config: safeParseJson(roomRow.configJson, {}),
-    matchState: isValidMatchState(parsedMatchState) ? parsedMatchState : null,
+    matchState: projectedMatchState,
     realtimeEndpoint: roomRow.realtimeEndpoint || null,
     expiresAt: Number(roomRow.expiresAt),
     createdAt: Number(roomRow.createdAt),
@@ -805,7 +811,7 @@ export async function handleGetGameRoom(ctx, payload = {}) {
       roomRow = { ...roomRow, matchStateJson: nextJson };
     }
   }
-  const room = await hydrateRoom(roomRow, now);
+  const room = await hydrateRoom(roomRow, now, auth.telegramId);
   return { ok: true, room };
 }
 
@@ -2135,7 +2141,7 @@ export async function handleStartGameRoom(ctx, payload = {}) {
     .from(gameRooms)
     .where(eq(gameRooms.roomCode, code))
     .get();
-  return { ok: true, room: await hydrateRoom(updatedRow, now), wallet: updatedWallet };
+  return { ok: true, room: await hydrateRoom(updatedRow, now, auth.telegramId), wallet: updatedWallet };
 }
 
 export async function handleUpdateRoomConfig(ctx, payload = {}) {
@@ -2621,13 +2627,14 @@ export async function handleMatchAction(ctx, payload = {}) {
       .run();
   }
 
+  const rawOutState = res.state || currState;
   return {
     ok: Boolean(res.ok),
     changed: Boolean(res.changed),
     idempotent: Boolean(res.idempotent),
     errorCode: res.errorCode,
     error: res.error,
-    matchState: res.state || currState,
+    matchState: redactMatchStateForViewer(rawOutState, auth.telegramId),
   };
 }
 

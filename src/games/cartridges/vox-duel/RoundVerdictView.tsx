@@ -4,15 +4,8 @@
 // - Section 3: Speaking Check (standard English words vs modelText -> ZERO red +you/+were, ZERO spelling typo pronunciation advice!)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
-import { ArrowRight, CheckCircle2, Mic, Square } from 'lucide-react';
-
-function GeminiStarIcon({ className = 'w-3 h-3' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 2.2C12.55 7.45 16.55 11.45 21.8 12C16.55 12.55 12.55 16.55 12 21.8C11.45 16.55 7.45 12.55 2.2 12C7.45 11.45 11.45 7.45 12 2.2Z" />
-    </svg>
-  );
-}
+import { ArrowRight, ArrowUpRight, CheckCircle2, Mic, Square } from 'lucide-react';
+import { SpoilerDotVeil } from './SpoilerDotVeil';
 import { verifyShadowSpeechAsync } from './auditContract';
 import {
   buildInlineWritingDiff,
@@ -31,6 +24,7 @@ interface RoundVerdictViewProps {
   role: 'asker' | 'answerer';
   auditResult: AskerAuditResult | AnswerAuditResult;
   writtenText?: string;
+  privacyMode?: 'owner' | 'opponent';
   onContinue?: () => void;
   continueLabel?: string;
   transitionCountdownSec?: number | null;
@@ -94,6 +88,7 @@ export function RoundVerdictView({
   role,
   auditResult,
   writtenText = '',
+  privacyMode = 'owner',
   onContinue,
   continueLabel,
   transitionCountdownSec = null,
@@ -329,7 +324,7 @@ export function RoundVerdictView({
       }
       if (!shadowCheck.passed) {
         setShadowState('retry');
-        setShadowMsg(`Matched ${shadowCheck.match}% — say the model line clearly.`);
+        setShadowMsg(`Matched ${shadowCheck.match}% — say the suggested line clearly.`);
         return;
       }
       const res = await shadowRecovery.onRecover({
@@ -571,198 +566,208 @@ export function RoundVerdictView({
         </div>
       </section>
 
-      {/* SECTION 2: Writing & Model Sheet (Inline LCS Diff with +add pills!) */}
-      <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
-            Writing Review
-          </p>
-          {failedSkills.length > 0 ? (
-            <div className="flex items-center gap-1.5 flex-wrap justify-end">
-              {failedSkills.slice(0, 2).map((skill) => (
-                <span
-                  key={skill}
-                  className="rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[10.5px] font-medium text-[#92400E] leading-none"
-                >
-                  {formatSkillLabel(skill)}
-                </span>
-              ))}
+      {/* SECTION 2 & 3: Owner sees full details; Opponent sees Telegram-style SpoilerDotVeil (ZERO private text in DOM) */}
+      {privacyMode === 'opponent' ? (
+        <SpoilerDotVeil
+          accent={isAsker ? 'sky' : 'emerald'}
+          label="Private feedback"
+          heightClass="min-h-[168px]"
+        />
+      ) : (
+        <>
+          {/* SECTION 2: Writing Review (Inline LCS Diff with +add pills!) */}
+          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
+                Writing Review
+              </p>
+              {failedSkills.length > 0 ? (
+                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                  {failedSkills.slice(0, 2).map((skill) => (
+                    <span
+                      key={skill}
+                      className="rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-[10.5px] font-medium text-[#92400E] leading-none"
+                    >
+                      {formatSkillLabel(skill)}
+                    </span>
+                  ))}
+                </div>
+              ) : !hasDiffEdits ? (
+                <span className="text-[10.5px] font-semibold uppercase text-[#059669]">Clean</span>
+              ) : null}
             </div>
-          ) : !hasDiffEdits ? (
-            <span className="text-[10.5px] font-semibold uppercase text-[#059669]">Clean</span>
-          ) : null}
-        </div>
 
-        {/* Inline Diff flow on soft #F8FAFC tint (NO nested card border!) */}
-        {inlineDiffTokens.length > 0 && (
-          <div className="rounded-2xl bg-[#F8FAFC] px-3.5 py-3 flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[14px] font-medium leading-relaxed">
-            {inlineDiffTokens.map((tok, idx) => {
-              if (tok.kind === 'remove') {
-                return (
-                  <span
-                    key={`${tok.text}-rem-${idx}`}
-                    className="inline-flex items-center gap-0.5 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[12.5px] font-medium text-[#B91C1C]"
-                    title="Remove extra word"
-                  >
-                    <span className="line-through">{tok.text}</span>
-                    <span className="text-[10.5px] opacity-80">×</span>
-                  </span>
-                );
-              }
-              if (tok.kind === 'add') {
-                return (
-                  <span
-                    key={`${tok.text}-add-${idx}`}
-                    className="inline-flex items-center rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[12.5px] font-semibold text-[#047857]"
-                    title="Add missing word"
-                  >
-                    +{tok.text}
-                  </span>
-                );
-              }
-              if (tok.kind === 'spelling' || tok.kind === 'replace') {
-                return (
-                  <span
-                    key={`${tok.text}-fix-${idx}`}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[12.5px] font-medium"
-                  >
-                    <span className="text-[#92400E] line-through">{tok.text}</span>
-                    {tok.fix && (
+            {inlineDiffTokens.length > 0 && (
+              <div className="rounded-2xl bg-[#F8FAFC] px-3.5 py-3 flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[14px] font-medium leading-relaxed">
+                {inlineDiffTokens.map((tok, idx) => {
+                  if (tok.kind === 'remove') {
+                    return (
+                      <span
+                        key={`${tok.text}-rem-${idx}`}
+                        className="inline-flex items-center gap-0.5 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[12.5px] font-medium text-[#B91C1C]"
+                        title="Remove extra word"
+                      >
+                        <span className="line-through">{tok.text}</span>
+                        <span className="text-[10.5px] opacity-80">×</span>
+                      </span>
+                    );
+                  }
+                  if (tok.kind === 'add') {
+                    return (
+                      <span
+                        key={`${tok.text}-add-${idx}`}
+                        className="inline-flex items-center rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[12.5px] font-semibold text-[#047857]"
+                        title="Add missing word"
+                      >
+                        +{tok.text}
+                      </span>
+                    );
+                  }
+                  if (tok.kind === 'spelling' || tok.kind === 'replace') {
+                    return (
+                      <span
+                        key={`${tok.text}-fix-${idx}`}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[12.5px] font-medium"
+                      >
+                        <span className="text-[#92400E] line-through">{tok.text}</span>
+                        {tok.fix && (
+                          <>
+                            <ArrowRight className="w-3 h-3 text-[#B45309] shrink-0" strokeWidth={2} />
+                            <span className="text-[#047857] font-semibold">{tok.fix}</span>
+                          </>
+                        )}
+                      </span>
+                    );
+                  }
+                  return (
+                    <span key={`${tok.text}-ok-${idx}`} className="text-[#0F172A]">
+                      {tok.text}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {showSuggestedModel && (
+              <div className="pt-3 border-t border-[#E2E8F0] space-y-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0284C7]">
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2.2} />
+                    <span>{isAsker ? 'Suggested Question' : 'Suggested Answer'}</span>
+                  </div>
+                  <p className="text-[15px] font-semibold text-[#0F172A] leading-snug">
+                    {upgradeText}
+                  </p>
+                </div>
+
+                {shadowRecovery?.enabled && (
+                  <div className="flex items-center justify-between gap-2.5 pt-0.5">
+                    {shadowState === 'recovered' ? (
+                      <div className="w-full rounded-full bg-[#ECFDF5] px-3.5 py-1.5 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#059669]">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                          <span>Practiced +5 XP</span>
+                        </span>
+                        <span className="text-[11px] font-medium text-[#047857] num-tabular">
+                          {shadowPct}% match
+                        </span>
+                      </div>
+                    ) : (
                       <>
-                        <ArrowRight className="w-3 h-3 text-[#B45309] shrink-0" strokeWidth={2} />
-                        <span className="text-[#047857] font-semibold">{tok.fix}</span>
+                        <p className="text-[11.5px] font-normal text-[#64748B] leading-snug min-w-0">
+                          {shadowMsg || 'Read the suggested line aloud to reinforce it.'}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={shadowState === 'checking'}
+                          onClick={handleToggleShadow}
+                          className={`shrink-0 h-8 px-3.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors active:scale-95 ${
+                            shadowState === 'recording'
+                              ? 'bg-[#DC2626] text-white'
+                              : 'bg-[#EFF6FF] text-[#0284C7] hover:bg-[#DBEAFE]'
+                          }`}
+                        >
+                          {shadowState === 'recording' ? (
+                            <>
+                              <Square className="w-3 h-3 fill-current" strokeWidth={1.8} />
+                              <span>Done</span>
+                            </>
+                          ) : (
+                            <>
+                              <Mic className="w-3.5 h-3.5" strokeWidth={1.9} />
+                              <span>{shadowState === 'checking' ? 'Checking...' : 'Practice (+5 XP)'}</span>
+                            </>
+                          )}
+                        </button>
                       </>
                     )}
-                  </span>
-                );
-              }
-              return (
-                <span key={`${tok.text}-ok-${idx}`} className="text-[#0F172A]">
-                  {tok.text}
-                </span>
-              );
-            })}
-          </div>
-        )}
-
-        {showSuggestedModel && (
-          <div className="pt-3 border-t border-[#E2E8F0] space-y-2.5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#0284C7]">
-                <GeminiStarIcon className="w-3 h-3 text-[#0284C7]" />
-                <span>{isAsker ? 'Model Question' : 'Model Answer'}</span>
-              </div>
-              <p className="text-[15px] font-semibold text-[#0F172A] leading-snug">
-                {upgradeText}
-              </p>
-            </div>
-
-            {shadowRecovery?.enabled && (
-              <div className="flex items-center justify-between gap-2.5 pt-0.5">
-                {shadowState === 'recovered' ? (
-                  <div className="w-full rounded-full bg-[#ECFDF5] px-3.5 py-1.5 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#059669]">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                      <span>Practiced +5 XP</span>
-                    </span>
-                    <span className="text-[11px] font-medium text-[#047857] num-tabular">
-                      {shadowPct}% match
-                    </span>
                   </div>
-                ) : (
-                  <>
-                    <p className="text-[11.5px] font-normal text-[#64748B] leading-snug min-w-0">
-                      {shadowMsg || 'Read the model line aloud to reinforce it.'}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={shadowState === 'checking'}
-                      onClick={handleToggleShadow}
-                      className={`shrink-0 h-8 px-3.5 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors active:scale-95 ${
-                        shadowState === 'recording'
-                          ? 'bg-[#DC2626] text-white'
-                          : 'bg-[#EFF6FF] text-[#0284C7] hover:bg-[#DBEAFE]'
-                      }`}
-                    >
-                      {shadowState === 'recording' ? (
-                        <>
-                          <Square className="w-3 h-3 fill-current" strokeWidth={1.8} />
-                          <span>Done</span>
-                        </>
-                      ) : (
-                        <>
-                          <Mic className="w-3.5 h-3.5" strokeWidth={1.9} />
-                          <span>{shadowState === 'checking' ? 'Checking...' : 'Practice (+5 XP)'}</span>
-                        </>
-                      )}
-                    </button>
-                  </>
                 )}
               </div>
             )}
-          </div>
-        )}
 
-        {writingNote && (
-          <p className="text-[12px] font-normal text-[#475569] leading-snug">
-            {writingNote}
-          </p>
-        )}
-      </section>
-
-      {/* SECTION 3: Speaking Check Sheet (Clean standard English words — always clarifies No Speech!) */}
-      <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-[0.04em]">
-          <span className="text-[#64748B]">Speaking Check</span>
-          <span className={heardStatus.cls}>
-            {!auditResult.transcriptUsed && speakingScore === 0 ? 'No Speech' : heardStatus.label}
-          </span>
-        </div>
-
-        {!auditResult.transcriptUsed && speakingScore === 0 ? (
-          <p className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-[12.5px] font-medium text-[#64748B]">
-            No voice was recorded for this turn.
-          </p>
-        ) : nonSpeech ? (
-          <p className="rounded-2xl bg-[#FFF1F2] px-3 py-2 text-[12.5px] font-medium text-[#BE123C]">
-            {formatNonSpeechTranscript(auditResult.transcriptUsed)}
-          </p>
-        ) : (
-          <>
-            {auditResult.transcriptUsed && (
-              <p className="text-[13.5px] font-normal text-[#334155] italic leading-snug">
-                &ldquo;{auditResult.transcriptUsed}&rdquo;
+            {writingNote && (
+              <p className="text-[12px] font-normal text-[#475569] leading-snug">
+                {writingNote}
               </p>
             )}
-            {speakingChecks.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {speakingChecks.map((w, idx) => (
-                  <span
-                    key={`${w.text}-${w.status}-${idx}`}
-                    className={`rounded-full px-2.5 py-1 text-[12px] font-medium ${
-                      w.status === 'clear'
-                        ? 'bg-[#ECFDF5] text-[#047857]'
-                        : w.status === 'unclear'
-                        ? 'bg-[#FEF3C7] text-[#92400E]'
-                        : w.status === 'missed'
-                        ? 'bg-[#FFF1F2] border border-dashed border-[#FCA5A5] text-[#B91C1C]'
-                        : 'bg-[#FEE2E2] text-[#991B1B] line-through'
-                    }`}
-                  >
-                    {w.text}
-                  </span>
-                ))}
-              </div>
-            )}
-          </>
-        )}
+          </section>
 
-        {speakingNote && !nonSpeech && (
-          <p className="text-[12px] font-medium text-[#B45309] leading-snug">
-            {speakingNote}
-          </p>
-        )}
-      </section>
+          {/* SECTION 3: Speaking Check Sheet */}
+          <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-[0.04em]">
+              <span className="text-[#64748B]">Speaking Check</span>
+              <span className={heardStatus.cls}>
+                {!auditResult.transcriptUsed && speakingScore === 0 ? 'No Speech' : heardStatus.label}
+              </span>
+            </div>
+
+            {!auditResult.transcriptUsed && speakingScore === 0 ? (
+              <p className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-[12.5px] font-medium text-[#64748B]">
+                No voice was recorded for this turn.
+              </p>
+            ) : nonSpeech ? (
+              <p className="rounded-2xl bg-[#FFF1F2] px-3 py-2 text-[12.5px] font-medium text-[#BE123C]">
+                {formatNonSpeechTranscript(auditResult.transcriptUsed)}
+              </p>
+            ) : (
+              <>
+                {auditResult.transcriptUsed && (
+                  <p className="text-[13.5px] font-normal text-[#334155] leading-snug">
+                    &ldquo;{auditResult.transcriptUsed}&rdquo;
+                  </p>
+                )}
+                {speakingChecks.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {speakingChecks.map((w, idx) => (
+                      <span
+                        key={`${w.text}-${w.status}-${idx}`}
+                        className={`rounded-full px-2.5 py-1 text-[12px] font-medium ${
+                          w.status === 'clear'
+                            ? 'bg-[#ECFDF5] text-[#047857]'
+                            : w.status === 'unclear'
+                            ? 'bg-[#FEF3C7] text-[#92400E]'
+                            : w.status === 'missed'
+                            ? 'bg-[#FFF1F2] border border-dashed border-[#FCA5A5] text-[#B91C1C]'
+                            : 'bg-[#FEE2E2] text-[#991B1B] line-through'
+                        }`}
+                      >
+                        {w.text}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {speakingNote && !nonSpeech && (
+              <p className="text-[12px] font-medium text-[#B45309] leading-snug">
+                {speakingNote}
+              </p>
+            )}
+          </section>
+        </>
+      )}
 
       {/* Full-Width Tactile 2.5D Lip CTA */}
       {onContinue && continueLabel && (

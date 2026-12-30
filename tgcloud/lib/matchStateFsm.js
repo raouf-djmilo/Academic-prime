@@ -571,3 +571,92 @@ export function applyMatchAction({
       return { ok: false, changed: auto.advanced, errorCode: 'UNKNOWN_ACTION', error: `Unknown match action: ${action}`, state: curr };
   }
 }
+
+/**
+ * Pure server-side redaction for opponent feedback privacy (VoxDuel v2.4).
+ * Strips ALL private errors, spelling/grammar fixes, transcript, suggested upgrades,
+ * coaching notes, and writtenText whenever viewerUserId !== turn owner.
+ * Numeric scores, qualityLevel, WPM, and challenge cleared status remain visible.
+ */
+export function redactTurnForOpponent(turn) {
+  if (!turn || typeof turn !== 'object') return null;
+  const audit = turn.auditJson && typeof turn.auditJson === 'object' ? turn.auditJson : null;
+  const writeScore = Number(audit?.writing?.score ?? turn.writeScore ?? 0);
+  const redactedAudit = audit
+    ? {
+        ...audit,
+        writing: {
+          score: writeScore,
+          grammarScore: writeScore,
+          spellingScore: writeScore,
+          mechanicsScore: writeScore,
+          typeTokenRatio: 0,
+          grammarIssues: [],
+          issues: [],
+          misspelledWords: [],
+          spellingFixes: [],
+          collocationFixes: [],
+          correctedTokens: [],
+          correctedText: '',
+          suggestedFix: null,
+          suggestedUpgrade: null,
+        },
+        transcriptUsed: '',
+        pronunciationWords: [],
+        alignments: [],
+        wordDiffs: [],
+        extraSpokenWords: [],
+        feedbackItems: [],
+        tip: '',
+        turnSkills: { failedSkills: [], passedSkills: [] },
+        challengeOutcome: audit.challengeOutcome
+          ? {
+              id: audit.challengeOutcome.id,
+              tier: audit.challengeOutcome.tier,
+              title: audit.challengeOutcome.title,
+              cleared: Boolean(audit.challengeOutcome.cleared),
+              note: '',
+              bonusPts: Number(audit.challengeOutcome.bonusPts || 0),
+              coinMultiplier: Number(audit.challengeOutcome.coinMultiplier || 1),
+            }
+          : undefined,
+        ...(audit.qaNote !== undefined ? { qaNote: '' } : {}),
+        ...(audit.crossModalRepairs !== undefined ? { crossModalRepairs: [] } : {}),
+        ...(audit.gate ? { gate: { ...audit.gate, reason: null } } : {}),
+      }
+    : null;
+
+  return {
+    role: turn.role,
+    timedOut: Boolean(turn.timedOut),
+    overallScore: Number(turn.overallScore || 0),
+    writeScore: Number(turn.writeScore || 0),
+    speakScore: Number(turn.speakScore || 0),
+    topicScore: Number(turn.topicScore || 0),
+    qaMatchScore: Number(turn.qaMatchScore || 0),
+    voiceMatchPct: Number(turn.voiceMatchPct || 0),
+    wpm: Number(turn.wpm || 0),
+    qualityLevel: turn.qualityLevel,
+    transcript: '',
+    suggestedUpgrade: '',
+    writtenText: '',
+    note: '',
+    redacted: true,
+    auditJson: redactedAudit,
+    updatedAt: turn.updatedAt,
+  };
+}
+
+export function redactMatchStateForViewer(state, viewerUserId) {
+  if (!isValidMatchState(state)) return state;
+  const viewer = String(viewerUserId || '');
+  if (!viewer) return state;
+  const isAskerOwner = viewer === String(state.askerId || '');
+  const isAnswererOwner = viewer === String(state.answererId || '');
+  if (isAskerOwner && isAnswererOwner) return state;
+  return {
+    ...state,
+    askerTurn: isAskerOwner ? state.askerTurn : redactTurnForOpponent(state.askerTurn),
+    answererTurn: isAnswererOwner ? state.answererTurn : redactTurnForOpponent(state.answererTurn),
+  };
+}

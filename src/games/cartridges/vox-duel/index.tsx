@@ -24,6 +24,7 @@ import { RoundClashView } from './RoundClashView';
 import { ROUND_INTRO_MS, RoundIntroView } from './RoundIntroView';
 import { WatcherStageView } from './WatcherStageView';
 import { auditTurnAsync, type TaskSpec } from './auditContract';
+import { buildOpponentSummaryVerdict } from './verdictPrivacy';
 import { extractTurnSkillSignals } from './shadowClient';
 import { tokenizeWords } from './textUtils';
 import { useVoxLiveSync } from './liveSyncBridge';
@@ -912,7 +913,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             t: 'vox_verdict',
             round,
             questionText: lockedQ,
-            verdict,
+            verdict: buildOpponentSummaryVerdict(verdict),
             ts: Date.now(),
           });
           if (localSeqRef.current > 0) {
@@ -1035,8 +1036,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           sendPacket({
             t: 'vox_answer_verdict',
             round,
-            answerText: answerTextRef.current,
-            verdict,
+            answerText: '',
+            verdict: buildOpponentSummaryVerdict(verdict),
             ts: Date.now(),
           });
           if (localSeqRef.current > 0) {

@@ -306,7 +306,9 @@ export default {
       }
 
       const rateUid = sanitizePromptField(body.userId || '', 24);
-      const missLimit = checkCustomPackMissRate(rateUid ? `uid:${rateUid}` : callerKey);
+      const rateKey = rateUid ? `uid:${rateUid}` : callerKey;
+      const prevRate = customPackMissRateMap.get(rateKey);
+      const missLimit = checkCustomPackMissRate(rateKey);
       if (!missLimit.ok) {
         const fb = buildDeterministicCustomPack({ idea: sanitized.text, ladder, domainHint });
         return jsonWithCors(fb as unknown as Record<string, unknown>, 200, corsHeaders, {
@@ -324,6 +326,12 @@ export default {
             domainHint,
           })
         : buildDeterministicCustomPack({ idea: sanitized.text, ladder, domainHint });
+
+      // Refund miss slot whenever Gemini did not succeed (fallback/guard must never eat daily quota)
+      if (out.source !== 'gemini') {
+        if (prevRate) customPackMissRateMap.set(rateKey, prevRate);
+        else customPackMissRateMap.delete(rateKey);
+      }
 
       const payload = JSON.stringify(out);
       if (out.source === 'gemini') {

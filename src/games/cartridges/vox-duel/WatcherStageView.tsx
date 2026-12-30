@@ -3,15 +3,7 @@
 // 120 FPS stage transitions, and shared RoundVerdictView.
 import React, { useMemo } from 'react';
 import { AnimatePresence, m, useReducedMotion } from 'framer-motion';
-import { Clock, Eye, Headphones, Lock } from 'lucide-react';
-
-function GeminiStarIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 2.2C12.55 7.45 16.55 11.45 21.8 12C16.55 12.55 12.55 16.55 12 21.8C11.45 16.55 7.45 12.55 2.2 12C7.45 11.45 11.45 7.45 12 2.2Z" />
-    </svg>
-  );
-}
+import { AudioLines, Clock, Eye, Headphones, Lock, Mic } from 'lucide-react';
 import { LiveWaveform120 } from './LiveWaveform120';
 import { RoundVerdictView } from './RoundVerdictView';
 import type { AnswerAuditResult, AskerAuditResult, TopicCard, VoxPhase } from './types';
@@ -291,10 +283,14 @@ export function WatcherStageView({
             )}
 
             {isAuditing && (
-              <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-black text-[#0284C7]">
-                <GeminiStarIcon className="w-4 h-4 text-[#0284C7]" />
+              <div className="flex items-center justify-center gap-2 py-2.5 text-xs font-semibold text-[#0284C7]">
+                {actorRole === 'asker' ? (
+                  <AudioLines className="w-4 h-4 text-[#0284C7]" strokeWidth={2} />
+                ) : (
+                  <Mic className="w-4 h-4 text-[#059669]" strokeWidth={2} />
+                )}
                 <span>
-                  Preparing {actorName}&apos;s {actorRole === 'asker' ? 'question' : 'answer'} results...
+                  Reviewing {actorName}&apos;s {actorRole === 'asker' ? 'question' : 'answer'}...
                 </span>
               </div>
             )}
@@ -306,7 +302,8 @@ export function WatcherStageView({
             key={`watch-verdict-${actorRole}`}
             role={actorRole}
             auditResult={activeVerdict}
-            writtenText={liveText}
+            writtenText=""
+            privacyMode="opponent"
             onContinue={onAcknowledgeContinue}
             continueLabel={continueLabel}
             transitionCountdownSec={transitionCountdownSec}

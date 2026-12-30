@@ -1,6 +1,6 @@
 // Luminous Slate Apple x Gemini Match Finish View (Revision 58)
 // - Full avatarDeco skin parity (w-16 h-16 safe zones) matching RoundIntroView, RoundClashView & VoiceGlassDock
-// - Authentic 4-point GeminiStarIcon + tactile 2.5D safe-area footer CTAs (Rematch & Back to Arena)
+// - Clean Lucide icons + tactile 2.5D safe-area footer CTAs (Rematch & Back to Arena)
 // - 3 flat white hairline sheets (#FFFFFF, 1px #E2E8F0, divide-x / divide-y — zero nested bordered boxes!)
 // - Decisive outcome header (Victory / Draw / {Name} Wins) + clean neutral opponent label
 // - Unambiguous 3-column stat strip + richer academic Round Breakdown (Accuracy, WPM, Asker/Answerer scores)
@@ -23,13 +23,7 @@ import { PlayerAvatar } from '../../ui/PlayerAvatar';
 import type { GameParticipant, GameProfile, MatchSettlementResult, VoxDuelMatchConfig } from '../../core/types';
 import type { VoxRoundScore } from './types';
 
-function GeminiStarIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 2.2C12.55 7.45 16.55 11.45 21.8 12C16.55 12.55 12.55 16.55 12 21.8C11.45 16.55 7.45 12.55 2.2 12C7.45 11.45 11.45 7.45 12 2.2Z" />
-    </svg>
-  );
-}
+// Match finish view uses Lucide icons only (zero AI/dev branding).
 
 interface MatchFinishViewProps {
   isSolo: boolean;
@@ -326,7 +320,7 @@ export function MatchFinishView({
         >
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
-              <GeminiStarIcon className="w-3.5 h-3.5 text-[#0284C7]" />
+              <Award className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={2} />
               <span>{isSolo ? 'Practice Rewards' : 'Match Rewards'}</span>
             </div>
             {settling ? (
@@ -341,20 +335,27 @@ export function MatchFinishView({
             ) : null}
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 num-tabular">
-            <div className="rounded-2xl bg-[#FFFBEB] px-3.5 py-2.5 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#92400E]">
-                <Coins className="w-4 h-4 text-[#D97706]" strokeWidth={1.8} />
+          <div className="grid grid-cols-3 gap-2 num-tabular">
+            <div className="rounded-2xl bg-[#FFFBEB] px-2.5 py-2.5 text-center space-y-0.5">
+              <span className="inline-flex items-center justify-center gap-1 text-[10px] font-semibold uppercase text-[#92400E]">
+                <Coins className="w-3.5 h-3.5 text-[#D97706]" strokeWidth={1.8} />
                 <span>Coins</span>
               </span>
-              <span className="text-[16px] font-semibold text-[#B45309]">+{tokensAwarded}</span>
+              <p className="text-[15px] font-bold text-[#B45309] leading-tight">+{tokensAwarded}</p>
             </div>
-            <div className="rounded-2xl bg-[#EFF6FF] px-3.5 py-2.5 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#0369A1]">
-                <Award className="w-4 h-4 text-[#0284C7]" strokeWidth={1.8} />
+            <div className="rounded-2xl bg-[#EFF6FF] px-2.5 py-2.5 text-center space-y-0.5">
+              <span className="inline-flex items-center justify-center gap-1 text-[10px] font-semibold uppercase text-[#0369A1]">
+                <Award className="w-3.5 h-3.5 text-[#0284C7]" strokeWidth={1.8} />
                 <span>XP</span>
               </span>
-              <span className="text-[16px] font-semibold text-[#0369A1]">+{xpAwarded}</span>
+              <p className="text-[15px] font-bold text-[#0369A1] leading-tight">+{xpAwarded}</p>
+            </div>
+            <div className="rounded-2xl bg-[#ECFDF5] px-2.5 py-2.5 text-center space-y-0.5">
+              <span className="inline-flex items-center justify-center gap-1 text-[10px] font-semibold uppercase text-[#047857]">
+                <Trophy className="w-3.5 h-3.5 text-[#059669]" strokeWidth={1.8} />
+                <span>Season Pts</span>
+              </span>
+              <p className="text-[15px] font-bold text-[#047857] leading-tight">{profile?.arcadeXp ?? 0}</p>
             </div>
           </div>
 

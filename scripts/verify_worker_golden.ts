@@ -1047,18 +1047,33 @@ async function main(): Promise<void> {
     'GameStageShell must hide VoiceGlassDock while write-stage mobile keyboard is open'
   );
 
-  // Revision 34.1: GPU-only EvaluationLoadingCard + MatchFinishView & PlayerAvatar fixes
-  const evalCardSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/EvaluationLoadingCard.tsx'), 'utf8'));
+  // VoxDuel v2.4: Calm Academic ReviewingStageCard (zero AI/dev words, zero blur, zero Sparkles, zero skeleton box)
+  const reviewingCardSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/ReviewingStageCard.tsx'), 'utf8'));
   assert.ok(
-    evalCardSrc.includes('Evaluating Your Question') &&
-      evalCardSrc.includes('Evaluating Your Answer') &&
-      evalCardSrc.includes('Listening to your voice') &&
-      evalCardSrc.includes('Checking grammar & challenge') &&
-      evalCardSrc.includes('Preparing your scorecard') &&
-      evalCardSrc.includes('Evaluation Unavailable') &&
-      evalCardSrc.includes('Try Again') &&
-      !/requestAnimationFrame|backdrop-blur|backdropFilter/.test(evalCardSrc),
-    'EvaluationLoadingCard must be shared, role-aware, GPU-only (zero rAF / zero backdrop-blur)'
+    reviewingCardSrc.includes('Reviewing Your Question') &&
+      reviewingCardSrc.includes('Reviewing Your Answer') &&
+      reviewingCardSrc.includes('Processing spoken delivery') &&
+      reviewingCardSrc.includes('Assessing clarity & phrasing') &&
+      reviewingCardSrc.includes('Assessing relevance & depth') &&
+      reviewingCardSrc.includes('Calculating round score') &&
+      reviewingCardSrc.includes('Taking a moment longer — almost ready') &&
+      reviewingCardSrc.includes('Review Unavailable') &&
+      reviewingCardSrc.includes('Try Again') &&
+      !/requestAnimationFrame|backdrop-blur|backdropFilter|Sparkles/.test(reviewingCardSrc) &&
+      !/\b(AI|LLM|Gemini|Worker|engine|model|prompt|vibe|bot|scorecard)\b/i.test(reviewingCardSrc),
+    'ReviewingStageCard must use calm academic copy, zero AI/dev words, zero Sparkles, and zero backdrop-blur'
+  );
+  const evalCardWrapperSrc = fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/EvaluationLoadingCard.tsx'), 'utf8');
+  assert.ok(evalCardWrapperSrc.includes('ReviewingStageCard'), 'EvaluationLoadingCard must delegate to ReviewingStageCard');
+
+  // VoxDuel v2.4: SpoilerDotVeil + zero opponent error leakage in DOM
+  const veilSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/SpoilerDotVeil.tsx'), 'utf8'));
+  assert.ok(
+    veilSrc.includes('Private feedback') &&
+      veilSrc.includes('visibilitychange') &&
+      veilSrc.includes('prefers-reduced-motion') &&
+      !/backdrop-blur|backdropFilter|children|secretText/.test(veilSrc),
+    'SpoilerDotVeil must draw canvas dots without backdrop-blur and never accept hidden secret text props'
   );
 
   const avatarSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/ui/PlayerAvatar.tsx'), 'utf8'));
@@ -1977,20 +1992,21 @@ async function main(): Promise<void> {
     'Rev 57 must transmit acoustic telemetry and reset stage scroll on phase change'
   );
 
-  // Revision 58: RoundClashView + MatchFinishView avatarDeco skin parity + grammar + academic stats
+  // Revision 58 + v2.4: RoundClashView + MatchFinishView avatarDeco skin parity + grammar + zero AI branding
   assert.ok(
     clashSrc36.includes('resolveEffectiveBundleAssets') &&
       clashSrc36.includes('decorationUrl={askerDeco}') &&
       clashSrc36.includes('decorationUrl={answererDeco}') &&
       clashSrc36.includes("'You ask next'") &&
-      clashSrc36.includes('GeminiStarIcon') &&
+      !clashSrc36.includes('GeminiStarIcon') &&
       clashSrc36.includes('tactile-25d') &&
       finishSrc.includes('resolveEffectiveBundleAssets') &&
       finishSrc.includes('decorationUrl={myDeco}') &&
       finishSrc.includes('decorationUrl={oppDeco}') &&
-      finishSrc.includes('GeminiStarIcon') &&
+      !finishSrc.includes('GeminiStarIcon') &&
+      finishSrc.includes('Season Pts') &&
       finishSrc.includes('tactile-25d'),
-    'Rev 58 must render avatarDeco skins, fix You ask next grammar, show GeminiStarIcon & tactile 2.5D CTAs across RoundClashView & MatchFinishView'
+    'RoundClashView & MatchFinishView must render avatarDeco skins, Lucide icons (zero GeminiStarIcon), Season Pts, and tactile 2.5D CTAs'
   );
 
   // Revision 59: Tier-aware Gemini rules + pause recompute parity + unified tactile CTAs

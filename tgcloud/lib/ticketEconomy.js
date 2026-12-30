@@ -9,6 +9,7 @@ export const TICKET_ECONOMY = {
   MAX_SILVER_BONUS: 50,
   DAILY_GUEST_FREE_CAP: 10,
   DAILY_AD_REWARD_CAP: 5,
+  DAILY_DOUBLE_REWARDS_CAP: 4, // dedicated daily cap for 2x Coins & SP ads
   AD_COOLDOWN_MS: 3 * 60 * 1000, // 3 minutes between rewarded ads (anti-IVT protection)
   AUDIT_PASS_TTL_MS: 25 * 60 * 1000, // 25 minutes per match
   PRO_DURATION_MS: 30 * 24 * 60 * 60 * 1000, // 30 days

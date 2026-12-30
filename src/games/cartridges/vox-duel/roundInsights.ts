@@ -74,15 +74,20 @@ export function buildVerdictCriteriaChips(
   const directValue = qa >= 75 ? 'Direct' : qa >= 50 ? 'Partial' : 'Off-Target';
 
   const tenseMismatch = Boolean(ans.tenseMismatch || failed.has('tense_echo'));
-  const tenseTone: CriterionChip['tone'] = tenseMismatch ? 'bad' : wr >= 55 ? 'good' : 'warn';
-  const tenseValue = tenseMismatch ? 'Mismatch' : wr >= 55 ? 'Aligned' : 'Check';
-
+  const grammarTone: CriterionChip['tone'] = tenseMismatch ? 'bad' : wr >= 70 ? 'good' : wr >= 50 ? 'warn' : 'bad';
   const depthTone: CriterionChip['tone'] = ql >= 3 ? 'good' : ql === 2 ? 'warn' : 'bad';
   const depthValue = ql >= 4 ? 'Developed' : ql === 3 ? 'Complete' : ql === 2 ? 'Simple' : 'Brief';
 
+  // Only show "Tense Match" when a real tense signal/issue exists (never falsely flag wr<55 grammar as tense error!)
+  const middleChip: CriterionChip = tenseMismatch
+    ? { label: 'Tense Match', value: 'Mismatch', tone: 'bad' }
+    : wr < 55
+    ? { label: 'Accuracy', value: wr >= 40 ? 'Fix Errors' : 'Rebuild', tone: grammarTone }
+    : { label: 'Tense Match', value: 'Aligned', tone: 'good' };
+
   return [
     { label: 'Directness', value: directValue, tone: directTone },
-    { label: 'Tense Match', value: tenseValue, tone: tenseTone },
+    middleChip,
     { label: 'Depth', value: depthValue, tone: depthTone },
   ];
 }

@@ -26,6 +26,7 @@ import { readTicketWalletCache } from '../../../services/ticketClient';
 import { resolveEffectiveBundleAssets } from '../../core/cardThemes';
 import { computeRankProgress } from '../../core/roomClient';
 import { PlayerAvatar } from '../../ui/PlayerAvatar';
+import { formatSkillLabel } from './textUtils';
 import { getTopicById } from './topicDeck';
 import type { GameParticipant, GameProfile, MatchSettlementResult, VoxDuelMatchConfig } from '../../core/types';
 import type { VoxRoundScore } from './types';
@@ -72,6 +73,72 @@ function resolveRoundTopicLabel(rs: VoxRoundScore): string {
   if (raw && !/^cst[_-]/i.test(raw)) return raw;
   if (rs.topicId && /^cst[_-]/i.test(rs.topicId)) return 'Custom Debate';
   return 'Discussion';
+}
+
+const MATCH_SKILL_TIPS: Record<string, string> = {
+  spelling: 'Double-check common vowel and double-letter spellings before locking.',
+  pos_verb_slot: 'Verify every clause has a clear subject and matching verb form.',
+  missing_article: 'Check "a / an / the" before singular countable nouns.',
+  collocation: 'Pair words in natural English phrases instead of direct translations.',
+  word_order: 'Keep question order clear: Wh- + auxiliary + subject + main verb.',
+  tense_echo: 'Match the question tense (past, present, or future) in your answer.',
+  question_format: 'Start open questions with What, Why, How, Where, or When.',
+  incomplete_sentence: 'Write a fuller sentence with a clear idea and supporting detail.',
+  spoken_insertions: 'Read aloud smoothly matching the exact words you wrote.',
+  pace_fluency: 'Aim for a calm, steady speaking rhythm with fewer long pauses.',
+};
+
+function resolveMatchFocusSkill(
+  roundScores: VoxRoundScore[],
+  currentUserId: string,
+  profileWeakest: { label: string; tip?: string } | null
+): { heading: string; label: string; tip: string } | null {
+  const uid = String(currentUserId || '');
+  const counts = new Map<string, number>();
+  let playedAnswerer = false;
+  let playedAsker = false;
+  for (const rs of roundScores) {
+    if (String(rs.askerUserId) === uid) {
+      playedAsker = true;
+      for (const s of rs.askerSkills?.failedSkills || []) {
+        counts.set(s, (counts.get(s) || 0) + 1);
+      }
+    }
+    if (String(rs.answererUserId) === uid) {
+      playedAnswerer = true;
+      for (const s of rs.answererSkills?.failedSkills || []) {
+        counts.set(s, (counts.get(s) || 0) + 1);
+      }
+    }
+  }
+  let topSkill = '';
+  let topCount = 0;
+  for (const [skill, cnt] of counts.entries()) {
+    if (cnt > topCount) {
+      topSkill = skill;
+      topCount = cnt;
+    }
+  }
+  if (topSkill) {
+    return {
+      heading: 'Focus Next',
+      label: formatSkillLabel(topSkill),
+      tip: MATCH_SKILL_TIPS[topSkill] || 'Practice this skill on your next round.',
+    };
+  }
+  if (!profileWeakest) return null;
+  if (playedAsker && !playedAnswerer && /tense/i.test(profileWeakest.label)) {
+    return {
+      heading: 'Next Practice Focus',
+      label: 'Open Questions',
+      tip: 'Ask clear open questions starting with What, Why, or How.',
+    };
+  }
+  return {
+    heading: 'Next Practice Focus',
+    label: profileWeakest.label,
+    tip: profileWeakest.tip || '',
+  };
 }
 
 export function MatchFinishView({
@@ -137,7 +204,28 @@ export function MatchFinishView({
   const estBand = settlement?.estimatedBand ?? profile?.estimatedBand ?? 5.0;
   const prevBand = settlement?.prevBand ?? estBand;
   const bandImproved = (settlement?.bandDelta ?? 0) > 0 && estBand > prevBand;
-  const weakestSkill = profile?.weakestSkill || null;
+  const focusSkill = useMemo(
+    () => resolveMatchFocusSkill(roundScores, currentUserId, profile?.weakestSkill || null),
+    [roundScores, currentUserId, profile?.weakestSkill]
+  );
+
+  const zeroCoinReason = useMemo(() => {
+    if (baseCoinsAwarded > 0) return null;
+    const uid = String(currentUserId || '');
+    const myTimedOut = roundScores.some(
+      (r) =>
+        (String(r.askerUserId) === uid && r.askerTimedOut) ||
+        (String(r.answererUserId) === uid && r.answererTimedOut)
+    );
+    if (myTimedOut) return 'Timed out turn';
+    const myNoVoice = roundScores.some(
+      (r) =>
+        (String(r.askerUserId) === uid && (!r.askerWpm || r.askerWpm <= 0 || r.askerNonSpeech)) ||
+        (String(r.answererUserId) === uid && (!r.answererWpm || r.answererWpm <= 0 || r.answererNonSpeech))
+    );
+    if (myNoVoice) return 'No voice turn';
+    return 'Low round score';
+  }, [baseCoinsAwarded, currentUserId, roundScores]);
 
   const cachedWallet = readTicketWalletCache();
   const isPro = Boolean(cachedWallet?.wallet?.isPro);
@@ -148,6 +236,7 @@ export function MatchFinishView({
   );
   const eligibleDoubleCoins = Math.min(50, Math.max(0, baseCoinsAwarded));
   const eligibleDoubleSp = Math.min(150, Math.max(0, baseSeasonPtsAwarded));
+  // NEVER show a full-width video ad CTA when baseCoins <= 0 (no "+0 Coins · +5 SP" noise!)
   const showDoubleButton = Boolean(
     !isSolo &&
       !settling &&
@@ -155,7 +244,7 @@ export function MatchFinishView({
       adsEnabled &&
       matchIdForDouble &&
       withinDoubleWindow &&
-      (eligibleDoubleCoins > 0 || eligibleDoubleSp > 0)
+      eligibleDoubleCoins > 0
   );
 
   const handleWatchDoubleAd = async () => {
@@ -391,8 +480,8 @@ export function MatchFinishView({
                   <span className="text-[9.5px] font-normal text-[#64748B] ml-0.5">WPM</span>
                 )}
               </p>
-              <p className="text-[10px] font-normal text-[#94A3B8] leading-none">
-                {oppAvgWpm > 0 && oppAvgWpm !== myAvgWpm ? `Opp ${oppAvgWpm}` : 'Steady'}
+              <p className="text-[10px] font-normal text-[#94A3B8] leading-none whitespace-nowrap">
+                {oppAvgWpm > 0 && oppAvgWpm !== myAvgWpm ? `Opp ${oppAvgWpm} WPM` : 'Steady'}
               </p>
             </div>
             <div className="py-3 px-2 flex flex-col items-center gap-0.5">
@@ -450,6 +539,7 @@ export function MatchFinishView({
             ) : (
               <p className="text-[10px] font-medium text-[#92400E]/75">
                 {profile?.tokens !== undefined ? `Balance: ${profile.tokens + doubledCoinsBonus}` : 'Earned'}
+                {zeroCoinReason ? ` · ${zeroCoinReason}` : ''}
               </p>
             )}
           </div>
@@ -511,18 +601,18 @@ export function MatchFinishView({
           </div>
         </div>
 
-        {/* Focus Next Skill Guidance */}
-        {weakestSkill && (
+        {/* Focus Next Skill Guidance (match-role-aware!) */}
+        {focusSkill && (
           <div className="pt-3 border-t border-[#E2E8F0] space-y-1">
             <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#0F172A]">
               <Target className="w-3.5 h-3.5 text-[#0284C7] shrink-0" strokeWidth={1.9} />
               <span>
-                Focus Next: <strong className="font-semibold">{weakestSkill.label}</strong>
+                {focusSkill.heading}: <strong className="font-semibold">{focusSkill.label}</strong>
               </span>
             </div>
-            {weakestSkill.tip && (
+            {focusSkill.tip && (
               <p className="text-[12px] font-normal text-[#64748B] leading-snug">
-                {weakestSkill.tip}
+                {focusSkill.tip}
               </p>
             )}
           </div>
@@ -575,15 +665,33 @@ export function MatchFinishView({
                         {rsChCleared > 0 ? `${rsChCleared} cleared` : 'Missed'}
                       </span>
                     )}
+                    {rs.questionSource === 'backup' && (
+                      <span className="rounded-full bg-[#F1F5F9] px-1.5 py-0.5 text-[9px] font-semibold text-[#475569] leading-none">
+                        Topic Question
+                      </span>
+                    )}
+                    {rs.askerTimedOut || rs.answererTimedOut ? (
+                      <span className="rounded-full bg-[#FFF1F2] px-1.5 py-0.5 text-[9px] font-semibold text-[#BE123C] leading-none">
+                        Timed Out
+                      </span>
+                    ) : (!rs.askerWpm || rs.askerWpm <= 0 || rs.askerNonSpeech || !rs.answererWpm || rs.answererWpm <= 0 || rs.answererNonSpeech) ? (
+                      <span className="rounded-full bg-[#F8FAFC] border border-[#E2E8F0] px-1.5 py-0.5 text-[9px] font-semibold text-[#64748B] leading-none">
+                        No Voice
+                      </span>
+                    ) : null}
                   </div>
                   <p className="text-[12.5px] font-medium text-[#334155] truncate">
                     &ldquo;{rs.questionText || '...'}&rdquo;
                   </p>
                   {hasMetrics && (
-                    <p className="text-[10.5px] font-medium text-[#64748B] num-tabular">
-                      Asker {rs.askerAccuracy ?? 0}% · {rs.askerWpm || '--'} WPM
-                      <span className="text-[#CBD5E1] mx-1.5">|</span>
-                      Answerer {rs.answererAccuracy ?? 0}% · {rs.answererWpm || '--'} WPM
+                    <p className="text-[10.5px] font-medium text-[#64748B] num-tabular flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="whitespace-nowrap">
+                        Ask {rs.askerAccuracy ?? 0}% · {rs.askerWpm && rs.askerWpm > 0 ? `${rs.askerWpm} WPM` : '--'}
+                      </span>
+                      <span className="text-[#CBD5E1]">|</span>
+                      <span className="whitespace-nowrap">
+                        Ans {rs.answererAccuracy ?? 0}% · {rs.answererWpm && rs.answererWpm > 0 ? `${rs.answererWpm} WPM` : '--'}
+                      </span>
                     </p>
                   )}
                 </div>
@@ -667,7 +775,9 @@ export function MatchFinishView({
                 <span className="truncate">
                   {adBusy
                     ? 'Opening video...'
-                    : `Watch Video · 2x (+${eligibleDoubleCoins} Coins · +${eligibleDoubleSp} SP)`}
+                    : eligibleDoubleSp > 0
+                    ? `Watch Video · 2x (+${eligibleDoubleCoins} Coins · +${eligibleDoubleSp} SP)`
+                    : `Watch Video · 2x (+${eligibleDoubleCoins} Coins)`}
                 </span>
               </button>
             )}

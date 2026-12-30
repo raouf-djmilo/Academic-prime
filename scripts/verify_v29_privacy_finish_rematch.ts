@@ -125,9 +125,9 @@ function main() {
   assert.equal(oppRelocked.askerTurn.writtenText, '');
   assert.equal(oppRelocked.askerTurn.auditJson.writing.spellingFixes.length, 0);
 
-  // Answerer unsafe turn -> PERMANENTLY locked, even owner cannot un-redact
+  // Answerer unsafe turn -> PERMANENTLY locked, even owner cannot un-redact (advance past 60s hold)
   const ansStart = applyMatchAction({
-    state: ownerShareOff.state, manifest, action: 'advance_phase', callerId: '202', participantIds: ['101', '202'], nowMs: 19000,
+    state: ownerShareOff.state, manifest, action: 'advance_phase', callerId: '202', participantIds: ['101', '202'], nowMs: 76_000,
   });
   const ansUnsafeSub = applyMatchAction({
     state: ansStart.state,
@@ -144,7 +144,7 @@ function main() {
         audit: { unsafe: true, overallScore: 10 },
       },
     },
-    nowMs: 22000,
+    nowMs: 80_000,
   });
   const tryShareUnsafe = applyMatchAction({
     state: ansUnsafeSub.state,
@@ -153,7 +153,7 @@ function main() {
     callerId: '202',
     participantIds: ['101', '202'],
     payload: { role: 'answerer', shared: true },
-    nowMs: 23000,
+    nowMs: 81_000,
   });
   assert.equal(tryShareUnsafe.ok, false);
   assert.equal(tryShareUnsafe.errorCode, 'UNSAFE_TURN_LOCKED', 'Unsafe turn must stay locked private');

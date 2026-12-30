@@ -30,7 +30,7 @@ import type {
   WritingAuditResult,
 } from './types';
 
-export const VOX_AUDIT_TIMEOUT_MS = 6500;
+export const VOX_AUDIT_TIMEOUT_MS = 9500;
 export const VOX_MIN_AUDIO_BYTES = 2048;
 export const VOX_MIN_AUDIO_SEC = 0.5;
 export const VOX_MAX_AUDIO_BYTES = 262_144; // 256 KB hard cap matching Worker v32.1
@@ -905,6 +905,11 @@ async function postAuditForm(
         VOX_AUDIT_TIMEOUT_MS
       );
       if (resp.ok) {
+        const stHeader = resp.headers.get('server-timing');
+        const xtHeader = resp.headers.get('x-audit-timing');
+        if (stHeader || xtHeader) {
+          console.debug('[vox-audit] timing', xtHeader || stHeader);
+        }
         const json = (await resp.json()) as Record<string, unknown>;
         return { ok: true, status: resp.status, json };
       }
@@ -925,18 +930,24 @@ async function postAuditForm(
         error: clean.message,
       };
     } catch (err) {
+      const timedOut = err instanceof Error && err.name === 'AbortError';
+      if (timedOut) {
+        return {
+          ok: false,
+          status: 504,
+          code: 'ERR_TIMEOUT',
+          error: 'Connection timed out — tap Retry.',
+        };
+      }
       if (attempt === 0) {
         await new Promise((r) => setTimeout(r, 350));
         continue;
       }
-      const timedOut = err instanceof Error && err.name === 'AbortError';
       return {
         ok: false,
-        status: timedOut ? 504 : 0,
-        code: timedOut ? 'ERR_TIMEOUT' : 'ERR_NET',
-        error: timedOut
-          ? 'Connection timed out — tap Retry.'
-          : 'Could not reach grading server — tap Retry.',
+        status: 0,
+        code: 'ERR_NET',
+        error: 'Could not reach grading server — tap Retry.',
       };
     }
   }

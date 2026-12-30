@@ -612,13 +612,18 @@ export async function startVoxVoiceCapture(params: {
         audioBitsPerSecond: VOX_TARGET_BITRATE_BPS,
       });
     } catch {
+      // iOS WKWebView fallback: keep preferred container MIME without explicit bitrate constraint
       try {
-        recorder = new MediaRecorder(stream, { audioBitsPerSecond: VOX_TARGET_BITRATE_BPS });
+        recorder = new MediaRecorder(stream, { mimeType: preferredMime });
       } catch {
         try {
-          recorder = new MediaRecorder(stream);
+          recorder = new MediaRecorder(stream, { audioBitsPerSecond: VOX_TARGET_BITRATE_BPS });
         } catch {
-          recorder = null;
+          try {
+            recorder = new MediaRecorder(stream);
+          } catch {
+            recorder = null;
+          }
         }
       }
     }

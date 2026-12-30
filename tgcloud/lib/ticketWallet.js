@@ -949,6 +949,27 @@ export async function claimVerifiedAdReward(
         wallet: snap,
       };
     }
+    const utcDayStartMs = Date.parse(`${snap.today}T00:00:00.000Z`);
+    const todayDoubles = await dbClient
+      .select()
+      .from(economyLedger)
+      .where(
+        and(
+          eq(economyLedger.userId, uid),
+          eq(economyLedger.kind, 'ad_2x_coins'),
+          gte(economyLedger.createdAt, utcDayStartMs)
+        )
+      )
+      .all()
+      .catch(() => []);
+    if ((todayDoubles || []).length >= (TICKET_ECONOMY.DAILY_DOUBLE_REWARDS_CAP || 4)) {
+      return {
+        ok: false,
+        errorCode: 'DOUBLE_DAILY_CAP',
+        error: 'Daily 2x rewards limit reached (4/day).',
+        wallet: snap,
+      };
+    }
     doubleTargetCoins = Math.min(50, ownCoins);
     doubleTargetSp = Math.min(150, ownSp);
   }

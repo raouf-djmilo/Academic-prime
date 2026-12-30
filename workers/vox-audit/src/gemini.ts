@@ -8,7 +8,7 @@
 import { bytesToBase64 } from './security';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-export const GEMINI_TIMEOUT_MS = 7500;
+export const GEMINI_TIMEOUT_MS = 7000;
 
 export type AuditErrorCode =
   | 'ERR_MODEL'
@@ -1176,6 +1176,7 @@ async function callGeminiRest(
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const reqBody = attempt === 0 ? body : parseRetried ? body : stripThinkingConfig(body);
+    const attemptStart = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
     try {
@@ -1208,7 +1209,7 @@ async function callGeminiRest(
       const json = (await resp.json()) as Record<string, unknown>;
       const text = extractJsonTextFromGeminiResponse(json);
       if (!text) {
-        if (attempt === 0) {
+        if (attempt === 0 && Date.now() - attemptStart < 4200) {
           parseRetried = true;
           continue;
         }
@@ -1222,7 +1223,7 @@ async function callGeminiRest(
       }
       const parsed = extractSafeJsonObject(text);
       if (!parsed) {
-        if (attempt === 0) {
+        if (attempt === 0 && Date.now() - attemptStart < 4200) {
           parseRetried = true;
           continue;
         }
@@ -1389,6 +1390,11 @@ export async function runGeminiTurnAudit(params: {
   error?: string;
   rawDetail?: string;
   usedAudioModel?: boolean;
+  timing?: {
+    whisperMs: number;
+    geminiMs: number;
+    path: 'silver_whisper' | 'gold_audio' | 'text_only';
+  };
 }> {
   // Always send the active challenge tier + rule to Gemini so `up` and coaching depth match Tier 1..5
   const challengeTier = params.challenge?.tier
@@ -1400,13 +1406,16 @@ export async function runGeminiTurnAudit(params: {
       : '';
   const hasAudio = Boolean(params.audioBytes && params.audioBytes.byteLength > 0);
   const tier = params.engineTier === 'gold' ? 'gold' : 'silver';
+  let whisperMs = 0;
 
   // Silent Silver Path for VoxDuel: Whisper ASR (~$0.000034) + Text-Only Gemini (0 audio bytes to Gemini -> ~85% cheaper!)
   if (tier === 'silver' && hasAudio && params.ai && params.audioBytes) {
+    const wStart = Date.now();
     let blind = await runWhisperBlindAsr(params.ai, params.audioBytes, WHISPER_TIMEOUT_MS);
-    if (!blind || !blind.ok) {
-      blind = await runWhisperBlindAsr(params.ai, params.audioBytes, 3500);
+    if ((!blind || !blind.ok) && Date.now() - wStart < 3600) {
+      blind = await runWhisperBlindAsr(params.ai, params.audioBytes, 2500);
     }
+    whisperMs = Date.now() - wStart;
     if (blind && blind.ok) {
       let heardTranscript = stripEmoji(String(blind.heardText || '')).trim();
       const lcs = computeShadowArenaLcsStats(params.writtenText, heardTranscript);
@@ -1437,15 +1446,18 @@ export async function runGeminiTurnAudit(params: {
         pauseRatio: params.pauseRatio,
         avgDbfs: params.avgDbfs,
       });
+      const gStart = Date.now();
       const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+      const geminiMs = Date.now() - gStart;
       if (!res.ok || !res.data) {
-        return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail };
+        return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail, timing: { whisperMs, geminiMs, path: 'silver_whisper' } };
       }
       const patchedRaw = { ...res.data, tr: heardTranscript };
       return {
         ok: true,
         status: 200,
         usedAudioModel: false,
+        timing: { whisperMs, geminiMs, path: 'silver_whisper' },
         result: normalizeAuditPayload(patchedRaw, true, {
           role: params.role,
           roomLadder: params.roomLadder,
@@ -1460,14 +1472,18 @@ export async function runGeminiTurnAudit(params: {
 
   // Gold Path (or text-only turn / local dev fallback without Workers AI binding)
   const body = buildAuditRequestBody({ ...params, challengeRule, challengeTier });
+  const gStart = Date.now();
   const res = await callGeminiRest(params.apiKey, params.model || DEFAULT_GEMINI_MODEL, body);
+  const geminiMs = Date.now() - gStart;
+  const pathKind = hasAudio ? 'gold_audio' : 'text_only';
   if (!res.ok || !res.data) {
-    return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail };
+    return { ok: false, status: res.status, code: res.code, error: res.error, rawDetail: res.rawDetail, timing: { whisperMs, geminiMs, path: pathKind } };
   }
   return {
     ok: true,
     status: 200,
     usedAudioModel: hasAudio,
+    timing: { whisperMs, geminiMs, path: pathKind },
     result: normalizeAuditPayload(res.data, hasAudio, {
       role: params.role,
       roomLadder: params.roomLadder,

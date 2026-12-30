@@ -503,8 +503,8 @@ async function main() {
   });
   assert.equal(noLockSub.state.lockedQuestion, 'How do teams stay focused?');
 
-  // Answerer unsafe turn blanks Q&A Recap answerText and uses backupQ
-  const ansTurnStart = applyMatchAction({ state: askerSub.state, manifest: null, action: 'advance_phase', callerId: '202', participantIds: ['101', '202'], nowMs: 16000 });
+  // Answerer unsafe turn blanks Q&A Recap answerText and uses backupQ (advance past 60s hold)
+  const ansTurnStart = applyMatchAction({ state: askerSub.state, manifest: null, action: 'advance_phase', callerId: '202', participantIds: ['101', '202'], nowMs: 76_000 });
   const ansTurnSub = applyMatchAction({
     state: ansTurnStart.state,
     manifest: null,
@@ -518,7 +518,7 @@ async function main() {
         voiceMatchPct: 0, wpm: 0, writtenText: 'poisonous answer', audit: { unsafe: true, overallScore: 10 },
       },
     },
-    nowMs: 20000,
+    nowMs: 80_000,
   });
   const rec = ansTurnSub.state.roundHistory[0] as Record<string, unknown>;
   assert.equal(rec.questionText, backupQ, 'Q&A Recap must display backupQuestion when replaced');

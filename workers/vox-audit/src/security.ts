@@ -82,6 +82,7 @@ export function buildCorsHeaders(allowedOrigin: string | null): Record<string, s
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Telegram-Init-Data',
+    'Access-Control-Expose-Headers': 'Server-Timing, X-Audit-Timing, X-Audit-Cache, X-Audit-Ms',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };

@@ -37,6 +37,9 @@ interface RoundVerdictViewProps {
   onContinue?: () => void;
   continueLabel?: string;
   transitionCountdownSec?: number | null;
+  readyCount?: number;
+  iAmReady?: boolean;
+  waitingPartnerName?: string | null;
   onShadowActiveChange?: (active: boolean) => void;
   shadowRecovery?: {
     enabled: boolean;
@@ -108,6 +111,9 @@ export function RoundVerdictView({
   onContinue,
   continueLabel,
   transitionCountdownSec = null,
+  readyCount = 0,
+  iAmReady = false,
+  waitingPartnerName = null,
   onShadowActiveChange,
   shadowRecovery = null,
 }: RoundVerdictViewProps) {
@@ -885,17 +891,26 @@ export function RoundVerdictView({
         </>
       )}
 
-      {/* Full-Width Tactile 2.5D Lip CTA */}
+      {/* Full-Width Tactile 2.5D Lip CTA with Mutual Ready (1/2 -> 2/2) + tabular-nums countdown */}
       {onContinue && continueLabel && (
         <button
           type="button"
+          disabled={iAmReady}
           onClick={onContinue}
-          className={`tactile-25d tactile-25d-interactive w-full h-[50px] rounded-2xl text-white text-[14px] font-black uppercase tracking-wide mt-0.5 ${
-            isAsker ? 'bg-[#0EA5E9] border-[#0284C7]' : 'bg-[#22C55E] border-[#16A34A]'
+          className={`tactile-25d tactile-25d-interactive w-full h-[50px] rounded-2xl text-white text-[14px] font-black tracking-wide mt-0.5 num-tabular disabled:opacity-80 ${
+            iAmReady
+              ? 'bg-[#64748B] border-[#475569]'
+              : isAsker
+              ? 'bg-[#0EA5E9] border-[#0284C7] uppercase'
+              : 'bg-[#22C55E] border-[#16A34A] uppercase'
           }`}
-          style={{ ['--lip-color' as string]: isAsker ? '#0284C7' : '#16A34A' }}
+          style={{ ['--lip-color' as string]: iAmReady ? '#475569' : isAsker ? '#0284C7' : '#16A34A' }}
         >
-          {transitionCountdownSec && transitionCountdownSec > 0
+          {iAmReady
+            ? `Waiting for ${waitingPartnerName || 'opponent'}... (${Math.max(1, readyCount)}/2)${
+                transitionCountdownSec && transitionCountdownSec > 0 ? ` · ${transitionCountdownSec}s` : ''
+              }`
+            : transitionCountdownSec && transitionCountdownSec > 0
             ? `${continueLabel} (${transitionCountdownSec}s)`
             : continueLabel}
         </button>

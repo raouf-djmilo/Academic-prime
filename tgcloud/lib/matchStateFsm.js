@@ -20,9 +20,9 @@ export const MATCH_PHASES = [
 export const FSM_TIMING = {
   ROUND_INTRO_MS: 7500,
   TURN_GRACE_MS: 24000,
-  RESULT_HOLD_MS: 10000,
-  RESULT_EXTEND_MS: 12000,
-  RESULT_MAX_HOLD_MS: 22000,
+  RESULT_HOLD_MS: 60_000,
+  RESULT_EXTEND_MS: 20_000,
+  RESULT_MAX_HOLD_MS: 90_000,
   ROUND_SUMMARY_MS: 12000,
   FINAL_SUMMARY_MS: 4000,
 };
@@ -524,6 +524,14 @@ export function applyMatchAction({
       if (curr.phase === 'ROUND_INTRO' && nowMs < Number(curr.phaseEndsAt || 0)) {
         return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
       }
+      // During ASKER_RESULT / ANSWERER_RESULT, require BOTH players ready (or 60s timer expiry)
+      if (
+        (curr.phase === 'ASKER_RESULT' || curr.phase === 'ANSWERER_RESULT') &&
+        nowMs < Number(curr.phaseEndsAt || 0) &&
+        (Array.isArray(curr.readyUserIds) ? curr.readyUserIds.length : 0) < 2
+      ) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
       // During multi-round ROUND_SUMMARY, require both players ready (or timer expiry)
       const isLastRound = curr.roundIndex + 1 >= Number(curr.totalRounds || 1);
       if (curr.phase === 'ROUND_SUMMARY' && !isLastRound && nowMs < Number(curr.phaseEndsAt || 0)) {
@@ -533,13 +541,26 @@ export function applyMatchAction({
       return { ok: true, changed: true, idempotent: false, state: next };
     }
 
+    case 'ready_result':
     case 'ready_next_round': {
-      if (curr.phase !== 'ROUND_SUMMARY' && curr.phase !== 'ROUND_INTRO') {
+      const isResultStage = curr.phase === 'ASKER_RESULT' || curr.phase === 'ANSWERER_RESULT';
+      if (
+        curr.phase !== 'ROUND_SUMMARY' &&
+        curr.phase !== 'ROUND_INTRO' &&
+        !isResultStage
+      ) {
         return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
       }
       if (
         payload.roundIndex !== undefined &&
         Number(payload.roundIndex) !== curr.roundIndex
+      ) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      if (
+        typeof payload.stage === 'string' &&
+        payload.stage &&
+        payload.stage !== curr.phase
       ) {
         return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
       }

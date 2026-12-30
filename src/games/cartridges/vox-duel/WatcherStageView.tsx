@@ -28,6 +28,8 @@ interface WatcherStageViewProps {
   answerVerdict: AnswerAuditResult | null;
   continueLabel?: string;
   transitionCountdownSec?: number | null;
+  verdictReadyCount?: number;
+  verdictIAmReady?: boolean;
   sharedByOwner?: boolean;
   ownerWrittenText?: string;
   onAcknowledgeContinue: () => void;
@@ -52,6 +54,8 @@ export function WatcherStageView({
   answerVerdict,
   continueLabel = 'Continue',
   transitionCountdownSec = null,
+  verdictReadyCount = 0,
+  verdictIAmReady = false,
   sharedByOwner = false,
   ownerWrittenText = '',
   onAcknowledgeContinue,
@@ -318,6 +322,9 @@ export function WatcherStageView({
             onContinue={onAcknowledgeContinue}
             continueLabel={continueLabel}
             transitionCountdownSec={transitionCountdownSec}
+            readyCount={verdictReadyCount}
+            iAmReady={verdictIAmReady}
+            waitingPartnerName={actorName}
           />
         )}
 

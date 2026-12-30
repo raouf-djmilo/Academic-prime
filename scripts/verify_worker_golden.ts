@@ -901,7 +901,7 @@ async function main(): Promise<void> {
   assert.ok(formatNonSpeechTranscript('[non-english]').includes('English'));
   assert.equal(hasQuestionCue('What do you drink'), true);
   assert.equal(hasQuestionCue('I like coffee'), false);
-  assert.equal(VERDICT_HOLD_MS, 12000);
+  assert.equal(VERDICT_HOLD_MS, 60000);
 
   // Thought-part filtering before JSON.parse
   const extracted = extractJsonTextFromGeminiResponse({
@@ -1322,15 +1322,25 @@ async function main(): Promise<void> {
   });
   assert.ok(act.ok && act.idempotent && act.state!.seq === seqBeforeDup, 'Stale expectedSeq MUST be idempotent');
 
-  // 4) Advance ASKER_RESULT -> R1 ANSWERER_TURN (lockedQuestion MUST stay intact!)
+  // 4) Mutual ready_result (1/2 waits, 2/2 advances) ASKER_RESULT -> R1 ANSWERER_TURN (lockedQuestion MUST stay intact!)
   act = applyMatchAction({
     state: ms,
     manifest: simManifest,
-    action: 'advance_phase',
+    action: 'ready_result',
     callerId: r1Asker,
     participantIds: [hostId, guestId],
-    payload: { expectedSeq: ms.seq },
+    payload: { roundIndex: 0, stage: 'ASKER_RESULT', expectedSeq: ms.seq },
     nowMs: ms.phaseStartedAt + 4000,
+  });
+  assert.ok(act.ok && act.changed && act.state!.phase === 'ASKER_RESULT', '1/2 ready_result must stay on ASKER_RESULT');
+  act = applyMatchAction({
+    state: act.state!,
+    manifest: simManifest,
+    action: 'ready_result',
+    callerId: r1Answerer,
+    participantIds: [hostId, guestId],
+    payload: { roundIndex: 0, stage: 'ASKER_RESULT', expectedSeq: act.state!.seq },
+    nowMs: ms.phaseStartedAt + 5000,
   });
   assert.ok(act.ok && act.changed);
   ms = act.state!;
@@ -1356,7 +1366,7 @@ async function main(): Promise<void> {
   assert.equal(ms.phase, 'ANSWERER_RESULT');
   assert.equal(ms.roundHistory.length, 1);
 
-  // 6) Advance -> R1 ROUND_SUMMARY -> Ready gate (1/2 waits, 2/2 enters R2 with swapped roles & Tier 2!)
+  // 6) Advance via 60s expiry -> R1 ROUND_SUMMARY -> Ready gate (1/2 waits, 2/2 enters R2 with swapped roles & Tier 2!)
   act = applyMatchAction({
     state: ms,
     manifest: simManifest,
@@ -1364,7 +1374,7 @@ async function main(): Promise<void> {
     callerId: r1Answerer,
     participantIds: [hostId, guestId],
     payload: { expectedSeq: ms.seq },
-    nowMs: ms.phaseStartedAt + 3000,
+    nowMs: ms.phaseEndsAt + 1,
   });
   ms = act.state!;
   assert.equal(ms.phase, 'ROUND_SUMMARY');

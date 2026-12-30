@@ -2211,8 +2211,8 @@ function testRevision26Step4(): void {
   assert.equal(shouldAcceptEpochPacket(5, 5), true);
   assert.equal(shouldAcceptEpochPacket(5, 6), true);
 
-  // Timings match spec (Revision 32 raised VERDICT_HOLD_MS to 12s for academic review + Shadow Recovery)
-  assert.equal(VERDICT_HOLD_MS, 12000);
+  // Timings match spec (v2.9.1 raised VERDICT_HOLD_MS to 60s for comfortable review + mutual Continue)
+  assert.equal(VERDICT_HOLD_MS, 60000);
   assert.equal(ROUND_CLASH_MS, 5000);
 
   // 2) Round Clash winner math (Asker wins, Answerer wins, Tie)

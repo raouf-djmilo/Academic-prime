@@ -1133,8 +1133,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           setAuditErrorCode(res.errorCode || 'ERR_NET');
           return;
         }
-        const elapsed = Date.now() - startedAt;
-        if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
         pendingAuditRef.current = null;
         clearDraft(round, 'asker');
         const turnSkills = extractTurnSkillSignals(res);
@@ -1290,8 +1288,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           setAuditErrorCode(res.errorCode || 'ERR_NET');
           return;
         }
-        const elapsed = Date.now() - startedAt;
-        if (elapsed < 380) await new Promise((r) => setTimeout(r, 380 - elapsed));
         pendingAuditRef.current = null;
         clearDraft(round, 'answerer');
         const turnSkills = extractTurnSkillSignals(res);
@@ -1606,7 +1602,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     if (!isSolo && localSeqRef.current > 0) {
       sendMatchAction({
         roomCode: sdk.room.roomCode,
-        action: 'advance_phase',
+        action: 'ready_result',
+        roundIndex: round - 1,
+        stage: 'ASKER_RESULT',
         expectedSeq: localSeqRef.current,
       })
         .then((res) => {
@@ -1642,7 +1640,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       pushRecentId('topics', topic.id);
       sendMatchAction({
         roomCode: sdk.room.roomCode,
-        action: 'advance_phase',
+        action: 'ready_result',
+        roundIndex: round - 1,
+        stage: 'ANSWERER_RESULT',
         expectedSeq: localSeqRef.current,
       })
         .then((res) => {
@@ -2045,7 +2045,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       // Stop any active TTS before capturing hardware mic (matches EchoArena stopAudioSafely)
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
+          const wasSpeaking = Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
           window.speechSynthesis.cancel();
+          if (wasSpeaking) {
+            // Brief iOS AVAudioSession handoff pause so mic route opens cleanly
+            await new Promise((r) => window.setTimeout(r, 80));
+          }
         } catch {
           // ignore WebKit TTS cancel error
         }
@@ -2488,6 +2493,16 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             watcherName={isSolo ? null : askerParticipant?.displayName || null}
             completeLabel={isSolo ? 'View Practice Score' : 'Continue'}
             transitionCountdownSec={verdictCountdownSec}
+            verdictReadyCount={
+              !isSolo && serverMatchState?.phase === 'ANSWERER_RESULT'
+                ? (serverMatchState.readyUserIds || []).length
+                : 0
+            }
+            verdictIAmReady={
+              !isSolo &&
+              serverMatchState?.phase === 'ANSWERER_RESULT' &&
+              (serverMatchState.readyUserIds || []).includes(sdk.currentUser.telegramId)
+            }
             shareBreakdown={Boolean(serverMatchState?.answererTurn?.shareBreakdown)}
             privacyBusy={privacyBusy}
             onToggleSharePrivacy={
@@ -2557,6 +2572,16 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           }
           continueLabel="Continue"
           transitionCountdownSec={verdictCountdownSec}
+          verdictReadyCount={
+            !isSolo && serverMatchState?.phase === 'ANSWERER_RESULT'
+              ? (serverMatchState.readyUserIds || []).length
+              : 0
+          }
+          verdictIAmReady={
+            !isSolo &&
+            serverMatchState?.phase === 'ANSWERER_RESULT' &&
+            (serverMatchState.readyUserIds || []).includes(sdk.currentUser.telegramId)
+          }
           onAcknowledgeContinue={handleAfterAnswererVerdict}
         />
       );
@@ -2600,6 +2625,16 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
               : `Pass to ${answererParticipant?.displayName || opponent?.displayName || 'Opponent'}`
           }
           transitionCountdownSec={verdictCountdownSec}
+          verdictReadyCount={
+            !isSolo && serverMatchState?.phase === 'ASKER_RESULT'
+              ? (serverMatchState.readyUserIds || []).length
+              : 0
+          }
+          verdictIAmReady={
+            !isSolo &&
+            serverMatchState?.phase === 'ASKER_RESULT' &&
+            (serverMatchState.readyUserIds || []).includes(sdk.currentUser.telegramId)
+          }
           shareBreakdown={Boolean(serverMatchState?.askerTurn?.shareBreakdown)}
           privacyBusy={privacyBusy}
           onToggleSharePrivacy={
@@ -2659,6 +2694,16 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             : ''
         }
         transitionCountdownSec={verdictCountdownSec}
+        verdictReadyCount={
+          !isSolo && serverMatchState?.phase === 'ASKER_RESULT'
+            ? (serverMatchState.readyUserIds || []).length
+            : 0
+        }
+        verdictIAmReady={
+          !isSolo &&
+          serverMatchState?.phase === 'ASKER_RESULT' &&
+          (serverMatchState.readyUserIds || []).includes(sdk.currentUser.telegramId)
+        }
         onAcknowledgeContinue={startAnswererTurn}
       />
     );

@@ -550,7 +550,9 @@ export default {
     }
 
     const initData = request.headers.get('X-Telegram-Init-Data') || '';
+    const authStart = Date.now();
     const auth = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+    const authMs = Date.now() - authStart;
     if (!auth.ok || !auth.userId) {
       console.log(JSON.stringify({ event: 'auth_rejected', reason: auth.reason }));
       return jsonWithCors({ ok: false, error: 'Unauthorized', reason: auth.reason }, 401, corsHeaders);
@@ -1061,13 +1063,18 @@ export default {
     const cached = await cache.match(cacheKey);
     if (cached) {
       const body = await cached.text();
+      const totalMs = Date.now() - startedAt;
+      const serverTiming = `auth;dur=${authMs}, cache;desc="HIT", total;dur=${totalMs}`;
+      const xTiming = JSON.stringify({ authMs, cache: 'HIT', whisperMs: 0, geminiMs: 0, totalMs });
       return new Response(body, {
         status: 200,
         headers: {
           ...corsHeaders,
           'Content-Type': 'application/json',
           'X-Audit-Cache': 'HIT',
-          'X-Audit-Ms': String(Date.now() - startedAt),
+          'X-Audit-Ms': String(totalMs),
+          'Server-Timing': serverTiming,
+          'X-Audit-Timing': xTiming,
         },
       });
     }
@@ -1115,6 +1122,11 @@ export default {
     }
 
     const elapsedMs = Date.now() - startedAt;
+    const whisperMs = auditRes.timing?.whisperMs ?? 0;
+    const geminiMs = auditRes.timing?.geminiMs ?? 0;
+    const timingPath = auditRes.timing?.path || (engineTier === 'gold' ? 'gold_audio' : 'silver_whisper');
+    const serverTiming = `auth;dur=${authMs}, cache;desc="MISS", whisper;dur=${whisperMs}, gemini;dur=${geminiMs}, total;dur=${elapsedMs}`;
+    const xTiming = JSON.stringify({ authMs, cache: 'MISS', path: timingPath, whisperMs, geminiMs, totalMs: elapsedMs });
     const payload = JSON.stringify({
       ok: true,
       mode: 'audit',
@@ -1138,9 +1150,12 @@ export default {
         roomCode,
         round,
         role,
+        path: timingPath,
         audioBytes: audioBytes ? audioBytes.byteLength : 0,
         sc: auditRes.result.sc,
         er: auditRes.result.er,
+        whisperMs,
+        geminiMs,
         ms: elapsedMs,
       })
     );
@@ -1152,6 +1167,8 @@ export default {
         'Content-Type': 'application/json',
         'X-Audit-Cache': 'MISS',
         'X-Audit-Ms': String(elapsedMs),
+        'Server-Timing': serverTiming,
+        'X-Audit-Timing': xTiming,
       },
     });
   },

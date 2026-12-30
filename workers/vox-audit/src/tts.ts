@@ -43,6 +43,15 @@ export function buildTtsCacheKey(modelId: string, normalizedText: string): strin
   return `tts-q:v1|${safeModel}|${safeText}`;
 }
 
+export function isValidMp3Bytes(bytes: Uint8Array | null | undefined): boolean {
+  if (!bytes || bytes.byteLength <= 256) return false;
+  // ID3v2 header ("ID3")
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  // MPEG audio frame sync (11 set bits: 0xFF 0xE0+)
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
+  return false;
+}
+
 export async function synthesizeQuestionSpeech(
   ai: WorkersAiBinding,
   text: string,
@@ -54,28 +63,27 @@ export async function synthesizeQuestionSpeech(
       text,
       speaker: TTS_SPEAKER,
       encoding: 'mp3',
+      container: 'none',
     },
     { returnRawResponse: true }
   );
 
-  let buf: ArrayBuffer | null = null;
+  let bytes: Uint8Array | null = null;
   if (resp instanceof Response) {
     if (!resp.ok) return null;
-    buf = await resp.arrayBuffer();
+    bytes = new Uint8Array(await resp.arrayBuffer());
   } else if (resp instanceof ReadableStream) {
-    buf = await new Response(resp).arrayBuffer();
+    bytes = new Uint8Array(await new Response(resp).arrayBuffer());
   } else if (resp instanceof ArrayBuffer) {
-    buf = resp;
+    bytes = new Uint8Array(resp);
   } else if (resp instanceof Uint8Array) {
-    return resp.byteLength > 256 ? resp : null;
+    bytes = resp;
   } else if (resp && typeof resp === 'object' && 'audio' in resp && typeof (resp as { audio: unknown }).audio === 'string') {
     const b64 = String((resp as { audio: string }).audio).replace(/^data:audio\/\w+;base64,/, '');
     const bin = atob(b64);
-    const bytes = new Uint8Array(bin.length);
+    bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-    return bytes.byteLength > 256 ? bytes : null;
   }
 
-  if (!buf || buf.byteLength <= 256) return null;
-  return new Uint8Array(buf);
+  return isValidMp3Bytes(bytes) ? bytes : null;
 }

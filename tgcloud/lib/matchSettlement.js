@@ -191,7 +191,9 @@ function aggregatePlayerMetrics(rounds, userIdStr) {
   const avgWpm = wpmCount > 0 ? Math.round(wpmSum / wpmCount) : 0;
   const ownChallengeMult = chMultCount > 0 ? Number((chMultSum / chMultCount).toFixed(3)) : 1.0;
   // Sabotage penalty ONLY for deliberate timedOut / non_speech / unsafe >= 50% (NEVER sincere off-topic beginners!)
-  const isDeliberateSabotage = scoreTurns > 0 && sabotageTurns / scoreTurns >= 0.5;
+  const sabotageRatio = scoreTurns > 0 ? sabotageTurns / scoreTurns : 0;
+  const isDeliberateSabotage = scoreTurns > 0 && sabotageRatio >= 0.5;
+  const isAllEmptyOrSabotage = scoreTurns > 0 && (sabotageTurns >= scoreTurns || avgRoundScore <= 0);
   const irtAvgScore = irtWeightSum > 0 ? irtScoreWeightedSum / irtWeightSum : null;
   const irtWeight = irtWeightSum;
   return {
@@ -203,6 +205,7 @@ function aggregatePlayerMetrics(rounds, userIdStr) {
     turns: scoreTurns,
     ownChallengeMult,
     isDeliberateSabotage,
+    isAllEmptyOrSabotage,
     irtAvgScore,
     irtWeight,
   };
@@ -239,9 +242,12 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       isSolo: true,
       challengeCoinMultiplier: metrics.ownChallengeMult,
     });
-    const reward = metrics.isDeliberateSabotage
-      ? { ...rawSoloReward, tokens: 0, xp: Math.max(1, Math.round(rawSoloReward.xp * 0.2)) }
-      : rawSoloReward;
+    const reward =
+      metrics.isAllEmptyOrSabotage || metrics.totalScore <= 0
+        ? { ...rawSoloReward, tokens: 0, xp: 0 }
+        : metrics.isDeliberateSabotage
+        ? { ...rawSoloReward, tokens: 0, xp: Math.max(1, Math.round(rawSoloReward.xp * 0.2)) }
+        : rawSoloReward;
 
     const profileRow = await ensureProfileRow(dbClient, uid, now);
     const prevRounds = Number(profileRow?.roundsPlayed || 0);
@@ -423,12 +429,19 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
     isSolo: false,
     challengeCoinMultiplier: p2Metrics.ownChallengeMult,
   });
-  const p1Reward = p1Metrics.isDeliberateSabotage
-    ? { ...p1RawReward, tokens: 0, xp: Math.max(1, Math.round(p1RawReward.xp * 0.2)) }
-    : p1RawReward;
-  const p2Reward = p2Metrics.isDeliberateSabotage
-    ? { ...p2RawReward, tokens: 0, xp: Math.max(1, Math.round(p2RawReward.xp * 0.2)) }
-    : p2RawReward;
+  const bothBlank = p1Total <= 0 && p2Total <= 0;
+  const p1Reward =
+    bothBlank || p1Metrics.isAllEmptyOrSabotage
+      ? { ...p1RawReward, tokens: 0, xp: 0 }
+      : p1Metrics.isDeliberateSabotage
+      ? { ...p1RawReward, tokens: 0, xp: Math.max(1, Math.round(p1RawReward.xp * 0.2)) }
+      : p1RawReward;
+  const p2Reward =
+    bothBlank || p2Metrics.isAllEmptyOrSabotage
+      ? { ...p2RawReward, tokens: 0, xp: 0 }
+      : p2Metrics.isDeliberateSabotage
+      ? { ...p2RawReward, tokens: 0, xp: Math.max(1, Math.round(p2RawReward.xp * 0.2)) }
+      : p2RawReward;
 
   const matchId = `m_${roomCode}_${now}`;
 

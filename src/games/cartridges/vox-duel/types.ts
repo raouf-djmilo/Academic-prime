@@ -226,6 +226,7 @@ export interface FeedbackItem {
 export type SpeechScoringMode = 'gemini_audio' | 'text_only' | 'stt_dsp' | 'acoustic_only';
 
 export type CappedReason =
+  | 'empty_turn'
   | 'non_speech'
   | 'low_speaking'
   | 'voice_mismatch'
@@ -259,6 +260,7 @@ export interface AskerAuditResult {
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
   cappedReason?: CappedReason | null;
+  timedOut?: boolean;
   unsafe?: boolean;
   questionReplaced?: boolean;
   sharedByOwner?: boolean;
@@ -293,6 +295,7 @@ export interface AnswerAuditResult {
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
   cappedReason?: CappedReason | null;
+  timedOut?: boolean;
   unsafe?: boolean;
   questionReplaced?: boolean;
   sharedByOwner?: boolean;

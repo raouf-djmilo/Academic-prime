@@ -18,24 +18,26 @@ export function formatCappedReasonLabel(
   const textOnlyCap = ladderMode === 'relaxed' ? 50 : ladderMode === 'pro' ? 42 : 45;
   const closedCap = ladderMode === 'relaxed' ? 78 : ladderMode === 'pro' ? 72 : 75;
   switch (reason) {
+    case 'empty_turn':
+      return 'No response submitted · 0 pts';
     case 'no_audio':
-      return `Text-only cap (${textOnlyCap} max) · Speak next turn for full score`;
+      return `Text only · Max ${textOnlyCap} pts`;
     case 'ql_closed':
-      return `Capped at ${closedCap} · Closed Yes/No question`;
+      return `Closed question · Max ${closedCap}`;
     case 'error_density':
-      return 'Score capped at 55 · Fix key errors first';
+      return 'Max 55 · Key errors found';
     case 'ql_broken':
-      return 'Score capped at 55 · Incomplete sentence';
+      return 'Max 55 · Incomplete sentence';
     case 'challenge_miss':
-      return 'Task capped at 50 · Round rule missed';
+      return 'Rule missed · Max 50';
     case 'non_speech':
-      return 'Capped at 30 · No clear English speech heard';
+      return 'Unclear speech · Max 30';
     case 'low_speaking':
-      return 'Capped at 30 · Speaking clarity too low';
+      return 'Low clarity · Max 30';
     case 'voice_mismatch':
-      return 'Capped at 40 · Spoken words differed from written text';
+      return 'Speech mismatch · Max 40';
     case 'low_task':
-      return 'Task relevance too low · Stay closer to the topic';
+      return 'Off topic · Max 35';
     default:
       return null;
   }
@@ -45,6 +47,7 @@ export function buildVerdictCriteriaChips(
   role: 'asker' | 'answerer',
   audit: AskerAuditResult | AnswerAuditResult
 ): CriterionChip[] {
+  if (audit.cappedReason === 'empty_turn' || audit.timedOut) return [];
   const failed = new Set(audit.turnSkills?.failedSkills || []);
   const wr = Number(audit.writing?.score ?? 0);
   const ql = Number(audit.qualityLevel ?? 2);

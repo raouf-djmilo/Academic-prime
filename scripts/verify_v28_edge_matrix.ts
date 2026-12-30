@@ -369,7 +369,7 @@ async function main() {
   });
   assert.equal(vmLow3Words.cappedReason, 'voice_mismatch');
   assert.ok(vmLow3Words.overall <= 40, `vm=20 with >=3 spoken words must cap <=40 (got ${vmLow3Words.overall})`);
-  assert.ok(formatCappedReasonLabel('voice_mismatch')?.includes('Spoken'));
+  assert.ok(formatCappedReasonLabel('voice_mismatch')?.includes('Speech mismatch'));
 
   const vmLow2Words = computeDeterministicAuditScore({
     role: 'answerer',

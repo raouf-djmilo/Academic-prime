@@ -120,8 +120,8 @@ function main() {
   assert.equal(normNoAudio.cr, 'no_audio');
   assert.equal(normNoAudio.fl, 0);
   assert.equal(normNoAudio.sc, 45);
-  assert.match(formatCappedReasonLabel('no_audio', 'standard') || '', /45 max/);
-  assert.match(formatCappedReasonLabel('no_audio', 'relaxed') || '', /50 max/);
+  assert.match(formatCappedReasonLabel('no_audio', 'standard') || '', /Max 45/);
+  assert.match(formatCappedReasonLabel('no_audio', 'relaxed') || '', /Max 50/);
   assert.match(formatCappedReasonLabel('ql_closed', 'pro') || '', /72/);
 
   // (3) /tts-question sanitizer, 240-char cap, cache key & worker privacy/auth checks

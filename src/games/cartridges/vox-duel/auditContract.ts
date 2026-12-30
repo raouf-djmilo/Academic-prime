@@ -189,6 +189,7 @@ export interface TurnAuditResponse {
   suggestedUpgrade: string | null;
   hlrFailedSkills?: HlrSkillKey[];
   preGateRejected?: boolean;
+  timedOut?: boolean;
   networkError?: boolean;
   errorMessage?: string;
   errorCode?: string;
@@ -332,7 +333,8 @@ function buildPreGateResponse(
   errorKey: HlrSkillKey,
   overallScore: number,
   qaMatchScore = 0,
-  isUnsafe = false
+  isUnsafe = false,
+  isEmptyTurn = false
 ): TurnAuditResponse {
   const ast = buildQuickAst(req.role, req.writtenText);
   const issue: GrammarIssue = {
@@ -384,6 +386,8 @@ function buildPreGateResponse(
     tip: reason,
     engine: 'pre-gate',
     coherenceProbability: 0.25,
+    cappedReason: isEmptyTurn ? ('empty_turn' as const) : ('low_task' as const),
+    timedOut: isEmptyTurn || undefined,
     unsafe: isUnsafe || undefined,
     turnSkills,
   };
@@ -446,6 +450,7 @@ function buildPreGateResponse(
     suggestedUpgrade: null,
     hlrFailedSkills: [errorKey],
     preGateRejected: true,
+    timedOut: isEmptyTurn || undefined,
     rawAskerAudit,
     rawAnswerAudit,
   };
@@ -454,8 +459,25 @@ function buildPreGateResponse(
 /**
  * 0-Token Pre-Gate (<0.1ms): blocks empty/short text, keyboard mash, and verbatim echoes
  * BEFORE spending any bandwidth or Gemini tokens.
+ * Blank, <3 word, bare "idk", gibberish, unsafe, and echo turns ALWAYS score 0 points.
  */
 export function runZeroTokenPreGate(req: TurnAuditRequest): TurnAuditResponse | null {
+  const hasUsableAudio = Boolean(
+    req.audioBlob &&
+      req.audioBlob.size >= VOX_MIN_AUDIO_BYTES &&
+      (req.acoustics?.durationSec || 0) >= VOX_MIN_AUDIO_SEC
+  );
+  if (!String(req.writtenText || '').trim() && !hasUsableAudio) {
+    return buildPreGateResponse(
+      req,
+      'No response submitted.',
+      'incomplete_sentence',
+      0,
+      0,
+      false,
+      true
+    );
+  }
   const stage0 = runStage0TextGate({
     role: req.role,
     text: req.writtenText,
@@ -466,18 +488,19 @@ export function runZeroTokenPreGate(req: TurnAuditRequest): TurnAuditResponse | 
 
   const reason = stage0.reason || 'Please write a clear English sentence before locking.';
   if (stage0.code === 'too_short' || stage0.code === 'bare_idk') {
-    return buildPreGateResponse(req, reason, 'incomplete_sentence', 18, 18);
+    const emptyLike = tokenizeWords(req.writtenText).length === 0;
+    return buildPreGateResponse(req, reason, 'incomplete_sentence', 0, 0, false, emptyLike);
   }
   if (stage0.code === 'unsafe' || stage0.code === 'url_promo') {
-    return buildPreGateResponse(req, reason, 'word_order', 10, 10, stage0.code === 'unsafe');
+    return buildPreGateResponse(req, reason, 'word_order', 0, 0, stage0.code === 'unsafe', false);
   }
   if (stage0.code === 'echo') {
-    return buildPreGateResponse(req, reason, 'word_order', 22, 20);
+    return buildPreGateResponse(req, reason, 'word_order', 0, 0, false, false);
   }
   if (stage0.code === 'not_question') {
-    return buildPreGateResponse(req, reason, 'question_format', 22, 0);
+    return buildPreGateResponse(req, reason, 'question_format', 0, 0, false, false);
   }
-  return buildPreGateResponse(req, reason, 'word_order', 12, 10);
+  return buildPreGateResponse(req, reason, 'word_order', 0, 0, false, false);
 }
 
 export function extractGeminiFixPairs(fxList: string[] = []): Array<{ wrong: string; fix: string }> {
@@ -1203,55 +1226,68 @@ export async function fetchQuestionTtsArrayBuffer(
   const initData = getTelegramWebApp()?.initData || '';
 
   const localCtrl = new AbortController();
-  const timeout = window.setTimeout(() => localCtrl.abort(), 5500);
+  const timeout = window.setTimeout(() => localCtrl.abort(), 8000);
   const onOuterAbort = () => localCtrl.abort();
   opts?.signal?.addEventListener('abort', onOuterAbort, { once: true });
 
   try {
-    const resp = await fetch(`${baseUrl}/tts-question`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(initData ? { 'X-Telegram-Init-Data': initData } : {}),
-      },
-      body: JSON.stringify({
-        text: cleaned,
-        roomCode: opts?.roomCode,
-        round: opts?.round,
-        auditPass: opts?.auditPass,
-      }),
-      signal: localCtrl.signal,
-    });
-    if (!resp.ok) {
-      let code = '';
-      let error = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const errJson = (await resp.json()) as { code?: string; error?: string };
-        code = String(errJson.code || '');
-        error = String(errJson.error || '');
-      } catch {
-        // non-JSON error body
+        const resp = await fetch(`${baseUrl}/tts-question`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(initData ? { 'X-Telegram-Init-Data': initData } : {}),
+          },
+          body: JSON.stringify({
+            text: cleaned,
+            roomCode: opts?.roomCode,
+            round: opts?.round,
+            auditPass: opts?.auditPass,
+          }),
+          signal: localCtrl.signal,
+        });
+        if (!resp.ok) {
+          let code = '';
+          let error = '';
+          try {
+            const errJson = (await resp.json()) as { code?: string; error?: string };
+            code = String(errJson.code || '');
+            error = String(errJson.error || '');
+          } catch {
+            // non-JSON error body
+          }
+          if (resp.status === 503 && attempt === 0 && !opts?.signal?.aborted) {
+            await new Promise((r) => window.setTimeout(r, 350));
+            continue;
+          }
+          console.debug('[tts-question] failed', resp.status, code || 'HTTP_ERR', error);
+          return { ok: false, status: resp.status, code: code || `HTTP_${resp.status}`, error };
+        }
+        const cType = String(resp.headers.get('content-type') || '').toLowerCase();
+        if (!cType.includes('audio')) {
+          console.debug('[tts-question] bad_content_type', resp.status, cType);
+          return { ok: false, status: resp.status, code: 'BAD_CONTENT_TYPE' };
+        }
+        const bytes = await resp.arrayBuffer();
+        if (bytes.byteLength <= 256 || opts?.signal?.aborted) {
+          if (!opts?.signal?.aborted) console.debug('[tts-question] empty_audio', resp.status, bytes.byteLength);
+          return { ok: false, status: resp.status, code: opts?.signal?.aborted ? 'ABORTED' : 'EMPTY_AUDIO' };
+        }
+        return { ok: true, bytes, status: resp.status };
+      } catch (err) {
+        const aborted = err instanceof Error && err.name === 'AbortError';
+        if (!aborted && attempt === 0 && !opts?.signal?.aborted) {
+          await new Promise((r) => window.setTimeout(r, 350));
+          continue;
+        }
+        if (!aborted) {
+          console.debug('[tts-question] network_error', err instanceof Error ? err.message : String(err));
+        }
+        return { ok: false, status: 0, code: aborted ? 'ABORTED' : 'NETWORK_ERR' };
       }
-      console.debug('[tts-question] failed', resp.status, code || 'HTTP_ERR', error);
-      return { ok: false, status: resp.status, code: code || `HTTP_${resp.status}`, error };
     }
-    const cType = String(resp.headers.get('content-type') || '').toLowerCase();
-    if (!cType.includes('audio')) {
-      console.debug('[tts-question] bad_content_type', resp.status, cType);
-      return { ok: false, status: resp.status, code: 'BAD_CONTENT_TYPE' };
-    }
-    const bytes = await resp.arrayBuffer();
-    if (bytes.byteLength <= 256 || opts?.signal?.aborted) {
-      if (!opts?.signal?.aborted) console.debug('[tts-question] empty_audio', resp.status, bytes.byteLength);
-      return { ok: false, status: resp.status, code: opts?.signal?.aborted ? 'ABORTED' : 'EMPTY_AUDIO' };
-    }
-    return { ok: true, bytes, status: resp.status };
-  } catch (err) {
-    const aborted = err instanceof Error && err.name === 'AbortError';
-    if (!aborted) {
-      console.debug('[tts-question] network_error', err instanceof Error ? err.message : String(err));
-    }
-    return { ok: false, status: 0, code: aborted ? 'ABORTED' : 'NETWORK_ERR' };
+    return { ok: false, status: 0, code: 'NETWORK_ERR' };
   } finally {
     window.clearTimeout(timeout);
     opts?.signal?.removeEventListener('abort', onOuterAbort);

@@ -382,7 +382,7 @@ async function main(): Promise<void> {
     questionContext: 'Do you drink coffee every morning?',
     writtenText: 'Do you drink coffee every morning?',
   });
-  assert.ok(echoGate?.preGateRejected && echoGate.qaMatchScore === 20, 'Must reject verbatim echo locally');
+  assert.ok(echoGate?.preGateRejected && echoGate.qaMatchScore === 0, 'Must reject verbatim echo locally with 0 score');
   assert.equal(runZeroTokenPreGate(baseReq), null, 'Clean question must pass Zero-Token Pre-Gate');
 
   // ============================================================================
@@ -1563,7 +1563,7 @@ async function main(): Promise<void> {
       recEngSrc56.includes('resumeWebRtcFn?.()') &&
       voxIdx36.includes('isStartingMic') &&
       voxIdx36.includes('recordStartedAtRef') &&
-      verdictSrc.includes('No voice was recorded for this turn.'),
+      verdictSrc.includes('No recording.'),
     'VoxRecorderEngine + index.tsx must wire single-mic handoff fallback, Starting mic state, backup clock, and explicit No Speech note'
   );
 

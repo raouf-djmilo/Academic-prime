@@ -218,6 +218,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [questionAudioStatus, setQuestionAudioStatus] = useState<
     'idle' | 'loading' | 'ready' | 'fallback'
   >('idle');
+  const [ttsRetryNonce, setTtsRetryNonce] = useState(0);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [rematchOffer, setRematchOffer] = useState<{
     roomCode: string;
@@ -452,6 +453,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     sdk.room.roomCode,
     sdk.room.config?.auditPass,
     round,
+    ttsRetryNonce,
   ]);
 
   const recordRoundSnapshot = useCallback(
@@ -470,8 +472,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       const answererUnsafe = Boolean(finalAnswerAudit?.unsafe);
       const askerNonSpeech = aAudit?.cappedReason === 'non_speech';
       const answererNonSpeech = finalAnswerAudit?.cappedReason === 'non_speech';
-      const askerTimedOut = !aAudit || Boolean(serverMatchState?.askerTurn?.timedOut);
-      const answererTimedOut = !finalAnswerAudit || Boolean(serverMatchState?.answererTurn?.timedOut);
+      const askerTimedOut =
+        !aAudit || Boolean(aAudit.timedOut) || Boolean(serverMatchState?.askerTurn?.timedOut);
+      const answererTimedOut =
+        !finalAnswerAudit ||
+        Boolean(finalAnswerAudit.timedOut) ||
+        Boolean(serverMatchState?.answererTurn?.timedOut);
       const askerLowTask = aAudit?.topic?.score !== undefined && aAudit.topic.score < 30;
       const ansLowTask =
         finalAnswerAudit?.qaMatchScore !== undefined && finalAnswerAudit.qaMatchScore < 30;
@@ -1170,6 +1176,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
 
         const verdict: AskerAuditResult = {
           ...res.rawAskerAudit,
+          timedOut: Boolean(res.timedOut || res.rawAskerAudit.timedOut) || undefined,
           unsafe: isUnsafe || undefined,
           questionReplaced: shouldReplace || undefined,
           engine: res.engine,
@@ -1203,6 +1210,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
               questionQuality: qQuality,
               turn: {
                 role: 'asker',
+                timedOut: Boolean(verdict.timedOut),
                 overallScore: verdict.overallScore,
                 writeScore: verdict.writing.score,
                 speakScore: verdict.acoustic.score,
@@ -1298,6 +1306,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         const turnSkills = extractTurnSkillSignals(res);
         const verdict: AnswerAuditResult = {
           ...res.rawAnswerAudit,
+          timedOut: Boolean(res.timedOut || res.rawAnswerAudit.timedOut) || undefined,
           engine: res.engine,
           coherenceProbability: res.coherenceProbability,
           turnSkills,
@@ -1326,6 +1335,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
               role: 'answerer',
               turn: {
                 role: 'answerer',
+                timedOut: Boolean(verdict.timedOut),
                 overallScore: verdict.overallScore,
                 writeScore: verdict.writing.score,
                 speakScore: verdict.acoustic.score,
@@ -2495,6 +2505,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             questionToAnswer={questionForAnswerer}
             questionAudioBytes={questionAudioBytes}
             questionAudioStatus={questionAudioStatus}
+            onRetryQuestionAudio={() => setTtsRetryNonce((n) => n + 1)}
             onAudioPlaybackChange={(playing) => setListeningClipActive(playing)}
             questionIsTopicBackup={activeQuestionSource === 'backup'}
             askerLabel={isSolo ? 'Your Question' : askerParticipant?.displayName || 'Friend'}

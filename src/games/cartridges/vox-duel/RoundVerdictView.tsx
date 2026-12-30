@@ -193,8 +193,20 @@ export function RoundVerdictView({
     return false;
   }, [askerAudit, answerAudit, auditResult, failedSkills]);
 
-  const tier = getAcademicTier(targetScore);
-  const qualityBadge = getQualityBadgeMeta(role, auditResult.qualityLevel);
+  const isEmptyTurn = Boolean(
+    auditResult.cappedReason === 'empty_turn' ||
+      auditResult.timedOut ||
+      (targetScore === 0 && !writtenText.trim() && !auditResult.transcriptUsed)
+  );
+  const tier = isEmptyTurn
+    ? { label: 'No Response', stroke: '#94A3B8' }
+    : getAcademicTier(targetScore);
+  const qualityBadge = isEmptyTurn
+    ? {
+        label: isAsker ? 'No Question' : 'No Answer',
+        cls: 'bg-[#F1F5F9] text-[#475569]',
+      }
+    : getQualityBadgeMeta(role, auditResult.qualityLevel);
   const isOpponentLocked = privacyMode === 'opponent' && !sharedByOwner;
   const canRevealDetails = privacyMode === 'owner' || sharedByOwner;
   const isOwnerUnsafe = Boolean(privacyMode === 'owner' && auditResult.unsafe);
@@ -294,12 +306,12 @@ export function RoundVerdictView({
   );
 
   const heardStatus = nonSpeech
-    ? { label: 'No English Speech', cls: 'text-[#BE123C]' }
+    ? { label: 'No Speech', cls: 'text-[#BE123C]' }
     : speakingScore >= 75
-    ? { label: 'Clear Speech', cls: 'text-[#059669]' }
+    ? { label: 'Clear', cls: 'text-[#059669]' }
     : speakingScore >= 45
     ? { label: 'Needs Clarity', cls: 'text-[#B45309]' }
-    : { label: 'Audio Mismatch', cls: 'text-[#BE123C]' };
+    : { label: 'Mismatch', cls: 'text-[#BE123C]' };
 
   // Split coaching notes strictly: writing/grammar/task -> Card 2; genuine acoustic ONLY -> Card 3
   const { writingNote, speakingNote } = useMemo(() => {
@@ -544,9 +556,7 @@ export function RoundVerdictView({
           {privacyMode === 'owner' && onToggleSharePrivacy && !isOwnerUnsafe && (
             <div className="flex items-center justify-between gap-2.5 pt-0.5 border-t border-[#F1F5F9]">
               <p className="text-[11px] font-medium text-[#64748B] leading-snug min-w-0">
-                {shareBreakdown
-                  ? 'Your breakdown is visible to your opponent.'
-                  : 'Private by default — only scores show unless you share.'}
+                {shareBreakdown ? 'Visible to opponent' : 'Hidden from opponent'}
               </p>
               <button
                 type="button"
@@ -602,8 +612,8 @@ export function RoundVerdictView({
             </div>
           )}
 
-          {/* Unclipped Challenge Banner inside Section 1 */}
-          {auditResult.challengeOutcome && (
+          {/* Unclipped Challenge Banner inside Section 1 (hidden on empty/no-response turns) */}
+          {auditResult.challengeOutcome && !isEmptyTurn && (
             <div
               className={`rounded-2xl px-3.5 py-2 flex items-start justify-between gap-3 text-[11.5px] leading-snug ${
                 auditResult.challengeOutcome.cleared
@@ -685,6 +695,15 @@ export function RoundVerdictView({
           label="Private feedback · Hidden by opponent"
           heightClass="min-h-[168px]"
         />
+      ) : isEmptyTurn ? (
+        <section className="rounded-3xl bg-white border border-[#E2E8F0] px-5 py-6 text-center space-y-1">
+          <p className="text-[14px] font-semibold text-[#334155]">
+            {isAsker ? 'No question submitted.' : 'No answer submitted.'}
+          </p>
+          <p className="text-[12px] font-normal text-[#64748B]">
+            Write and speak next turn to earn points.
+          </p>
+        </section>
       ) : (
         <>
           {/* SECTION 2: Writing Review (Inline LCS Diff with +add pills!) */}
@@ -797,7 +816,7 @@ export function RoundVerdictView({
                     ) : (
                       <>
                         <p className="text-[11.5px] font-normal text-[#64748B] leading-snug min-w-0">
-                          {shadowMsg || 'Read the suggested line aloud to reinforce it.'}
+                          {shadowMsg || 'Say aloud to practice'}
                         </p>
                         <button
                           type="button"
@@ -846,7 +865,7 @@ export function RoundVerdictView({
 
             {!auditResult.transcriptUsed && speakingScore === 0 ? (
               <p className="rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 text-[12.5px] font-medium text-[#64748B]">
-                No voice was recorded for this turn.
+                No recording.
               </p>
             ) : nonSpeech ? (
               <p className="rounded-2xl bg-[#FFF1F2] px-3 py-2 text-[12.5px] font-medium text-[#BE123C]">

@@ -80,6 +80,44 @@ function sanitizeCompactTurn(raw, role, nowMs) {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0;
   };
+  const writtenText = typeof raw.writtenText === 'string' ? raw.writtenText.slice(0, 280) : '';
+  const transcript = typeof raw.transcript === 'string' ? raw.transcript.slice(0, 260) : '';
+  const wpm = Math.max(0, Math.min(260, Math.round(Number(raw.wpm || 0))));
+  const isEmptyTurn = !writtenText.trim() && !transcript.trim() && wpm <= 0;
+  if (isEmptyTurn && !raw.audit?.unsafe) {
+    return {
+      role,
+      timedOut: true,
+      overallScore: 0,
+      writeScore: 0,
+      speakScore: 0,
+      topicScore: 0,
+      qaMatchScore: 0,
+      voiceMatchPct: 0,
+      wpm: 0,
+      qualityLevel: 1,
+      transcript: '',
+      suggestedUpgrade: '',
+      writtenText: '',
+      note: 'No response submitted.',
+      shareBreakdown: false,
+      auditJson:
+        raw.audit && typeof raw.audit === 'object'
+          ? {
+              ...raw.audit,
+              overallScore: 0,
+              timedOut: true,
+              cappedReason: 'empty_turn',
+              voiceMatchPct: 0,
+              writing: raw.audit.writing ? { ...raw.audit.writing, score: 0 } : undefined,
+              topic: raw.audit.topic ? { ...raw.audit.topic, score: 0, onTopic: false } : undefined,
+              acoustic: raw.audit.acoustic ? { ...raw.audit.acoustic, score: 0, wpm: 0 } : undefined,
+              ...(role === 'answerer' ? { qaMatchScore: 0 } : {}),
+            }
+          : null,
+      updatedAt: nowMs,
+    };
+  }
   return {
     role,
     timedOut: Boolean(raw.timedOut),
@@ -89,11 +127,11 @@ function sanitizeCompactTurn(raw, role, nowMs) {
     topicScore: clamp(raw.topicScore),
     qaMatchScore: clamp(raw.qaMatchScore),
     voiceMatchPct: clamp(raw.voiceMatchPct),
-    wpm: Math.max(0, Math.min(260, Math.round(Number(raw.wpm || 0)))),
+    wpm,
     qualityLevel: [1, 2, 3, 4].includes(Number(raw.qualityLevel)) ? Number(raw.qualityLevel) : 2,
-    transcript: typeof raw.transcript === 'string' ? raw.transcript.slice(0, 260) : '',
+    transcript,
     suggestedUpgrade: typeof raw.suggestedUpgrade === 'string' ? raw.suggestedUpgrade.slice(0, 260) : '',
-    writtenText: typeof raw.writtenText === 'string' ? raw.writtenText.slice(0, 280) : '',
+    writtenText,
     note: typeof raw.note === 'string' ? raw.note.slice(0, 140) : '',
     shareBreakdown: raw.shareBreakdown === true,
     auditJson: raw.audit && typeof raw.audit === 'object' ? raw.audit : null,

@@ -1,12 +1,11 @@
-// Rank v1.2 — Founders Season / Arena Ladder (Matches Home tab soft light Duolingo theme!)
-// - Fixed 3-cup selector bar: Friends (left) · Global (center) · Divisions (right) — zero rotation!
-// - Uses exact Home .tactile-25d surfaces (crisp 1px border + soft 3px lip, zero heavy dark blocks!)
-// - Bright light pastel colors only (Sky #1CB0F6, Green #58CC02, Gold #FFC800, Purple #CE82FF)
+// Rank v1.3 — Bare Mascot Cups, Minimal Cool Timeline & Equipped Banner List Bars
+// - Friends (custom purple lion cup) · Global (custom golden camel cup) · Divisions (open bare vector)
+// - Slim cool flat progress line (NO 3D lip, NO loud colors, minimal SP text!)
+// - Global Top 50 & Friends render as stacked horizontal banner bars using EACH player's equipped skin/backdrop
 // - Strictly SP-based (ZERO XP, ZERO Master, ZERO backdrop-blur, ZERO emojis, ZERO dev/AI copy)
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, m, useReducedMotion } from 'framer-motion';
 import {
-  Award,
   CheckCircle2,
   Crown,
   Gamepad2,
@@ -23,6 +22,13 @@ import {
   type LeaderboardScope,
   type PublicRankEntry,
 } from '../games/core/rankClient';
+import {
+  getCardThemeById,
+  isDarkTheme,
+  resolveEffectiveBundleAssets,
+  resolvePaletteThemeId,
+  type CardSlotsConfig,
+} from '../games/core/cardThemes';
 import { computeRankProgress, computeRankTier } from '../games/core/roomClient';
 import { PlayerAvatar } from '../games/ui/PlayerAvatar';
 import { TrophyTriangleCarousel } from './rank/TrophyTriangleCarousel';
@@ -35,80 +41,19 @@ export interface RankHubProps {
     displayName: string;
     photoUrl?: string;
     avatarDeco?: string;
+    profileCardTheme?: string;
+    cardSlots?: Partial<CardSlotsConfig>;
     sp?: number;
   };
   onOpenGames?: () => void;
 }
 
-const TIER_STYLES: Record<
-  RankTier,
-  {
-    badgeBg: string;
-    badgeBorder: string;
-    badgeText: string;
-    barBg: string;
-    cardBg: string;
-    cardBorder: string;
-    cardLip: string;
-    accentText: string;
-    tagline: string;
-  }
-> = {
-  Bronze: {
-    badgeBg: '#FFF7ED',
-    badgeBorder: '#FED7AA',
-    badgeText: '#C2410C',
-    barBg: '#F5A642',
-    cardBg: '#FFFBF5',
-    cardBorder: '#FED7AA',
-    cardLip: '#FDBA74',
-    accentText: '#C2410C',
-    tagline: 'Entry division for every challenger.',
-  },
-  Silver: {
-    badgeBg: '#F1F5F9',
-    badgeBorder: '#CBD5E1',
-    badgeText: '#475569',
-    barBg: '#94A3B8',
-    cardBg: '#F8FAFC',
-    cardBorder: '#CBD5E1',
-    cardLip: '#CBD5E1',
-    accentText: '#475569',
-    tagline: 'Consistent match play and clear voice.',
-  },
-  Gold: {
-    badgeBg: '#FFFBEB',
-    badgeBorder: '#FDE68A',
-    badgeText: '#B45309',
-    barBg: '#FFC800',
-    cardBg: '#FFFDF0',
-    cardBorder: '#FDE68A',
-    cardLip: '#F5B400',
-    accentText: '#B45309',
-    tagline: 'Strong questions and confident answers.',
-  },
-  Platinum: {
-    badgeBg: '#ECFEFF',
-    badgeBorder: '#A5F3FC',
-    badgeText: '#0E7490',
-    barBg: '#22D3EE',
-    cardBg: '#F2FEFF',
-    cardBorder: '#A5F3FC',
-    cardLip: '#67E8F9',
-    accentText: '#0E7490',
-    tagline: 'Sharp control across live Arena rounds.',
-  },
-  Diamond: {
-    badgeBg: '#F0FAFF',
-    badgeBorder: '#7DD3FC',
-    badgeText: '#0284C7',
-    barBg: '#1CB0F6',
-    cardBg: '#F0FAFF',
-    cardBorder: '#7DD3FC',
-    cardLip: '#38BDF8',
-    accentText: '#0284C7',
-    tagline: 'Top Arena standing on Founders Season.',
-  },
+const SOFT_DIV_COLORS: Record<RankTier, { badgeBg: string; badgeText: string; bar: string; tagline: string }> = {
+  Bronze: { badgeBg: '#FEF3C7', badgeText: '#92400E', bar: '#F59E0B', tagline: 'Starting division.' },
+  Silver: { badgeBg: '#F1F5F9', badgeText: '#475569', bar: '#94A3B8', tagline: 'Steady live matches.' },
+  Gold: { badgeBg: '#FEF9C3', badgeText: '#A16207', bar: '#EAB308', tagline: 'Strong speaking & Q&A.' },
+  Platinum: { badgeBg: '#E0F2FE', badgeText: '#0369A1', bar: '#38BDF8', tagline: 'Consistent Arena play.' },
+  Diamond: { badgeBg: '#EFF6FF', badgeText: '#1D4ED8', bar: '#60A5FA', tagline: 'Top Founders standing.' },
 };
 
 function formatDivisionRange(minSp: number, maxSp: number | null): string {
@@ -116,34 +61,126 @@ function formatDivisionRange(minSp: number, maxSp: number | null): string {
   return `${minSp.toLocaleString()}–${maxSp.toLocaleString()} SP`;
 }
 
-function SoftProgressBar({
-  pct,
-  color,
-  reducedMotion,
-}: {
-  pct: number;
-  color: string;
-  reducedMotion: boolean;
-}) {
-  const clamped = Math.max(6, Math.min(100, Math.round(pct)));
+function SimpleTimelineBar({ pct, reducedMotion }: { pct: number; reducedMotion: boolean }) {
+  const clamped = Math.max(4, Math.min(100, Math.round(pct)));
   return (
-    <div className="h-3.5 w-full rounded-full bg-[#EDF1F5] overflow-hidden p-[2px]">
+    <div className="h-[6px] w-full rounded-full bg-[#E9EEF5] overflow-hidden">
       <m.div
-        initial={{ width: reducedMotion ? `${clamped}%` : '6%' }}
+        initial={{ width: reducedMotion ? `${clamped}%` : '4%' }}
         animate={{ width: `${clamped}%` }}
-        transition={
-          reducedMotion
-            ? { duration: 0.1 }
-            : { type: 'spring', stiffness: 170, damping: 24 }
-        }
-        className="relative h-full rounded-full"
-        style={{ backgroundColor: color }}
-      >
+        transition={reducedMotion ? { duration: 0.1 } : { duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        className="h-full rounded-full bg-[#60A5FA]"
+      />
+    </div>
+  );
+}
+
+function PlayerSkinBannerBar({
+  entry,
+  currentUserId,
+}: {
+  entry: PublicRankEntry;
+  currentUserId: string;
+}) {
+  const effThemeId = resolvePaletteThemeId(entry.profileCardTheme, entry.cardSlots);
+  const theme = getCardThemeById(effThemeId);
+  const assets = resolveEffectiveBundleAssets(entry.profileCardTheme, entry.cardSlots);
+  const hasBackdrop = Boolean(assets?.cardBackdrop);
+  const isCustomDark = isDarkTheme(theme);
+  const isDefaultLight = !hasBackdrop && !isCustomDark;
+
+  const isTop1 = entry.rank === 1;
+  const isTop2 = entry.rank === 2;
+  const isTop3 = entry.rank === 3;
+
+  const rankBadgeStyle = isTop1
+    ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
+    : isTop2
+    ? 'bg-[#F1F5F9] text-[#334155] border-[#CBD5E1]'
+    : isTop3
+    ? 'bg-[#FFEDD5] text-[#C2410C] border-[#FED7AA]'
+    : isCustomDark || hasBackdrop
+    ? 'bg-slate-900/55 text-white border-white/25'
+    : 'bg-[#F8FAFC] text-[#64748B] border-[#E2E8F0]';
+
+  const primaryText = isCustomDark || hasBackdrop ? 'text-white' : 'text-[#3C3C3C]';
+  const secondaryText = isCustomDark || hasBackdrop ? 'text-white/80' : 'text-[#64748B]';
+  const spColor = isCustomDark || hasBackdrop ? 'text-white' : 'text-[#0284C7]';
+  const spUnitColor = isCustomDark || hasBackdrop ? 'text-white/75' : 'text-[#64748B]';
+
+  return (
+    <div
+      className={`relative overflow-hidden rounded-2xl border px-3 py-2.5 flex items-center justify-between gap-2.5 ${
+        entry.isMe ? 'ring-2 ring-[#38BDF8]/65 border-[#7DD3FC]' : isDefaultLight ? 'border-[#E2E8F0]' : 'border-white/20'
+      }`}
+      style={{
+        background: isDefaultLight
+          ? entry.isMe
+            ? '#F0F9FF'
+            : '#FFFFFF'
+          : `linear-gradient(125deg, ${theme.palette.bgGradient[0]} 0%, ${theme.palette.bgGradient[1]} 55%, ${theme.palette.bgGradient[2]} 100%)`,
+      }}
+    >
+      {/* Equipped Skin Banner Artwork */}
+      {hasBackdrop && assets?.cardBackdrop && (
+        <>
+          <img
+            src={assets.cardBackdrop}
+            alt=""
+            loading="lazy"
+            className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(15,23,42,0.72) 0%, rgba(15,23,42,0.42) 55%, rgba(15,23,42,0.68) 100%)',
+            }}
+          />
+        </>
+      )}
+
+      {/* Left: Rank + Avatar (with deco) + Name & Division */}
+      <div className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1">
         <span
-          aria-hidden="true"
-          className="absolute top-[2px] left-1.5 right-1.5 h-[3px] rounded-full bg-white/50 pointer-events-none"
-        />
-      </m.div>
+          className={`min-w-[30px] h-7 px-1.5 rounded-full border text-[11px] font-black inline-flex items-center justify-center gap-0.5 num-tabular shrink-0 ${rankBadgeStyle}`}
+        >
+          {isTop1 && <Crown className="w-2.5 h-2.5" strokeWidth={2.5} />}
+          <span>{entry.rank <= 3 ? `#${entry.rank}` : entry.rank}</span>
+        </span>
+
+        <div className="shrink-0 overflow-visible">
+          <PlayerAvatar
+            userId={entry.isMe ? currentUserId : `row-${entry.rank}`}
+            displayName={entry.displayName}
+            avatarUrl={entry.photoUrl || undefined}
+            decorationUrl={assets?.avatarDeco || entry.avatarDeco || undefined}
+            isOnline={false}
+            size="sm"
+            showPresenceDot={false}
+          />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <p className={`text-[13.5px] font-extrabold truncate leading-tight ${primaryText}`}>
+            {entry.isMe ? 'You' : entry.displayName}
+          </p>
+          <p className={`text-[10.5px] font-semibold truncate num-tabular leading-tight mt-0.5 ${secondaryText}`}>
+            {entry.rankTier} · {entry.wins}W
+          </p>
+        </div>
+      </div>
+
+      {/* Right: SP readout */}
+      <div className="relative z-10 text-right shrink-0 num-tabular">
+        <p className={`text-[14px] font-black leading-none ${spColor}`}>
+          {entry.sp.toLocaleString()}
+        </p>
+        <p className={`text-[9px] font-bold tracking-wider uppercase leading-none mt-0.5 ${spUnitColor}`}>
+          SP
+        </p>
+      </div>
     </div>
   );
 }
@@ -161,9 +198,18 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
       displayName: currentUser?.displayName || 'Scholar',
       photoUrl: currentUser?.photoUrl,
       avatarDeco: currentUser?.avatarDeco,
+      profileCardTheme: currentUser?.profileCardTheme,
+      cardSlots: currentUser?.cardSlots,
       sp: Number(currentUser?.sp || 0),
     }),
-    [currentUser?.displayName, currentUser?.photoUrl, currentUser?.avatarDeco, currentUser?.sp]
+    [
+      currentUser?.displayName,
+      currentUser?.photoUrl,
+      currentUser?.avatarDeco,
+      currentUser?.profileCardTheme,
+      currentUser?.cardSlots,
+      currentUser?.sp,
+    ]
   );
 
   const loadScope = useCallback(
@@ -196,16 +242,12 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
 
   const mySp = data?.myEntry?.sp ?? Math.max(0, Math.round(Number(currentUser?.sp || 0)));
   const myTier: RankTier = data?.myEntry?.rankTier || computeRankTier(mySp);
-  const myTierStyle = TIER_STYLES[myTier];
   const progress = computeRankProgress(mySp);
   const myRank = data?.myEntry?.rank ?? null;
   const isUnranked = data ? data.myEntry.unranked : mySp <= 0;
   const myBand = data?.myEntry?.estimatedBand ?? null;
-  const remainingSp = progress.nextTier ? Math.max(0, progress.ceilXp - mySp) : 0;
 
   const entries = data?.topEntries || [];
-  const podiumEntries = entries.slice(0, 3);
-  const restEntries = entries.slice(3);
   const myEntryInTop50 = entries.some((e) => e.isMe);
   const showPinnedMyRow = Boolean(!isUnranked && myRank && myRank > 50 && !myEntryInTop50);
 
@@ -219,198 +261,79 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
     return list.find((d) => d.id === myTier)?.minSp ?? 0;
   }, [data?.divisions, myTier]);
 
-  const renderPodiumSlot = (entry: PublicRankEntry | undefined, position: 1 | 2 | 3) => {
-    if (!entry) return <div className="min-w-0" />;
-    const isFirst = position === 1;
-    const isSecond = position === 2;
-    const bg = isFirst ? '#FFFDF0' : isSecond ? '#F8FAFC' : '#FFFBF5';
-    const border = isFirst ? '#FDE68A' : isSecond ? '#CBD5E1' : '#FED7AA';
-    const lip = isFirst ? '#F5B400' : isSecond ? '#CBD5E1' : '#FDBA74';
-    const medalBg = isFirst ? '#FEF3C7' : isSecond ? '#E2E8F0' : '#FFEDD5';
-    const medalText = isFirst ? '#B45309' : isSecond ? '#475569' : '#C2410C';
-
-    return (
-      <div
-        key={`podium-${position}`}
-        className={`tactile-25d min-w-0 rounded-[20px] px-2 flex flex-col items-center text-center ${
-          isFirst ? 'pt-3.5 pb-3 -mt-2' : 'pt-2.5 pb-2.5 mt-2'
-        } ${entry.isMe ? 'ring-2 ring-[#1CB0F6]/40' : ''}`}
-        style={{
-          backgroundColor: bg,
-          borderColor: border,
-          ['--lip-color' as string]: lip,
-        }}
-      >
-        <div
-          className="mb-1.5 px-2 py-0.5 rounded-full text-[10px] font-black inline-flex items-center gap-0.5 num-tabular"
-          style={{ backgroundColor: medalBg, color: medalText }}
-        >
-          {isFirst && <Crown className="w-2.5 h-2.5" strokeWidth={2.4} />}
-          <span>#{position}</span>
-        </div>
-        <div className="flex items-center justify-center w-14 h-14 overflow-visible">
-          <PlayerAvatar
-            userId={entry.isMe ? currentUser?.telegramId || 'me' : `slot-${position}`}
-            displayName={entry.displayName}
-            avatarUrl={entry.photoUrl || undefined}
-            decorationUrl={entry.avatarDeco || undefined}
-            isOnline={false}
-            size={isFirst ? 'md' : 'sm'}
-            showPresenceDot={false}
-          />
-        </div>
-        <p className="mt-1.5 w-full min-w-0 truncate text-[11.5px] font-extrabold text-[#3C3C3C]">
-          {entry.isMe ? 'You' : entry.displayName}
-        </p>
-        <p className="mt-0.5 text-[11.5px] font-black text-[#1899D6] num-tabular whitespace-nowrap">
-          {entry.sp.toLocaleString()} SP
-        </p>
-        <p className="text-[9.5px] font-bold text-[#777777] truncate w-full">
-          {entry.rankTier}
-        </p>
-      </div>
-    );
-  };
-
-  const renderMyRankCard = () => (
-    <section
-      className="tactile-25d rounded-[22px] p-4 space-y-3"
-      style={{ ['--lip-color' as string]: '#DCE4EC' }}
-    >
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-14 h-14 flex items-center justify-center shrink-0 overflow-visible">
-            <PlayerAvatar
-              userId={currentUser?.telegramId || 'me'}
-              displayName={data?.myEntry?.displayName || fallbackUser.displayName}
-              avatarUrl={data?.myEntry?.photoUrl || fallbackUser.photoUrl}
-              decorationUrl={data?.myEntry?.avatarDeco || fallbackUser.avatarDeco}
-              isOnline={false}
-              size="md"
-              showPresenceDot={false}
-            />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span
-                className="px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold leading-none"
-                style={{
-                  backgroundColor: myTierStyle.badgeBg,
-                  borderColor: myTierStyle.badgeBorder,
-                  color: myTierStyle.badgeText,
-                }}
-              >
-                {myTier}
-              </span>
-              <span className="text-[11px] font-bold text-[#777777] num-tabular">
-                {isUnranked ? 'Unranked' : myRank ? `#${myRank}` : 'Unranked'}
-              </span>
-            </div>
-            <p className="text-[21px] font-black text-[#3C3C3C] leading-none num-tabular">
-              {mySp.toLocaleString()}{' '}
-              <span className="text-[12px] font-black text-[#58CC02]">SP</span>
-            </p>
-          </div>
-        </div>
-
-        {myBand !== null && (
-          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-1.5 text-center shrink-0">
-            <p className="text-[9px] font-extrabold uppercase tracking-[0.04em] text-[#777777]">
-              Est. Band
-            </p>
-            <p className="text-[14px] font-black text-[#3C3C3C] num-tabular leading-tight">
-              {myBand.toFixed(1)}
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="space-y-1.5">
-        <SoftProgressBar
-          pct={progress.pct}
-          color={myTierStyle.barBg}
-          reducedMotion={prefersReducedMotion}
-        />
-        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#777777] num-tabular">
-          <span className="min-w-0 truncate">
-            {isUnranked
-              ? 'Play VoxDuel or EchoArena to enter the ladder.'
-              : progress.nextTier
-              ? `${mySp.toLocaleString()} / ${progress.ceilXp.toLocaleString()} SP`
-              : `${mySp.toLocaleString()} SP · Top Division`}
-          </span>
-          {!isUnranked && (
-            <span className="shrink-0 text-[#475569]">
-              {progress.nextTier ? `${remainingSp.toLocaleString()} SP to ${progress.nextTier}` : `${data?.myEntry?.wins ?? 0}W`}
-            </span>
+  const renderSimpleTimeline = () => (
+    <div className="px-1 space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11.5px] num-tabular">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-extrabold text-[#3C3C3C]">{myTier}</span>
+          {!isUnranked && myRank && (
+            <span className="text-[#94A3B8] font-bold">· #{myRank}</span>
+          )}
+          {myBand !== null && (
+            <span className="text-[#64748B] font-semibold">· Band {myBand.toFixed(1)}</span>
           )}
         </div>
+        <span className="font-bold text-[#64748B] shrink-0">
+          {progress.nextTier
+            ? `${mySp.toLocaleString()} / ${progress.ceilXp.toLocaleString()} SP`
+            : `${mySp.toLocaleString()} SP`}
+        </span>
       </div>
-    </section>
+      <SimpleTimelineBar pct={progress.pct} reducedMotion={prefersReducedMotion} />
+    </div>
   );
 
   const renderStandingsPanel = (scope: LeaderboardScope) => (
-    <div className="space-y-3">
-      {renderMyRankCard()}
+    <div className="space-y-3.5">
+      {renderSimpleTimeline()}
 
       {error && (
-        <div
-          className="tactile-25d rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] font-bold text-[#B45309]"
-          style={{
-            backgroundColor: '#FFFBEB',
-            borderColor: '#FDE68A',
-            ['--lip-color' as string]: '#FCD34D',
-          }}
-        >
+        <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2 flex items-center justify-between gap-2 text-[12px] font-semibold text-[#92400E]">
           <span>{error}</span>
           <button
             type="button"
             onClick={() => loadScope(scope, true)}
-            className="px-2.5 py-1 rounded-full bg-white border border-[#FDE68A] text-[11px] font-extrabold shrink-0"
+            className="px-2.5 py-1 rounded-full bg-white border border-[#FDE68A] text-[11px] font-bold shrink-0"
           >
             Retry
           </button>
         </div>
       )}
 
-      <section
-        className="tactile-25d rounded-[22px] p-4 space-y-3.5"
-        style={{ ['--lip-color' as string]: '#DCE4EC' }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.06em] text-[#777777]">
-            <Shield className="w-3.5 h-3.5 text-[#1CB0F6]" strokeWidth={2.2} />
-            <span>{scope === 'friends' ? 'Friends Standings' : 'Global Top 50'}</span>
-          </div>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#94A3B8]">
+            {scope === 'friends' ? 'Friends' : 'Global Top 50'}
+          </span>
           {data && data.scope === scope && (
-            <span className="text-[10.5px] font-bold text-[#94A3B8] num-tabular">
+            <span className="text-[10.5px] font-semibold text-[#94A3B8] num-tabular">
               {data.totalRanked} active
             </span>
           )}
         </div>
 
         {loading && entries.length === 0 ? (
-          <div className="space-y-2 py-1">
+          <div className="space-y-2">
             {[0, 1, 2, 3].map((i) => (
-              <div key={i} className="h-12 rounded-2xl bg-[#F8FAFC] border border-[#F1F5F9]" />
+              <div key={i} className="h-[58px] rounded-2xl bg-white border border-[#E2E8F0]" />
             ))}
           </div>
         ) : scope === 'friends' && (data?.activeFriendsCount ?? 0) === 0 ? (
-          <div className="py-6 text-center space-y-3">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F0FAFF] border border-[#BAE6FD] flex items-center justify-center text-[#1CB0F6]">
-              <Users className="w-6 h-6" strokeWidth={2} />
+          <div className="rounded-3xl bg-white border border-[#E2E8F0] px-5 py-7 text-center space-y-3">
+            <div className="mx-auto w-11 h-11 rounded-2xl bg-[#F3E8FF] flex items-center justify-center text-[#7C3AED]">
+              <Users className="w-5 h-5" strokeWidth={2} />
             </div>
             <div className="space-y-1 max-w-xs mx-auto">
-              <p className="text-[14.5px] font-black text-[#3C3C3C]">No active friends yet</p>
-              <p className="text-[12.5px] font-medium text-[#777777] leading-relaxed">
-                Challenge a friend in VoxDuel or EchoArena to compare Season Points side by side.
+              <p className="text-[14px] font-extrabold text-[#3C3C3C]">No active friends yet</p>
+              <p className="text-[12px] font-medium text-[#777777]">
+                Play a match with a friend to appear here.
               </p>
             </div>
             {onOpenGames && (
               <button
                 type="button"
                 onClick={onOpenGames}
-                className="tactile-25d tactile-25d-interactive h-10 px-6 rounded-2xl bg-[#1CB0F6] border-[#1899D6] text-white text-[12.5px] font-black inline-flex items-center gap-1.5"
+                className="tactile-25d tactile-25d-interactive h-10 px-5 rounded-2xl text-white text-[12.5px] font-black inline-flex items-center gap-1.5"
                 style={{
                   backgroundColor: '#1CB0F6',
                   borderColor: '#1899D6',
@@ -423,21 +346,21 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
             )}
           </div>
         ) : entries.length === 0 ? (
-          <div className="py-6 text-center space-y-3">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] flex items-center justify-center text-[#E5A400]">
-              <Trophy className="w-6 h-6" strokeWidth={2} />
+          <div className="rounded-3xl bg-white border border-[#E2E8F0] px-5 py-7 text-center space-y-3">
+            <div className="mx-auto w-11 h-11 rounded-2xl bg-[#FEF3C7] flex items-center justify-center text-[#B45309]">
+              <Trophy className="w-5 h-5" strokeWidth={2} />
             </div>
             <div className="space-y-1 max-w-xs mx-auto">
-              <p className="text-[14.5px] font-black text-[#3C3C3C]">Standings are open</p>
-              <p className="text-[12.5px] font-medium text-[#777777]">
-                Complete your first match to claim a spot on the Founders Season ladder.
+              <p className="text-[14px] font-extrabold text-[#3C3C3C]">Standings are open</p>
+              <p className="text-[12px] font-medium text-[#777777]">
+                Play VoxDuel or EchoArena to enter the ladder.
               </p>
             </div>
             {onOpenGames && (
               <button
                 type="button"
                 onClick={onOpenGames}
-                className="tactile-25d tactile-25d-interactive h-10 px-6 rounded-2xl text-white text-[12.5px] font-black inline-flex items-center gap-1.5"
+                className="tactile-25d tactile-25d-interactive h-10 px-5 rounded-2xl text-white text-[12.5px] font-black inline-flex items-center gap-1.5"
                 style={{
                   backgroundColor: '#1CB0F6',
                   borderColor: '#1899D6',
@@ -450,198 +373,89 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
             )}
           </div>
         ) : (
-          <>
-            {/* Fixed soft Top 3 Podium (#2 left, #1 center, #3 right) */}
-            {podiumEntries.length > 0 && (
-              <div className="grid grid-cols-3 items-end gap-2 pt-2">
-                {renderPodiumSlot(podiumEntries[1], 2)}
-                {renderPodiumSlot(podiumEntries[0], 1)}
-                {renderPodiumSlot(podiumEntries[2], 3)}
-              </div>
-            )}
+          <div className="space-y-2">
+            {entries.map((entry) => (
+              <PlayerSkinBannerBar
+                key={`bar-${scope}-${entry.rank}`}
+                entry={entry}
+                currentUserId={currentUser?.telegramId || 'me'}
+              />
+            ))}
 
-            {/* Clean flat-airy rows #4 -> #50 matching Home aesthetic */}
-            {restEntries.length > 0 && (
-              <div className="divide-y divide-[#F1F5F9] border-t border-[#E2E8F0]">
-                {restEntries.map((entry) => (
-                  <div
-                    key={`row-${entry.rank}`}
-                    className={`py-2.5 px-2.5 flex items-center justify-between gap-2.5 rounded-xl ${
-                      entry.isMe ? 'bg-[#F0FAFF] ring-1 ring-[#BAE6FD]' : ''
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span className="w-6 text-center text-[12px] font-black text-[#94A3B8] num-tabular shrink-0">
-                        {entry.rank}
-                      </span>
-                      <div className="shrink-0">
-                        <PlayerAvatar
-                          userId={entry.isMe ? currentUser?.telegramId || 'me' : `row-${entry.rank}`}
-                          displayName={entry.displayName}
-                          avatarUrl={entry.photoUrl || undefined}
-                          decorationUrl={entry.avatarDeco || undefined}
-                          isOnline={false}
-                          size="sm"
-                          showPresenceDot={false}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-extrabold text-[#3C3C3C] truncate">
-                          {entry.isMe ? 'You' : entry.displayName}
-                        </p>
-                        <p className="text-[10.5px] font-bold text-[#777777] num-tabular">
-                          {entry.rankTier} · {entry.wins}W
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 num-tabular">
-                      <p className="text-[13px] font-black text-[#3C3C3C]">
-                        {entry.sp.toLocaleString()}
-                      </p>
-                      <p className="text-[9.5px] font-black text-[#58CC02]">SP</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Pinned My Rank Bar when ranked outside Top 50 */}
             {showPinnedMyRow && data?.myEntry && (
-              <div className="pt-2 border-t border-[#E2E8F0]">
-                <div className="rounded-2xl bg-[#F0FAFF] border border-[#BAE6FD] px-3 py-2.5 flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-[12px] font-black text-[#1899D6] num-tabular shrink-0">
-                      #{data.myEntry.rank}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-extrabold text-[#3C3C3C] truncate">You</p>
-                      <p className="text-[10.5px] font-bold text-[#64748B] num-tabular">
-                        {data.myEntry.rankTier} · {data.myEntry.wins}W
-                      </p>
-                    </div>
-                  </div>
-                  <p className="text-[13px] font-black text-[#1899D6] num-tabular shrink-0">
-                    {data.myEntry.sp.toLocaleString()} SP
-                  </p>
-                </div>
+              <div className="pt-1">
+                <PlayerSkinBannerBar
+                  entry={{ ...data.myEntry, rank: data.myEntry.rank || 0 }}
+                  currentUserId={currentUser?.telegramId || 'me'}
+                />
               </div>
             )}
-          </>
+          </div>
         )}
-      </section>
+      </div>
     </div>
   );
 
   const renderDivisionsPanel = () => (
-    <section className="space-y-2.5">
-      <div
-        className="tactile-25d rounded-[22px] p-4 space-y-1"
-        style={{ ['--lip-color' as string]: '#DCE4EC' }}
-      >
-        <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#777777]">
-          <Award className="w-4 h-4 text-[#CE82FF]" strokeWidth={2.2} />
-          <span>Arena Divisions</span>
-        </div>
-        <p className="text-[12.5px] font-medium text-[#777777]">
-          Climb through five soft divisions with Season Points from live matches.
-        </p>
-      </div>
+    <div className="space-y-3">
+      {renderSimpleTimeline()}
 
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         {orderedDivisions.map((div) => {
-          const style = TIER_STYLES[div.id];
+          const st = SOFT_DIV_COLORS[div.id];
           const isCurrent = div.id === myTier;
           const isCleared = mySp >= div.minSp && div.minSp < myTierMinSp;
           return (
             <div
               key={div.id}
-              className="tactile-25d rounded-[20px] p-3.5 space-y-2.5"
-              style={{
-                backgroundColor: isCurrent ? style.cardBg : '#FFFFFF',
-                borderColor: isCurrent ? style.cardBorder : '#E2E8F0',
-                ['--lip-color' as string]: isCurrent ? style.cardLip : '#E2E8F0',
-              }}
+              className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-2.5 ${
+                isCurrent ? 'bg-[#F0F9FF] border-[#BAE6FD]' : 'bg-white border-[#E2E8F0]'
+              }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: style.badgeBg,
-                      borderColor: style.badgeBorder,
-                      color: style.badgeText,
-                    }}
-                  >
-                    {div.id === 'Diamond' ? (
-                      <Crown className="w-4 h-4" strokeWidth={2.2} />
-                    ) : isCleared ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#58CC02]" strokeWidth={2.3} />
-                    ) : (
-                      <Shield className="w-4 h-4" strokeWidth={2.1} />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h2 className="text-[14.5px] font-black text-[#3C3C3C] leading-tight">
-                        {div.id}
-                      </h2>
-                      {isCurrent && (
-                        <span
-                          className="px-2 py-0.5 rounded-full text-white text-[9.5px] font-black uppercase tracking-wide leading-none"
-                          style={{ backgroundColor: '#1CB0F6' }}
-                        >
-                          Current
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] font-semibold text-[#777777] truncate">
-                      {style.tagline}
-                    </p>
-                  </div>
-                </div>
+              <div className="flex items-center gap-2.5 min-w-0">
                 <span
-                  className="text-[11px] font-black num-tabular whitespace-nowrap shrink-0"
-                  style={{ color: style.accentText }}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: st.badgeBg, color: st.badgeText }}
                 >
-                  {formatDivisionRange(div.minSp, div.maxSp)}
+                  {div.id === 'Diamond' ? (
+                    <Crown className="w-4 h-4" strokeWidth={2.2} />
+                  ) : isCleared ? (
+                    <CheckCircle2 className="w-4 h-4 text-[#10B981]" strokeWidth={2.2} />
+                  ) : (
+                    <Shield className="w-4 h-4" strokeWidth={2.1} />
+                  )}
                 </span>
-              </div>
-
-              {isCurrent && (
-                <div className="space-y-1 pt-0.5">
-                  <SoftProgressBar
-                    pct={progress.pct}
-                    color={style.barBg}
-                    reducedMotion={prefersReducedMotion}
-                  />
-                  <div className="flex items-center justify-between text-[11px] font-bold text-[#777777] num-tabular">
-                    <span>
-                      {progress.nextTier
-                        ? `${mySp.toLocaleString()} / ${progress.ceilXp.toLocaleString()} SP`
-                        : `${mySp.toLocaleString()} SP · Top Division`}
-                    </span>
-                    {progress.nextTier && (
-                      <span>{remainingSp.toLocaleString()} SP to {progress.nextTier}</span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13.5px] font-extrabold text-[#3C3C3C]">{div.id}</span>
+                    {isCurrent && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#38BDF8] text-white text-[9px] font-black uppercase leading-none">
+                        Now
+                      </span>
                     )}
                   </div>
+                  <p className="text-[11px] font-medium text-[#777777] truncate">{st.tagline}</p>
                 </div>
-              )}
+              </div>
+              <span className="text-[11px] font-bold text-[#64748B] num-tabular whitespace-nowrap shrink-0">
+                {formatDivisionRange(div.minSp, div.maxSp)}
+              </span>
             </div>
           );
         })}
       </div>
-    </section>
+    </div>
   );
 
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-28 space-y-3.5">
-      {/* Clean Light Header matching Home */}
+    <div className="max-w-lg mx-auto px-4 pt-3 pb-28 space-y-3">
+      {/* Minimal Header */}
       <header className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="eyebrow-track text-[#1CB0F6]">
+          <p className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#60A5FA]">
             {data?.seasonLabel || 'Founders Season'}
           </p>
-          <h1 className="text-[22px] font-black text-[#3C3C3C] tracking-[-0.02em] leading-tight">
+          <h1 className="text-[21px] font-black text-[#3C3C3C] tracking-[-0.02em] leading-tight">
             {data?.ladderTitle || 'Arena Ladder'}
           </h1>
         </div>
@@ -650,15 +464,14 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
             type="button"
             onClick={() => loadScope(activeTab, true)}
             aria-label="Refresh standings"
-            className="tactile-25d tactile-25d-interactive w-9 h-9 rounded-full flex items-center justify-center text-[#64748B] shrink-0"
-            style={{ ['--lip-color' as string]: '#DCE4EC' }}
+            className="w-8 h-8 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[#64748B] active:scale-95 shrink-0"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} strokeWidth={2.2} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={2.2} />
           </button>
         )}
       </header>
 
-      {/* Fixed 3-Cup Selector Bar (Friends · Global · Divisions) */}
+      {/* Bare Fixed 3-Cup Selector (ONLY cup images + label text!) */}
       <TrophyTriangleCarousel
         activeTab={activeTab}
         onChangeTab={handleTabChange}
@@ -666,22 +479,14 @@ function RankHubInner({ currentUser, onOpenGames }: RankHubProps) {
         isUnranked={isUnranked}
       />
 
-      {/* Smooth directional content swap */}
+      {/* Active Section Content */}
       <AnimatePresence mode="wait" initial={false}>
         <m.div
           key={activeTab}
-          initial={
-            prefersReducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, x: direction * 12 }
-          }
+          initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: direction * 10 }}
           animate={{ opacity: 1, x: 0 }}
-          exit={
-            prefersReducedMotion
-              ? { opacity: 0 }
-              : { opacity: 0, x: direction * -12 }
-          }
-          transition={{ duration: prefersReducedMotion ? 0.1 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: direction * -10 }}
+          transition={{ duration: prefersReducedMotion ? 0.1 : 0.15, ease: [0.22, 1, 0.36, 1] }}
         >
           {activeTab === 'divisions'
             ? renderDivisionsPanel()

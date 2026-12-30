@@ -12,6 +12,13 @@ export interface PublicRankEntry {
   photoUrl: string;
   avatarFrame: string;
   avatarDeco: string | null;
+  profileCardTheme?: string;
+  cardSlots?: {
+    avatarDeco?: string;
+    nameplate?: string;
+    cardCrown?: string;
+    backdrop?: string;
+  };
   rankTier: RankTier;
   sp: number;
   wins: number;
@@ -73,7 +80,14 @@ export function clearLeaderboardCache(): void {
 
 export async function fetchLeaderboard(
   scope: LeaderboardScope,
-  fallbackUser: { displayName: string; photoUrl?: string; avatarDeco?: string; sp?: number },
+  fallbackUser: {
+    displayName: string;
+    photoUrl?: string;
+    avatarDeco?: string;
+    profileCardTheme?: string;
+    cardSlots?: PublicRankEntry['cardSlots'];
+    sp?: number;
+  },
   opts?: { force?: boolean }
 ): Promise<{ ok: boolean; data: LeaderboardPayload | null; error?: string }> {
   if (!opts?.force && isLeaderboardCacheFresh(scope)) {
@@ -98,6 +112,8 @@ export async function fetchLeaderboard(
         photoUrl: fallbackUser.photoUrl || '',
         avatarFrame: 'clean_ring',
         avatarDeco: fallbackUser.avatarDeco || null,
+        profileCardTheme: fallbackUser.profileCardTheme || 'frost_glass',
+        cardSlots: fallbackUser.cardSlots,
         rankTier: computeRankTier(sp),
         sp,
         wins: 0,
@@ -114,6 +130,8 @@ export async function fetchLeaderboard(
                 photoUrl: fallbackUser.photoUrl || '',
                 avatarFrame: 'clean_ring',
                 avatarDeco: fallbackUser.avatarDeco || null,
+                profileCardTheme: fallbackUser.profileCardTheme || 'frost_glass',
+                cardSlots: fallbackUser.cardSlots,
                 rankTier: computeRankTier(sp),
                 sp,
                 wins: 0,

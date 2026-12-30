@@ -167,6 +167,10 @@ export default function App() {
       arcadeXp: Number(cached?.gameProfile?.arcadeXp || 0),
     };
   });
+  const [userCardTheme, setUserCardTheme] = useState<string>(() => readUserCustomizationCache().profileCardTheme);
+  const [userCardSlots, setUserCardSlots] = useState<UserCustomizationState['cardSlots']>(
+    () => readUserCustomizationCache().cardSlots
+  );
   const [avatarDecorationUrl, setAvatarDecorationUrl] = useState<string | undefined>(() => {
     const custom = readUserCustomizationCache();
     return resolveEffectiveBundleAssets(custom.profileCardTheme, custom.cardSlots)?.avatarDeco;
@@ -176,6 +180,8 @@ export default function App() {
   useEffect(() => {
     const syncCustom = (custom: UserCustomizationState | undefined) => {
       if (!custom) return;
+      setUserCardTheme(custom.profileCardTheme);
+      setUserCardSlots(custom.cardSlots);
       const deco = resolveEffectiveBundleAssets(custom.profileCardTheme, custom.cardSlots)?.avatarDeco;
       setAvatarDecorationUrl(deco);
     };
@@ -193,6 +199,8 @@ export default function App() {
     getUserCustomization()
       .then((res) => {
         if (res?.customization) {
+          setUserCardTheme(res.customization.profileCardTheme);
+          setUserCardSlots(res.customization.cardSlots);
           const deco = resolveEffectiveBundleAssets(
             res.customization.profileCardTheme,
             res.customization.cardSlots
@@ -859,6 +867,8 @@ export default function App() {
                   displayName: user.displayName || 'Scholar',
                   photoUrl: user.photoUrl,
                   avatarDeco: avatarDecorationUrl,
+                  profileCardTheme: userCardTheme,
+                  cardSlots: userCardSlots,
                   sp: gameHudStats.arcadeXp,
                 }}
                 onOpenGames={() => setActiveTab('games')}

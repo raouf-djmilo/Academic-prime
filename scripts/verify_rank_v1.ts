@@ -225,22 +225,26 @@ async function main() {
   const profileSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/ProfileHub.tsx'), 'utf8'));
   assert.ok(profileSrc.includes("'Lesson XP'"), 'ProfileHub must clarify Lesson XP vs Arena SP');
 
-  // ── 5. Rank v1.2 Fixed 3-Cup Home-Style Tactile checks ────────────────
+  // ── 5. Rank v1.3 Bare Mascot Cups, Cool Timeline & Skin Banner Bars ───
+  assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_global.webp')), 'trophy_global.webp must exist');
+  assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_friends.webp')), 'trophy_friends.webp must exist');
+
   const trophySrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/RankTrophyIcon.tsx'), 'utf8'));
   assert.ok(trophySrc.includes('useId()'), 'RankTrophyIcon must scope SVG clipPath IDs via useId()');
   assert.ok(!/keyhole|padlock|\block\b/i.test(trophySrc), 'RankTrophyIcon must NOT render any lock/keyhole on Divisions');
 
   const carouselSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/TrophyTriangleCarousel.tsx'), 'utf8'));
-  assert.ok(carouselSrc.includes('grid grid-cols-3'), 'All 3 cups must stay fixed in a 3-column grid (no rotation/swap!)');
-  assert.ok(carouselSrc.includes('tactile-25d'), 'Fixed cup buttons must match Home tactile-25d style');
-  assert.ok(!carouselSrc.includes('rotateY') && !carouselSrc.includes('preserve-3d') && !carouselSrc.includes('onPanEnd'), 'No rotating/orbiting cup motion');
-  assert.ok(carouselSrc.includes("role=\"tablist\"") && carouselSrc.includes("role=\"tab\""));
+  assert.ok(carouselSrc.includes('/icons/rank/trophy_global.webp'), 'Global cup must use custom trophy_global.webp');
+  assert.ok(carouselSrc.includes('/icons/rank/trophy_friends.webp'), 'Friends cup must use custom trophy_friends.webp');
+  assert.ok(!carouselSrc.includes('tactile-25d'), 'Cups must have ZERO card box/tactile background');
+  assert.ok(!carouselSrc.includes('border-[#FCD34D]') && !carouselSrc.includes('#FFFBEB'), 'Cups must have ZERO yellow card background/border');
+  assert.ok(carouselSrc.includes('bg-transparent border-0'), 'Cups must render bare on canvas');
 
-  assert.ok(hubSrc.includes('SoftProgressBar') && hubSrc.includes('tactile-25d'), 'RankHub must use Home tactile-25d & soft light progress bar');
-  assert.ok(!hubSrc.includes('border-b-[4px]'), 'RankHub must NOT use clunky border-b-[4px] style');
+  assert.ok(hubSrc.includes('SimpleTimelineBar') && hubSrc.includes('h-[6px]'), 'RankHub must render slim flat cool progress line');
+  assert.ok(hubSrc.includes('PlayerSkinBannerBar') && hubSrc.includes('cardBackdrop'), 'RankHub must render each player equipped skin/banner');
   assert.ok(!/backdrop-blur/.test(trophySrc) && !/backdrop-blur/.test(carouselSrc));
 
-  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, fixedCupsV12=ok)');
+  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, mascotBannersV13=ok)');
 }
 
 main();

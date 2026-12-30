@@ -15,7 +15,7 @@ import { gameProfiles, userFriends, users } from '../schema.js';
 export const RANK_SEASON_LABEL = 'Founders Season';
 export const RANK_LADDER_TITLE = 'Arena Ladder';
 export const LEADERBOARD_LIMIT = 50;
-export const GLOBAL_CACHE_KEY = 'rank:leaderboard:global:v1';
+export const GLOBAL_CACHE_KEY = 'rank:leaderboard:global:v2';
 export const GLOBAL_CACHE_TTL_SEC = 90;
 export const ME_CACHE_PREFIX = 'rank:me:';
 export const ME_CACHE_TTL_SEC = 25;
@@ -67,6 +67,8 @@ function resolveAvatarDecoUrl(profileRow) {
 
 export function projectPublicRankEntry(profileRow, userRow, rank, isMe) {
   const sp = Math.max(0, Math.round(Number(profileRow?.arcadeXp || 0)));
+  const profileCardTheme = String(profileRow?.profileCardTheme || 'frost_glass');
+  const cardSlots = normalizeCardSlots(profileRow?.cardSlotsJson, profileCardTheme);
   return {
     rank,
     isMe: Boolean(isMe),
@@ -74,6 +76,8 @@ export function projectPublicRankEntry(profileRow, userRow, rank, isMe) {
     photoUrl: String(userRow?.photoUrl || ''),
     avatarFrame: String(profileRow?.avatarFrame || 'clean_ring'),
     avatarDeco: resolveAvatarDecoUrl(profileRow),
+    profileCardTheme,
+    cardSlots,
     rankTier: computeRankTier(sp),
     sp,
     wins: Math.max(0, Math.round(Number(profileRow?.wins || 0))),
@@ -107,6 +111,8 @@ function stripInternalKey(row) {
     photoUrl,
     avatarFrame,
     avatarDeco,
+    profileCardTheme,
+    cardSlots,
     rankTier,
     sp,
     wins,
@@ -119,6 +125,8 @@ function stripInternalKey(row) {
     photoUrl,
     avatarFrame,
     avatarDeco,
+    profileCardTheme,
+    cardSlots,
     rankTier,
     sp,
     wins,

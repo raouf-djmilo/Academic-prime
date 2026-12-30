@@ -6,6 +6,7 @@ import path from 'node:path';
 import { computeRankTier as serverComputeRankTier } from '../tgcloud/lib/gameUtils.js';
 import { computeRankTier as clientComputeRankTier } from '../src/games/core/roomClient';
 import { RANK_DIVISIONS } from '../src/games/core/rankClient';
+import { formatCompactCount } from '../src/components/TopHud';
 import { buildTtsCacheKey, TTS_MODEL } from '../workers/vox-audit/src/tts';
 
 const ROOT = process.cwd();
@@ -240,7 +241,8 @@ async function main() {
   const divSection = hubSrc.slice(hubSrc.indexOf('const renderDivisionsPanel'));
   assert.ok(!divSection.includes('bg-[#FFFBEB]') && !divSection.includes('border-[#FDE68A]') && !divSection.includes('border-[#FDE047]'), 'Division reward icons & expanded view must have ZERO colored/neon borders or backgrounds');
   assert.ok(!divSection.includes('bg-[#F0F9FF]') && !divSection.includes('border-[#BAE6FD]'), 'View more toggle must render as bare text without background/border');
-  assert.ok(divSection.includes('grayscale opacity-45') && divSection.includes('Locked ·'), 'Locked divisions must visually appear locked until unlocked by SP');
+  assert.ok(!divSection.includes('grayscale opacity-45') && !divSection.includes('opacity-65'), 'Division emblems and reward icons must stay crisp and full-color even when locked');
+  assert.ok(divSection.includes('Locked · Complete level to claim') && divSection.includes('Complete Level'), 'Divisions must clearly state rewards unlock after completing the level');
 
   const trophySrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/RankTrophyIcon.tsx'), 'utf8'));
   assert.ok(trophySrc.includes('useId()'), 'RankTrophyIcon must scope SVG clipPath IDs via useId()');
@@ -263,7 +265,25 @@ async function main() {
   assert.ok(!hubSrc.includes('#${entry.rank}'), 'RankHub must NOT render # prefix or circle around rank number');
   assert.ok(!/backdrop-blur/.test(trophySrc) && !/backdrop-blur/.test(carouselSrc));
 
-  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV16=ok)');
+  // ── 6. TopHud unified capsule + compact K/M formatting ────────────────
+  assert.equal(formatCompactCount(0), '0');
+  assert.equal(formatCompactCount(999), '999');
+  assert.equal(formatCompactCount(1000), '1K');
+  assert.equal(formatCompactCount(1250), '1.2K');
+  assert.equal(formatCompactCount(9999), '9.9K');
+  assert.equal(formatCompactCount(10000), '10K');
+  assert.equal(formatCompactCount(100000), '100K');
+  assert.equal(formatCompactCount(999999), '999K');
+  assert.equal(formatCompactCount(1000000), '1M');
+  assert.equal(formatCompactCount(1250000), '1.2M');
+  assert.equal(formatCompactCount(12000000), '12M');
+
+  const hudSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/TopHud.tsx'), 'utf8'));
+  assert.ok(hudSrc.includes('aria-label="Tickets and coins"'), 'TopHud must unify Silver, Gold & Coins inside one capsule');
+  assert.ok(hudSrc.includes('size={28}'), 'TopHud streak flame icon must be enlarged and aligned');
+  assert.ok(!hudSrc.includes('backdrop-blur'), 'TopHud must contain ZERO backdrop-blur');
+
+  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV17=ok, topHudV43=ok)');
 }
 
 main();

@@ -602,6 +602,7 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
 
           // In-division live progress line (for current bar) or overall completion
           const nextCeiling = div.maxSp !== null ? div.maxSp + 1 : null;
+          const spToComplete = nextCeiling !== null ? Math.max(0, nextCeiling - mySp) : spRemaining;
           const spanPct = isCleared
             ? 100
             : isCurrent
@@ -671,15 +672,13 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
               >
                 {/* Main Bar Row */}
                 <div className="px-3 py-3 flex items-center gap-3">
-                  {/* Bare Division Emblem — dimmed cleanly when locked */}
+                  {/* Bare Division Emblem — ALWAYS crisp, clear & full-color (no blur/grayscale when locked) */}
                   <img
                     src={meta.emblemSrc}
                     alt={`${div.id} Level ${meta.level}`}
                     decoding="async"
                     draggable={false}
-                    className={`w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] object-contain shrink-0 pointer-events-none select-none ${
-                      isLocked ? 'grayscale opacity-45' : ''
-                    }`}
+                    className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] object-contain shrink-0 pointer-events-none select-none"
                   />
 
                   {/* Right Column: Title + View more text, Bare enlarged reward icons, Live progress line */}
@@ -740,12 +739,8 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
                       </button>
                     </div>
 
-                    {/* Bare Enlarged Reward Icons — ZERO neon borders or pill backgrounds */}
-                    <div
-                      className={`flex items-center gap-3.5 num-tabular ${
-                        isLocked ? 'opacity-65' : ''
-                      }`}
-                    >
+                    {/* Bare Enlarged Reward Icons — ALWAYS vivid & clear (no blur/fade/borders) */}
+                    <div className="flex items-center gap-3.5 num-tabular">
                       <span className="inline-flex items-center gap-1">
                         <img
                           src={meta.goldTicketSrc}
@@ -813,13 +808,13 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
                       {isCurrent && (
                         <p className="text-[10px] font-bold text-[#64748B] num-tabular leading-none">
                           {nextCeiling !== null
-                            ? `${mySp.toLocaleString()} / ${nextCeiling.toLocaleString()} SP`
+                            ? `${mySp.toLocaleString()} / ${nextCeiling.toLocaleString()} SP · ${spToComplete.toLocaleString()} to complete`
                             : `${mySp.toLocaleString()} SP · Top tier`}
                         </p>
                       )}
                       {isLocked && (
                         <p className="text-[10px] font-semibold text-[#94A3B8] num-tabular leading-none">
-                          Locked · {spRemaining.toLocaleString()} SP to unlock
+                          Locked · Complete level to claim
                         </p>
                       )}
                     </div>
@@ -832,8 +827,14 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px] font-bold num-tabular">
                         <span className="text-[#3C3C3C]">Level {meta.level} Rewards</span>
-                        <span className={isLocked ? 'text-[#94A3B8]' : 'text-[#58CC02]'}>
-                          {isLocked ? `${spRemaining.toLocaleString()} SP needed` : isCleared ? 'Completed' : 'In progress'}
+                        <span className={isCleared ? 'text-[#58CC02]' : isCurrent ? 'text-[#0284C7]' : 'text-[#94A3B8]'}>
+                          {isCleared
+                            ? 'Completed · Ready'
+                            : isCurrent
+                            ? nextCeiling !== null
+                              ? `${spToComplete.toLocaleString()} SP to complete`
+                              : 'Top tier active'
+                            : `Locked · ${spToComplete.toLocaleString()} SP to complete`}
                         </span>
                       </div>
                       <div className="h-[5px] w-full rounded-full bg-[#E9EEF5] overflow-hidden">
@@ -906,7 +907,7 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
                     </div>
 
                     <p className="text-[10.5px] font-semibold text-[#94A3B8] text-center leading-tight">
-                      Season milestone preview · Claim opens at payout release.
+                      Complete Level {meta.level} to earn these rewards · Payout opens at milestone release.
                     </p>
                   </div>
                 )}

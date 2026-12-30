@@ -2,7 +2,7 @@
 // - Isolated from VoxDuel settleMatchAtomic (ZERO modifications to VoxDuel flow!)
 // - Zero schema.js migration required: uses game_match_history UNIQUE(match_id / room_code)
 //   with scoped key ("echo:<matchId>:<userId>" / "ECHO:<matchId>:<userId>") for atomic (matchId, userId) idempotency.
-import { db, EndpointError, kv } from 'sdk';
+import { cache, db, EndpointError, kv } from 'sdk';
 import { eq } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { computeRankTier } from './gameUtils.js';
@@ -337,6 +337,7 @@ export async function settleEchoMatchAtomic(dbClient, payload = {}, actorUserId,
     })
     .where(eq(gameProfiles.userId, uidNum))
     .run();
+  await cache?.delete?.(`rank:me:${uidNum}`).catch(() => {});
 
   const skillTheta = Number.isFinite(Number(profileRow?.skillTheta))
     ? Number(profileRow.skillTheta)

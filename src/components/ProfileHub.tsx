@@ -390,7 +390,7 @@ export function ProfileHub({
           {[
             { label: 'Est. Band', value: bandStatus.label },
             { label: 'Units Passed', value: `${unitsPassed}/${units.length}` },
-            { label: 'Total XP', value: String(user.xp) },
+            { label: 'Lesson XP', value: String(user.xp) },
             { label: 'Streak', value: `${user.streakDays}/${Math.max(user.streakDays, user.longestStreak || 0)}`, isStreak: true },
             { label: 'Vocab', value: `${user.srsCards.length} (${dueVocabCount})` },
             { label: 'Mocks', value: `${checkpointsDone}/${units.length}` },

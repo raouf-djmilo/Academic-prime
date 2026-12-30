@@ -40,7 +40,7 @@ export function sanitizeTtsQuestionText(raw: unknown): {
 export function buildTtsCacheKey(modelId: string, normalizedText: string): string {
   const safeModel = String(modelId || TTS_MODEL).trim().toLowerCase();
   const safeText = String(normalizedText || '').trim().replace(/\s+/g, ' ').toLowerCase();
-  return `tts-q:v1|${safeModel}|${safeText}`;
+  return `tts-q:v2|${safeModel}|${safeText}`;
 }
 
 export function isValidMp3Bytes(bytes: Uint8Array | null | undefined): boolean {

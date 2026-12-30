@@ -5,7 +5,7 @@
 // - Concurrent second caller reads & returns the saved settlement payload verbatim
 // - Solo training increments soloSessions + light practice XP (25%) & 0..5 tokens only
 // - Static ES imports only (tgcloud V8 isolate safe)
-import { db, EndpointError } from 'sdk';
+import { cache, db, EndpointError } from 'sdk';
 import { and, eq } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import {
@@ -329,6 +329,7 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
       .from(gameProfiles)
       .where(eq(gameProfiles.userId, uid))
       .get();
+    await cache?.delete?.(`rank:me:${uid}`).catch(() => {});
 
     return {
       ok: true,
@@ -627,6 +628,10 @@ export async function settleMatchAtomic(dbClient, payload, actorUserId, now = Da
 
   const p1Bird = await updatePlayer(player1Id, p1Outcome, p1Reward, p1Metrics);
   const p2Bird = await updatePlayer(player2Id, p2Outcome, p2Reward, p2Metrics);
+  await Promise.all([
+    cache?.delete?.(`rank:me:${player1Id}`).catch(() => {}),
+    cache?.delete?.(`rank:me:${player2Id}`).catch(() => {}),
+  ]);
 
   await dbClient
     .update(gameRooms)

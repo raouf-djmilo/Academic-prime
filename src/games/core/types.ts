@@ -12,7 +12,7 @@ export type GameParticipantStatus = 'invited' | 'joined' | 'ready' | 'submitted'
 export type InviteChannel = 'in_app' | 'bot_dm';
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'expired';
 
-export type RankTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Master';
+export type RankTier = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond';
 export type PresenceStatus = 'online' | 'in_room' | 'away' | 'offline';
 
 export interface PlayerIdentityCard {

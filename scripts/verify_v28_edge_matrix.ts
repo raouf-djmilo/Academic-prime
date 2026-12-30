@@ -134,8 +134,8 @@ async function loadRealSettleMatchAtomic() {
   let src = fs.readFileSync(settlePath, 'utf8');
   src = src
     .replace(
-      "import { db, EndpointError } from 'sdk';",
-      `const db = {}; class EndpointError extends Error { constructor(m, opts) { super(m); this.code = opts?.code; } }`
+      "import { cache, db, EndpointError } from 'sdk';",
+      `const cache = { delete: async () => {} }; const db = {}; class EndpointError extends Error { constructor(m, opts) { super(m); this.code = opts?.code; } }`
     )
     .replace(
       "import { and, eq } from 'sdk/db';",

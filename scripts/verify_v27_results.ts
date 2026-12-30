@@ -134,7 +134,7 @@ function main() {
   const k1 = buildTtsCacheKey(TTS_MODEL, 'Why do you travel?');
   const k2 = buildTtsCacheKey(TTS_MODEL, '  why do you travel?  ');
   assert.equal(k1, k2, 'TTS cache key must normalize casing & whitespace');
-  assert.ok(k1.startsWith('tts-q:v1|'));
+  assert.ok(k1.startsWith('tts-q:v2|'));
 
   const workerIdx = stripComments(fs.readFileSync(path.join(ROOT, 'workers/vox-audit/src/index.ts'), 'utf8'));
   assert.ok(workerIdx.includes("url.pathname === '/tts-question'"), 'Worker must expose /tts-question');

@@ -853,7 +853,16 @@ export default function App() {
         {activeTab === 'rank' && (
           <LazyErrorBoundary>
             <Suspense fallback={<LazyLoadingFallback />}>
-              <RankHub />
+              <RankHub
+                currentUser={{
+                  telegramId: user.telegramUserId || 'local-learner',
+                  displayName: user.displayName || 'Scholar',
+                  photoUrl: user.photoUrl,
+                  avatarDeco: avatarDecorationUrl,
+                  sp: gameHudStats.arcadeXp,
+                }}
+                onOpenGames={() => setActiveTab('games')}
+              />
             </Suspense>
           </LazyErrorBoundary>
         )}

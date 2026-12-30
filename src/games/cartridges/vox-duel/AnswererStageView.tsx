@@ -364,6 +364,9 @@ export function AnswererStageView({
         return;
       }
       const seq = ++playSeqRef.current;
+      const targetRate = mode === 'slow' ? 0.8 : 1.0;
+      const currentSrc = el.getAttribute('data-src') || '';
+      const srcChanged = currentSrc !== srcUrl;
       try {
         el.pause();
       } catch {
@@ -371,15 +374,34 @@ export function AnswererStageView({
       }
       el.onended = null;
       el.onerror = null;
-      el.src = srcUrl;
+      el.onplaying = null;
+      if (srcChanged) {
+        el.src = srcUrl;
+        el.setAttribute('data-src', srcUrl);
+      } else {
+        try {
+          el.currentTime = 0;
+        } catch {
+          // ignore seek reset
+        }
+      }
       el.preservesPitch = true;
       (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
-      el.playbackRate = mode === 'slow' ? 0.8 : 1.0;
-      try {
-        el.load();
-      } catch {
-        // ignore load
+      el.playbackRate = targetRate;
+      if (srcChanged) {
+        try {
+          el.load();
+        } catch {
+          // ignore load
+        }
       }
+      // Re-apply playbackRate inside 'playing' so iOS WebKit never resets 0.8x back to 1.0
+      el.onplaying = () => {
+        if (seq !== playSeqRef.current) return;
+        el.preservesPitch = true;
+        (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+        el.playbackRate = targetRate;
+      };
       el.onended = () => {
         if (seq !== playSeqRef.current) return;
         setPlayingMode(null);

@@ -25,8 +25,10 @@ function main() {
     fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/WatcherStageView.tsx'), 'utf8')
   );
   assert.ok(
-    watcherSrc.includes('privacyMode="opponent"') && watcherSrc.includes('writtenText=""'),
-    'WatcherStageView must pass privacyMode="opponent" and empty writtenText to RoundVerdictView'
+    watcherSrc.includes('privacyMode="opponent"') &&
+      (watcherSrc.includes('writtenText=""') ||
+        watcherSrc.includes("writtenText={sharedByOwner ? ownerWrittenText : ''}")),
+    'WatcherStageView must pass privacyMode="opponent" and empty writtenText unless owner explicitly shared'
   );
   assert.ok(!watcherSrc.includes('GeminiStarIcon'), 'WatcherStageView must remove GeminiStarIcon');
 

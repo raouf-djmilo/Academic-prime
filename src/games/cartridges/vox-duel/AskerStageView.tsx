@@ -60,6 +60,9 @@ interface AskerStageViewProps {
   opponentName: string | null;
   completeLabel?: string;
   transitionCountdownSec?: number | null;
+  shareBreakdown?: boolean;
+  privacyBusy?: boolean;
+  onToggleSharePrivacy?: (nextShared: boolean) => void;
   onShadowActiveChange?: (active: boolean) => void;
   shadowRecovery?: {
     enabled: boolean;
@@ -130,6 +133,9 @@ export function AskerStageView({
   opponentName,
   completeLabel = 'Continue to Answer Turn',
   transitionCountdownSec = null,
+  shareBreakdown = false,
+  privacyBusy = false,
+  onToggleSharePrivacy,
   onShadowActiveChange,
   shadowRecovery = null,
   onChangeQuestion,
@@ -725,6 +731,9 @@ export function AskerStageView({
             auditResult={auditResult}
             writtenText={questionText}
             ladderMode={resolvedLadder}
+            shareBreakdown={shareBreakdown}
+            privacyBusy={privacyBusy}
+            onToggleSharePrivacy={onToggleSharePrivacy}
             onContinue={onCompleteTurn}
             continueLabel={completeLabel}
             transitionCountdownSec={transitionCountdownSec}

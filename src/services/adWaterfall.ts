@@ -41,7 +41,10 @@ export interface AdWaterfallResult {
   message: string;
   silverAdded?: number;
   coinsAdded?: number;
+  seasonPtsAdded?: number;
   totalCoins?: number;
+  totalSeasonPts?: number;
+  rankTier?: string;
   state?: TicketWalletState;
 }
 
@@ -478,11 +481,16 @@ export async function runRewardedAdWaterfall(params: {
       provider: filledProvider,
       silverAdded: claim.silverAdded,
       coinsAdded: claim.coinsAdded,
+      seasonPtsAdded: claim.seasonPtsAdded,
       totalCoins: claim.totalCoins,
+      totalSeasonPts: claim.totalSeasonPts,
+      rankTier: claim.rankTier,
       state: claim.state,
       message:
         params.rewardType === 'double_coins'
-          ? `+${claim.coinsAdded || 0} Bonus Coins added!`
+          ? claim.seasonPtsAdded && claim.seasonPtsAdded > 0
+            ? `+${claim.coinsAdded || 0} Coins & +${claim.seasonPtsAdded} SP added!`
+            : `+${claim.coinsAdded || 0} Bonus Coins added!`
           : '+1 Silver Ticket added!',
     };
   } finally {

@@ -1050,9 +1050,10 @@ export async function rematchGameRoom(params: {
 
 export async function sendMatchAction(params: {
   roomCode: string;
-  action: 'submit_turn' | 'advance_phase' | 'ready_next_round' | 'extend_result_hold' | 'set_sub_step' | 'pause_match' | 'resume_match';
+  action: 'submit_turn' | 'advance_phase' | 'ready_next_round' | 'extend_result_hold' | 'set_sub_step' | 'set_turn_privacy' | 'pause_match' | 'resume_match';
   expectedSeq?: number;
   role?: 'asker' | 'answerer';
+  shared?: boolean;
   roundIndex?: number;
   lockedQuestion?: string;
   questionSource?: 'player' | 'backup';

@@ -276,7 +276,10 @@ interface TicketEndpointPayload {
   silverAdded?: number;
   goldenAdded?: number;
   coinsAdded?: number;
+  seasonPtsAdded?: number;
   totalCoins?: number;
+  totalSeasonPts?: number;
+  rankTier?: string;
 }
 
 function mergeTicketPayload(prev: TicketWalletState, data?: TicketEndpointPayload): TicketWalletState {
@@ -451,7 +454,10 @@ export async function claimVerifiedAdReward(params: {
   errorCode?: string;
   silverAdded?: number;
   coinsAdded?: number;
+  seasonPtsAdded?: number;
   totalCoins?: number;
+  totalSeasonPts?: number;
+  rankTier?: string;
   state: TicketWalletState;
 }> {
   if (!isTelegramServerlessLive()) {
@@ -506,7 +512,10 @@ export async function claimVerifiedAdReward(params: {
         ok: true,
         silverAdded: res.data.silverAdded,
         coinsAdded: res.data.coinsAdded,
+        seasonPtsAdded: res.data.seasonPtsAdded,
         totalCoins: res.data.totalCoins,
+        totalSeasonPts: res.data.totalSeasonPts,
+        rankTier: res.data.rankTier,
         state: nextState,
       };
     }

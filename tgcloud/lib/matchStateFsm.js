@@ -34,6 +34,24 @@ function getRoundScheduleEntry(manifest, roundIndex) {
   return sched[idx] || null;
 }
 
+function resolveManifestTopicTitle(manifest, topicId, entry) {
+  if (entry && typeof entry.topicTitle === 'string' && entry.topicTitle.trim()) {
+    return entry.topicTitle.trim();
+  }
+  const tid = String(topicId || entry?.topicId || '').trim();
+  if (tid && Array.isArray(manifest?.customTopics)) {
+    const matched = manifest.customTopics.find((c) => c && String(c.id || '') === tid);
+    if (matched && typeof matched.title === 'string' && matched.title.trim()) {
+      return matched.title.trim();
+    }
+  }
+  if (/^cst[_-]/i.test(tid)) return 'Custom Debate';
+  return tid
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
+}
+
 function getTurnDeadlineMs(manifest, roundIndex, role) {
   const entry = getRoundScheduleEntry(manifest, roundIndex);
   const half = role === 'answerer' ? entry?.halfTurns?.[1] : entry?.halfTurns?.[0];
@@ -77,6 +95,7 @@ function sanitizeCompactTurn(raw, role, nowMs) {
     suggestedUpgrade: typeof raw.suggestedUpgrade === 'string' ? raw.suggestedUpgrade.slice(0, 260) : '',
     writtenText: typeof raw.writtenText === 'string' ? raw.writtenText.slice(0, 280) : '',
     note: typeof raw.note === 'string' ? raw.note.slice(0, 140) : '',
+    shareBreakdown: raw.shareBreakdown === true,
     auditJson: raw.audit && typeof raw.audit === 'object' ? raw.audit : null,
     updatedAt: nowMs,
   };
@@ -140,7 +159,13 @@ function buildRoundHistoryEntry(state, nowMs) {
     round: rNum,
     roundIndex: state.roundIndex,
     topicId: state.topicId || '',
-    topicTitle: String(state.topicTitle || state.topicId || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    topicTitle: (() => {
+      const rawTitle = String(state.topicTitle || '').trim();
+      if (rawTitle && !/^cst[_-]/i.test(rawTitle)) return rawTitle;
+      const tid = String(state.topicId || '').trim();
+      if (/^cst[_-]/i.test(tid)) return 'Custom Debate';
+      return tid.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || 'Discussion';
+    })(),
     challengeId: state.challengeId || '',
     challengeTier: Number(state.challengeTier || 1),
     challengeClearedCount: chCleared,
@@ -218,6 +243,7 @@ export function createInitialMatchState({ manifest, seats = [], totalRounds, now
     askerId,
     answererId,
     topicId: String(first?.topicId || ''),
+    topicTitle: resolveManifestTopicTitle(manifest, first?.topicId, first),
     challengeId: String(first?.challengeId || ''),
     challengeTier: Number(first?.challengeTier || 1),
     lockedQuestion: '',
@@ -332,6 +358,7 @@ function advanceOneTimedStep(state, manifest, nowMs) {
         askerId: nextAsker,
         answererId: nextAnswerer,
         topicId: String(nextSched?.topicId || state.topicId || ''),
+        topicTitle: resolveManifestTopicTitle(manifest, nextSched?.topicId || state.topicId, nextSched),
         challengeId: String(nextSched?.challengeId || ''),
         challengeTier: Number(nextSched?.challengeTier || Math.min(5, nextIdx + 1)),
         lockedQuestion: '',
@@ -587,6 +614,54 @@ export function applyMatchAction({
       return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
     }
 
+    case 'set_turn_privacy': {
+      const role = payload.role === 'answerer' ? 'answerer' : 'asker';
+      const targetTurn = role === 'answerer' ? curr.answererTurn : curr.askerTurn;
+      const ownerId = role === 'answerer' ? String(curr.answererId || '') : String(curr.askerId || '');
+      if (caller !== ownerId) {
+        return {
+          ok: false,
+          changed: auto.advanced,
+          errorCode: 'NOT_TURN_OWNER',
+          error: 'Only the turn owner can change breakdown privacy.',
+          state: curr,
+        };
+      }
+      if (!targetTurn || typeof targetTurn !== 'object') {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const allowedPhase =
+        role === 'asker'
+          ? curr.phase === 'ASKER_RESULT' || curr.phase === 'ROUND_SUMMARY' || curr.phase === 'ANSWERER_TURN' || curr.phase === 'ANSWERER_RESULT'
+          : curr.phase === 'ANSWERER_RESULT' || curr.phase === 'ROUND_SUMMARY';
+      if (!allowedPhase) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const nextShared = payload.shared === true;
+      // Safety invariant: NEVER allow un-redacting unsafe/flagged content
+      if (nextShared && targetTurn.auditJson?.unsafe === true) {
+        return {
+          ok: false,
+          changed: auto.advanced,
+          errorCode: 'UNSAFE_TURN_LOCKED',
+          error: 'This turn stays private automatically.',
+          state: curr,
+        };
+      }
+      if (Boolean(targetTurn.shareBreakdown) === nextShared) {
+        return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
+      }
+      const updatedTurn = { ...targetTurn, shareBreakdown: nextShared, updatedAt: nowMs };
+      const next = {
+        ...curr,
+        seq: curr.seq + 1,
+        askerTurn: role === 'asker' ? updatedTurn : curr.askerTurn,
+        answererTurn: role === 'answerer' ? updatedTurn : curr.answererTurn,
+        updatedAt: nowMs,
+      };
+      return { ok: true, changed: true, idempotent: false, state: next };
+    }
+
     case 'pause_match': {
       if (curr.paused === true) {
         return { ok: true, changed: auto.advanced, idempotent: true, state: curr };
@@ -651,6 +726,27 @@ export function applyMatchAction({
 export function redactTurnForOpponent(turn) {
   if (!turn || typeof turn !== 'object') return null;
   const audit = turn.auditJson && typeof turn.auditJson === 'object' ? turn.auditJson : null;
+  const ownerExplicitlyShared = turn.shareBreakdown === true && audit?.unsafe !== true;
+
+  // Owner explicitly lifted privacy on the server: reveal read-only breakdown (still strip internal safety flags)
+  if (ownerExplicitlyShared) {
+    const safeAudit = audit
+      ? {
+          ...audit,
+          unsafe: undefined,
+          questionReplaced: undefined,
+          sharedByOwner: true,
+        }
+      : null;
+    return {
+      ...turn,
+      shareBreakdown: true,
+      sharedByOwner: true,
+      redacted: false,
+      auditJson: safeAudit,
+    };
+  }
+
   const writeScore = Number(audit?.writing?.score ?? turn.writeScore ?? 0);
   const redactedAudit = audit
     ? {
@@ -681,6 +777,7 @@ export function redactTurnForOpponent(turn) {
         cappedReason: null,
         unsafe: undefined,
         questionReplaced: undefined,
+        sharedByOwner: false,
         turnSkills: { failedSkills: [], passedSkills: [] },
         challengeOutcome: audit.challengeOutcome
           ? {
@@ -714,6 +811,8 @@ export function redactTurnForOpponent(turn) {
     suggestedUpgrade: '',
     writtenText: '',
     note: '',
+    shareBreakdown: false,
+    sharedByOwner: false,
     redacted: true,
     auditJson: redactedAudit,
     updatedAt: turn.updatedAt,

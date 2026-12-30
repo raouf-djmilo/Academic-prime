@@ -69,6 +69,9 @@ interface AnswererStageViewProps {
   watcherName: string | null;
   completeLabel: string;
   transitionCountdownSec?: number | null;
+  shareBreakdown?: boolean;
+  privacyBusy?: boolean;
+  onToggleSharePrivacy?: (nextShared: boolean) => void;
   onShadowActiveChange?: (active: boolean) => void;
   shadowRecovery?: {
     enabled: boolean;
@@ -167,6 +170,9 @@ export function AnswererStageView({
   watcherName,
   completeLabel,
   transitionCountdownSec = null,
+  shareBreakdown = false,
+  privacyBusy = false,
+  onToggleSharePrivacy,
   onShadowActiveChange,
   shadowRecovery = null,
   onChangeAnswer,
@@ -934,6 +940,9 @@ export function AnswererStageView({
             writtenText={answerText}
             questionContext={questionToAnswer}
             ladderMode={resolvedLadder}
+            shareBreakdown={shareBreakdown}
+            privacyBusy={privacyBusy}
+            onToggleSharePrivacy={onToggleSharePrivacy}
             onContinue={onCompleteTurn}
             continueLabel={completeLabel}
             transitionCountdownSec={transitionCountdownSec}

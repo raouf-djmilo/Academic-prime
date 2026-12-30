@@ -261,6 +261,7 @@ export interface AskerAuditResult {
   cappedReason?: CappedReason | null;
   unsafe?: boolean;
   questionReplaced?: boolean;
+  sharedByOwner?: boolean;
   pronunciationWords?: string[];
   challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
@@ -294,6 +295,7 @@ export interface AnswerAuditResult {
   cappedReason?: CappedReason | null;
   unsafe?: boolean;
   questionReplaced?: boolean;
+  sharedByOwner?: boolean;
   pronunciationWords?: string[];
   challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
@@ -396,9 +398,18 @@ export interface VoxSyncAnswerVerdictPacket {
   ts: number;
 }
 
+export interface VoxSyncPrivacyPacket {
+  t: 'vox_privacy';
+  round: number;
+  role: 'asker' | 'answerer';
+  shared: boolean;
+  ts: number;
+}
+
 export type VoxSyncPacket =
   | VoxSyncTypingPacket
   | VoxSyncPhasePacket
   | VoxSyncSpeakPacket
   | VoxSyncVerdictPacket
-  | VoxSyncAnswerVerdictPacket;
+  | VoxSyncAnswerVerdictPacket
+  | VoxSyncPrivacyPacket;

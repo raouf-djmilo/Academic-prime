@@ -419,6 +419,8 @@ export function GameStageShell({
                   totalRounds: room.config?.totalRounds,
                   roleMode: room.config?.roleMode,
                   paceMode: room.config?.paceMode,
+                  ladderMode: room.config?.ladderMode,
+                  topicCategory: room.config?.topicCategory,
                 };
           onRematchRef.current(room.gameId, preserved);
         },
@@ -1021,8 +1023,8 @@ export function GameStageShell({
                     ? 'Your shadowing session is complete. Check your pronunciation stats below.'
                     : matchSettled
                     ? room.gameId === 'echo-arena'
-                      ? 'All players finished. Your Coins and Arena XP have been updated.'
-                      : 'Both players finished. Your Coins and Arena XP have been updated.'
+                      ? 'All players finished. Your Coins and Season Pts have been updated.'
+                      : 'Both players finished. Your Coins and Season Pts have been updated.'
                     : opponent
                     ? room.gameId === 'echo-arena' && room.participants.length > 2
                       ? 'Waiting for remaining players to finish.'

@@ -430,6 +430,23 @@ async function hydrateRoom(roomRow, now = Date.now(), viewerUserId = null) {
     validMatchState && viewerUserId !== null
       ? redactMatchStateForViewer(validMatchState, viewerUserId)
       : validMatchState;
+  let rematchOffer = null;
+  if (status === 'finished' || validMatchState?.phase === 'MATCH_FINISH') {
+    const rawOffer = await cache.get(`rematch:${roomRow.roomCode}`).catch(() => null);
+    if (typeof rawOffer === 'string' && rawOffer !== 'LOCK') {
+      rematchOffer = { roomCode: rawOffer, byUserId: '', expiresAt: 0 };
+    } else if (rawOffer && typeof rawOffer === 'object' && typeof rawOffer.roomCode === 'string') {
+      const exp = Number(rawOffer.expiresAt || 0);
+      if (!exp || exp > now) {
+        rematchOffer = {
+          roomCode: rawOffer.roomCode,
+          byUserId: String(rawOffer.byUserId || ''),
+          byName: typeof rawOffer.byName === 'string' ? rawOffer.byName : undefined,
+          expiresAt: exp,
+        };
+      }
+    }
+  }
   return {
     roomCode: roomRow.roomCode,
     gameId: roomRow.gameId,
@@ -440,6 +457,7 @@ async function hydrateRoom(roomRow, now = Date.now(), viewerUserId = null) {
     seed: Number(roomRow.seed),
     config: safeParseJson(roomRow.configJson, {}),
     matchState: projectedMatchState,
+    rematchOffer,
     realtimeEndpoint: roomRow.realtimeEndpoint || null,
     expiresAt: Number(roomRow.expiresAt),
     createdAt: Number(roomRow.createdAt),

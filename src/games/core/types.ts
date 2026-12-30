@@ -92,6 +92,8 @@ export interface ServerMatchTurnSummary {
   suggestedUpgrade?: string;
   writtenText?: string;
   note?: string;
+  shareBreakdown?: boolean;
+  sharedByOwner?: boolean;
   auditJson?: Record<string, unknown> | null;
   updatedAt?: number;
 }
@@ -136,6 +138,12 @@ export interface GameRoomRecord {
   seed: number;
   config: Record<string, unknown>;
   matchState?: ServerMatchState | null;
+  rematchOffer?: {
+    roomCode: string;
+    byUserId: string;
+    byName?: string;
+    expiresAt?: number;
+  } | null;
   realtimeEndpoint: string | null;
   expiresAt: number;
   createdAt: number;

@@ -215,6 +215,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [verdictCountdownSec, setVerdictCountdownSec] = useState<number | null>(null);
   const [questionAudioUrl, setQuestionAudioUrl] = useState<string | null>(null);
   const questionAudioUrlRef = useRef<string | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [rematchOffer, setRematchOffer] = useState<{
+    roomCode: string;
+    byUserId: string;
+    byName?: string;
+    expiresAt?: number;
+  } | null>(() => sdk.room.rematchOffer || null);
+  const [rematchBusy, setRematchBusy] = useState(false);
   const [roundQuestionSource, setRoundQuestionSource] = useState<QuestionSourceKind>('player');
   const roundQuestionSourceRef = useRef<QuestionSourceKind>('player');
   roundQuestionSourceRef.current = roundQuestionSource;
@@ -623,12 +631,24 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         recordRoundSnapshot(packet.verdict, packet.answerText);
         setPhaseEndsAt(Date.now() + VERDICT_HOLD_MS);
         setPhase('ANSWERER_VERDICT');
+      } else if (packet.t === 'vox_privacy') {
+        // Authoritative refresh from server — NEVER accept unverified private feedback over P2P
+        getGameRoom(sdk.room.roomCode)
+          .then((res) => {
+            if (res.room?.matchState && res.room.matchState.seq >= localSeqRef.current) {
+              applyServerMatchStateRef.current?.(res.room.matchState, { force: true });
+            }
+          })
+          .catch(() => {});
       }
     },
-    [recordRoundSnapshot]
+    [recordRoundSnapshot, sdk.room.roomCode]
   );
 
   const { sendPacket, sendTypingThrottled, isLiveChannelOpen } = useVoxLiveSync(handleIncomingPacket);
+  const applyServerMatchStateRef = useRef<
+    ((ms: ServerMatchState | null | undefined, opts?: { force?: boolean }) => void) | null
+  >(null);
 
   const broadcastPhase = useCallback(
     (
@@ -873,10 +893,64 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
 
   // Hydrate initial Server MatchState immediately on mount (non-blocking)
   useEffect(() => {
+    applyServerMatchStateRef.current = applyServerMatchState;
+  }, [applyServerMatchState]);
+
+  useEffect(() => {
     if (!isSolo && sdk.room.matchState?.seq && localSeqRef.current <= Number(sdk.room.matchState.seq)) {
       applyServerMatchState(sdk.room.matchState, { force: true });
     }
   }, [isSolo, sdk.room.matchState, applyServerMatchState]);
+
+  const handleToggleTurnPrivacy = useCallback(
+    async (role: 'asker' | 'answerer', nextShared: boolean) => {
+      if (isSolo || privacyBusy) return;
+      setPrivacyBusy(true);
+      try {
+        const res = await sendMatchAction({
+          roomCode: sdk.room.roomCode,
+          action: 'set_turn_privacy',
+          role,
+          shared: nextShared,
+        });
+        if (res.ok && res.matchState) {
+          applyServerMatchState(res.matchState, { force: true });
+          sendPacket({
+            t: 'vox_privacy',
+            round: roundRef.current,
+            role,
+            shared: nextShared,
+            ts: Date.now(),
+          });
+        }
+      } finally {
+        setPrivacyBusy(false);
+      }
+    },
+    [isSolo, privacyBusy, sdk.room.roomCode, applyServerMatchState, sendPacket]
+  );
+
+  // Gentle rematch offer polling strictly while sitting on MATCH_SUMMARY
+  useEffect(() => {
+    if (isSolo || phase !== 'MATCH_SUMMARY') return;
+    let active = true;
+    const pollOffer = async () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      try {
+        const res = await getGameRoom(sdk.room.roomCode);
+        if (!active || !res.room) return;
+        setRematchOffer(res.room.rematchOffer || null);
+      } catch {
+        // ignore transient network blip
+      }
+    };
+    const timer = window.setInterval(pollOffer, 3500);
+    pollOffer();
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isSolo, phase, sdk.room.roomCode]);
 
   // Server-Authoritative Snapshot Polling Loop (100% independent of WebRTC DataChannel!)
   useEffect(() => {
@@ -2348,9 +2422,27 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           config={matchConfig}
           settlement={settlement}
           settling={settling}
+          rematchOffer={rematchOffer}
+          rematchBusy={rematchBusy}
+          onProfilePatched={(patch) => {
+            setSettlement((prev) => {
+              if (!prev?.gameProfile) return prev;
+              const nextProfile = {
+                ...prev.gameProfile,
+                ...(patch.tokens !== undefined ? { tokens: patch.tokens } : {}),
+                ...(patch.arcadeXp !== undefined ? { arcadeXp: patch.arcadeXp } : {}),
+                ...(patch.rankTier ? { rankTier: patch.rankTier as typeof prev.gameProfile.rankTier } : {}),
+              };
+              sdk.onProfileUpdated?.(nextProfile);
+              return { ...prev, gameProfile: nextProfile };
+            });
+          }}
           onRematchSameRules={() => {
+            if (rematchBusy) return;
+            setRematchBusy(true);
             if (sdk.onRematchSameRules) sdk.onRematchSameRules();
             else sdk.onExit();
+            window.setTimeout(() => setRematchBusy(false), 2500);
           }}
           onBackToArena={() => sdk.onExit()}
         />
@@ -2396,6 +2488,11 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             watcherName={isSolo ? null : askerParticipant?.displayName || null}
             completeLabel={isSolo ? 'View Practice Score' : 'Continue'}
             transitionCountdownSec={verdictCountdownSec}
+            shareBreakdown={Boolean(serverMatchState?.answererTurn?.shareBreakdown)}
+            privacyBusy={privacyBusy}
+            onToggleSharePrivacy={
+              !isSolo ? (nextShared) => handleToggleTurnPrivacy('answerer', nextShared) : undefined
+            }
             onShadowActiveChange={handleShadowActiveChange}
             shadowRecovery={{
               enabled: true,
@@ -2444,6 +2541,20 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           getActorLiveLevel={getRemoteLiveLevel}
           askerVerdict={askerAudit}
           answerVerdict={answerAudit}
+          sharedByOwner={Boolean(
+            phase === 'ANSWERER_VERDICT'
+              ? serverMatchState?.answererTurn?.sharedByOwner
+              : serverMatchState?.askerTurn?.sharedByOwner
+          )}
+          ownerWrittenText={
+            phase === 'ANSWERER_VERDICT'
+              ? serverMatchState?.answererTurn?.sharedByOwner
+                ? serverMatchState.answererTurn.writtenText || ''
+                : ''
+              : serverMatchState?.askerTurn?.sharedByOwner
+              ? serverMatchState.askerTurn.writtenText || ''
+              : ''
+          }
           continueLabel="Continue"
           transitionCountdownSec={verdictCountdownSec}
           onAcknowledgeContinue={handleAfterAnswererVerdict}
@@ -2489,6 +2600,11 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
               : `Pass to ${answererParticipant?.displayName || opponent?.displayName || 'Opponent'}`
           }
           transitionCountdownSec={verdictCountdownSec}
+          shareBreakdown={Boolean(serverMatchState?.askerTurn?.shareBreakdown)}
+          privacyBusy={privacyBusy}
+          onToggleSharePrivacy={
+            !isSolo ? (nextShared) => handleToggleTurnPrivacy('asker', nextShared) : undefined
+          }
           onShadowActiveChange={handleShadowActiveChange}
           shadowRecovery={{
             enabled: true,
@@ -2536,6 +2652,12 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         getActorLiveLevel={getRemoteLiveLevel}
         askerVerdict={askerAudit}
         answerVerdict={answerAudit}
+        sharedByOwner={Boolean(serverMatchState?.askerTurn?.sharedByOwner)}
+        ownerWrittenText={
+          serverMatchState?.askerTurn?.sharedByOwner
+            ? serverMatchState.askerTurn.writtenText || ''
+            : ''
+        }
         transitionCountdownSec={verdictCountdownSec}
         onAcknowledgeContinue={startAnswererTurn}
       />

@@ -20,6 +20,7 @@ import {
   handleCreateGameRoom,
   handleGetGameRoom,
   handleJoinGameRoom,
+  purgeRoomAtomic,
 } from './gameHandlers.js';
 import { gameInvites, gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
 
@@ -52,6 +53,7 @@ async function getRuntimeEnv(ctx) {
 
 async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
   const hostName = typeof hostMeta === 'string' ? hostMeta : hostMeta.displayName || 'A friend';
+  const isRematch = typeof hostMeta === 'object' && Boolean(hostMeta.isRematch);
   const gameTitle = GAME_TITLES[inviteRow.gameId] || inviteRow.gameId;
   const rankLine =
     typeof hostMeta === 'object' && hostMeta.rankTier
@@ -59,17 +61,19 @@ async function sendBotDmInvite(inviteRow, hostMeta = {}, env = {}) {
       : `Host: <b>${escapeHtml(hostName)}</b>`;
 
   const caption = [
-    `<b>${escapeHtml(gameTitle)}</b> · Room <code>${escapeHtml(inviteRow.roomCode)}</code>`,
+    `<b>${isRematch ? 'Rematch · ' : ''}${escapeHtml(gameTitle)}</b> · Room <code>${escapeHtml(inviteRow.roomCode)}</code>`,
     '',
     rankLine,
-    'Tap Join Room to open directly inside Telegram with live voice.',
+    isRematch
+      ? 'Your opponent wants a rematch! Tap Accept Rematch to open inside Telegram.'
+      : 'Tap Join Room to open directly inside Telegram with live voice.',
   ].join('\n');
 
   const replyMarkup = {
     inline_keyboard: [
       [
         {
-          text: `Join Room · ${inviteRow.roomCode}`,
+          text: `${isRematch ? 'Accept Rematch' : 'Join Room'} · ${inviteRow.roomCode}`,
           web_app: { url: buildDeepLink(inviteRow.roomCode) },
         },
         {
@@ -249,6 +253,7 @@ export async function handleSendGameInvite(ctx, payload = {}) {
         avatarFrame: hydrated.hostAvatarFrame,
         cardSlots: hydrated.hostCardSlots,
         configJson: roomRow?.configJson || '{}',
+        isRematch: Boolean(payload.isRematch),
       },
       await getRuntimeEnv(ctx)
     );
@@ -509,14 +514,17 @@ export async function handleChallengeGameFriend(ctx, payload = {}) {
 }
 
 /**
- * Atomic Rematch with Double-Tap Race Guard (Revision 26.2):
- * Uses cache key rematch:{oldRoomCode} (TTL 60s).
- * First caller creates a brand-new room (fresh roomCode, fresh seed, preserved config,
- * zero inherited manifest/liveTurnState) and automatically sends a dual-channel invite
- * to the previous opponent. Second simultaneous caller joins that exact room directly.
+ * Atomic Mutual Rematch with Membership Check, Lock-First Guard & Cleanup (VoxDuel v2.9):
+ * 1. Verifies caller actually belonged to oldRoomCode (prevents cross-room hijacking).
+ * 2. Checks cache key rematch:{oldRoomCode} (TTL 180s) for an active waiting rematch room first.
+ * 3. Acquires short lock rematch_lock:{oldRoomCode} BEFORE creating a new room so simultaneous taps
+ *    do NOT double-debit tickets or spawn orphan rooms (loser waits & joins winner's room directly).
+ * 4. Preserves full rule config (totalRounds, roleMode, paceMode, ladderMode, topicCategory — no stale customIdea).
+ * 5. Delivers dual-channel rematch invite (in-app modal or Bot DM if opponent exited) + exposes rematchOffer.
  */
 export async function handleRematchRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
+  const now = Date.now();
   const oldRoomCode = normalizeRoomCode(payload.oldRoomCode || payload.roomCode);
   const gameId = String(payload.gameId || 'vox-duel').trim().slice(0, 64);
   const preservedConfig =
@@ -525,63 +533,138 @@ export async function handleRematchRoom(ctx, payload = {}) {
           totalRounds: payload.config.totalRounds,
           roleMode: payload.config.roleMode,
           paceMode: payload.config.paceMode,
+          ...(payload.config.ladderMode === 'relaxed' ||
+          payload.config.ladderMode === 'standard' ||
+          payload.config.ladderMode === 'pro'
+            ? { ladderMode: payload.config.ladderMode }
+            : {}),
+          ...(typeof payload.config.topicCategory === 'string' && payload.config.topicCategory.trim()
+            ? { topicCategory: payload.config.topicCategory.trim().slice(0, 40) }
+            : {}),
         }
       : {};
-  const cacheKey = oldRoomCode ? `rematch:${oldRoomCode}` : '';
 
-  // Fast path: if opponent already created the rematch room within 60s, join it directly
-  if (cacheKey) {
-    const existingCode = await cache.get(cacheKey).catch(() => null);
-    if (existingCode && typeof existingCode === 'string' && existingCode !== 'LOCK') {
-      const joined = await handleJoinGameRoom(ctx, { roomCode: existingCode }).catch(() => null);
-      if (joined?.room) {
+  // 1) Cross-room security check & opponent discovery from oldRoomCode
+  let opponentId = Number(payload.opponentUserId || 0);
+  if (oldRoomCode) {
+    const [oldRoom, oldParticipants] = await Promise.all([
+      db.select().from(gameRooms).where(eq(gameRooms.roomCode, oldRoomCode)).get().catch(() => null),
+      db
+        .select()
+        .from(gameParticipants)
+        .where(eq(gameParticipants.roomCode, oldRoomCode))
+        .all()
+        .catch(() => []),
+    ]);
+    if (oldRoom) {
+      const isHost = Number(oldRoom.hostUserId) === auth.telegramId;
+      const isMember = (oldParticipants || []).some((p) => Number(p.userId) === auth.telegramId);
+      if (!isHost && !isMember) {
         return {
-          ok: true,
-          joinedExisting: true,
-          room: joined.room,
-          deliveryStatus: 'joined_existing',
+          ok: false,
+          errorCode: 'NOT_ROOM_PARTICIPANT',
+          error: 'Only players from this match can request a rematch.',
         };
       }
-    }
-  }
-
-  // Create fresh room with new roomCode + seed + preserved match config only
-  const created = await handleCreateGameRoom(ctx, {
-    gameId,
-    networkMode: payload.networkMode === 'realtime' ? 'realtime' : 'async',
-    config: preservedConfig,
-  });
-  const newRoomCode = created.room.roomCode;
-
-  if (cacheKey) {
-    const won = await cache.add(cacheKey, newRoomCode, { ttl: 60 }).catch(() => true);
-    if (!won) {
-      const winnerCode = await cache.get(cacheKey).catch(() => null);
-      if (winnerCode && typeof winnerCode === 'string' && winnerCode !== newRoomCode) {
-        const joined = await handleJoinGameRoom(ctx, { roomCode: winnerCode }).catch(() => null);
-        if (joined?.room) {
-          return {
-            ok: true,
-            joinedExisting: true,
-            room: joined.room,
-            deliveryStatus: 'joined_existing',
-          };
-        }
+      if (!opponentId) {
+        const opp = (oldParticipants || []).find((p) => Number(p.userId) !== auth.telegramId);
+        if (opp) opponentId = Number(opp.userId);
       }
     }
   }
 
-  // Auto-invite the previous opponent (from payload or old room participants)
-  let opponentId = Number(payload.opponentUserId || 0);
-  if (!opponentId && oldRoomCode) {
-    const oldParticipants = await db
+  const cacheKey = oldRoomCode ? `rematch:${oldRoomCode}` : '';
+  const lockKey = oldRoomCode ? `rematch_lock:${oldRoomCode}` : '';
+
+  const tryJoinCachedRematch = async () => {
+    if (!cacheKey) return null;
+    const rawOffer = await cache.get(cacheKey).catch(() => null);
+    const existingCode =
+      typeof rawOffer === 'string'
+        ? rawOffer
+        : rawOffer && typeof rawOffer === 'object' && typeof rawOffer.roomCode === 'string'
+        ? rawOffer.roomCode
+        : '';
+    if (!existingCode || existingCode === 'LOCK') return null;
+    const existingRoom = await db
+      .select()
+      .from(gameRooms)
+      .where(eq(gameRooms.roomCode, existingCode))
+      .get()
+      .catch(() => null);
+    if (!existingRoom || existingRoom.status !== 'waiting') return null;
+    if (Number(existingRoom.expiresAt || 0) <= now) return null;
+    const existingMembers = await db
       .select()
       .from(gameParticipants)
-      .where(eq(gameParticipants.roomCode, oldRoomCode))
+      .where(eq(gameParticipants.roomCode, existingCode))
       .all()
       .catch(() => []);
-    const opp = (oldParticipants || []).find((p) => Number(p.userId) !== auth.telegramId);
-    if (opp) opponentId = Number(opp.userId);
+    const alreadyIn = (existingMembers || []).some((p) => Number(p.userId) === auth.telegramId);
+    if (!alreadyIn && (existingMembers || []).length >= MAX_ROOM_PLAYERS) return null;
+    const joined = await handleJoinGameRoom(ctx, { roomCode: existingCode }).catch(() => null);
+    if (joined?.room) {
+      return {
+        ok: true,
+        joinedExisting: !alreadyIn,
+        room: joined.room,
+        deliveryStatus: 'joined_existing',
+      };
+    }
+    return null;
+  };
+
+  // 2) Fast path: join opponent's active rematch room if one is waiting
+  const fastJoined = await tryJoinCachedRematch();
+  if (fastJoined) return fastJoined;
+
+  // 3) Lock-first concurrency guard: prevents two simultaneous taps from creating 2 rooms / 2 debits
+  let holdsLock = false;
+  if (lockKey) {
+    holdsLock = Boolean(await cache.add(lockKey, String(auth.telegramId), { ttl: 8 }).catch(() => true));
+    if (!holdsLock) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await new Promise((r) => setTimeout(r, 320));
+        const joinedAfterWait = await tryJoinCachedRematch();
+        if (joinedAfterWait) return joinedAfterWait;
+      }
+      // Retry lock once if previous holder crashed
+      holdsLock = Boolean(await cache.add(lockKey, String(auth.telegramId), { ttl: 8 }).catch(() => true));
+    }
+  }
+
+  let newRoomCode = '';
+  let created;
+  try {
+    created = await handleCreateGameRoom(ctx, {
+      gameId,
+      networkMode: payload.networkMode === 'realtime' ? 'realtime' : 'async',
+      config: preservedConfig,
+    });
+    newRoomCode = created.room.roomCode;
+
+    if (cacheKey) {
+      const offer = {
+        roomCode: newRoomCode,
+        byUserId: String(auth.telegramId),
+        byName: String(auth.firstName || 'Friend').slice(0, 40),
+        expiresAt: now + 180_000,
+      };
+      const won = await cache.add(cacheKey, offer, { ttl: 180 }).catch(() => true);
+      if (!won) {
+        const joinedWinner = await tryJoinCachedRematch();
+        if (joinedWinner) {
+          // Clean up losing orphan room so zero ghost rooms linger
+          await purgeRoomAtomic(newRoomCode, 'rematch_race_cleanup').catch(() => {});
+          return joinedWinner;
+        }
+        await cache.set(cacheKey, offer, { ttl: 180 }).catch(() => {});
+      }
+    }
+  } finally {
+    if (lockKey && holdsLock) {
+      await cache.delete(lockKey).catch(() => {});
+    }
   }
 
   let inviteRes = null;
@@ -590,6 +673,7 @@ export async function handleRematchRoom(ctx, payload = {}) {
       targetUserId: opponentId,
       roomCode: newRoomCode,
       gameId,
+      isRematch: true,
     }).catch(() => null);
   }
 

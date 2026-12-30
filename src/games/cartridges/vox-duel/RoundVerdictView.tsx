@@ -4,7 +4,7 @@
 // - Section 3: Speaking Check (standard English words vs modelText -> ZERO red +you/+were, ZERO spelling typo pronunciation advice!)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
-import { ArrowRight, ArrowUpRight, CheckCircle2, Info, Mic, Square } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, Eye, Info, Lock, Mic, Square } from 'lucide-react';
 import { SpoilerDotVeil } from './SpoilerDotVeil';
 import { buildVerdictCriteriaChips, formatCappedReasonLabel } from './roundInsights';
 import { verifyShadowSpeechAsync } from './auditContract';
@@ -29,6 +29,11 @@ interface RoundVerdictViewProps {
   questionContext?: string;
   ladderMode?: LadderMode;
   privacyMode?: 'owner' | 'opponent';
+  shareBreakdown?: boolean;
+  sharedByOwner?: boolean;
+  privacyBusy?: boolean;
+  ownerDisplayName?: string;
+  onToggleSharePrivacy?: (nextShared: boolean) => void;
   onContinue?: () => void;
   continueLabel?: string;
   transitionCountdownSec?: number | null;
@@ -95,6 +100,11 @@ export function RoundVerdictView({
   questionContext = '',
   ladderMode,
   privacyMode = 'owner',
+  shareBreakdown = false,
+  sharedByOwner = false,
+  privacyBusy = false,
+  ownerDisplayName,
+  onToggleSharePrivacy,
   onContinue,
   continueLabel,
   transitionCountdownSec = null,
@@ -179,13 +189,15 @@ export function RoundVerdictView({
 
   const tier = getAcademicTier(targetScore);
   const qualityBadge = getQualityBadgeMeta(role, auditResult.qualityLevel);
-  const cappedReasonText =
-    privacyMode === 'owner'
-      ? formatCappedReasonLabel(auditResult.cappedReason, ladderMode)
-      : null;
+  const isOpponentLocked = privacyMode === 'opponent' && !sharedByOwner;
+  const canRevealDetails = privacyMode === 'owner' || sharedByOwner;
+  const isOwnerUnsafe = Boolean(privacyMode === 'owner' && auditResult.unsafe);
+  const cappedReasonText = canRevealDetails
+    ? formatCappedReasonLabel(auditResult.cappedReason, ladderMode)
+    : null;
   const criteriaChips = useMemo(
-    () => (privacyMode === 'owner' ? buildVerdictCriteriaChips(role, auditResult) : []),
-    [privacyMode, role, auditResult]
+    () => (canRevealDetails ? buildVerdictCriteriaChips(role, auditResult) : []),
+    [canRevealDetails, role, auditResult]
   );
   const strokeOffset = RING_CIRCUMFERENCE * (1 - targetScore / 100);
   const speakingScore = Math.max(0, Math.min(100, Math.round(auditResult.acoustic.score)));
@@ -349,7 +361,7 @@ export function RoundVerdictView({
       if (res.recovered) {
         setShadowState('recovered');
         setShadowPct(res.matchPct || shadowCheck.match);
-        setShadowMsg(res.xpAwarded > 0 ? `+${res.xpAwarded} XP` : 'Already practiced');
+        setShadowMsg(res.xpAwarded > 0 ? `+${res.xpAwarded} SP` : 'Already practiced');
         try {
           if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
             navigator.vibrate(25);
@@ -523,6 +535,45 @@ export function RoundVerdictView({
               Round continued with a topic question.
             </p>
           )}
+          {privacyMode === 'owner' && onToggleSharePrivacy && !isOwnerUnsafe && (
+            <div className="flex items-center justify-between gap-2.5 pt-0.5 border-t border-[#F1F5F9]">
+              <p className="text-[11px] font-medium text-[#64748B] leading-snug min-w-0">
+                {shareBreakdown
+                  ? 'Your breakdown is visible to your opponent.'
+                  : 'Private by default — only scores show unless you share.'}
+              </p>
+              <button
+                type="button"
+                disabled={privacyBusy}
+                onClick={() => onToggleSharePrivacy(!shareBreakdown)}
+                aria-pressed={shareBreakdown}
+                data-testid="turn-privacy-toggle"
+                className={`shrink-0 h-7 px-2.5 rounded-full border text-[10.5px] font-semibold inline-flex items-center gap-1 transition-colors active:scale-95 disabled:opacity-60 ${
+                  shareBreakdown
+                    ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                    : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]'
+                }`}
+              >
+                {shareBreakdown ? (
+                  <>
+                    <Eye className="w-3 h-3" strokeWidth={2} />
+                    <span>Shared</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3 h-3" strokeWidth={2} />
+                    <span>Private</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+          {privacyMode === 'opponent' && sharedByOwner && (
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-1 text-[10.5px] font-semibold text-[#047857]">
+              <Eye className="w-3 h-3" strokeWidth={2} />
+              <span>Shared by {ownerDisplayName || 'opponent'}</span>
+            </div>
+          )}
 
           {/* Server-Grounded 3-Criterion Diagnostic Strip (owner only, zero invented guesses) */}
           {criteriaChips.length > 0 && (
@@ -621,11 +672,11 @@ export function RoundVerdictView({
         </div>
       </section>
 
-      {/* SECTION 2 & 3: Owner sees full details; Opponent sees Telegram-style SpoilerDotVeil (ZERO private text in DOM) */}
-      {privacyMode === 'opponent' ? (
+      {/* SECTION 2 & 3: Owner (or explicitly shared by owner) sees details; Opponent sees server-redacted SpoilerDotVeil */}
+      {isOpponentLocked ? (
         <SpoilerDotVeil
           accent={isAsker ? 'sky' : 'emerald'}
-          label="Private feedback"
+          label="Private feedback · Hidden by opponent"
           heightClass="min-h-[168px]"
         />
       ) : (
@@ -633,9 +684,14 @@ export function RoundVerdictView({
           {/* SECTION 2: Writing Review (Inline LCS Diff with +add pills!) */}
           <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3.5">
             {!isAsker && questionContext && (
-              <p className="text-[12px] italic font-normal text-[#64748B] leading-snug border-b border-[#F1F5F9] pb-2.5">
-                Q: &ldquo;{questionContext}&rdquo;
-              </p>
+              <div className="rounded-2xl bg-[#F0FDF4] border border-[#DCFCE7] px-3.5 py-2.5 space-y-0.5">
+                <p className="text-[9.5px] font-bold uppercase tracking-[0.05em] text-[#047857]">
+                  Question Asked
+                </p>
+                <p className="text-[12.5px] font-medium text-[#0F172A] leading-snug">
+                  &ldquo;{questionContext}&rdquo;
+                </p>
+              </div>
             )}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
@@ -720,13 +776,13 @@ export function RoundVerdictView({
                   </p>
                 </div>
 
-                {shadowRecovery?.enabled && (
+                {privacyMode === 'owner' && shadowRecovery?.enabled && (
                   <div className="flex items-center justify-between gap-2.5 pt-0.5">
                     {shadowState === 'recovered' ? (
                       <div className="w-full rounded-full bg-[#ECFDF5] px-3.5 py-1.5 flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#059669]">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                          <span>Practiced +5 XP</span>
+                          <span>Practiced +5 SP</span>
                         </span>
                         <span className="text-[11px] font-medium text-[#047857] num-tabular">
                           {shadowPct}% match
@@ -755,7 +811,7 @@ export function RoundVerdictView({
                           ) : (
                             <>
                               <Mic className="w-3.5 h-3.5" strokeWidth={1.9} />
-                              <span>{shadowState === 'checking' ? 'Checking...' : 'Practice (+5 XP)'}</span>
+                              <span>{shadowState === 'checking' ? 'Checking...' : 'Practice (+5 SP)'}</span>
                             </>
                           )}
                         </button>

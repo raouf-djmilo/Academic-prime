@@ -28,6 +28,8 @@ interface WatcherStageViewProps {
   answerVerdict: AnswerAuditResult | null;
   continueLabel?: string;
   transitionCountdownSec?: number | null;
+  sharedByOwner?: boolean;
+  ownerWrittenText?: string;
   onAcknowledgeContinue: () => void;
 }
 
@@ -50,6 +52,8 @@ export function WatcherStageView({
   answerVerdict,
   continueLabel = 'Continue',
   transitionCountdownSec = null,
+  sharedByOwner = false,
+  ownerWrittenText = '',
   onAcknowledgeContinue,
 }: WatcherStageViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -305,9 +309,12 @@ export function WatcherStageView({
             key={`watch-verdict-${actorRole}`}
             role={actorRole}
             auditResult={activeVerdict}
-            writtenText=""
+            writtenText={sharedByOwner ? ownerWrittenText : ''}
+            questionContext={actorRole === 'answerer' ? questionContext : ''}
             ladderMode={ladderMode}
             privacyMode="opponent"
+            sharedByOwner={sharedByOwner}
+            ownerDisplayName={actorName}
             onContinue={onAcknowledgeContinue}
             continueLabel={continueLabel}
             transitionCountdownSec={transitionCountdownSec}

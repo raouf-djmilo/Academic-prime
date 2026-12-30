@@ -5,6 +5,7 @@ import { api, db, EndpointError, fetch, kv } from 'sdk';
 import { and, eq, gte, or, sql } from 'sdk/db';
 import { requireAuthUser } from './profileSync.js';
 import { deriveEchoSettleSecret, utcDayKey } from './echoEconomy.js';
+import { computeRankTier } from './gameUtils.js';
 import {
   COINS_CATALOG,
   COINS_CATALOG_LIST,
@@ -882,24 +883,42 @@ export async function claimVerifiedAdReward(
 
   const normalizedReward = rewardType === 'double_coins' ? 'double_coins' : 'silver_ticket';
   let doubleTargetCoins = 0;
+  let doubleTargetSp = 0;
   let cleanMatchId = '';
 
   if (normalizedReward === 'double_coins') {
-    cleanMatchId = String(matchId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    cleanMatchId = String(matchId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
     if (!cleanMatchId) {
       return { ok: false, errorCode: 'MISSING_MATCH_ID', error: 'Missing match reference.', wallet: snap };
     }
-    const scopedId = `echo:${cleanMatchId}:${uid}`;
-    const matchRow = await dbClient
+    // Preserve EchoArena scoped lookup first, then support VoxDuel PvP/solo matchId (player1 OR player2!)
+    const scopedEchoId = `echo:${cleanMatchId}:${uid}`;
+    let matchRow = await dbClient
       .select()
       .from(gameMatchHistory)
-      .where(eq(gameMatchHistory.matchId, scopedId))
+      .where(eq(gameMatchHistory.matchId, scopedEchoId))
       .get();
-    if (!matchRow || Number(matchRow.player1Id) !== uid || Number(matchRow.p1TokensAwarded || 0) <= 0) {
+    let isEchoRow = Boolean(matchRow);
+    if (!matchRow) {
+      matchRow = await dbClient
+        .select()
+        .from(gameMatchHistory)
+        .where(eq(gameMatchHistory.matchId, cleanMatchId))
+        .get();
+    }
+    const isP1 = Boolean(matchRow && Number(matchRow.player1Id) === uid);
+    const isP2 = Boolean(matchRow && Number(matchRow.player2Id) === uid);
+    const ownCoins = matchRow
+      ? Math.max(0, Number(isP1 ? matchRow.p1TokensAwarded : isP2 ? matchRow.p2TokensAwarded : 0))
+      : 0;
+    const ownSp = matchRow && !isEchoRow
+      ? Math.max(0, Number(isP1 ? matchRow.p1XpAwarded : isP2 ? matchRow.p2XpAwarded : 0))
+      : 0;
+    if (!matchRow || (!isP1 && !isP2) || (ownCoins <= 0 && ownSp <= 0)) {
       return {
         ok: false,
         errorCode: 'MATCH_NOT_ELIGIBLE',
-        error: 'This match is not eligible for 2x Coins.',
+        error: 'This match is not eligible for 2x rewards.',
         wallet: snap,
       };
     }
@@ -907,7 +926,7 @@ export async function claimVerifiedAdReward(
       return {
         ok: false,
         errorCode: 'DOUBLE_COINS_EXPIRED',
-        error: '2x Match Coins offer expired (10-minute window after match end).',
+        error: '2x Match Rewards offer expired (10-minute window after match end).',
         wallet: snap,
       };
     }
@@ -926,11 +945,12 @@ export async function claimVerifiedAdReward(
       return {
         ok: false,
         errorCode: 'ALREADY_DOUBLED',
-        error: 'Match Coins were already doubled.',
+        error: 'Match rewards were already doubled.',
         wallet: snap,
       };
     }
-    doubleTargetCoins = Math.min(50, Math.max(1, Number(matchRow.p1TokensAwarded || 0)));
+    doubleTargetCoins = Math.min(50, ownCoins);
+    doubleTargetSp = Math.min(150, ownSp);
   }
 
   // Strictly ask Cloudflare Worker AdLedgerDO whether a real S2S postback arrived for this user
@@ -971,10 +991,18 @@ export async function claimVerifiedAdReward(
       createdAt: nowMs,
     });
     if (matchGuard) {
+      const currentProfile = await dbClient
+        .select()
+        .from(gameProfiles)
+        .where(eq(gameProfiles.userId, uid))
+        .get();
+      const nextSpTotal = Number(currentProfile?.arcadeXp || 0) + doubleTargetSp;
       await dbClient
         .update(gameProfiles)
         .set({
           tokens: sql`${gameProfiles.tokens} + ${doubleTargetCoins}`,
+          arcadeXp: sql`${gameProfiles.arcadeXp} + ${doubleTargetSp}`,
+          rankTier: computeRankTier(nextSpTotal),
           updatedAt: nowMs,
         })
         .where(eq(gameProfiles.userId, uid))
@@ -995,11 +1023,15 @@ export async function claimVerifiedAdReward(
       ensureTicketWalletRow(dbClient, uid, nowMs),
       dbClient.select().from(gameProfiles).where(eq(gameProfiles.userId, uid)).get(),
     ]);
+    const finalSp = Number(freshProfile?.arcadeXp || 0);
     return {
       ok: true,
       rewardType: 'double_coins',
       coinsAdded: doubleTargetCoins,
+      seasonPtsAdded: doubleTargetSp,
       totalCoins: Number(freshProfile?.tokens || 0),
+      totalSeasonPts: finalSp,
+      rankTier: computeRankTier(finalSp),
       provider: s2s.provider,
       wallet: freshWallet.snap,
     };

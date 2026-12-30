@@ -210,7 +210,7 @@ async function main() {
   assert.ok(!/\bXP\b/.test(hubSrc), 'RankHub must contain ZERO XP text');
   assert.ok(!hubSrc.includes('backdrop-blur'), 'RankHub must contain ZERO backdrop-blur');
   assert.ok(!hubSrc.includes('Master'), 'RankHub must not mention removed Master tier');
-  assert.ok(hubSrc.includes('Founders Season') && hubSrc.includes('Arena Ladder'));
+  assert.ok(!hubSrc.includes('Founders Season') && !hubSrc.includes('Arena Ladder'), 'Header clutter text must be removed from RankHub');
   for (const banned of ['AI', 'LLM', 'Gemini', 'Worker', 'TTS', 'Neural', 'prompt', 'scorecard']) {
     const re = new RegExp(`['">][^'"<]*\\b${banned}\\b[^'"<]*['"<]`, 'i');
     assert.ok(!re.test(hubSrc), `RankHub UI must not mention ${banned}`);
@@ -225,9 +225,10 @@ async function main() {
   const profileSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/ProfileHub.tsx'), 'utf8'));
   assert.ok(profileSrc.includes("'Lesson XP'"), 'ProfileHub must clarify Lesson XP vs Arena SP');
 
-  // ── 5. Rank v1.3 Bare Mascot Cups, Cool Timeline & Skin Banner Bars ───
+  // ── 5. Rank v1.4 Bare Mascot Cups, Smooth Tabs, Light Skin Bars & 10->15 ──
   assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_global.webp')), 'trophy_global.webp must exist');
   assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_friends.webp')), 'trophy_friends.webp must exist');
+  assert.ok(fs.existsSync(path.join(ROOT, 'public/icons/rank/trophy_divisions.webp')), 'trophy_divisions.webp must exist');
 
   const trophySrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/RankTrophyIcon.tsx'), 'utf8'));
   assert.ok(trophySrc.includes('useId()'), 'RankTrophyIcon must scope SVG clipPath IDs via useId()');
@@ -236,15 +237,21 @@ async function main() {
   const carouselSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/TrophyTriangleCarousel.tsx'), 'utf8'));
   assert.ok(carouselSrc.includes('/icons/rank/trophy_global.webp'), 'Global cup must use custom trophy_global.webp');
   assert.ok(carouselSrc.includes('/icons/rank/trophy_friends.webp'), 'Friends cup must use custom trophy_friends.webp');
+  assert.ok(carouselSrc.includes('/icons/rank/trophy_divisions.webp'), 'Divisions cup must use custom trophy_divisions.webp');
+  assert.ok(!carouselSrc.includes('framer-motion'), 'Carousel must drop framer-motion for smooth switching');
   assert.ok(!carouselSrc.includes('tactile-25d'), 'Cups must have ZERO card box/tactile background');
   assert.ok(!carouselSrc.includes('border-[#FCD34D]') && !carouselSrc.includes('#FFFBEB'), 'Cups must have ZERO yellow card background/border');
   assert.ok(carouselSrc.includes('bg-transparent border-0'), 'Cups must render bare on canvas');
 
+  assert.ok(!hubSrc.includes('framer-motion') && !hubSrc.includes('AnimatePresence'), 'RankHub must drop AnimatePresence/framer-motion for silky 60fps switching');
   assert.ok(hubSrc.includes('SimpleTimelineBar') && hubSrc.includes('h-[6px]'), 'RankHub must render slim flat cool progress line');
-  assert.ok(hubSrc.includes('PlayerSkinBannerBar') && hubSrc.includes('cardBackdrop'), 'RankHub must render each player equipped skin/banner');
+  assert.ok(hubSrc.includes('PlayerSkinBannerBar') && hubSrc.includes('assets?.nameplate || assets?.cardBackdrop'), 'RankHub must render player equipped banner/skin');
+  assert.ok(hubSrc.includes('INITIAL_VISIBLE = 10') && hubSrc.includes('MAX_VISIBLE = 15') && hubSrc.includes('Show more'), 'RankHub must paginate 10 -> Show more -> 15');
+  assert.ok(!hubSrc.includes('rgba(15,23,42') && !hubSrc.includes('#11131A') && !hubSrc.includes('#0D071A') && !hubSrc.includes('#0F172A') && !hubSrc.includes('#12151E'), 'RankHub must contain ZERO dark/black/deep bar themes');
+  assert.ok(!hubSrc.includes('#${entry.rank}'), 'RankHub must NOT render # prefix or circle around rank number');
   assert.ok(!/backdrop-blur/.test(trophySrc) && !/backdrop-blur/.test(carouselSrc));
 
-  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, mascotBannersV13=ok)');
+  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV14=ok)');
 }
 
 main();

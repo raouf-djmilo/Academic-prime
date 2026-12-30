@@ -960,3 +960,18 @@ a:focus-visible {
   }
 }
 
+@keyframes rankPanelIn {
+  0% { opacity: 0.72; }
+  100% { opacity: 1; }
+}
+
+.rank-panel-in {
+  animation: rankPanelIn 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rank-panel-in {
+    animation: none;
+  }
+}
+

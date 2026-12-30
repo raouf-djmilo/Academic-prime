@@ -1996,8 +1996,8 @@ async function main(): Promise<void> {
   // Revision 58 + v2.4: RoundClashView + MatchFinishView avatarDeco skin parity + grammar + zero AI branding
   assert.ok(
     clashSrc36.includes('resolveEffectiveBundleAssets') &&
-      clashSrc36.includes('decorationUrl={askerDeco}') &&
-      clashSrc36.includes('decorationUrl={answererDeco}') &&
+      clashSrc36.includes('decorationUrl={mySeatDeco}') &&
+      clashSrc36.includes('decorationUrl={oppSeatDeco}') &&
       clashSrc36.includes("'You ask next'") &&
       !clashSrc36.includes('GeminiStarIcon') &&
       clashSrc36.includes('tactile-25d') &&

@@ -225,6 +225,16 @@ export interface FeedbackItem {
 
 export type SpeechScoringMode = 'gemini_audio' | 'text_only' | 'stt_dsp' | 'acoustic_only';
 
+export type CappedReason =
+  | 'non_speech'
+  | 'low_speaking'
+  | 'low_task'
+  | 'error_density'
+  | 'ql_broken'
+  | 'ql_closed'
+  | 'challenge_miss'
+  | 'no_audio';
+
 export interface AskerAuditResult {
   overallScore: number; // 0..100
   topic: TopicRelevanceResult;
@@ -244,6 +254,7 @@ export interface AskerAuditResult {
   engine?: string;
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
+  cappedReason?: CappedReason | null;
   pronunciationWords?: string[];
   challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
@@ -274,6 +285,7 @@ export interface AnswerAuditResult {
   engine?: string;
   coherenceProbability?: number;
   qualityLevel?: 1 | 2 | 3 | 4;
+  cappedReason?: CappedReason | null;
   pronunciationWords?: string[];
   challengeOutcome?: ChallengeOutcome | null;
   turnSkills?: { failedSkills: string[]; passedSkills: string[] };
@@ -289,6 +301,14 @@ export interface VoxRoundScore {
   answererScore: number;
   askerAccuracy?: number;
   answererAccuracy?: number;
+  askerWriteScore?: number;
+  askerSpeakScore?: number;
+  askerTaskScore?: number;
+  askerFluencyScore?: number;
+  answererWriteScore?: number;
+  answererSpeakScore?: number;
+  answererTaskScore?: number;
+  answererFluencyScore?: number;
   askerWpm?: number;
   answererWpm?: number;
   askerSkills?: { failedSkills: string[]; passedSkills: string[] };

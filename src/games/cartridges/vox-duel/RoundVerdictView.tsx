@@ -4,8 +4,9 @@
 // - Section 3: Speaking Check (standard English words vs modelText -> ZERO red +you/+were, ZERO spelling typo pronunciation advice!)
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
-import { ArrowRight, ArrowUpRight, CheckCircle2, Mic, Square } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, Info, Mic, Square } from 'lucide-react';
 import { SpoilerDotVeil } from './SpoilerDotVeil';
+import { buildVerdictCriteriaChips, formatCappedReasonLabel } from './roundInsights';
 import { verifyShadowSpeechAsync } from './auditContract';
 import {
   buildInlineWritingDiff,
@@ -25,6 +26,7 @@ interface RoundVerdictViewProps {
   role: 'asker' | 'answerer';
   auditResult: AskerAuditResult | AnswerAuditResult;
   writtenText?: string;
+  questionContext?: string;
   ladderMode?: LadderMode;
   privacyMode?: 'owner' | 'opponent';
   onContinue?: () => void;
@@ -90,6 +92,7 @@ export function RoundVerdictView({
   role,
   auditResult,
   writtenText = '',
+  questionContext = '',
   ladderMode,
   privacyMode = 'owner',
   onContinue,
@@ -176,6 +179,14 @@ export function RoundVerdictView({
 
   const tier = getAcademicTier(targetScore);
   const qualityBadge = getQualityBadgeMeta(role, auditResult.qualityLevel);
+  const cappedReasonText =
+    privacyMode === 'owner'
+      ? formatCappedReasonLabel(auditResult.cappedReason, ladderMode)
+      : null;
+  const criteriaChips = useMemo(
+    () => (privacyMode === 'owner' ? buildVerdictCriteriaChips(role, auditResult) : []),
+    [privacyMode, role, auditResult]
+  );
   const strokeOffset = RING_CIRCUMFERENCE * (1 - targetScore / 100);
   const speakingScore = Math.max(0, Math.min(100, Math.round(auditResult.acoustic.score)));
 
@@ -500,6 +511,35 @@ export function RoundVerdictView({
             </div>
           </div>
 
+          {/* Explicit Cap Reason Banner (owner only — explains why score hit a hard ceiling) */}
+          {cappedReasonText && (
+            <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-2 flex items-center gap-2 text-[11px] font-medium text-[#475569] leading-snug">
+              <Info className="w-3.5 h-3.5 text-[#0284C7] shrink-0" strokeWidth={2} />
+              <span>{cappedReasonText}</span>
+            </div>
+          )}
+
+          {/* Server-Grounded 3-Criterion Diagnostic Strip (owner only, zero invented guesses) */}
+          {criteriaChips.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {criteriaChips.map((chip) => (
+                <span
+                  key={chip.label}
+                  className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold leading-none border inline-flex items-center gap-1 ${
+                    chip.tone === 'good'
+                      ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                      : chip.tone === 'warn'
+                      ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                      : 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C]'
+                  }`}
+                >
+                  <span className="opacity-75 font-medium">{chip.label}:</span>
+                  <span>{chip.value}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Unclipped Challenge Banner inside Section 1 */}
           {auditResult.challengeOutcome && (
             <div
@@ -587,6 +627,11 @@ export function RoundVerdictView({
         <>
           {/* SECTION 2: Writing Review (Inline LCS Diff with +add pills!) */}
           <section className="rounded-3xl bg-white border border-[#E2E8F0] p-5 space-y-3.5">
+            {!isAsker && questionContext && (
+              <p className="text-[12px] italic font-normal text-[#64748B] leading-snug border-b border-[#F1F5F9] pb-2.5">
+                Q: &ldquo;{questionContext}&rdquo;
+              </p>
+            )}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
                 Writing Review

@@ -46,6 +46,60 @@ export const NOTE_CRITERION_ENUM = [
 export type NoteCriterion = (typeof NOTE_CRITERION_ENUM)[number];
 
 export type QualityLevel = 1 | 2 | 3 | 4;
+export type LadderMode = 'relaxed' | 'standard' | 'pro';
+export type CappedReason =
+  | 'non_speech'
+  | 'low_speaking'
+  | 'low_task'
+  | 'error_density'
+  | 'ql_broken'
+  | 'ql_closed'
+  | 'challenge_miss'
+  | 'no_audio';
+
+export interface LadderScoringThresholds {
+  errorDensityCap: number;
+  wpmIdealMin: number;
+  wpmIdealMax: number;
+  wpmNearMin: number;
+  wpmNearMax: number;
+  closedMaxOverall: number;
+  textOnlyMaxOverall: number;
+}
+
+export function getLadderScoringThresholds(roomLadder?: LadderMode): LadderScoringThresholds {
+  if (roomLadder === 'relaxed') {
+    return {
+      errorDensityCap: 0.48,
+      wpmIdealMin: 90,
+      wpmIdealMax: 145,
+      wpmNearMin: 75,
+      wpmNearMax: 160,
+      closedMaxOverall: 78,
+      textOnlyMaxOverall: 50,
+    };
+  }
+  if (roomLadder === 'pro') {
+    return {
+      errorDensityCap: 0.32,
+      wpmIdealMin: 110,
+      wpmIdealMax: 165,
+      wpmNearMin: 100,
+      wpmNearMax: 175,
+      closedMaxOverall: 72,
+      textOnlyMaxOverall: 42,
+    };
+  }
+  return {
+    errorDensityCap: 0.4,
+    wpmIdealMin: 110,
+    wpmIdealMax: 155,
+    wpmNearMin: 95,
+    wpmNearMax: 170,
+    closedMaxOverall: 75,
+    textOnlyMaxOverall: 45,
+  };
+}
 
 export interface GeminiChallengeMeta {
   id: string;
@@ -81,6 +135,8 @@ export interface GeminiAuditPayload {
   nt: string; // concise <=14 word note, zero emojis
   nc: NoteCriterion; // criterion label for nt
   er: HlrSkillKey[]; // 0..2 canonical HLR skill keys
+  fl?: number; // deterministically computed fluency 0..100 (0 extra Gemini tokens)
+  cr?: CappedReason | null; // explicit deterministic cap reason surfaced in Results UI
   ch?: GeminiChallengeResult; // Revision 33 challenge verdict
 }
 
@@ -127,12 +183,18 @@ export function countGibberishTokensLite(raw: string): number {
   return count;
 }
 
-export function computeFluencyScore(wpm: number, hasAudio: boolean, longPauses = 0): number {
+export function computeFluencyScore(
+  wpm: number,
+  hasAudio: boolean,
+  longPauses = 0,
+  roomLadder?: LadderMode
+): number {
   if (!hasAudio || !Number.isFinite(wpm) || wpm <= 0) return 0;
+  const th = getLadderScoringThresholds(roomLadder);
   let score = 30;
-  if (wpm >= 110 && wpm <= 155) score = 100;
-  else if ((wpm >= 95 && wpm < 110) || (wpm > 155 && wpm <= 170)) score = 85;
-  else if ((wpm >= 80 && wpm < 95) || (wpm > 170 && wpm <= 185)) score = 70;
+  if (wpm >= th.wpmIdealMin && wpm <= th.wpmIdealMax) score = 100;
+  else if ((wpm >= th.wpmNearMin && wpm < th.wpmIdealMin) || (wpm > th.wpmIdealMax && wpm <= th.wpmNearMax)) score = 85;
+  else if ((wpm >= 80 && wpm < th.wpmNearMin) || (wpm > th.wpmNearMax && wpm <= 185)) score = 70;
   else if ((wpm >= 60 && wpm < 80) || (wpm > 185 && wpm <= 210)) score = 50;
   const pauses = Math.max(0, Math.round(longPauses || 0));
   if (pauses >= 3) return Math.min(score, 65);
@@ -356,6 +418,7 @@ function buildSpecificWritingFallbackNote(fx: string[]): string {
 
 export function computeDeterministicAuditScore(params: {
   role: 'asker' | 'answerer';
+  roomLadder?: LadderMode;
   wr: number;
   sp: number;
   tp: number;
@@ -380,8 +443,9 @@ export function computeDeterministicAuditScore(params: {
   fluency: number;
   errorDensity: number;
   bonusPts: number;
-  cappedReason: 'non_speech' | 'low_speaking' | 'low_task' | 'error_density' | 'ql_broken' | 'ql_closed' | 'challenge_miss' | 'no_audio' | null;
+  cappedReason: CappedReason | null;
 } {
+  const th = getLadderScoringThresholds(params.roomLadder);
   const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(Number.isFinite(v) ? v : 0)));
   let wr = clamp(params.wr);
   let tp = clamp(params.tp);
@@ -405,23 +469,14 @@ export function computeDeterministicAuditScore(params: {
     ql = Math.min(ql, 2) as QualityLevel;
   }
 
-  let cappedReason:
-    | 'non_speech'
-    | 'low_speaking'
-    | 'low_task'
-    | 'error_density'
-    | 'ql_broken'
-    | 'ql_closed'
-    | 'challenge_miss'
-    | 'no_audio'
-    | null = null;
+  let cappedReason: CappedReason | null = null;
 
-  // Strict Academic Error-Density & L1 Quality Cap: >=40% errors, wr<=45, or L1 forces wr<=45, ql=1, sc<=55
-  const hitDensityOrBroken = errorDensity >= 0.4 || wr <= 45 || ql === 1;
+  // Ladder-calibrated Academic Error-Density & L1 Quality Cap (standard=0.40, relaxed=0.48, pro=0.32)
+  const hitDensityOrBroken = errorDensity >= th.errorDensityCap || wr <= 45 || ql === 1;
   if (hitDensityOrBroken) {
     wr = Math.min(wr, 45);
     ql = 1;
-    cappedReason = errorDensity >= 0.4 ? 'error_density' : 'ql_broken';
+    cappedReason = errorDensity >= th.errorDensityCap ? 'error_density' : 'ql_broken';
   }
 
   // Revision 33 Challenge enforcement: missed caps Task/Relevance <= 50; cleared adds +10 bonus (capped <= 100)
@@ -438,7 +493,7 @@ export function computeDeterministicAuditScore(params: {
 
   if (!params.hasAudio) {
     const textOnly = Math.round(0.65 * wr + 0.35 * taskScore) + bonusPts;
-    let overall = Math.min(45, taskScore < 30 ? Math.min(textOnly, 35) : textOnly);
+    let overall = Math.min(th.textOnlyMaxOverall, taskScore < 30 ? Math.min(textOnly, 35) : textOnly);
     if (hitDensityOrBroken) overall = Math.min(overall, 55);
     return {
       overall,
@@ -456,13 +511,13 @@ export function computeDeterministicAuditScore(params: {
 
   const nonSpeech = isNonSpeechTranscript(params.transcript);
   const sp = nonSpeech ? 0 : clamp(params.sp);
-  const fluency = nonSpeech ? 0 : computeFluencyScore(params.wpm, true, params.longPauses ?? 0);
+  const fluency = nonSpeech ? 0 : computeFluencyScore(params.wpm, true, params.longPauses ?? 0, params.roomLadder);
   let overall = clamp(0.35 * wr + 0.35 * sp + 0.2 * taskScore + 0.1 * fluency + bonusPts);
 
   if (hitDensityOrBroken) {
     overall = Math.min(overall, 55);
   } else if (params.role === 'asker' && ql === 2) {
-    overall = Math.min(overall, 75);
+    overall = Math.min(overall, th.closedMaxOverall);
     cappedReason = cappedReason || 'ql_closed';
   }
 
@@ -766,6 +821,7 @@ export function normalizeAuditPayload(
   hasAudio: boolean,
   opts?: {
     role?: 'asker' | 'answerer';
+    roomLadder?: LadderMode;
     wpm?: number;
     longPauses?: number;
     writtenText?: string;
@@ -882,6 +938,7 @@ export function normalizeAuditPayload(
 
   const det = computeDeterministicAuditScore({
     role: roleVal,
+    roomLadder: opts?.roomLadder,
     wr: wrRaw,
     sp: rawSp,
     tp: tpRaw,
@@ -907,7 +964,7 @@ export function normalizeAuditPayload(
     det.wr < 40 ||
     taskAfterDet < 40 ||
     gibCount >= 2 ||
-    (det.ql === 1 && (er.includes('incomplete_sentence') || det.errorDensity >= 0.4));
+    (det.ql === 1 && (er.includes('incomplete_sentence') || det.errorDensity >= getLadderScoringThresholds(opts?.roomLadder).errorDensityCap));
   if (chResult && chResult.cleared && ineligibleForChallengeBonus) {
     challengeCleared = false;
     chResult = {
@@ -919,6 +976,7 @@ export function normalizeAuditPayload(
     };
     finalDet = computeDeterministicAuditScore({
       role: roleVal,
+      roomLadder: opts?.roomLadder,
       wr: wrRaw,
       sp: rawSp,
       tp: tpRaw,
@@ -988,6 +1046,8 @@ export function normalizeAuditPayload(
     nt,
     nc,
     er,
+    fl: finalDet.fluency,
+    cr: finalDet.cappedReason,
     ch: chResult,
   };
 }
@@ -1363,6 +1423,7 @@ export async function runGeminiTurnAudit(params: {
         usedAudioModel: false,
         result: normalizeAuditPayload(patchedRaw, true, {
           role: params.role,
+          roomLadder: params.roomLadder,
           wpm: params.wpm,
           longPauses: params.longPauses,
           writtenText: params.writtenText,
@@ -1384,6 +1445,7 @@ export async function runGeminiTurnAudit(params: {
     usedAudioModel: hasAudio,
     result: normalizeAuditPayload(res.data, hasAudio, {
       role: params.role,
+      roomLadder: params.roomLadder,
       wpm: params.wpm,
       longPauses: params.longPauses,
       writtenText: params.writtenText,

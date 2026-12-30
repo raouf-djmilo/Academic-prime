@@ -179,9 +179,32 @@ export function AnswererStageView({
   const [showStarterHint, setShowStarterHint] = useState(false);
   const [playingMode, setPlayingMode] = useState<'normal' | 'slow' | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const preloadedAudioRef = useRef<HTMLAudioElement | null>(null);
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const resolvedLadder: LadderMode = ladderMode || topic.ladder || 'standard';
+
+  // Pre-bind HTMLAudioElement silently when questionAudioUrl arrives (instant play on iOS WKWebView tap)
+  useEffect(() => {
+    if (!questionAudioUrl || typeof Audio === 'undefined') {
+      preloadedAudioRef.current = null;
+      return;
+    }
+    const el = new Audio(questionAudioUrl);
+    el.preload = 'auto';
+    el.preservesPitch = true;
+    (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+    preloadedAudioRef.current = el;
+    return () => {
+      try {
+        el.pause();
+        el.src = '';
+      } catch {
+        // ignore audio release error
+      }
+      if (preloadedAudioRef.current === el) preloadedAudioRef.current = null;
+    };
+  }, [questionAudioUrl]);
 
   const stopQuestionAudio = useCallback(() => {
     if (audioElRef.current) {
@@ -312,7 +335,10 @@ export function AnswererStageView({
 
       if (questionAudioUrl && typeof Audio !== 'undefined') {
         try {
-          const el = new Audio(questionAudioUrl);
+          const el = preloadedAudioRef.current || new Audio(questionAudioUrl);
+          el.currentTime = 0;
+          el.preservesPitch = true;
+          (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
           el.playbackRate = mode === 'slow' ? 0.8 : 1.0;
           el.onended = () => setPlayingMode(null);
           el.onerror = () => setPlayingMode(null);
@@ -688,6 +714,12 @@ export function AnswererStageView({
               )}
               <span>{playingMode === 'slow' ? 'Stop' : '0.8x Slow'}</span>
             </button>
+
+            {questionAudioUrl && (
+              <span className="ml-auto px-2 py-0.5 rounded-full bg-white/90 border border-[#BBF7D0] text-[10px] font-bold text-[#047857] shrink-0">
+                Clear Voice
+              </span>
+            )}
           </div>
         </section>
       )}
@@ -882,6 +914,7 @@ export function AnswererStageView({
             role="answerer"
             auditResult={auditResult}
             writtenText={answerText}
+            questionContext={questionToAnswer}
             ladderMode={resolvedLadder}
             onContinue={onCompleteTurn}
             continueLabel={completeLabel}

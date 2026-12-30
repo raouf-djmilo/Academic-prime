@@ -56,6 +56,7 @@ export function buildOpponentSummaryVerdict<T extends AskerAuditResult | AnswerA
     extraSpokenWords: [],
     feedbackItems: [],
     tip: '',
+    cappedReason: null,
     turnSkills: { failedSkills: [], passedSkills: [] },
     challengeOutcome: safeChallenge,
     ...('qaNote' in verdict ? { qaNote: '' } : {}),

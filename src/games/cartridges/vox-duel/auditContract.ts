@@ -21,6 +21,7 @@ import type {
   AcousticMetricsInput,
   AnswerAuditResult,
   AskerAuditResult,
+  CappedReason,
   ChallengeOutcome,
   CollocationIssue,
   FeedbackItem,
@@ -124,6 +125,8 @@ export interface GeminiCompactAudit {
   nt: string;
   nc?: NoteCriterion;
   er: string[];
+  fl?: number;
+  cr?: CappedReason | null;
   ch?: {
     id: string;
     cleared: boolean;
@@ -664,6 +667,9 @@ export function adaptGeminiAuditToTurnResponse(
     hasAudio && !nonSpeech,
     req.acoustics?.longPauseCount ?? 0
   );
+  if (hasAudio && !nonSpeech && typeof gemini.fl === 'number' && Number.isFinite(gemini.fl)) {
+    acoustic.fluencyScore = clamp(gemini.fl);
+  }
   const lcsResult = hasAudio
     ? buildOrderedLcsAlignments(req.writtenText, transcriptUsed, fixPairs)
     : { alignments: [], extraSpokenWords: [] };
@@ -763,6 +769,7 @@ export function adaptGeminiAuditToTurnResponse(
     engine: 'gemini-3.5-flash-lite',
     coherenceProbability: cohProb,
     qualityLevel,
+    cappedReason: gemini.cr ?? (hasAudio ? null : 'no_audio'),
     pronunciationWords,
     challengeOutcome,
     turnSkills,
@@ -1135,4 +1142,55 @@ export async function verifyShadowSpeechAsync(params: {
     passed,
     tr: String(res.json.tr || '').trim(),
   };
+}
+
+/**
+ * Fetches clear spoken question audio (MP3 ObjectURL) from POST /tts-question.
+ * Strictly passes raw questionText ONLY — never rewrites or fixes.
+ * Caller MUST call URL.revokeObjectURL(url) when finished.
+ */
+export async function fetchQuestionTtsBlobUrl(
+  rawQuestionText: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const cleaned = String(rawQuestionText || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  if (!cleaned || !/[a-z0-9]/i.test(cleaned)) return null;
+
+  const baseUrl = resolveVoxAuditBaseUrl();
+  if (!baseUrl) return null;
+  const initData = getTelegramWebApp()?.initData || '';
+
+  const localCtrl = new AbortController();
+  const timeout = window.setTimeout(() => localCtrl.abort(), 5000);
+  const onOuterAbort = () => localCtrl.abort();
+  signal?.addEventListener('abort', onOuterAbort, { once: true });
+
+  try {
+    const resp = await fetch(`${baseUrl}/tts-question`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(initData ? { 'X-Telegram-Init-Data': initData } : {}),
+      },
+      body: JSON.stringify({ text: cleaned }),
+      signal: localCtrl.signal,
+    });
+    if (!resp.ok) return null;
+    const cType = String(resp.headers.get('content-type') || '').toLowerCase();
+    if (!cType.includes('audio')) return null;
+    const blob = await resp.blob();
+    if (blob.size <= 256 || signal?.aborted) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeout);
+    signal?.removeEventListener('abort', onOuterAbort);
+  }
 }

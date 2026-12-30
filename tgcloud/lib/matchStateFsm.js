@@ -102,6 +102,22 @@ function buildRoundHistoryEntry(state, nowMs) {
     Number(aAudit?.challengeOutcome?.coinMultiplier || 1.0),
     Number(ansAudit?.challengeOutcome?.coinMultiplier || 1.0)
   );
+  const askerFluency = Number.isFinite(Number(aAudit?.acoustic?.fluencyScore))
+    ? Math.max(0, Math.min(100, Math.round(Number(aAudit.acoustic.fluencyScore))))
+    : undefined;
+  const answererFluency = Number.isFinite(Number(ansAudit?.acoustic?.fluencyScore))
+    ? Math.max(0, Math.min(100, Math.round(Number(ansAudit.acoustic.fluencyScore))))
+    : undefined;
+  const askerTask = aAudit?.topic?.score !== undefined
+    ? Math.max(0, Math.min(100, Math.round(Number(aAudit.topic.score))))
+    : state.askerTurn?.topicScore !== undefined
+    ? Math.max(0, Math.min(100, Math.round(Number(state.askerTurn.topicScore))))
+    : undefined;
+  const answererTask = ansAudit?.qaMatchScore !== undefined
+    ? Math.max(0, Math.min(100, Math.round(Number(ansAudit.qaMatchScore))))
+    : state.answererTurn?.qaMatchScore !== undefined
+    ? Math.max(0, Math.min(100, Math.round(Number(state.answererTurn.qaMatchScore))))
+    : undefined;
   return {
     round: rNum,
     roundIndex: state.roundIndex,
@@ -117,11 +133,20 @@ function buildRoundHistoryEntry(state, nowMs) {
     answererScore,
     askerAccuracy: askerAcc,
     answererAccuracy: answererAcc,
+    askerWriteScore: state.askerTurn ? Math.max(0, Math.min(100, Math.round(Number(state.askerTurn.writeScore || 0)))) : undefined,
+    askerSpeakScore: state.askerTurn ? Math.max(0, Math.min(100, Math.round(Number(state.askerTurn.speakScore || 0)))) : undefined,
+    askerTaskScore: askerTask,
+    askerFluencyScore: askerFluency,
+    answererWriteScore: state.answererTurn ? Math.max(0, Math.min(100, Math.round(Number(state.answererTurn.writeScore || 0)))) : undefined,
+    answererSpeakScore: state.answererTurn ? Math.max(0, Math.min(100, Math.round(Number(state.answererTurn.speakScore || 0)))) : undefined,
+    answererTaskScore: answererTask,
+    answererFluencyScore: answererFluency,
     askerWpm: Number(state.askerTurn?.wpm || 0),
     answererWpm: Number(state.answererTurn?.wpm || 0),
     askerSkills: aAudit?.turnSkills || undefined,
     answererSkills: ansAudit?.turnSkills || undefined,
-    questionText: String(state.lockedQuestion || state.askerTurn?.writtenText || '').slice(0, 260),
+    // Strictly raw question & raw answer snippet (zero rewrites/fixes leaked in shared Q&A Recap)
+    questionText: String(state.askerTurn?.writtenText || state.lockedQuestion || '').slice(0, 260),
     answerText: String(state.answererTurn?.writtenText || '').slice(0, 280),
     completedAt: nowMs,
   };
@@ -608,6 +633,7 @@ export function redactTurnForOpponent(turn) {
         extraSpokenWords: [],
         feedbackItems: [],
         tip: '',
+        cappedReason: null,
         turnSkills: { failedSkills: [], passedSkills: [] },
         challengeOutcome: audit.challengeOutcome
           ? {

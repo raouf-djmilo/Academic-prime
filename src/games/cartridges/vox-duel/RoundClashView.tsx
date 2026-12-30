@@ -4,12 +4,13 @@
 // - Fixes "You asks next" -> "You ask next", removes duplicate 5s timer clutter
 // - Clean Lucide icons + tactile 2.5D lip CTA buttons (zero AI/dev branding)
 // - ZERO backdrop-blur, ZERO rAF, ZERO emojis, safe-area bottom padding.
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { m, useReducedMotion } from 'framer-motion';
-import { ArrowRight, Award, Check, Crown, Mic, PenLine, Scale } from 'lucide-react';
+import { ArrowRight, Award, Check, ChevronDown, ChevronUp, Crown, Mic, PenLine, Scale } from 'lucide-react';
 import { resolveEffectiveBundleAssets } from '../../core/cardThemes';
 import { PlayerAvatar } from '../../ui/PlayerAvatar';
 import { resolveRoundClashWinner } from './lockstepFsm';
+import { computeRoundWinningEdge } from './roundInsights';
 import type { GameParticipant, VoxLadderMode } from '../../core/types';
 import type { VoxRoundScore } from './types';
 
@@ -62,8 +63,13 @@ export function RoundClashView({
   onContinue,
 }: RoundClashViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const [recapOpen, setRecapOpen] = useState(false);
 
   const outcome = useMemo(() => resolveRoundClashWinner(roundScore), [roundScore]);
+  const winningEdge = useMemo(
+    () => computeRoundWinningEdge(roundScore, currentUserId),
+    [roundScore, currentUserId]
+  );
   const askerWon = !outcome.isTie && outcome.winnerUserId === roundScore.askerUserId;
   const answererWon = !outcome.isTie && outcome.winnerUserId === roundScore.answererUserId;
 
@@ -97,7 +103,17 @@ export function RoundClashView({
     ? `You Take Round ${round}`
     : `${winnerDisplayName} Takes Round ${round}`;
 
+  const iAmAsker = String(roundScore.askerUserId) === String(currentUserId);
+  const mySeatP = iAmAsker ? asker : answerer;
+  const oppSeatP = iAmAsker ? answerer : asker;
+  const mySeatDeco = iAmAsker ? askerDeco : answererDeco;
+  const oppSeatDeco = iAmAsker ? answererDeco : askerDeco;
+  const mySeatScore = iAmAsker ? roundScore.askerScore : roundScore.answererScore;
+  const oppSeatScore = iAmAsker ? roundScore.answererScore : roundScore.askerScore;
+  const mySeatWon = iAmAsker ? askerWon : answererWon;
+  const oppSeatWon = iAmAsker ? answererWon : askerWon;
   const oppShort = (oppName || 'Opponent').trim().split(/\s+/)[0] || 'Opp';
+  const hasRawRecap = Boolean(roundScore.questionText?.trim() || roundScore.answerText?.trim());
   const nextAskerLine = nextRoundPreview
     ? nextRoundPreview.nextAskerName === 'You'
       ? 'You ask next'
@@ -108,11 +124,10 @@ export function RoundClashView({
     Boolean(roundScore.askerAccuracy || roundScore.answererAccuracy || roundScore.askerWpm || roundScore.answererWpm);
   const hasChallengeMeta = Boolean(roundScore.challengeId);
   const chClearedCount = Math.min(2, Math.max(0, Number(roundScore.challengeClearedCount || 0)));
-
-  const askerDisplay =
-    roundScore.askerUserId === currentUserId ? 'You' : asker?.displayName || 'Friend';
-  const answererDisplay =
-    roundScore.answererUserId === currentUserId ? 'You' : answerer?.displayName || 'Friend';
+  const myAcc = iAmAsker ? roundScore.askerAccuracy ?? 0 : roundScore.answererAccuracy ?? 0;
+  const oppAcc = iAmAsker ? roundScore.answererAccuracy ?? 0 : roundScore.askerAccuracy ?? 0;
+  const myWpm = iAmAsker ? roundScore.askerWpm || 0 : roundScore.answererWpm || 0;
+  const oppWpm = iAmAsker ? roundScore.answererWpm || 0 : roundScore.askerWpm || 0;
 
   return (
     <section className="flex flex-col gap-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+14px)]">
@@ -165,85 +180,139 @@ export function RoundClashView({
             </div>
           </div>
 
-          {/* Dual Avatar Score Stage — generous w-16 h-16 safe zones so skins NEVER clip or collide */}
-          <div className="rounded-2xl bg-[#F8FAFC] px-3 py-3.5 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-            {/* Asker Slot */}
-            <div className="flex flex-col items-center min-w-0">
-              <div
-                className={`flex items-center justify-center overflow-visible ${
-                  anySkinned ? 'w-16 h-16' : 'w-14 h-14'
-                }`}
-              >
-                <PlayerAvatar
-                  userId={asker?.userId || roundScore.askerUserId}
-                  displayName={asker?.displayName || 'Asker'}
-                  avatarUrl={asker?.avatarUrl || asker?.photoUrl}
-                  decorationUrl={askerDeco}
-                  isOnline={true}
-                  presenceStatus="in_room"
-                  size="md"
-                  showPresenceDot={false}
-                />
-              </div>
-              <p className="text-[12.5px] font-black text-[#0F172A] truncate max-w-full mt-1">
-                {askerDisplay}
-              </p>
-              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BAE6FD] text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#0369A1]">
-                <PenLine className="w-2.5 h-2.5" strokeWidth={2.2} />
-                <span>Asker</span>
-              </span>
-              <p className="mt-1.5 text-[28px] font-black text-[#0284C7] num-tabular leading-none">
-                {roundScore.askerScore}
-              </p>
-              {askerWon && (
-                <span className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#B45309]">
-                  <Crown className="w-3 h-3 text-[#D97706]" strokeWidth={2.2} />
-                  <span>Winner</span>
+          {/* Dual Avatar Score Stage — fixed [YOU left | Opponent right], generous w-16 h-16 safe zones */}
+          <div className="rounded-2xl bg-[#F8FAFC] px-3 py-3.5 space-y-2.5">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+              {/* YOU Slot (always Left) */}
+              <div className="flex flex-col items-center min-w-0">
+                <div
+                  className={`flex items-center justify-center overflow-visible ${
+                    anySkinned ? 'w-16 h-16' : 'w-14 h-14'
+                  }`}
+                >
+                  <PlayerAvatar
+                    userId={mySeatP?.userId || currentUserId}
+                    displayName={mySeatP?.displayName || 'You'}
+                    avatarUrl={mySeatP?.avatarUrl || mySeatP?.photoUrl}
+                    decorationUrl={mySeatDeco}
+                    isOnline={true}
+                    presenceStatus="in_room"
+                    size="md"
+                    showPresenceDot={false}
+                  />
+                </div>
+                <div className="mt-1 flex items-center justify-center gap-1 max-w-full">
+                  <p className="text-[12.5px] font-black text-[#0F172A] truncate">You</p>
+                  <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[8.5px] font-black uppercase text-[#0284C7] leading-none shrink-0">
+                    YOU
+                  </span>
+                </div>
+                <span
+                  className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] font-bold uppercase tracking-[0.04em] ${
+                    iAmAsker
+                      ? 'bg-[#EFF6FF] border-[#BAE6FD] text-[#0369A1]'
+                      : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                  }`}
+                >
+                  {iAmAsker ? <PenLine className="w-2.5 h-2.5" strokeWidth={2.2} /> : <Mic className="w-2.5 h-2.5" strokeWidth={2.2} />}
+                  <span>{iAmAsker ? 'Asker' : 'Answerer'}</span>
                 </span>
-              )}
+                <p className="mt-1.5 text-[28px] font-black text-[#0284C7] num-tabular leading-none">
+                  {mySeatScore}
+                </p>
+                {mySeatWon && (
+                  <span className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#B45309]">
+                    <Crown className="w-3 h-3 text-[#D97706]" strokeWidth={2.2} />
+                    <span>Winner</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="w-7 h-7 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[9.5px] font-black text-[#64748B] shrink-0">
+                VS
+              </div>
+
+              {/* Opponent Slot (always Right) */}
+              <div className="flex flex-col items-center min-w-0">
+                <div
+                  className={`flex items-center justify-center overflow-visible ${
+                    anySkinned ? 'w-16 h-16' : 'w-14 h-14'
+                  }`}
+                >
+                  <PlayerAvatar
+                    userId={oppSeatP?.userId || (iAmAsker ? roundScore.answererUserId : roundScore.askerUserId)}
+                    displayName={oppSeatP?.displayName || oppName}
+                    avatarUrl={oppSeatP?.avatarUrl || oppSeatP?.photoUrl}
+                    decorationUrl={oppSeatDeco}
+                    isOnline={true}
+                    presenceStatus="in_room"
+                    size="md"
+                    showPresenceDot={false}
+                  />
+                </div>
+                <p className="text-[12.5px] font-black text-[#0F172A] truncate max-w-full mt-1">
+                  {oppSeatP?.displayName || oppShort}
+                </p>
+                <span
+                  className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9.5px] font-bold uppercase tracking-[0.04em] ${
+                    !iAmAsker
+                      ? 'bg-[#EFF6FF] border-[#BAE6FD] text-[#0369A1]'
+                      : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                  }`}
+                >
+                  {!iAmAsker ? <PenLine className="w-2.5 h-2.5" strokeWidth={2.2} /> : <Mic className="w-2.5 h-2.5" strokeWidth={2.2} />}
+                  <span>{!iAmAsker ? 'Asker' : 'Answerer'}</span>
+                </span>
+                <p className="mt-1.5 text-[28px] font-black text-[#059669] num-tabular leading-none">
+                  {oppSeatScore}
+                </p>
+                {oppSeatWon && (
+                  <span className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#B45309]">
+                    <Crown className="w-3 h-3 text-[#D97706]" strokeWidth={2.2} />
+                    <span>Winner</span>
+                  </span>
+                )}
+              </div>
             </div>
 
-            <div className="w-7 h-7 rounded-full bg-white border border-[#E2E8F0] flex items-center justify-center text-[9.5px] font-black text-[#64748B] shrink-0">
-              VS
-            </div>
-
-            {/* Answerer Slot */}
-            <div className="flex flex-col items-center min-w-0">
-              <div
-                className={`flex items-center justify-center overflow-visible ${
-                  anySkinned ? 'w-16 h-16' : 'w-14 h-14'
-                }`}
-              >
-                <PlayerAvatar
-                  userId={answerer?.userId || roundScore.answererUserId}
-                  displayName={answerer?.displayName || 'Answerer'}
-                  avatarUrl={answerer?.avatarUrl || answerer?.photoUrl}
-                  decorationUrl={answererDeco}
-                  isOnline={true}
-                  presenceStatus="in_room"
-                  size="md"
-                  showPresenceDot={false}
-                />
-              </div>
-              <p className="text-[12.5px] font-black text-[#0F172A] truncate max-w-full mt-1">
-                {answererDisplay}
-              </p>
-              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#047857]">
-                <Mic className="w-2.5 h-2.5" strokeWidth={2.2} />
-                <span>Answerer</span>
-              </span>
-              <p className="mt-1.5 text-[28px] font-black text-[#059669] num-tabular leading-none">
-                {roundScore.answererScore}
-              </p>
-              {answererWon && (
-                <span className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#B45309]">
-                  <Crown className="w-3 h-3 text-[#D97706]" strokeWidth={2.2} />
-                  <span>Winner</span>
-                </span>
-              )}
-            </div>
+            {/* Deterministic Winning Edge Pill */}
+            <p className="text-[11px] font-semibold text-[#334155] bg-white border border-[#E2E8F0] rounded-full px-3 py-1 inline-block">
+              {winningEdge.edgeSummary}
+            </p>
           </div>
         </div>
+
+        {/* 4-Axis Visual Comparison (hidden cleanly for legacy rounds without wr/sp/tp/fl!) */}
+        {winningEdge.hasAxisBreakdown && (
+          <div className="border-t border-[#E2E8F0] px-5 py-3 space-y-2 text-left num-tabular">
+            <div className="flex items-center justify-between text-[9.5px] font-bold uppercase tracking-[0.04em] text-[#64748B]">
+              <span className="text-[#0284C7]">You</span>
+              <span>Axis Comparison</span>
+              <span className="text-[#059669]">{oppShort}</span>
+            </div>
+            {winningEdge.axes.map((axis) => (
+              <div key={axis.label} className="grid grid-cols-[30px_1fr_auto_1fr_30px] items-center gap-2">
+                <span className="text-[11px] font-bold text-[#0284C7] text-left">{axis.myVal}</span>
+                <div className="h-1.5 rounded-full bg-[#EFF6FF] overflow-hidden flex justify-end">
+                  <div
+                    className="h-full rounded-full bg-[#0284C7]"
+                    style={{ width: `${Math.max(4, Math.min(100, axis.myVal))}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-semibold text-[#475569] w-14 text-center">
+                  {axis.label}
+                </span>
+                <div className="h-1.5 rounded-full bg-[#ECFDF5] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#059669]"
+                    style={{ width: `${Math.max(4, Math.min(100, axis.oppVal))}%` }}
+                  />
+                </div>
+                <span className="text-[11px] font-bold text-[#059669] text-right">{axis.oppVal}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Academic Breakdown Hairline Strip (Accuracy / Pace WPM / Challenge) */}
         {(hasAcademicStats || hasChallengeMeta) && (
@@ -253,9 +322,9 @@ export function RoundClashView({
                 Accuracy
               </p>
               <p className="text-[12px] font-bold text-[#0F172A] leading-tight">
-                <span className="text-[#0284C7]">{roundScore.askerAccuracy ?? 0}%</span>
+                <span className="text-[#0284C7]">{myAcc}%</span>
                 <span className="text-[#CBD5E1] mx-1">·</span>
-                <span className="text-[#059669]">{roundScore.answererAccuracy ?? 0}%</span>
+                <span className="text-[#059669]">{oppAcc}%</span>
               </p>
             </div>
             <div className="py-2.5 px-2 flex flex-col items-center gap-0.5">
@@ -263,9 +332,9 @@ export function RoundClashView({
                 Pace (WPM)
               </p>
               <p className="text-[12px] font-bold text-[#0F172A] leading-tight">
-                <span className="text-[#0284C7]">{roundScore.askerWpm || '--'}</span>
+                <span className="text-[#0284C7]">{myWpm || '--'}</span>
                 <span className="text-[#CBD5E1] mx-1">·</span>
-                <span className="text-[#059669]">{roundScore.answererWpm || '--'}</span>
+                <span className="text-[#059669]">{oppWpm || '--'}</span>
               </p>
             </div>
             <div className="py-2.5 px-2 flex flex-col items-center gap-0.5">
@@ -280,6 +349,40 @@ export function RoundClashView({
                 {hasChallengeMeta ? `${chClearedCount} / 2 Cleared` : '--'}
               </p>
             </div>
+          </div>
+        )}
+
+        {/* Strict Privacy Q&A Recap (collapsible, raw text ONLY — zero fixes, zero opponent transcripts!) */}
+        {hasRawRecap && (
+          <div className="border-t border-[#E2E8F0] text-left">
+            <button
+              type="button"
+              onClick={() => setRecapOpen((prev) => !prev)}
+              className="w-full px-5 py-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-[#475569] hover:bg-[#F8FAFC] transition-colors"
+            >
+              <span>Q&amp;A Recap</span>
+              {recapOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 text-[#94A3B8]" strokeWidth={2} />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8]" strokeWidth={2} />
+              )}
+            </button>
+            {recapOpen && (
+              <div className="px-5 pb-3.5 space-y-2 text-[12px] leading-snug">
+                {roundScore.questionText?.trim() && (
+                  <p className="text-[#0F172A]">
+                    <span className="font-bold text-[#0284C7] mr-1">Q:</span>
+                    <span>&ldquo;{roundScore.questionText.trim()}&rdquo;</span>
+                  </p>
+                )}
+                {roundScore.answerText?.trim() && (
+                  <p className="text-[#334155]">
+                    <span className="font-bold text-[#059669] mr-1">A:</span>
+                    <span>&ldquo;{roundScore.answerText.trim()}&rdquo;</span>
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
 

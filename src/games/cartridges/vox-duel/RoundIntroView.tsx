@@ -121,7 +121,7 @@ const DrumSlotItem = React.memo(function DrumSlotItem({ title, index, progress }
   return (
     <m.div
       style={{ y, scaleY, opacity, height: REEL_ITEM_HEIGHT, top: REEL_PAD_Y }}
-      className="absolute left-0 right-0 flex items-center justify-center text-[18px] font-black text-[#0F172A] tracking-[-0.02em] truncate px-6 pointer-events-none select-none"
+      className="absolute left-0 right-0 flex items-center justify-center text-[20px] font-black text-[#0F172A] tracking-[-0.025em] truncate px-5 pointer-events-none select-none"
     >
       {title}
     </m.div>
@@ -708,7 +708,7 @@ export function RoundIntroView({
                   initial={skipAnimation ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0.94 }}
                   animate={{ opacity: 1, scale: 1 }}
                   transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex items-center justify-center text-[18px] font-black text-[#0F172A] tracking-[-0.02em] truncate px-6"
+                  className="flex items-center justify-center text-[20px] font-black text-[#0F172A] tracking-[-0.025em] truncate px-5"
                   style={{ height: REEL_ITEM_HEIGHT, marginTop: REEL_PAD_Y }}
                 >
                   {topic.title}

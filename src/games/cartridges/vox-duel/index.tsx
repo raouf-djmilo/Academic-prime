@@ -23,7 +23,7 @@ import { MatchFinishView } from './MatchFinishView';
 import { RoundClashView } from './RoundClashView';
 import { ROUND_INTRO_MS, RoundIntroView } from './RoundIntroView';
 import { WatcherStageView } from './WatcherStageView';
-import { auditTurnAsync, type TaskSpec } from './auditContract';
+import { auditTurnAsync, fetchQuestionTtsBlobUrl, type TaskSpec } from './auditContract';
 import { buildOpponentSummaryVerdict } from './verdictPrivacy';
 import { extractTurnSkillSignals } from './shadowClient';
 import { tokenizeWords } from './textUtils';
@@ -209,6 +209,8 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [settlement, setSettlement] = useState<MatchSettlementResult | null>(null);
   const [settling, setSettling] = useState(false);
   const [verdictCountdownSec, setVerdictCountdownSec] = useState<number | null>(null);
+  const [questionAudioUrl, setQuestionAudioUrl] = useState<string | null>(null);
+  const questionAudioUrlRef = useRef<string | null>(null);
 
   const getAskerForRound = useCallback(
     (rNum: number) => {
@@ -350,20 +352,57 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const getLocalLiveLevel = useCallback(() => recorderRef.current?.getLiveLevel() ?? 0, []);
   const getRemoteLiveLevel = useCallback(() => remoteLevelRef.current, []);
 
+  // Strict v2.4 privacy: expose ONLY the Asker's raw locked question (NEVER suggestedUpgrade / correctedText)
   const questionForAnswerer = useMemo(() => {
     if (!isSolo && serverMatchState?.lockedQuestion) return serverMatchState.lockedQuestion;
-    if (askerAudit?.writing.suggestedUpgrade) return askerAudit.writing.suggestedUpgrade;
-    if (askerAudit?.writing.correctedText) return askerAudit.writing.correctedText;
-    return questionText;
-  }, [isSolo, serverMatchState?.lockedQuestion, askerAudit, questionText]);
+    return askerOriginalText || questionText;
+  }, [isSolo, serverMatchState?.lockedQuestion, askerOriginalText, questionText]);
+
+  // Pre-fetch Clear Voice MP3 ObjectURL silently before Listen tap (zero await delay on iOS WKWebView)
+  useEffect(() => {
+    const shouldPreload =
+      (phase === 'ANSWERER_WRITE' || phase === 'ANSWERER_SPEAK' || phase === 'ASKER_VERDICT') &&
+      Boolean(questionForAnswerer && questionForAnswerer.trim().length >= 3);
+    if (!shouldPreload) {
+      if (questionAudioUrlRef.current) {
+        URL.revokeObjectURL(questionAudioUrlRef.current);
+        questionAudioUrlRef.current = null;
+      }
+      setQuestionAudioUrl(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    fetchQuestionTtsBlobUrl(questionForAnswerer, ctrl.signal).then((url) => {
+      if (ctrl.signal.aborted) {
+        if (url) URL.revokeObjectURL(url);
+        return;
+      }
+      if (questionAudioUrlRef.current && questionAudioUrlRef.current !== url) {
+        URL.revokeObjectURL(questionAudioUrlRef.current);
+      }
+      questionAudioUrlRef.current = url;
+      setQuestionAudioUrl(url);
+    });
+    return () => {
+      ctrl.abort();
+    };
+  }, [phase, questionForAnswerer]);
+
+  useEffect(() => {
+    return () => {
+      if (questionAudioUrlRef.current) {
+        URL.revokeObjectURL(questionAudioUrlRef.current);
+        questionAudioUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const recordRoundSnapshot = useCallback(
     (finalAnswerAudit: AnswerAuditResult | null, ansText: string) => {
       const aAudit = askerAuditRef.current;
-      const cleanQuestionText =
-        aAudit?.writing.suggestedUpgrade ||
-        aAudit?.writing.correctedText ||
-        questionTextRef.current;
+      // Strictly raw locked question (never leak private suggestedUpgrade / correctedText)
+      const rawQuestionText =
+        askerOriginalTextRef.current || serverMatchState?.lockedQuestion || questionTextRef.current;
       const snap: VoxRoundScore = {
         round,
         topicId: topic.id,
@@ -376,6 +415,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         answererAccuracy: finalAnswerAudit
           ? Math.round((finalAnswerAudit.writing.score + finalAnswerAudit.voiceMatchPct) / 2)
           : 0,
+        askerWriteScore: aAudit?.writing.score,
+        askerSpeakScore: aAudit?.acoustic.score,
+        askerTaskScore: aAudit?.topic.score,
+        askerFluencyScore: aAudit?.acoustic.fluencyScore,
+        answererWriteScore: finalAnswerAudit?.writing.score,
+        answererSpeakScore: finalAnswerAudit?.acoustic.score,
+        answererTaskScore: finalAnswerAudit?.qaMatchScore,
+        answererFluencyScore: finalAnswerAudit?.acoustic.fluencyScore,
         askerWpm: aAudit?.acoustic.wpm ?? 0,
         answererWpm: finalAnswerAudit?.acoustic.wpm ?? 0,
         askerSkills: aAudit?.turnSkills,
@@ -389,7 +436,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           aAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
           finalAnswerAudit?.challengeOutcome?.coinMultiplier ?? 1.0
         ),
-        questionText: cleanQuestionText,
+        questionText: rawQuestionText,
         answerText: ansText,
       };
       setRoundScores((prev) => {
@@ -397,7 +444,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         return [...filtered, snap].sort((a, b) => a.round - b.round);
       });
     },
-    [round, topic.id, topic.title, activeAskerId, activeAnswererId, activeChallenge]
+    [round, topic.id, topic.title, activeAskerId, activeAnswererId, activeChallenge, serverMatchState?.lockedQuestion]
   );
 
   const handleIncomingPacket = useCallback(
@@ -907,8 +954,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         setPhaseEndsAt(holdEndsAt);
         setPhase('ASKER_VERDICT');
         if (!isSolo) {
-          const origWritten = askerOriginalTextRef.current || questionTextRef.current;
-          const lockedQ = verdict.writing.suggestedUpgrade || verdict.writing.correctedText || origWritten;
+          // Strict v2.4 privacy: share ONLY raw locked question (NEVER suggestedUpgrade / correctedText)
+          const origWritten = (askerOriginalTextRef.current || questionTextRef.current).trim().replace(/\s+/g, ' ');
+          const lockedQ = origWritten;
           sendPacket({
             t: 'vox_verdict',
             round,
@@ -1377,10 +1425,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     }
     const aAudit = askerAuditRef.current;
     const ansAudit = answerAuditRef.current;
-    const cleanQ =
-      aAudit?.writing.suggestedUpgrade ||
-      aAudit?.writing.correctedText ||
-      questionTextRef.current;
+    const rawQ = (askerOriginalTextRef.current || serverMatchState?.lockedQuestion || questionTextRef.current)
+      .trim()
+      .replace(/\s+/g, ' ');
     if (activeChallenge?.id) pushRecentId('challenges', activeChallenge.id);
     pushRecentId('topics', topic.id);
     const snap: VoxRoundScore = {
@@ -1393,6 +1440,14 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       answererScore: ansAudit?.overallScore ?? 0,
       askerAccuracy: aAudit ? Math.round((aAudit.writing.score + aAudit.voiceMatchPct) / 2) : 0,
       answererAccuracy: ansAudit ? Math.round((ansAudit.writing.score + ansAudit.voiceMatchPct) / 2) : 0,
+      askerWriteScore: aAudit?.writing.score,
+      askerSpeakScore: aAudit?.acoustic.score,
+      askerTaskScore: aAudit?.topic.score,
+      askerFluencyScore: aAudit?.acoustic.fluencyScore,
+      answererWriteScore: ansAudit?.writing.score,
+      answererSpeakScore: ansAudit?.acoustic.score,
+      answererTaskScore: ansAudit?.qaMatchScore,
+      answererFluencyScore: ansAudit?.acoustic.fluencyScore,
       askerWpm: aAudit?.acoustic.wpm ?? 0,
       answererWpm: ansAudit?.acoustic.wpm ?? 0,
       askerSkills: aAudit?.turnSkills,
@@ -1406,7 +1461,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         aAudit?.challengeOutcome?.coinMultiplier ?? 1.0,
         ansAudit?.challengeOutcome?.coinMultiplier ?? 1.0
       ),
-      questionText: cleanQ,
+      questionText: rawQ,
       answerText: answerTextRef.current,
     };
     setRoundScores((prev) => {
@@ -1414,7 +1469,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
       return [...filtered, snap].sort((a, b) => a.round - b.round);
     });
     broadcastPhase('ROUND_CLASH', Date.now() + ROUND_CLASH_MS, {
-      q: cleanQ,
+      q: rawQ,
       a: answerTextRef.current,
       roundScore: snap,
     });
@@ -2125,6 +2180,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             topic={topic}
             challenge={activeChallenge}
             questionToAnswer={questionForAnswerer}
+            questionAudioUrl={questionAudioUrl}
             askerLabel={isSolo ? 'Your Question' : askerParticipant?.displayName || 'Friend'}
             askerUserId={askerParticipant?.userId || sdk.currentUser.telegramId}
             askerAvatarUrl={askerParticipant?.avatarUrl}

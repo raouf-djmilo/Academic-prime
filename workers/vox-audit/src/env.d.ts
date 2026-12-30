@@ -1,5 +1,9 @@
 export interface WorkersAiBinding {
-  run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
+  run: (
+    model: string,
+    input: Record<string, unknown>,
+    options?: { returnRawResponse?: boolean }
+  ) => Promise<unknown>;
 }
 
 export interface VoxAuditEnv {

@@ -23,6 +23,13 @@ import {
   sanitizeCustomIdea,
   type LadderMode as CustomPackLadder,
 } from './customPack';
+import {
+  TTS_CACHE_TTL_SEC,
+  TTS_MODEL,
+  buildTtsCacheKey,
+  sanitizeTtsQuestionText,
+  synthesizeQuestionSpeech,
+} from './tts';
 import echoClipsPrivateJson from './echoClipsPrivate.json';
 
 interface PrivateEchoClipRecord {
@@ -63,8 +70,38 @@ const CUSTOM_PACK_CACHE_TTL_SEC = 86_400; // 24h reusable 6-round debate arc cac
 const CUSTOM_PACK_UNSAFE_TTL_SEC = 3600; // 1h reject cache
 const CUSTOM_PACK_COOLDOWN_MS = 10_000;
 const CUSTOM_PACK_DAILY_CAP = 20;
+const TTS_MISS_MINUTE_CAP = 20;
+const TTS_MISS_DAILY_CAP = 120;
 
 const customPackMissRateMap = new Map<string, { lastMissAt: number; dayKey: string; count: number }>();
+const ttsMissRateMap = new Map<string, { dayKey: string; dayCount: number; windowStart: number; windowCount: number }>();
+
+function checkTtsMissRate(userKey: string, nowMs = Date.now()): { ok: boolean; prev?: { dayKey: string; dayCount: number; windowStart: number; windowCount: number } } {
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+  if (ttsMissRateMap.size > 4000) {
+    for (const [k, v] of ttsMissRateMap.entries()) {
+      if (v.dayKey !== dayKey) ttsMissRateMap.delete(k);
+    }
+  }
+  const prev = ttsMissRateMap.get(userKey);
+  if (prev && prev.dayKey === dayKey) {
+    const inWindow = nowMs - prev.windowStart < 60_000;
+    const nextWindowStart = inWindow ? prev.windowStart : nowMs;
+    const nextWindowCount = inWindow ? prev.windowCount + 1 : 1;
+    if (nextWindowCount > TTS_MISS_MINUTE_CAP || prev.dayCount >= TTS_MISS_DAILY_CAP) {
+      return { ok: false, prev };
+    }
+    ttsMissRateMap.set(userKey, {
+      dayKey,
+      dayCount: prev.dayCount + 1,
+      windowStart: nextWindowStart,
+      windowCount: nextWindowCount,
+    });
+    return { ok: true, prev };
+  }
+  ttsMissRateMap.set(userKey, { dayKey, dayCount: 1, windowStart: nowMs, windowCount: 1 });
+  return { ok: true };
+}
 
 function checkCustomPackMissRate(userKey: string, nowMs = Date.now()): { ok: boolean; reason?: string } {
   const dayKey = new Date(nowMs).toISOString().slice(0, 10);
@@ -137,6 +174,7 @@ export default {
           service: 'premium-academic-vox-audit',
           version: '42.0',
           whisperAi: Boolean(env.AI),
+          ttsReady: Boolean(env.AI),
           tieredEngine: true,
           freeQuotaGuard: true,
           thinkingMode: 'minimal',
@@ -146,6 +184,7 @@ export default {
           topicsBank: 300,
           domainsCount: 10,
           ladderAware: true,
+          ladderCaps: true,
           challengeCount: 20,
           model: env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
           configured: Boolean(env.GEMINI_API_KEY && env.TELEGRAM_BOT_TOKEN),
@@ -248,6 +287,108 @@ export default {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json', 'X-Audit-Cache': 'MISS' },
       });
+    }
+
+    // Studio Question Audio Endpoint (VoxDuel v2.7) — strict raw questionText ONLY, 24h Edge Cache
+    if (request.method === 'POST' && url.pathname === '/tts-question') {
+      const internalSecret = request.headers.get('X-Internal-Pack-Secret') || '';
+      const initData = request.headers.get('X-Telegram-Init-Data') || '';
+      const signingSecret = resolveAuditSigningSecret(env);
+      let callerKey = '';
+      if (internalSecret && signingSecret && (await constantTimeSecretEqual(internalSecret, signingSecret))) {
+        callerKey = 'srv:tgcloud';
+      } else if (initData && env.TELEGRAM_BOT_TOKEN) {
+        const auth = await verifyTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+        if (!auth.ok || !auth.userId) {
+          return jsonWithCors({ ok: false, error: 'Unauthorized', reason: auth.reason }, 401, corsHeaders);
+        }
+        callerKey = `uid:${auth.userId}`;
+      } else {
+        return jsonWithCors({ ok: false, error: 'Unauthorized' }, 401, corsHeaders);
+      }
+
+      if (!env.AI) {
+        return jsonWithCors(
+          { ok: false, code: 'TTS_UNAVAILABLE', error: 'Clear voice unavailable' },
+          503,
+          corsHeaders
+        );
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        return jsonWithCors({ ok: false, error: 'Invalid JSON body' }, 400, corsHeaders);
+      }
+
+      // Privacy invariant: strictly read raw `text` only — ignore any rewrite/fix/correction fields
+      const sanitized = sanitizeTtsQuestionText(body.text);
+      if (!sanitized.ok) {
+        return jsonWithCors(
+          {
+            ok: false,
+            error: sanitized.reason === 'too_long' ? 'Question exceeds 240 chars' : 'Missing question text',
+          },
+          400,
+          corsHeaders
+        );
+      }
+
+      const digest = await sha256Hex([buildTtsCacheKey(TTS_MODEL, sanitized.text)]);
+      const cache = caches.default;
+      const cacheReq = new Request(`${url.origin}/__vox_audit_cache_v42_7/tts-q/${digest}`, { method: 'GET' });
+      const cached = await cache.match(cacheReq);
+      if (cached) {
+        const audioData = await cached.arrayBuffer();
+        return new Response(audioData, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'audio/mpeg',
+            'Cache-Control': `public, max-age=${TTS_CACHE_TTL_SEC}`,
+            'X-Audio-Cache': 'HIT',
+            'X-Audit-Ms': String(Date.now() - startedAt),
+          },
+        });
+      }
+
+      const rate = checkTtsMissRate(callerKey);
+      if (!rate.ok) {
+        return jsonWithCors({ ok: false, code: 'ERR_RATE', error: 'Voice rate limit reached' }, 429, corsHeaders);
+      }
+
+      try {
+        const audioBytes = await synthesizeQuestionSpeech(env.AI, sanitized.text, TTS_MODEL);
+        if (!audioBytes) {
+          if (rate.prev) ttsMissRateMap.set(callerKey, rate.prev);
+          else ttsMissRateMap.delete(callerKey);
+          return jsonWithCors({ ok: false, code: 'TTS_FAILED', error: 'Clear voice unavailable' }, 503, corsHeaders);
+        }
+        const cacheCopy = new Response(audioBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'audio/mpeg',
+            'Cache-Control': `public, max-age=${TTS_CACHE_TTL_SEC}`,
+          },
+        });
+        ctx.waitUntil(cache.put(cacheReq, cacheCopy));
+        return new Response(audioBytes, {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'audio/mpeg',
+            'Cache-Control': `public, max-age=${TTS_CACHE_TTL_SEC}`,
+            'X-Audio-Cache': 'MISS',
+            'X-Audit-Ms': String(Date.now() - startedAt),
+          },
+        });
+      } catch (err) {
+        if (rate.prev) ttsMissRateMap.set(callerKey, rate.prev);
+        else ttsMissRateMap.delete(callerKey);
+        console.log(JSON.stringify({ event: 'tts_error', detail: err instanceof Error ? err.message : 'failed' }));
+        return jsonWithCors({ ok: false, code: 'TTS_FAILED', error: 'Clear voice unavailable' }, 503, corsHeaders);
+      }
     }
 
     // Custom Debate Idea Pack (VoxDuel v2.3): 1 Gemini call -> 6 progressive angles, 24h Edge Cache
@@ -851,7 +992,7 @@ export default {
       })
     );
     const cache = caches.default;
-    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v42_1/audit/${digest}`, { method: 'GET' });
+    const cacheKey = new Request(`${url.origin}/__vox_audit_cache_v42_7/audit/${digest}`, { method: 'GET' });
     const cached = await cache.match(cacheKey);
     if (cached) {
       const body = await cached.text();

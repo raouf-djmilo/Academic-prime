@@ -237,6 +237,10 @@ async function main() {
   assert.ok(hubSrc.includes('./icons/tickets/ticket_gold_') && hubSrc.includes('./icons/tickets/ticket_silver_'), 'RankHub Divisions must use official ticket image icons');
   assert.ok(hubSrc.includes('goldTickets: 35') && hubSrc.includes('goldTickets: 50') && hubSrc.includes('silverTickets: 100') && hubSrc.includes('coins: 100000'), 'RankHub Division rewards must match exact Platinum/Diamond targets');
   assert.ok(hubSrc.includes('View more') && hubSrc.includes('a.minSp - b.minSp'), 'RankHub Divisions must order Bronze -> Diamond with View more toggle');
+  const divSection = hubSrc.slice(hubSrc.indexOf('const renderDivisionsPanel'));
+  assert.ok(!divSection.includes('bg-[#FFFBEB]') && !divSection.includes('border-[#FDE68A]') && !divSection.includes('border-[#FDE047]'), 'Division reward icons & expanded view must have ZERO colored/neon borders or backgrounds');
+  assert.ok(!divSection.includes('bg-[#F0F9FF]') && !divSection.includes('border-[#BAE6FD]'), 'View more toggle must render as bare text without background/border');
+  assert.ok(divSection.includes('grayscale opacity-45') && divSection.includes('Locked ·'), 'Locked divisions must visually appear locked until unlocked by SP');
 
   const trophySrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/components/rank/RankTrophyIcon.tsx'), 'utf8'));
   assert.ok(trophySrc.includes('useId()'), 'RankTrophyIcon must scope SVG clipPath IDs via useId()');
@@ -259,7 +263,7 @@ async function main() {
   assert.ok(!hubSrc.includes('#${entry.rank}'), 'RankHub must NOT render # prefix or circle around rank number');
   assert.ok(!/backdrop-blur/.test(trophySrc) && !/backdrop-blur/.test(carouselSrc));
 
-  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV15=ok)');
+  console.log('verify_rank_v1: PASS (noMaster=ok, tiers=exact, tieBreak=stable, privacy=strict, cacheSync=ok, friends=ok, ttsV2=ok, rankV16=ok)');
 }
 
 main();

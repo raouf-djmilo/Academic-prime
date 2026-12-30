@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Gamepad2,
+  Lock,
   RefreshCw,
   Trophy,
   Users,
@@ -112,12 +113,6 @@ interface DivisionMeta {
   silverTickets: number;
   coins: number;
   coinsShort: string;
-  surfaceCurrent: string;
-  border: string;
-  borderCurrent: string;
-  lip: string;
-  lipCurrent: string;
-  accentText: string;
   tagline: string;
   detail: string;
 }
@@ -135,12 +130,6 @@ const DIVISION_META: Record<RankTier, DivisionMeta> = {
     silverTickets: 8,
     coins: 2000,
     coinsShort: '2K',
-    surfaceCurrent: '#FFFBF5',
-    border: '#F0D7BE',
-    borderCurrent: '#E6A96E',
-    lip: '#DFB995',
-    lipCurrent: '#C98245',
-    accentText: '#9A511D',
     tagline: 'Starting division.',
     detail: 'Begin your Arena climb by completing ranked VoxDuel or EchoArena matches to earn steady starter rewards.',
   },
@@ -153,12 +142,6 @@ const DIVISION_META: Record<RankTier, DivisionMeta> = {
     silverTickets: 18,
     coins: 6000,
     coinsShort: '6K',
-    surfaceCurrent: '#F8FAFC',
-    border: '#CBD5E1',
-    borderCurrent: '#94A3B8',
-    lip: '#CBD5E1',
-    lipCurrent: '#64748B',
-    accentText: '#475569',
     tagline: 'Steady live matches.',
     detail: 'Stay consistent across weekly matches to unlock a larger Silver Ticket pack and triple your coin payout.',
   },
@@ -171,12 +154,6 @@ const DIVISION_META: Record<RankTier, DivisionMeta> = {
     silverTickets: 35,
     coins: 18000,
     coinsShort: '18K',
-    surfaceCurrent: '#FFFDF2',
-    border: '#FDE68A',
-    borderCurrent: '#F59E0B',
-    lip: '#FCD34D',
-    lipCurrent: '#D97706',
-    accentText: '#A16207',
     tagline: 'Strong speaking & Q&A.',
     detail: 'Sharp answers and balanced speaking pace unlock a richer coin bank and a generous stack of Silver Tickets.',
   },
@@ -189,12 +166,6 @@ const DIVISION_META: Record<RankTier, DivisionMeta> = {
     silverTickets: 60,
     coins: 45000,
     coinsShort: '45K',
-    surfaceCurrent: '#F4FAFF',
-    border: '#BAE6FD',
-    borderCurrent: '#38BDF8',
-    lip: '#93C5FD',
-    lipCurrent: '#0284C7',
-    accentText: '#0369A1',
     tagline: 'Consistent Arena play.',
     detail: 'The major Gold Ticket tier begins here with 35 Gold Tickets alongside 60 Silver Tickets and 45,000 Coins.',
   },
@@ -207,14 +178,8 @@ const DIVISION_META: Record<RankTier, DivisionMeta> = {
     silverTickets: 100,
     coins: 100000,
     coinsShort: '100K',
-    surfaceCurrent: '#F5F9FF',
-    border: '#BFDBFE',
-    borderCurrent: '#3B82F6',
-    lip: '#93C5FD',
-    lipCurrent: '#2563EB',
-    accentText: '#1D4ED8',
     tagline: 'Top Founders standing.',
-    detail: 'The highest Arena division. Claim the grand bundle of 50 Gold Tickets, 100 Silver Tickets, and 100,000 Coins.',
+    detail: 'The highest Arena division. Unlock the grand bundle of 50 Gold Tickets, 100 Silver Tickets, and 100,000 Coins.',
   },
 };
 
@@ -624,208 +589,328 @@ export function RankHub({ currentUser, onOpenGames }: RankHubProps) {
     <div className="space-y-3">
       {renderSimpleTimeline()}
 
-      <div className="space-y-2.5">
-        {orderedDivisions.map((div) => {
+      <div className="flex flex-col">
+        {orderedDivisions.map((div, idx) => {
           const meta = DIVISION_META[div.id];
           const isCurrent = div.id === myTier;
           const isCleared = mySp >= div.minSp && div.minSp < myTierMinSp;
-          const isReached = isCurrent || isCleared;
+          const isLocked = !isCurrent && !isCleared;
           const isExpanded = expandedDiv === div.id;
+          const isFirst = idx === 0;
+          const isLast = idx === orderedDivisions.length - 1;
           const spRemaining = Math.max(0, div.minSp - mySp);
-          const pctToTier = isReached
+
+          // In-division live progress line (for current bar) or overall completion
+          const nextCeiling = div.maxSp !== null ? div.maxSp + 1 : null;
+          const spanPct = isCleared
+            ? 100
+            : isCurrent
+            ? nextCeiling !== null
+              ? Math.max(4, Math.min(99, Math.round(((mySp - div.minSp) / Math.max(1, nextCeiling - div.minSp)) * 100)))
+              : 100
+            : 0;
+          const pctToUnlock = !isLocked
             ? 100
             : div.minSp > 0
-            ? Math.max(4, Math.min(99, Math.round((mySp / div.minSp) * 100)))
+            ? Math.max(2, Math.min(99, Math.round((mySp / div.minSp) * 100)))
             : 100;
 
           return (
-            <div
-              key={div.id}
-              className="tactile-25d rounded-3xl overflow-hidden"
-              style={{
-                backgroundColor: isCurrent ? meta.surfaceCurrent : '#FFFFFF',
-                borderColor: isCurrent ? meta.borderCurrent : meta.border,
-                ['--lip-color' as string]: isCurrent ? meta.lipCurrent : meta.lip,
-              }}
-            >
-              {/* Main Bar Row */}
-              <div className="p-3 flex items-center gap-3">
-                {/* Bare Division Emblem — ZERO box/circle/background behind it */}
-                <img
-                  src={meta.emblemSrc}
-                  alt={`${div.id} Level ${meta.level}`}
-                  decoding="async"
-                  draggable={false}
-                  className="w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] object-contain shrink-0 pointer-events-none select-none"
+            <div key={div.id} className="flex items-stretch gap-2.5">
+              {/* Connected Architectural Vertical Progress Spine */}
+              <div className="w-4 flex flex-col items-center shrink-0" aria-hidden="true">
+                <div
+                  className="w-[3px] flex-1 min-h-[18px]"
+                  style={{
+                    backgroundColor: isFirst
+                      ? 'transparent'
+                      : isCleared || isCurrent
+                      ? '#58CC02'
+                      : '#E2E8F0',
+                  }}
                 />
+                <span
+                  className="rounded-full shrink-0 flex items-center justify-center"
+                  style={{
+                    width: isCurrent ? 14 : 10,
+                    height: isCurrent ? 14 : 10,
+                    backgroundColor: isCleared
+                      ? '#58CC02'
+                      : isCurrent
+                      ? '#FFFFFF'
+                      : '#E2E8F0',
+                    border: isCurrent ? '3px solid #60A5FA' : 'none',
+                  }}
+                />
+                <div
+                  className="w-[3px] flex-1 min-h-[18px]"
+                  style={{
+                    backgroundColor: isLast
+                      ? 'transparent'
+                      : isCleared
+                      ? '#58CC02'
+                      : '#E2E8F0',
+                  }}
+                />
+              </div>
 
-                {/* Right Column: Title + Range + View more toggle, then 3 compact reward image chips */}
-                <div className="flex-1 min-w-0 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[15.5px] font-black text-[#3C3C3C] leading-tight">
-                          {div.id}
-                        </span>
-                        {isCurrent && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-[#1CB0F6] text-white text-[9px] font-black uppercase leading-none">
-                            Now
+              {/* Division Bar Card — neutral light surface, zero neon borders */}
+              <div
+                className={`tactile-25d flex-1 min-w-0 rounded-3xl overflow-hidden ${
+                  isLast ? '' : 'mb-2.5'
+                }`}
+                style={{
+                  backgroundColor: isLocked ? '#F8FAFC' : '#FFFFFF',
+                  borderColor: isCurrent ? '#93C5FD' : '#E2E8F0',
+                  ['--lip-color' as string]: isCurrent
+                    ? '#60A5FA'
+                    : isLocked
+                    ? '#E2E8F0'
+                    : '#CBD5E1',
+                }}
+              >
+                {/* Main Bar Row */}
+                <div className="px-3 py-3 flex items-center gap-3">
+                  {/* Bare Division Emblem — dimmed cleanly when locked */}
+                  <img
+                    src={meta.emblemSrc}
+                    alt={`${div.id} Level ${meta.level}`}
+                    decoding="async"
+                    draggable={false}
+                    className={`w-[68px] h-[68px] sm:w-[74px] sm:h-[74px] object-contain shrink-0 pointer-events-none select-none ${
+                      isLocked ? 'grayscale opacity-45' : ''
+                    }`}
+                  />
+
+                  {/* Right Column: Title + View more text, Bare enlarged reward icons, Live progress line */}
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[15.5px] font-black leading-tight ${
+                              isLocked ? 'text-[#64748B]' : 'text-[#3C3C3C]'
+                            }`}
+                          >
+                            {div.id}
                           </span>
-                        )}
-                        {isCleared && (
-                          <CheckCircle2
-                            className="w-4 h-4 text-[#58CC02] shrink-0"
-                            strokeWidth={2.4}
-                            aria-label="Reached"
-                          />
-                        )}
+                          {isCleared && (
+                            <CheckCircle2
+                              className="w-4 h-4 text-[#58CC02] shrink-0"
+                              strokeWidth={2.4}
+                              aria-label="Reached"
+                            />
+                          )}
+                          {isCurrent && (
+                            <span className="text-[10.5px] font-extrabold text-[#0284C7] leading-none">
+                              Current
+                            </span>
+                          )}
+                          {isLocked && (
+                            <Lock
+                              className="w-3.5 h-3.5 text-[#94A3B8] shrink-0"
+                              strokeWidth={2.3}
+                              aria-label="Locked"
+                            />
+                          )}
+                        </div>
+                        <p className="text-[11px] font-semibold text-[#94A3B8] num-tabular leading-tight mt-0.5">
+                          {formatDivisionRange(div.minSp, div.maxSp)}
+                        </p>
                       </div>
-                      <p className="text-[11px] font-bold text-[#777777] num-tabular leading-tight mt-0.5">
-                        {formatDivisionRange(div.minSp, div.maxSp)}
+
+                      {/* Pure text View more toggle — ZERO box, ZERO border, ZERO background */}
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => setExpandedDiv((prev) => (prev === div.id ? null : div.id))}
+                        className={`bg-transparent border-0 p-0 text-[11px] font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer touch-manipulation ${
+                          isExpanded ? 'text-[#0284C7]' : 'text-[#64748B]'
+                        }`}
+                      >
+                        <span>{isExpanded ? 'Less' : 'View more'}</span>
+                        <ChevronDown
+                          className="w-3.5 h-3.5"
+                          strokeWidth={2.4}
+                          style={{
+                            transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                            transition: 'transform 140ms ease-out',
+                          }}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Bare Enlarged Reward Icons — ZERO neon borders or pill backgrounds */}
+                    <div
+                      className={`flex items-center gap-3.5 num-tabular ${
+                        isLocked ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <img
+                          src={meta.goldTicketSrc}
+                          alt="Gold Tickets"
+                          decoding="async"
+                          draggable={false}
+                          className="w-[24px] h-[24px] object-contain shrink-0 pointer-events-none select-none"
+                        />
+                        <span
+                          className={`text-[13px] font-black leading-none ${
+                            isLocked ? 'text-[#64748B]' : 'text-[#3C3C3C]'
+                          }`}
+                        >
+                          {meta.goldTickets}
+                        </span>
+                      </span>
+
+                      <span className="inline-flex items-center gap-1">
+                        <img
+                          src={meta.silverTicketSrc}
+                          alt="Silver Tickets"
+                          decoding="async"
+                          draggable={false}
+                          className="w-[24px] h-[24px] object-contain shrink-0 pointer-events-none select-none"
+                        />
+                        <span
+                          className={`text-[13px] font-black leading-none ${
+                            isLocked ? 'text-[#64748B]' : 'text-[#3C3C3C]'
+                          }`}
+                        >
+                          {meta.silverTickets}
+                        </span>
+                      </span>
+
+                      <span className="inline-flex items-center gap-1">
+                        <img
+                          src={COIN_ICON_SRC}
+                          alt="Coins"
+                          decoding="async"
+                          draggable={false}
+                          className="w-[22px] h-[22px] object-contain shrink-0 pointer-events-none select-none"
+                        />
+                        <span
+                          className={`text-[13px] font-black leading-none ${
+                            isLocked ? 'text-[#64748B]' : 'text-[#3C3C3C]'
+                          }`}
+                        >
+                          {meta.coinsShort}
+                        </span>
+                      </span>
+                    </div>
+
+                    {/* Bar Status Progress Line */}
+                    <div className="space-y-1">
+                      <div className="h-[5px] w-full rounded-full bg-[#E9EEF5] overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${spanPct}%`,
+                            backgroundColor: isCleared ? '#58CC02' : '#60A5FA',
+                            transition: 'width 260ms ease-out',
+                          }}
+                        />
+                      </div>
+                      {isCurrent && (
+                        <p className="text-[10px] font-bold text-[#64748B] num-tabular leading-none">
+                          {nextCeiling !== null
+                            ? `${mySp.toLocaleString()} / ${nextCeiling.toLocaleString()} SP`
+                            : `${mySp.toLocaleString()} SP · Top tier`}
+                        </p>
+                      )}
+                      {isLocked && (
+                        <p className="text-[10px] font-semibold text-[#94A3B8] num-tabular leading-none">
+                          Locked · {spRemaining.toLocaleString()} SP to unlock
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Expandable Tier Details & Bare Full Reward Icons (ZERO colored borders/boxes) */}
+                {isExpanded && (
+                  <div className="rank-panel-in border-t border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-3.5 space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold num-tabular">
+                        <span className="text-[#3C3C3C]">Level {meta.level} Rewards</span>
+                        <span className={isLocked ? 'text-[#94A3B8]' : 'text-[#58CC02]'}>
+                          {isLocked ? `${spRemaining.toLocaleString()} SP needed` : isCleared ? 'Completed' : 'In progress'}
+                        </span>
+                      </div>
+                      <div className="h-[5px] w-full rounded-full bg-[#E9EEF5] overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${isLocked ? pctToUnlock : spanPct}%`,
+                            backgroundColor: isCleared ? '#58CC02' : isCurrent ? '#60A5FA' : '#CBD5E1',
+                            transition: 'width 240ms ease-out',
+                          }}
+                        />
+                      </div>
+                      <p className="text-[11.5px] font-medium text-[#64748B] leading-snug">
+                        {meta.detail}
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() => setExpandedDiv((prev) => (prev === div.id ? null : div.id))}
-                      className="px-2.5 py-1 rounded-xl bg-[#F0F9FF] border border-[#BAE6FD] text-[#0284C7] text-[10.5px] font-extrabold inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer touch-manipulation"
-                    >
-                      <span>{isExpanded ? 'Less' : 'View more'}</span>
-                      <ChevronDown
-                        className="w-3.5 h-3.5"
-                        strokeWidth={2.5}
-                        style={{
-                          transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-                          transition: 'transform 140ms ease-out',
-                        }}
-                      />
-                    </button>
-                  </div>
+                    {/* 3-Column Bare Large Reward Icons */}
+                    <div className="grid grid-cols-3 gap-2 pt-1 num-tabular">
+                      <div className="flex flex-col items-center text-center gap-1">
+                        <img
+                          src={meta.goldTicketSrc}
+                          alt=""
+                          aria-hidden="true"
+                          decoding="async"
+                          draggable={false}
+                          className="w-12 h-12 object-contain pointer-events-none select-none"
+                        />
+                        <span className="text-[14.5px] font-black text-[#3C3C3C] leading-none">
+                          {meta.goldTickets.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] font-semibold text-[#777777] leading-tight">
+                          {meta.goldTickets === 1 ? 'Gold Ticket' : 'Gold Tickets'}
+                        </span>
+                      </div>
 
-                  {/* Compact Reward Strip with REAL Gold Ticket, Silver Ticket & Coin images */}
-                  <div className="flex items-center gap-1.5 flex-wrap num-tabular">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-black text-[#B45309] leading-none">
-                      <img
-                        src={meta.goldTicketSrc}
-                        alt=""
-                        aria-hidden="true"
-                        decoding="async"
-                        draggable={false}
-                        className="w-[17px] h-[17px] object-contain shrink-0 pointer-events-none select-none"
-                      />
-                      <span>{meta.goldTickets}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] font-black text-[#475569] leading-none">
-                      <img
-                        src={meta.silverTicketSrc}
-                        alt=""
-                        aria-hidden="true"
-                        decoding="async"
-                        draggable={false}
-                        className="w-[17px] h-[17px] object-contain shrink-0 pointer-events-none select-none"
-                      />
-                      <span>{meta.silverTickets}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#FEF9C3]/75 border border-[#FDE047] text-[11px] font-black text-[#92400E] leading-none">
-                      <img
-                        src={COIN_ICON_SRC}
-                        alt=""
-                        aria-hidden="true"
-                        decoding="async"
-                        draggable={false}
-                        className="w-[16px] h-[16px] object-contain shrink-0 pointer-events-none select-none"
-                      />
-                      <span>{meta.coinsShort}</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
+                      <div className="flex flex-col items-center text-center gap-1">
+                        <img
+                          src={meta.silverTicketSrc}
+                          alt=""
+                          aria-hidden="true"
+                          decoding="async"
+                          draggable={false}
+                          className="w-12 h-12 object-contain pointer-events-none select-none"
+                        />
+                        <span className="text-[14.5px] font-black text-[#3C3C3C] leading-none">
+                          {meta.silverTickets.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] font-semibold text-[#777777] leading-tight">
+                          Silver Tickets
+                        </span>
+                      </div>
 
-              {/* Expandable Tier Details & Full Reward Breakdown */}
-              {isExpanded && (
-                <div className="rank-panel-in border-t border-[#E2E8F0] bg-[#FAFBFD] px-3.5 py-3 space-y-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold num-tabular">
-                      <span style={{ color: meta.accentText }}>Level {meta.level} Rewards</span>
-                      <span className="text-[#64748B]">
-                        {isReached ? 'Unlocked' : `${spRemaining.toLocaleString()} SP to go`}
-                      </span>
+                      <div className="flex flex-col items-center text-center gap-1">
+                        <img
+                          src={COIN_ICON_SRC}
+                          alt=""
+                          aria-hidden="true"
+                          decoding="async"
+                          draggable={false}
+                          className="w-12 h-12 object-contain pointer-events-none select-none"
+                        />
+                        <span className="text-[14.5px] font-black text-[#3C3C3C] leading-none">
+                          {meta.coins.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] font-semibold text-[#777777] leading-tight">
+                          Coins
+                        </span>
+                      </div>
                     </div>
-                    <div className="h-[6px] w-full rounded-full bg-[#E9EEF5] overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${pctToTier}%`,
-                          backgroundColor: isReached ? '#58CC02' : '#60A5FA',
-                          transition: 'width 240ms ease-out',
-                        }}
-                      />
-                    </div>
-                    <p className="text-[11.5px] font-medium text-[#64748B] leading-snug pt-0.5">
-                      {meta.detail}
+
+                    <p className="text-[10.5px] font-semibold text-[#94A3B8] text-center leading-tight">
+                      Season milestone preview · Claim opens at payout release.
                     </p>
                   </div>
-
-                  {/* 3-Column Full Reward Cards */}
-                  <div className="grid grid-cols-3 gap-2 num-tabular">
-                    <div className="rounded-2xl bg-white border border-[#FDE68A] px-2 py-2.5 flex flex-col items-center text-center gap-1">
-                      <img
-                        src={meta.goldTicketSrc}
-                        alt=""
-                        aria-hidden="true"
-                        decoding="async"
-                        draggable={false}
-                        className="w-9 h-9 object-contain pointer-events-none select-none"
-                      />
-                      <span className="text-[13.5px] font-black text-[#B45309] leading-none">
-                        {meta.goldTickets.toLocaleString()}
-                      </span>
-                      <span className="text-[9.5px] font-bold text-[#92400E] leading-tight">
-                        {meta.goldTickets === 1 ? 'Gold Ticket' : 'Gold Tickets'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-2xl bg-white border border-[#CBD5E1] px-2 py-2.5 flex flex-col items-center text-center gap-1">
-                      <img
-                        src={meta.silverTicketSrc}
-                        alt=""
-                        aria-hidden="true"
-                        decoding="async"
-                        draggable={false}
-                        className="w-9 h-9 object-contain pointer-events-none select-none"
-                      />
-                      <span className="text-[13.5px] font-black text-[#475569] leading-none">
-                        {meta.silverTickets.toLocaleString()}
-                      </span>
-                      <span className="text-[9.5px] font-bold text-[#64748B] leading-tight">
-                        Silver Tickets
-                      </span>
-                    </div>
-
-                    <div className="rounded-2xl bg-white border border-[#FDE047] px-2 py-2.5 flex flex-col items-center text-center gap-1">
-                      <img
-                        src={COIN_ICON_SRC}
-                        alt=""
-                        aria-hidden="true"
-                        decoding="async"
-                        draggable={false}
-                        className="w-9 h-9 object-contain pointer-events-none select-none"
-                      />
-                      <span className="text-[13.5px] font-black text-[#92400E] leading-none">
-                        {meta.coins.toLocaleString()}
-                      </span>
-                      <span className="text-[9.5px] font-bold text-[#A16207] leading-tight">
-                        Coins
-                      </span>
-                    </div>
-                  </div>
-
-                  <p className="text-[10.5px] font-semibold text-[#94A3B8] text-center leading-tight">
-                    Season milestone preview · Claim opens at payout release.
-                  </p>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           );
         })}

@@ -10,6 +10,7 @@ import { AnimatePresence, LazyMotion, MotionConfig, domAnimation } from 'framer-
 import type { GameCartridgeProps, MatchSettlementResult, ServerMatchState } from '../../core/types';
 import {
   advanceGameTurnOnTimeout,
+  declineRematchOffer,
   getGameRoom,
   sendMatchAction,
   settleGameMatch,
@@ -23,7 +24,7 @@ import { MatchFinishView } from './MatchFinishView';
 import { RoundClashView } from './RoundClashView';
 import { ROUND_INTRO_MS, RoundIntroView } from './RoundIntroView';
 import { WatcherStageView } from './WatcherStageView';
-import { auditTurnAsync, fetchQuestionTtsBlobUrl, type TaskSpec } from './auditContract';
+import { auditTurnAsync, fetchQuestionTtsArrayBuffer, type TaskSpec } from './auditContract';
 import { buildOpponentSummaryVerdict } from './verdictPrivacy';
 import { extractTurnSkillSignals } from './shadowClient';
 import { containsUnsafeText } from './safety';
@@ -213,8 +214,10 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
   const [settlement, setSettlement] = useState<MatchSettlementResult | null>(null);
   const [settling, setSettling] = useState(false);
   const [verdictCountdownSec, setVerdictCountdownSec] = useState<number | null>(null);
-  const [questionAudioUrl, setQuestionAudioUrl] = useState<string | null>(null);
-  const questionAudioUrlRef = useRef<string | null>(null);
+  const [questionAudioBytes, setQuestionAudioBytes] = useState<ArrayBuffer | null>(null);
+  const [questionAudioStatus, setQuestionAudioStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'fallback'
+  >('idle');
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [rematchOffer, setRematchOffer] = useState<{
     roomCode: string;
@@ -222,7 +225,17 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     byName?: string;
     expiresAt?: number;
   } | null>(() => sdk.room.rematchOffer || null);
+  const [rematchDeclinedBy, setRematchDeclinedBy] = useState<string | null>(
+    () => sdk.room.rematchDeclinedBy || null
+  );
   const [rematchBusy, setRematchBusy] = useState(false);
+  const effectiveRoomTier: 'silver' | 'gold' =
+    sdk.room.config?.roomTier === 'gold' ||
+    (sdk.room.config?.auditPass &&
+      typeof sdk.room.config.auditPass === 'object' &&
+      (sdk.room.config.auditPass as { tier?: string }).tier === 'gold')
+      ? 'gold'
+      : 'silver';
   const [roundQuestionSource, setRoundQuestionSource] = useState<QuestionSourceKind>('player');
   const roundQuestionSourceRef = useRef<QuestionSourceKind>('player');
   roundQuestionSourceRef.current = roundQuestionSource;
@@ -396,7 +409,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     questionText,
   ]);
 
-  // Pre-fetch Clear Voice MP3 ObjectURL strictly AFTER valid/backup resolution (never poison aura-2-en!)
+  // Pre-fetch Clear Voice MP3 bytes for Web Audio API strictly AFTER valid/backup resolution
   useEffect(() => {
     const hasResolvedQuestion =
       phase === 'ANSWERER_WRITE' ||
@@ -406,29 +419,27 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     const shouldPreload =
       hasResolvedQuestion && safeText.length >= 3 && !containsUnsafeText(safeText);
     if (!shouldPreload) {
-      if (questionAudioUrlRef.current) {
-        URL.revokeObjectURL(questionAudioUrlRef.current);
-        questionAudioUrlRef.current = null;
-      }
-      setQuestionAudioUrl(null);
+      setQuestionAudioBytes(null);
+      setQuestionAudioStatus('idle');
       return;
     }
     const ctrl = new AbortController();
-    fetchQuestionTtsBlobUrl(safeText, {
+    setQuestionAudioBytes(null);
+    setQuestionAudioStatus('loading');
+    fetchQuestionTtsArrayBuffer(safeText, {
       roomCode: sdk.room.roomCode,
       round,
       auditPass: sdk.room.config?.auditPass,
       signal: ctrl.signal,
-    }).then((url) => {
-      if (ctrl.signal.aborted) {
-        if (url) URL.revokeObjectURL(url);
-        return;
+    }).then((res) => {
+      if (ctrl.signal.aborted) return;
+      if (res.ok && res.bytes) {
+        setQuestionAudioBytes(res.bytes);
+        setQuestionAudioStatus('ready');
+      } else {
+        setQuestionAudioBytes(null);
+        setQuestionAudioStatus('fallback');
       }
-      if (questionAudioUrlRef.current && questionAudioUrlRef.current !== url) {
-        URL.revokeObjectURL(questionAudioUrlRef.current);
-      }
-      questionAudioUrlRef.current = url;
-      setQuestionAudioUrl(url);
     });
     return () => {
       ctrl.abort();
@@ -442,15 +453,6 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
     sdk.room.config?.auditPass,
     round,
   ]);
-
-  useEffect(() => {
-    return () => {
-      if (questionAudioUrlRef.current) {
-        URL.revokeObjectURL(questionAudioUrlRef.current);
-        questionAudioUrlRef.current = null;
-      }
-    };
-  }, []);
 
   const recordRoundSnapshot = useCallback(
     (finalAnswerAudit: AnswerAuditResult | null, ansText: string) => {
@@ -940,6 +942,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
         const res = await getGameRoom(sdk.room.roomCode);
         if (!active || !res.room) return;
         setRematchOffer(res.room.rematchOffer || null);
+        setRematchDeclinedBy(res.room.rematchDeclinedBy || null);
       } catch {
         // ignore transient network blip
       }
@@ -1115,6 +1118,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           role: 'asker',
           topic,
           roomLadder: matchConfig.ladderMode || 'standard',
+          roomTier: effectiveRoomTier,
           challenge: activeChallenge,
           taskSpec: activeTaskSpecRef.current,
           writtenText: questionTextRef.current,
@@ -1268,6 +1272,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           role: 'answerer',
           topic,
           roomLadder: matchConfig.ladderMode || 'standard',
+          roomTier: effectiveRoomTier,
           challenge: activeChallenge,
           taskSpec: activeTaskSpecRef.current,
           questionContext: questionForAnswerer,
@@ -2049,7 +2054,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           window.speechSynthesis.cancel();
           if (wasSpeaking) {
             // Brief iOS AVAudioSession handoff pause so mic route opens cleanly
-            await new Promise((r) => window.setTimeout(r, 80));
+            await new Promise((r) => window.setTimeout(r, 180));
           }
         } catch {
           // ignore WebKit TTS cancel error
@@ -2428,6 +2433,7 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           settlement={settlement}
           settling={settling}
           rematchOffer={rematchOffer}
+          rematchDeclinedBy={rematchDeclinedBy}
           rematchBusy={rematchBusy}
           onProfilePatched={(patch) => {
             setSettlement((prev) => {
@@ -2445,10 +2451,27 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
           onRematchSameRules={() => {
             if (rematchBusy) return;
             setRematchBusy(true);
+            setRematchDeclinedBy(null);
             if (sdk.onRematchSameRules) sdk.onRematchSameRules();
             else sdk.onExit();
             window.setTimeout(() => setRematchBusy(false), 2500);
           }}
+          onDeclineRematch={
+            !isSolo && rematchOffer?.roomCode
+              ? async () => {
+                  setRematchBusy(true);
+                  try {
+                    await declineRematchOffer({
+                      oldRoomCode: sdk.room.roomCode,
+                      roomCode: rematchOffer.roomCode,
+                    });
+                    setRematchOffer(null);
+                  } finally {
+                    setRematchBusy(false);
+                  }
+                }
+              : undefined
+          }
           onBackToArena={() => sdk.onExit()}
         />
       );
@@ -2470,7 +2493,9 @@ export default function VoxDuelCartridge({ sdk }: GameCartridgeProps) {
             topic={topic}
             challenge={activeChallenge}
             questionToAnswer={questionForAnswerer}
-            questionAudioUrl={questionAudioUrl}
+            questionAudioBytes={questionAudioBytes}
+            questionAudioStatus={questionAudioStatus}
+            onAudioPlaybackChange={(playing) => setListeningClipActive(playing)}
             questionIsTopicBackup={activeQuestionSource === 'backup'}
             askerLabel={isSolo ? 'Your Question' : askerParticipant?.displayName || 'Friend'}
             askerUserId={askerParticipant?.userId || sdk.currentUser.telegramId}

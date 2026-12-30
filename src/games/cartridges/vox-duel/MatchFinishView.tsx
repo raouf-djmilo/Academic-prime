@@ -3,8 +3,8 @@
 // - ZERO XP labels anywhere: Coins (real 3D a7_coin_3d.webp) + Season Points (SP) + SP Rank Progress Bar
 // - Resolves real custom debate titles (NEVER leaks raw internal IDs like CST_P7Q9KX_R1)
 // - Non-clipping bottom action stack above VoiceGlassDock:
-//   1) Optional 2x Coins & SP Rewarded Video button (S2S verified, 10m window, non-PRO only)
-//   2) Mutual Rematch CTA (Default / Waiting / Accept Rematch from opponent)
+//   1) Optional 2x Coins Rewarded Video button (Coins ONLY for Rank fairness, S2S verified, 10m window, max 4/day, non-PRO only)
+//   2) Mutual Rematch CTA (Default / Waiting / Accept Rematch + Decline from opponent)
 //   3) Back to Arena CTA
 // - Pure Lucide + Coin3DIcon (ZERO emojis, ZERO backdrop-blur, ZERO banned AI/dev words)
 import React, { useEffect, useMemo, useState } from 'react';
@@ -50,9 +50,11 @@ interface MatchFinishViewProps {
   settlement: MatchSettlementResult | null;
   settling: boolean;
   rematchOffer?: { roomCode: string; byUserId: string; byName?: string; expiresAt?: number } | null;
+  rematchDeclinedBy?: string | null;
   rematchBusy?: boolean;
   onProfilePatched?: (patch: { tokens?: number; arcadeXp?: number; rankTier?: string }) => void;
   onRematchSameRules: () => void;
+  onDeclineRematch?: () => void;
   onBackToArena: () => void;
 }
 
@@ -159,9 +161,11 @@ export function MatchFinishView({
   settlement,
   settling,
   rematchOffer = null,
+  rematchDeclinedBy = null,
   rematchBusy = false,
   onProfilePatched,
   onRematchSameRules,
+  onDeclineRematch,
   onBackToArena,
 }: MatchFinishViewProps) {
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -170,7 +174,6 @@ export function MatchFinishView({
   const [adBusy, setAdBusy] = useState(false);
   const [adMsg, setAdMsg] = useState<string | null>(null);
   const [doubledCoinsBonus, setDoubledCoinsBonus] = useState(0);
-  const [doubledSpBonus, setDoubledSpBonus] = useState(0);
   const [adsDoubled, setAdsDoubled] = useState(false);
   const [windowNow, setWindowNow] = useState(() => Date.now());
 
@@ -196,9 +199,9 @@ export function MatchFinishView({
   const baseCoinsAwarded = settlement?.tokensAwarded ?? 0;
   const baseSeasonPtsAwarded = settlement?.xpAwarded ?? 0;
   const totalCoinsEarned = baseCoinsAwarded + doubledCoinsBonus;
-  const totalSeasonPtsEarned = baseSeasonPtsAwarded + doubledSpBonus;
+  const totalSeasonPtsEarned = baseSeasonPtsAwarded;
 
-  const currentSeasonPts = Math.max(0, (profile?.arcadeXp ?? 0) + doubledSpBonus);
+  const currentSeasonPts = Math.max(0, profile?.arcadeXp ?? 0);
   const rankProgress = computeRankProgress(currentSeasonPts);
   const maxSoloScore = Math.max(200, totalRoundsCount * 200);
   const estBand = settlement?.estimatedBand ?? profile?.estimatedBand ?? 5.0;
@@ -235,8 +238,8 @@ export function MatchFinishView({
     settlement?.settledAt && windowNow - settlement.settledAt <= 10 * 60 * 1000
   );
   const eligibleDoubleCoins = Math.min(50, Math.max(0, baseCoinsAwarded));
-  const eligibleDoubleSp = Math.min(150, Math.max(0, baseSeasonPtsAwarded));
-  // NEVER show a full-width video ad CTA when baseCoins <= 0 (no "+0 Coins · +5 SP" noise!)
+  const doubleRewardsRemaining = cachedWallet?.wallet?.doubleRewardsRemaining ?? 4;
+  // Rank fairness (v2.9.2): 2x video doubles Coins ONLY; hide when baseCoins <= 0 or daily 4/4 cap hit!
   const showDoubleButton = Boolean(
     !isSolo &&
       !settling &&
@@ -244,7 +247,8 @@ export function MatchFinishView({
       adsEnabled &&
       matchIdForDouble &&
       withinDoubleWindow &&
-      eligibleDoubleCoins > 0
+      eligibleDoubleCoins > 0 &&
+      doubleRewardsRemaining > 0
   );
 
   const handleWatchDoubleAd = async () => {
@@ -261,15 +265,11 @@ export function MatchFinishView({
       });
       if (res.ok) {
         const addedCoins = Number(res.coinsAdded || eligibleDoubleCoins);
-        const addedSp = Number(res.seasonPtsAdded || eligibleDoubleSp);
         setDoubledCoinsBonus(addedCoins);
-        setDoubledSpBonus(addedSp);
         setAdsDoubled(true);
         setAdMsg(res.message);
         onProfilePatched?.({
           tokens: res.totalCoins,
-          arcadeXp: res.totalSeasonPts,
-          rankTier: res.rankTier,
         });
       } else {
         setAdMsg(res.message || 'No video available right now.');
@@ -556,13 +556,9 @@ export function MatchFinishView({
             <p className="text-[20px] font-black text-[#047857] leading-none">
               +{totalSeasonPtsEarned}
             </p>
-            {adsDoubled && doubledSpBonus > 0 ? (
-              <p className="text-[10px] font-bold text-[#0284C7]">Doubled (+{doubledSpBonus} SP)</p>
-            ) : (
-              <p className="text-[10px] font-medium text-[#047857]/80">
-                Total: {currentSeasonPts} SP
-              </p>
-            )}
+            <p className="text-[10px] font-medium text-[#047857]/80">
+              Total: {currentSeasonPts} SP
+            </p>
           </div>
         </div>
 
@@ -712,8 +708,27 @@ export function MatchFinishView({
             <span className="text-[12px] font-bold text-[#047857] truncate">
               {rematchOffer?.byName || oppName} wants a rematch!
             </span>
-            <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-[#059669]">
-              Ready
+            {onDeclineRematch ? (
+              <button
+                type="button"
+                disabled={rematchBusy}
+                onClick={onDeclineRematch}
+                className="shrink-0 h-7 px-2.5 rounded-full bg-white border border-[#CBD5E1] text-[10.5px] font-bold text-[#475569] active:scale-95 disabled:opacity-50"
+              >
+                Decline
+              </button>
+            ) : (
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-[#059669]">
+                Ready
+              </span>
+            )}
+          </div>
+        )}
+
+        {!oppOfferedRematch && rematchDeclinedBy && (
+          <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] px-4 py-2 text-center">
+            <span className="text-[11.5px] font-semibold text-[#64748B]">
+              {rematchDeclinedBy} declined the rematch.
             </span>
           </div>
         )}
@@ -754,13 +769,13 @@ export function MatchFinishView({
           </button>
         </div>
 
-        {/* Rewarded Ad: 2x Coins & Season Points at the very bottom */}
+        {/* Rewarded Ad: 2x Coins ONLY at the very bottom (never doubles SP!) */}
         {showDoubleButton && (
           <div className="space-y-1.5">
             {adsDoubled ? (
               <div className="h-[46px] rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 flex items-center justify-center gap-2 text-[13px] font-bold text-[#047857]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={2.2} />
-                <span>Rewards Doubled!</span>
+                <span>Coins Doubled!</span>
               </div>
             ) : (
               <button
@@ -775,9 +790,7 @@ export function MatchFinishView({
                 <span className="truncate">
                   {adBusy
                     ? 'Opening video...'
-                    : eligibleDoubleSp > 0
-                    ? `Watch Video · 2x (+${eligibleDoubleCoins} Coins · +${eligibleDoubleSp} SP)`
-                    : `Watch Video · 2x (+${eligibleDoubleCoins} Coins)`}
+                    : `Watch Video · 2x Coins (+${eligibleDoubleCoins} Coins)`}
                 </span>
               </button>
             )}

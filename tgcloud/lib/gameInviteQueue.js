@@ -21,6 +21,7 @@ import {
   handleGetGameRoom,
   handleJoinGameRoom,
   purgeRoomAtomic,
+  sweepZombieRooms,
 } from './gameHandlers.js';
 import { gameInvites, gameParticipants, gameProfiles, gameRooms, users } from '../schema.js';
 
@@ -140,10 +141,18 @@ async function hydrateInvite(row) {
     : 'Player';
   const hostXp = Number(hostProfile?.arcadeXp || 0);
   const photoUrl = host?.photoUrl || '';
+  const rematchMeta = await cache.get(`invite_rematch:${row.inviteId}`).catch(() => null);
+  const isRematch = Boolean(rematchMeta && typeof rematchMeta === 'object' && rematchMeta.isRematch);
+  const oldRoomCode =
+    isRematch && typeof rematchMeta.oldRoomCode === 'string' && rematchMeta.oldRoomCode
+      ? normalizeRoomCode(rematchMeta.oldRoomCode)
+      : undefined;
   return {
     inviteId: row.inviteId,
     roomCode: row.roomCode,
     gameId: row.gameId,
+    isRematch,
+    ...(oldRoomCode ? { oldRoomCode } : {}),
     hostUserId: String(row.hostUserId),
     hostDisplayName: hostName,
     hostUsername: host?.username || '',
@@ -232,6 +241,19 @@ export async function handleSendGameInvite(ctx, payload = {}) {
       createdAt: now,
     })
     .run();
+
+  if (payload.isRematch) {
+    await cache
+      .set(
+        `invite_rematch:${inviteId}`,
+        {
+          isRematch: true,
+          oldRoomCode: normalizeRoomCode(payload.oldRoomCode || ''),
+        },
+        { ttl: 180 }
+      )
+      .catch(() => {});
+  }
 
   const row = await db.select().from(gameInvites).where(eq(gameInvites.inviteId, inviteId)).get();
   const hydrated = await hydrateInvite(row);
@@ -525,6 +547,7 @@ export async function handleChallengeGameFriend(ctx, payload = {}) {
 export async function handleRematchRoom(ctx, payload = {}) {
   const auth = requireAuthUser(ctx);
   const now = Date.now();
+  await sweepZombieRooms(now).catch(() => {});
   const oldRoomCode = normalizeRoomCode(payload.oldRoomCode || payload.roomCode);
   const gameId = String(payload.gameId || 'vox-duel').trim().slice(0, 64);
   const preservedConfig =
@@ -533,6 +556,7 @@ export async function handleRematchRoom(ctx, payload = {}) {
           totalRounds: payload.config.totalRounds,
           roleMode: payload.config.roleMode,
           paceMode: payload.config.paceMode,
+          ...(oldRoomCode ? { isRematchFrom: oldRoomCode } : {}),
           ...(payload.config.ladderMode === 'relaxed' ||
           payload.config.ladderMode === 'standard' ||
           payload.config.ladderMode === 'pro'
@@ -542,6 +566,8 @@ export async function handleRematchRoom(ctx, payload = {}) {
             ? { topicCategory: payload.config.topicCategory.trim().slice(0, 40) }
             : {}),
         }
+      : oldRoomCode
+      ? { isRematchFrom: oldRoomCode }
       : {};
 
   // 1) Cross-room security check & opponent discovery from oldRoomCode
@@ -642,6 +668,10 @@ export async function handleRematchRoom(ctx, payload = {}) {
       config: preservedConfig,
     });
     newRoomCode = created.room.roomCode;
+    if (oldRoomCode) {
+      await cache.set(`rematch_from:${newRoomCode}`, oldRoomCode, { ttl: 300 }).catch(() => {});
+      await cache.delete(`rematch_declined:${oldRoomCode}`).catch(() => {});
+    }
 
     if (cacheKey) {
       const offer = {
@@ -655,7 +685,7 @@ export async function handleRematchRoom(ctx, payload = {}) {
         const joinedWinner = await tryJoinCachedRematch();
         if (joinedWinner) {
           // Clean up losing orphan room so zero ghost rooms linger
-          await purgeRoomAtomic(newRoomCode, 'rematch_race_cleanup').catch(() => {});
+          await purgeRoomAtomic(db, newRoomCode, { oldRoomCode }).catch(() => {});
           return joinedWinner;
         }
         await cache.set(cacheKey, offer, { ttl: 180 }).catch(() => {});
@@ -674,6 +704,7 @@ export async function handleRematchRoom(ctx, payload = {}) {
       roomCode: newRoomCode,
       gameId,
       isRematch: true,
+      oldRoomCode,
     }).catch(() => null);
   }
 
@@ -683,6 +714,111 @@ export async function handleRematchRoom(ctx, payload = {}) {
     room: created.room,
     invite: inviteRes?.invite || null,
     deliveryStatus: inviteRes?.deliveryStatus || 'no_opponent',
+  };
+}
+
+/**
+ * Decline an incoming rematch offer (from MatchFinishView or InviteGlassModal):
+ * - Deletes rematch:{oldRoomCode} cache banner
+ * - Stores rematch_declined:{oldRoomCode} (TTL 60s) so the waiting peer sees a calm decline note
+ * - Marks pending invite row 'declined'
+ * - Purges unstarted waiting rematch room (0 ticket loss since debit happens on Start Match)
+ */
+export async function handleDeclineRematch(ctx, payload = {}) {
+  const auth = requireAuthUser(ctx);
+  const inviteId = String(payload.inviteId || '').trim();
+  let rematchCode = normalizeRoomCode(payload.roomCode || '');
+  let oldRoomCode = normalizeRoomCode(payload.oldRoomCode || '');
+
+  if (inviteId && (!oldRoomCode || !rematchCode)) {
+    const [invRow, invMeta] = await Promise.all([
+      db.select().from(gameInvites).where(eq(gameInvites.inviteId, inviteId)).get().catch(() => null),
+      cache.get(`invite_rematch:${inviteId}`).catch(() => null),
+    ]);
+    if (invRow && !rematchCode) rematchCode = normalizeRoomCode(invRow.roomCode);
+    if (invMeta && typeof invMeta === 'object' && !oldRoomCode && invMeta.oldRoomCode) {
+      oldRoomCode = normalizeRoomCode(invMeta.oldRoomCode);
+    }
+  }
+
+  if (!oldRoomCode && rematchCode) {
+    const cachedOld = await cache.get(`rematch_from:${rematchCode}`).catch(() => null);
+    if (cachedOld) oldRoomCode = normalizeRoomCode(cachedOld);
+  }
+
+  if (oldRoomCode) {
+    const [oldRoom, oldMembers] = await Promise.all([
+      db.select().from(gameRooms).where(eq(gameRooms.roomCode, oldRoomCode)).get().catch(() => null),
+      db.select().from(gameParticipants).where(eq(gameParticipants.roomCode, oldRoomCode)).all().catch(() => []),
+    ]);
+    if (oldRoom) {
+      const isHost = Number(oldRoom.hostUserId) === auth.telegramId;
+      const isMember = (oldMembers || []).some((p) => Number(p.userId) === auth.telegramId);
+      if (!isHost && !isMember) {
+        return { ok: false, errorCode: 'NOT_ROOM_PARTICIPANT', error: 'Not authorized for this rematch.' };
+      }
+    }
+    const rawOffer = await cache.get(`rematch:${oldRoomCode}`).catch(() => null);
+    if (!rematchCode) {
+      const offerCode =
+        typeof rawOffer === 'string'
+          ? rawOffer
+          : rawOffer && typeof rawOffer === 'object' && typeof rawOffer.roomCode === 'string'
+          ? rawOffer.roomCode
+          : '';
+      if (offerCode && offerCode !== 'LOCK') rematchCode = normalizeRoomCode(offerCode);
+    }
+    await cache.delete(`rematch:${oldRoomCode}`).catch(() => {});
+    await cache
+      .set(
+        `rematch_declined:${oldRoomCode}`,
+        { byName: String(auth.firstName || 'Friend').slice(0, 40), at: Date.now() },
+        { ttl: 60 }
+      )
+      .catch(() => {});
+  }
+
+  if (inviteId) {
+    await db
+      .update(gameInvites)
+      .set({ status: 'declined' })
+      .where(and(eq(gameInvites.inviteId, inviteId), eq(gameInvites.targetUserId, auth.telegramId)))
+      .run()
+      .catch(() => {});
+  } else if (rematchCode) {
+    await db
+      .update(gameInvites)
+      .set({ status: 'declined' })
+      .where(and(eq(gameInvites.roomCode, rematchCode), eq(gameInvites.targetUserId, auth.telegramId)))
+      .run()
+      .catch(() => {});
+  }
+
+  if (rematchCode) {
+    const rematchRow = await db
+      .select()
+      .from(gameRooms)
+      .where(eq(gameRooms.roomCode, rematchCode))
+      .get()
+      .catch(() => null);
+    if (rematchRow && rematchRow.status === 'waiting') {
+      let cfg = {};
+      try {
+        cfg = rematchRow.configJson ? JSON.parse(rematchRow.configJson) : {};
+      } catch {
+        cfg = {};
+      }
+      if (!cfg.matchStartedAt) {
+        await purgeRoomAtomic(db, rematchCode, { oldRoomCode }).catch(() => {});
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    declined: true,
+    oldRoomCode: oldRoomCode || undefined,
+    roomCode: rematchCode || undefined,
   };
 }
 

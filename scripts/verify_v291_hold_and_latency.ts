@@ -13,7 +13,12 @@ import {
 // @ts-ignore shared pure JS module
 import { TICKET_ECONOMY } from '../tgcloud/lib/ticketEconomy.js';
 import { VERDICT_HOLD_MS } from '../src/games/cartridges/vox-duel/lockstepFsm';
-import { VOX_AUDIT_TIMEOUT_MS } from '../src/games/cartridges/vox-duel/auditContract';
+import {
+  VOX_AUDIT_TIMEOUT_GOLD_MS,
+  VOX_AUDIT_TIMEOUT_MS,
+  VOX_AUDIT_TIMEOUT_SILVER_MS,
+  resolveAuditTimeoutMs,
+} from '../src/games/cartridges/vox-duel/auditContract';
 import { GEMINI_TIMEOUT_MS } from '../workers/vox-audit/src/gemini';
 import { buildVerdictCriteriaChips } from '../src/games/cartridges/vox-duel/roundInsights';
 import type { AnswerAuditResult } from '../src/games/cartridges/vox-duel/types';
@@ -145,7 +150,10 @@ function main() {
 
   // ── 2. Timeout Alignment, Zero 380ms Wait & Server-Timing ─────────────
   assert.ok(VOX_AUDIT_TIMEOUT_MS > GEMINI_TIMEOUT_MS, `Client timeout (${VOX_AUDIT_TIMEOUT_MS}) must exceed Worker timeout (${GEMINI_TIMEOUT_MS})`);
-  assert.equal(VOX_AUDIT_TIMEOUT_MS, 9500);
+  assert.equal(VOX_AUDIT_TIMEOUT_GOLD_MS, 9500);
+  assert.equal(VOX_AUDIT_TIMEOUT_SILVER_MS, 13500);
+  assert.equal(resolveAuditTimeoutMs('gold'), 9500);
+  assert.equal(resolveAuditTimeoutMs('silver'), 13500);
   assert.equal(GEMINI_TIMEOUT_MS, 7000);
 
   const indexSrc = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8'));

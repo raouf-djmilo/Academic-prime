@@ -57,6 +57,9 @@ export interface TicketWalletSnapshot {
   lastAdRewardAt: number;
   adCooldownSecLeft: number;
   canWatchRewardedAd: boolean;
+  doubleRewardsToday?: number;
+  doubleRewardsMax?: number;
+  doubleRewardsRemaining?: number;
   dailyTasks: {
     solo_round: boolean;
     invite_friend: boolean;

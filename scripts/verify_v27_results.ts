@@ -146,8 +146,8 @@ function main() {
   // Verify index.tsx sends strictly raw locked question (NEVER suggestedUpgrade / correctedText)
   const voxIdx = stripComments(fs.readFileSync(path.join(ROOT, 'src/games/cartridges/vox-duel/index.tsx'), 'utf8'));
   assert.ok(!voxIdx.includes('const lockedQ = verdict.writing.suggestedUpgrade'), 'index.tsx MUST NOT leak suggestedUpgrade into lockedQ');
-  assert.ok(voxIdx.includes('fetchQuestionTtsBlobUrl'), 'index.tsx must prefetch Clear Voice URL');
-  assert.ok(voxIdx.includes('questionAudioUrl={questionAudioUrl}'), 'index.tsx must wire questionAudioUrl into AnswererStageView');
+  assert.ok(voxIdx.includes('fetchQuestionTtsArrayBuffer'), 'index.tsx must prefetch Clear Voice ArrayBuffer');
+  assert.ok(voxIdx.includes('questionAudioBytes={questionAudioBytes}'), 'index.tsx must wire questionAudioBytes into AnswererStageView');
 
   // (4) Verdict diagnostic chips & privacy redaction (cr stripped for opponent)
   const sampleAsker = {

@@ -319,11 +319,13 @@ async function computeProDailyUsage(dbClient, uid, nowMs = Date.now()) {
     .catch(() => []);
   let proDailyGoldUsed = 0;
   let proDailySilverUsed = 0;
+  let doubleRewardsToday = 0;
   for (const r of rows || []) {
     if (r.kind === 'pro_daily_gold') proDailyGoldUsed += 1;
     else if (r.kind === 'pro_daily_silver') proDailySilverUsed += 1;
+    else if (r.kind === 'ad_2x_coins') doubleRewardsToday += 1;
   }
-  return { proDailyGoldUsed, proDailySilverUsed };
+  return { proDailyGoldUsed, proDailySilverUsed, doubleRewardsToday };
 }
 
 export async function ensureTicketWalletRow(dbClient, userId, nowMs = Date.now()) {
@@ -388,10 +390,7 @@ export async function ensureTicketWalletRow(dbClient, userId, nowMs = Date.now()
       .get();
   }
 
-  const proUsage =
-    Number(row?.proExpiresAt || 0) > nowMs
-      ? await computeProDailyUsage(dbClient, uid, nowMs)
-      : { proDailyGoldUsed: 0, proDailySilverUsed: 0 };
+  const proUsage = await computeProDailyUsage(dbClient, uid, nowMs);
 
   return {
     row,
@@ -883,7 +882,6 @@ export async function claimVerifiedAdReward(
 
   const normalizedReward = rewardType === 'double_coins' ? 'double_coins' : 'silver_ticket';
   let doubleTargetCoins = 0;
-  let doubleTargetSp = 0;
   let cleanMatchId = '';
 
   if (normalizedReward === 'double_coins') {
@@ -898,7 +896,6 @@ export async function claimVerifiedAdReward(
       .from(gameMatchHistory)
       .where(eq(gameMatchHistory.matchId, scopedEchoId))
       .get();
-    let isEchoRow = Boolean(matchRow);
     if (!matchRow) {
       matchRow = await dbClient
         .select()
@@ -911,14 +908,11 @@ export async function claimVerifiedAdReward(
     const ownCoins = matchRow
       ? Math.max(0, Number(isP1 ? matchRow.p1TokensAwarded : isP2 ? matchRow.p2TokensAwarded : 0))
       : 0;
-    const ownSp = matchRow && !isEchoRow
-      ? Math.max(0, Number(isP1 ? matchRow.p1XpAwarded : isP2 ? matchRow.p2XpAwarded : 0))
-      : 0;
-    if (!matchRow || (!isP1 && !isP2) || (ownCoins <= 0 && ownSp <= 0)) {
+    if (!matchRow || (!isP1 && !isP2) || ownCoins <= 0) {
       return {
         ok: false,
         errorCode: 'MATCH_NOT_ELIGIBLE',
-        error: 'This match is not eligible for 2x rewards.',
+        error: 'This match is not eligible for 2x coins.',
         wallet: snap,
       };
     }
@@ -926,7 +920,7 @@ export async function claimVerifiedAdReward(
       return {
         ok: false,
         errorCode: 'DOUBLE_COINS_EXPIRED',
-        error: '2x Match Rewards offer expired (10-minute window after match end).',
+        error: '2x Coins offer expired (10-minute window after match end).',
         wallet: snap,
       };
     }
@@ -945,7 +939,7 @@ export async function claimVerifiedAdReward(
       return {
         ok: false,
         errorCode: 'ALREADY_DOUBLED',
-        error: 'Match rewards were already doubled.',
+        error: 'Match coins were already doubled.',
         wallet: snap,
       };
     }
@@ -966,12 +960,11 @@ export async function claimVerifiedAdReward(
       return {
         ok: false,
         errorCode: 'DOUBLE_DAILY_CAP',
-        error: 'Daily 2x rewards limit reached (4/day).',
+        error: 'Daily 2x coins limit reached (4/day).',
         wallet: snap,
       };
     }
     doubleTargetCoins = Math.min(50, ownCoins);
-    doubleTargetSp = Math.min(150, ownSp);
   }
 
   // Strictly ask Cloudflare Worker AdLedgerDO whether a real S2S postback arrived for this user
@@ -1012,18 +1005,11 @@ export async function claimVerifiedAdReward(
       createdAt: nowMs,
     });
     if (matchGuard) {
-      const currentProfile = await dbClient
-        .select()
-        .from(gameProfiles)
-        .where(eq(gameProfiles.userId, uid))
-        .get();
-      const nextSpTotal = Number(currentProfile?.arcadeXp || 0) + doubleTargetSp;
+      // Rank fairness (v2.9.2): rewarded ads double Coins ONLY — NEVER Season Points (SP) or rank tier.
       await dbClient
         .update(gameProfiles)
         .set({
           tokens: sql`${gameProfiles.tokens} + ${doubleTargetCoins}`,
-          arcadeXp: sql`${gameProfiles.arcadeXp} + ${doubleTargetSp}`,
-          rankTier: computeRankTier(nextSpTotal),
           updatedAt: nowMs,
         })
         .where(eq(gameProfiles.userId, uid))
@@ -1044,15 +1030,11 @@ export async function claimVerifiedAdReward(
       ensureTicketWalletRow(dbClient, uid, nowMs),
       dbClient.select().from(gameProfiles).where(eq(gameProfiles.userId, uid)).get(),
     ]);
-    const finalSp = Number(freshProfile?.arcadeXp || 0);
     return {
       ok: true,
       rewardType: 'double_coins',
       coinsAdded: doubleTargetCoins,
-      seasonPtsAdded: doubleTargetSp,
       totalCoins: Number(freshProfile?.tokens || 0),
-      totalSeasonPts: finalSp,
-      rankTier: computeRankTier(finalSp),
       provider: s2s.provider,
       wallet: freshWallet.snap,
     };

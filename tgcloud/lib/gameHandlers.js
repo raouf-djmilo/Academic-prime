@@ -431,8 +431,12 @@ async function hydrateRoom(roomRow, now = Date.now(), viewerUserId = null) {
       ? redactMatchStateForViewer(validMatchState, viewerUserId)
       : validMatchState;
   let rematchOffer = null;
+  let rematchDeclinedBy = null;
   if (status === 'finished' || validMatchState?.phase === 'MATCH_FINISH') {
-    const rawOffer = await cache.get(`rematch:${roomRow.roomCode}`).catch(() => null);
+    const [rawOffer, rawDeclined] = await Promise.all([
+      cache.get(`rematch:${roomRow.roomCode}`).catch(() => null),
+      cache.get(`rematch_declined:${roomRow.roomCode}`).catch(() => null),
+    ]);
     if (typeof rawOffer === 'string' && rawOffer !== 'LOCK') {
       rematchOffer = { roomCode: rawOffer, byUserId: '', expiresAt: 0 };
     } else if (rawOffer && typeof rawOffer === 'object' && typeof rawOffer.roomCode === 'string') {
@@ -446,6 +450,11 @@ async function hydrateRoom(roomRow, now = Date.now(), viewerUserId = null) {
         };
       }
     }
+    if (rawDeclined && typeof rawDeclined === 'string') {
+      rematchDeclinedBy = rawDeclined;
+    } else if (rawDeclined && typeof rawDeclined === 'object' && typeof rawDeclined.byName === 'string') {
+      rematchDeclinedBy = rawDeclined.byName;
+    }
   }
   return {
     roomCode: roomRow.roomCode,
@@ -458,6 +467,7 @@ async function hydrateRoom(roomRow, now = Date.now(), viewerUserId = null) {
     config: safeParseJson(roomRow.configJson, {}),
     matchState: projectedMatchState,
     rematchOffer,
+    rematchDeclinedBy,
     realtimeEndpoint: roomRow.realtimeEndpoint || null,
     expiresAt: Number(roomRow.expiresAt),
     createdAt: Number(roomRow.createdAt),
@@ -1392,12 +1402,17 @@ export async function handleCloseGameRoom(ctx, payload = {}) {
       ctx,
       now
     ).catch(() => ({ refunded: false }));
+    // Clear any rematch offer banner tied to this room before purging
+    const cfg = safeParseJson(roomRow.configJson, {});
+    const oldRematchCode =
+      normalizeRoomCode(cfg?.isRematchFrom || '') ||
+      normalizeRoomCode((await cache.get(`rematch_from:${code}`).catch(() => '')) || '');
     // Mark short-lived host-close reason so guests polling get ROOM_CLOSED naming the host (Rev 48)
     await cache
       .set(`closed_by_host:${code}`, auth.firstName || 'Host', { ttl: 90 })
       .catch(() => {});
     // Hard-delete room + signals + invites + participants + clear presence immediately
-    await purgeRoomAtomic(db, code);
+    await purgeRoomAtomic(db, code, { oldRoomCode: oldRematchCode });
     return {
       ok: true,
       closed: true,
@@ -2675,7 +2690,8 @@ export async function handleMatchAction(ctx, payload = {}) {
 const ZOMBIE_SWEEP_CACHE_KEY = 'zombie_sweep_ts';
 const ZOMBIE_SWEEP_THROTTLE_MS = 45 * 1000; // 45s read-side throttle prevents SQLite write-lock storms
 const ZOMBIE_ACTIVE_SKIP_MS = 5 * 60 * 1000; // Skip N+1 queries for healthy rooms active in last 5m
-const ZOMBIE_SWEEP_BATCH_CAP = 10;
+const ZOMBIE_SWEEP_BATCH_CAP = 20;
+const REMATCH_OFFLINE_SWEEP_MS = 60 * 1000; // Purge unstarted 0/2 offline rematch rooms after 60s
 
 export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
   if (!options.force) {
@@ -2709,10 +2725,14 @@ export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
       Number(cfg?.updatedAt || 0),
       Number(row.createdAt || 0)
     );
-    // Skip N+1 SQLite reads for clearly fresh healthy rooms
+    // Skip N+1 SQLite reads for clearly fresh healthy rooms (except waiting rematch rooms >= 60s)
     const ageSinceActivity = nowMs - roomUpdatedAt;
+    const isRematchRoom = Boolean(
+      cfg?.isRematchFrom || (await cache.get(`rematch_from:${row.roomCode}`).catch(() => null))
+    );
+    const waitingSkipMs = isRematchRoom ? REMATCH_OFFLINE_SWEEP_MS : 3 * 60 * 1000;
     if (
-      (row.status === 'waiting' && ageSinceActivity < 3 * 60 * 1000) ||
+      (row.status === 'waiting' && ageSinceActivity < waitingSkipMs) ||
       (row.status === 'active' && ageSinceActivity < ZOMBIE_ACTIVE_SKIP_MS)
     ) {
       continue;
@@ -2723,6 +2743,39 @@ export async function sweepZombieRooms(nowMs = Date.now(), options = {}) {
       .from(gameParticipants)
       .where(eq(gameParticipants.roomCode, row.roomCode))
       .all();
+    if (row.status === 'waiting' && isRematchRoom && ageSinceActivity >= REMATCH_OFFLINE_SWEEP_MS) {
+      let anyParticipantOnline = false;
+      for (const p of participants || []) {
+        const pr = await db
+          .select()
+          .from(userPresence)
+          .where(eq(userPresence.userId, p.userId))
+          .get();
+        if (
+          pr &&
+          pr.presenceState !== 'offline' &&
+          Number(pr.lastSeenAt || 0) > 0 &&
+          nowMs - Number(pr.lastSeenAt || 0) <= REMATCH_OFFLINE_SWEEP_MS
+        ) {
+          anyParticipantOnline = true;
+          break;
+        }
+      }
+      if (!anyParticipantOnline) {
+        const oldRematchCode =
+          normalizeRoomCode(cfg?.isRematchFrom || '') ||
+          normalizeRoomCode((await cache.get(`rematch_from:${row.roomCode}`).catch(() => '')) || '');
+        await refundHostTicketIfZeroRounds(
+          db,
+          { roomRow: row, participants: participants || [], reason: 'rematch_room_offline_reaped' },
+          {},
+          nowMs
+        ).catch(() => {});
+        await purgeRoomAtomic(db, row.roomCode, { oldRoomCode: oldRematchCode });
+        reaped += 1;
+        continue;
+      }
+    }
     const hostPresence = await db
       .select()
       .from(userPresence)

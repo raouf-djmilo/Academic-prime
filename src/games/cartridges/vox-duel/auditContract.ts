@@ -31,6 +31,14 @@ import type {
 } from './types';
 
 export const VOX_AUDIT_TIMEOUT_MS = 9500;
+export const VOX_AUDIT_TIMEOUT_GOLD_MS = 9500;
+export const VOX_AUDIT_TIMEOUT_SILVER_MS = 13500;
+
+export function resolveAuditTimeoutMs(roomTier?: string | null): number {
+  return String(roomTier || '').toLowerCase() === 'silver'
+    ? VOX_AUDIT_TIMEOUT_SILVER_MS
+    : VOX_AUDIT_TIMEOUT_GOLD_MS;
+}
 export const VOX_MIN_AUDIO_BYTES = 2048;
 export const VOX_MIN_AUDIO_SEC = 0.5;
 export const VOX_MAX_AUDIO_BYTES = 262_144; // 256 KB hard cap matching Worker v32.1
@@ -142,6 +150,7 @@ export interface TurnAuditRequest {
   role: TurnRole;
   topic: TopicCard;
   roomLadder?: 'relaxed' | 'standard' | 'pro';
+  roomTier?: 'silver' | 'gold';
   challenge?: ChallengeSpec | null;
   taskSpec?: TaskSpec;
   questionContext?: string;
@@ -892,7 +901,8 @@ async function fetchWithTimeout(
 async function postAuditForm(
   endpoint: string,
   form: FormData,
-  initData: string
+  initData: string,
+  timeoutMs: number = VOX_AUDIT_TIMEOUT_GOLD_MS
 ): Promise<{ ok: boolean; status: number; code?: string; json?: Record<string, unknown>; error?: string }> {
   const headers: Record<string, string> = {};
   if (initData) headers['X-Telegram-Init-Data'] = initData;
@@ -902,7 +912,7 @@ async function postAuditForm(
       const resp = await fetchWithTimeout(
         endpoint,
         { method: 'POST', headers, body: form },
-        VOX_AUDIT_TIMEOUT_MS
+        timeoutMs
       );
       if (resp.ok) {
         const stHeader = resp.headers.get('server-timing');
@@ -1050,7 +1060,13 @@ export async function auditTurnAsync(req: TurnAuditRequest): Promise<TurnAuditRe
   }
 
   const initData = getTelegramWebApp()?.initData || '';
-  const res = await postAuditForm(`${baseUrl}/audit-turn`, form, initData);
+  const passTier =
+    req.auditPass && typeof req.auditPass === 'object'
+      ? (req.auditPass as { tier?: string }).tier
+      : undefined;
+  const effectiveTier = req.roomTier || (passTier === 'gold' ? 'gold' : passTier === 'silver' ? 'silver' : undefined);
+  const timeoutMs = resolveAuditTimeoutMs(effectiveTier);
+  const res = await postAuditForm(`${baseUrl}/audit-turn`, form, initData, timeoutMs);
   if (!res.ok || !res.json?.ok || !res.json?.result) {
     return buildNetworkErrorResponse(
       req,
@@ -1124,7 +1140,7 @@ export async function verifyShadowSpeechAsync(params: {
   form.set('audio', params.audioBlob, `shadow.${ext}`);
 
   const initData = getTelegramWebApp()?.initData || '';
-  const res = await postAuditForm(`${baseUrl}/audit-turn`, form, initData);
+  const res = await postAuditForm(`${baseUrl}/audit-turn`, form, initData, VOX_AUDIT_TIMEOUT_GOLD_MS);
   if (!res.ok || !res.json?.ok) {
     return {
       ok: false,
@@ -1146,12 +1162,20 @@ export async function verifyShadowSpeechAsync(params: {
   };
 }
 
+export interface QuestionTtsBytesResult {
+  ok: boolean;
+  bytes?: ArrayBuffer;
+  status?: number;
+  code?: string;
+  error?: string;
+}
+
 /**
- * Fetches clear spoken question audio (MP3 ObjectURL) from POST /tts-question.
+ * Fetches clear spoken question audio (MP3 ArrayBuffer) from POST /tts-question for Web Audio API playback.
  * Strictly passes raw questionText ONLY — never rewrites or fixes.
- * Caller MUST call URL.revokeObjectURL(url) when finished.
+ * Logs status/code on failures via console.debug (never silently swallows 403/503!).
  */
-export async function fetchQuestionTtsBlobUrl(
+export async function fetchQuestionTtsArrayBuffer(
   rawQuestionText: string,
   opts?: {
     roomCode?: string;
@@ -1159,7 +1183,7 @@ export async function fetchQuestionTtsBlobUrl(
     auditPass?: unknown;
     signal?: AbortSignal;
   }
-): Promise<string | null> {
+): Promise<QuestionTtsBytesResult> {
   const cleaned = String(rawQuestionText || '')
     .replace(/<[^>]*>/g, ' ')
     .replace(/https?:\/\/\S+/gi, ' ')
@@ -1167,14 +1191,19 @@ export async function fetchQuestionTtsBlobUrl(
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 240);
-  if (!cleaned || !/[a-z0-9]/i.test(cleaned)) return null;
+  if (!cleaned || !/[a-z0-9]/i.test(cleaned)) {
+    return { ok: false, status: 0, code: 'EMPTY_TEXT' };
+  }
 
   const baseUrl = resolveVoxAuditBaseUrl();
-  if (!baseUrl) return null;
+  if (!baseUrl) {
+    console.debug('[tts-question] missing_base_url');
+    return { ok: false, status: 0, code: 'MISSING_URL' };
+  }
   const initData = getTelegramWebApp()?.initData || '';
 
   const localCtrl = new AbortController();
-  const timeout = window.setTimeout(() => localCtrl.abort(), 5000);
+  const timeout = window.setTimeout(() => localCtrl.abort(), 5500);
   const onOuterAbort = () => localCtrl.abort();
   opts?.signal?.addEventListener('abort', onOuterAbort, { once: true });
 
@@ -1193,16 +1222,57 @@ export async function fetchQuestionTtsBlobUrl(
       }),
       signal: localCtrl.signal,
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      let code = '';
+      let error = '';
+      try {
+        const errJson = (await resp.json()) as { code?: string; error?: string };
+        code = String(errJson.code || '');
+        error = String(errJson.error || '');
+      } catch {
+        // non-JSON error body
+      }
+      console.debug('[tts-question] failed', resp.status, code || 'HTTP_ERR', error);
+      return { ok: false, status: resp.status, code: code || `HTTP_${resp.status}`, error };
+    }
     const cType = String(resp.headers.get('content-type') || '').toLowerCase();
-    if (!cType.includes('audio')) return null;
-    const blob = await resp.blob();
-    if (blob.size <= 256 || opts?.signal?.aborted) return null;
-    return URL.createObjectURL(blob);
-  } catch {
-    return null;
+    if (!cType.includes('audio')) {
+      console.debug('[tts-question] bad_content_type', resp.status, cType);
+      return { ok: false, status: resp.status, code: 'BAD_CONTENT_TYPE' };
+    }
+    const bytes = await resp.arrayBuffer();
+    if (bytes.byteLength <= 256 || opts?.signal?.aborted) {
+      if (!opts?.signal?.aborted) console.debug('[tts-question] empty_audio', resp.status, bytes.byteLength);
+      return { ok: false, status: resp.status, code: opts?.signal?.aborted ? 'ABORTED' : 'EMPTY_AUDIO' };
+    }
+    return { ok: true, bytes, status: resp.status };
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === 'AbortError';
+    if (!aborted) {
+      console.debug('[tts-question] network_error', err instanceof Error ? err.message : String(err));
+    }
+    return { ok: false, status: 0, code: aborted ? 'ABORTED' : 'NETWORK_ERR' };
   } finally {
     window.clearTimeout(timeout);
     opts?.signal?.removeEventListener('abort', onOuterAbort);
   }
+}
+
+/**
+ * Fetches clear spoken question audio (MP3 ObjectURL) from POST /tts-question.
+ * Kept for backwards compatibility — AnswererStageView v2.9.2 prefers fetchQuestionTtsArrayBuffer + Web Audio API.
+ */
+export async function fetchQuestionTtsBlobUrl(
+  rawQuestionText: string,
+  opts?: {
+    roomCode?: string;
+    round?: number;
+    auditPass?: unknown;
+    signal?: AbortSignal;
+  }
+): Promise<string | null> {
+  const res = await fetchQuestionTtsArrayBuffer(rawQuestionText, opts);
+  if (!res.ok || !res.bytes) return null;
+  const blob = new Blob([res.bytes], { type: 'audio/mpeg' });
+  return URL.createObjectURL(blob);
 }

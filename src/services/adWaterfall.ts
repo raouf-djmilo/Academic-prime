@@ -488,9 +488,7 @@ export async function runRewardedAdWaterfall(params: {
       state: claim.state,
       message:
         params.rewardType === 'double_coins'
-          ? claim.seasonPtsAdded && claim.seasonPtsAdded > 0
-            ? `+${claim.coinsAdded || 0} Coins & +${claim.seasonPtsAdded} SP added!`
-            : `+${claim.coinsAdded || 0} Bonus Coins added!`
+          ? `+${claim.coinsAdded || 0} Bonus Coins added!`
           : '+1 Silver Ticket added!',
     };
   } finally {

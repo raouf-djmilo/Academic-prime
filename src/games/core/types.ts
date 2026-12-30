@@ -144,6 +144,7 @@ export interface GameRoomRecord {
     byName?: string;
     expiresAt?: number;
   } | null;
+  rematchDeclinedBy?: string | null;
   realtimeEndpoint: string | null;
   expiresAt: number;
   createdAt: number;
@@ -253,6 +254,8 @@ export interface GameInvite {
   inviteId: string;
   roomCode: string;
   gameId: string;
+  isRematch?: boolean;
+  oldRoomCode?: string;
   hostUserId: string;
   hostDisplayName: string;
   hostUsername?: string;

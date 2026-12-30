@@ -1048,6 +1048,31 @@ export async function rematchGameRoom(params: {
   };
 }
 
+export async function declineRematchOffer(params: {
+  oldRoomCode?: string;
+  roomCode?: string;
+  inviteId?: string;
+}): Promise<{ ok: boolean; declined?: boolean; error?: string }> {
+  const res = await callServerlessEndpoint<{
+    ok: boolean;
+    declined?: boolean;
+    error?: string;
+  }>('rematchRoom', {
+    action: 'decline',
+    oldRoomCode: params.oldRoomCode ? normalizeRoomCode(params.oldRoomCode) : undefined,
+    roomCode: params.roomCode ? normalizeRoomCode(params.roomCode) : undefined,
+    inviteId: params.inviteId || undefined,
+  });
+  if (res.source === 'tgcloud' && res.data) {
+    return {
+      ok: Boolean(res.data.ok),
+      declined: Boolean(res.data.declined),
+      error: res.data.error,
+    };
+  }
+  return { ok: true, declined: true };
+}
+
 export async function sendMatchAction(params: {
   roomCode: string;
   action: 'submit_turn' | 'advance_phase' | 'ready_result' | 'ready_next_round' | 'extend_result_hold' | 'set_sub_step' | 'set_turn_privacy' | 'pause_match' | 'resume_match';

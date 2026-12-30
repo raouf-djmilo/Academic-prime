@@ -297,8 +297,14 @@ export function GamesHub({
         if (res.room) {
           setActiveRoom(res.room);
           loadHub();
+        } else if (
+          res.errorCode === 'ROOM_NOT_FOUND' ||
+          res.errorCode === 'ROOM_CLOSED' ||
+          res.errorCode === 'ROOM_EXPIRED'
+        ) {
+          showNotice('Rematch expired or closed');
         } else {
-          showNotice(res.error || `Room ${normalizeRoomCode(targetCode)} was not found or expired.`);
+          showNotice(res.error || 'Rematch expired or closed');
         }
       });
     }

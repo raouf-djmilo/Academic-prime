@@ -47,6 +47,9 @@ interface AnswererStageViewProps {
   challenge?: ChallengeSpec | null;
   questionToAnswer: string;
   questionAudioUrl?: string | null;
+  questionAudioBytes?: ArrayBuffer | null;
+  questionAudioStatus?: 'idle' | 'loading' | 'ready' | 'fallback';
+  onAudioPlaybackChange?: (playing: boolean) => void;
   questionIsTopicBackup?: boolean;
   askerLabel: string;
   askerUserId?: string;
@@ -150,6 +153,9 @@ export function AnswererStageView({
   challenge = null,
   questionToAnswer,
   questionAudioUrl = null,
+  questionAudioBytes = null,
+  questionAudioStatus = 'idle',
+  onAudioPlaybackChange,
   questionIsTopicBackup = false,
   askerLabel,
   askerUserId = 'asker',
@@ -190,43 +196,56 @@ export function AnswererStageView({
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [showStarterHint, setShowStarterHint] = useState(false);
   const [playingMode, setPlayingMode] = useState<'normal' | 'slow' | null>(null);
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const preloadedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [waitingAudioMode, setWaitingAudioMode] = useState<'normal' | 'slow' | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const bufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const decodedBufferRef = useRef<AudioBuffer | null>(null);
+  const decodedBytesRef = useRef<ArrayBuffer | null>(null);
+  const fallbackAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const pendingPlayModeRef = useRef<'normal' | 'slow' | null>(null);
   const prefersReducedMotion = Boolean(useReducedMotion());
 
   const resolvedLadder: LadderMode = ladderMode || topic.ladder || 'standard';
 
-  // Pre-bind HTMLAudioElement silently when questionAudioUrl arrives (instant play on iOS WKWebView tap)
-  useEffect(() => {
-    if (!questionAudioUrl || typeof Audio === 'undefined') {
-      preloadedAudioRef.current = null;
-      return;
+  const getOrCreateAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === 'undefined') return null;
+    if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+      return audioCtxRef.current;
     }
-    const el = new Audio(questionAudioUrl);
-    el.preload = 'auto';
-    el.preservesPitch = true;
-    (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
-    preloadedAudioRef.current = el;
-    return () => {
-      try {
-        el.pause();
-        el.src = '';
-      } catch {
-        // ignore audio release error
-      }
-      if (preloadedAudioRef.current === el) preloadedAudioRef.current = null;
-    };
-  }, [questionAudioUrl]);
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    try {
+      const ctx = new Ctor();
+      audioCtxRef.current = ctx;
+      return ctx;
+    } catch {
+      return null;
+    }
+  }, []);
 
   const stopQuestionAudio = useCallback(() => {
-    if (audioElRef.current) {
+    pendingPlayModeRef.current = null;
+    setWaitingAudioMode(null);
+    if (bufferSourceRef.current) {
       try {
-        audioElRef.current.pause();
-        audioElRef.current.currentTime = 0;
+        bufferSourceRef.current.onended = null;
+        bufferSourceRef.current.stop();
+        bufferSourceRef.current.disconnect();
+      } catch {
+        // ignore stop errors on finished source
+      }
+      bufferSourceRef.current = null;
+    }
+    if (fallbackAudioElRef.current) {
+      try {
+        fallbackAudioElRef.current.pause();
+        fallbackAudioElRef.current.currentTime = 0;
       } catch {
         // ignore audio reset error
       }
-      audioElRef.current = null;
+      fallbackAudioElRef.current = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -236,9 +255,130 @@ export function AnswererStageView({
       }
     }
     setPlayingMode(null);
-  }, []);
+    onAudioPlaybackChange?.(false);
+  }, [onAudioPlaybackChange]);
 
-  // Auto-stop playback on unmount, phase change, or question change
+  const playSpeechSynthesisFallback = useCallback(
+    (mode: 'normal' | 'slow') => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !questionToAnswer) {
+        setPlayingMode(null);
+        onAudioPlaybackChange?.(false);
+        return;
+      }
+      try {
+        const utter = new SpeechSynthesisUtterance(questionToAnswer);
+        utter.lang = 'en-US';
+        utter.rate = mode === 'slow' ? 0.8 : 0.98;
+        utter.onend = () => {
+          setPlayingMode(null);
+          onAudioPlaybackChange?.(false);
+        };
+        utter.onerror = () => {
+          setPlayingMode(null);
+          onAudioPlaybackChange?.(false);
+        };
+        setPlayingMode(mode);
+        onAudioPlaybackChange?.(true);
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setPlayingMode(null);
+        onAudioPlaybackChange?.(false);
+      }
+    },
+    [questionToAnswer, onAudioPlaybackChange]
+  );
+
+  const playDecodedAudioBuffer = useCallback(
+    async (mode: 'normal' | 'slow', buffer: AudioBuffer): Promise<boolean> => {
+      const ctx = getOrCreateAudioContext();
+      if (!ctx) return false;
+      try {
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+        const src = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        src.buffer = buffer;
+        src.playbackRate.value = mode === 'slow' ? 0.8 : 1.0;
+        gain.gain.value = 1.0;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.onended = () => {
+          if (bufferSourceRef.current === src) bufferSourceRef.current = null;
+          setPlayingMode(null);
+          onAudioPlaybackChange?.(false);
+        };
+        bufferSourceRef.current = src;
+        setWaitingAudioMode(null);
+        setPlayingMode(mode);
+        onAudioPlaybackChange?.(true);
+        src.start(0);
+        return true;
+      } catch (err) {
+        console.debug('[tts-audio] web_audio_play_failed', err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [getOrCreateAudioContext, onAudioPlaybackChange]
+  );
+
+  // Clear cached buffer when bytes change and auto-play if user tapped Listen while loading
+  useEffect(() => {
+    if (!questionAudioBytes) {
+      decodedBufferRef.current = null;
+      decodedBytesRef.current = null;
+      return;
+    }
+    if (decodedBytesRef.current !== questionAudioBytes) {
+      decodedBufferRef.current = null;
+      decodedBytesRef.current = questionAudioBytes;
+    }
+    const pending = pendingPlayModeRef.current;
+    if (pending) {
+      pendingPlayModeRef.current = null;
+      const ctx = getOrCreateAudioContext();
+      if (ctx) {
+        ctx
+          .decodeAudioData(questionAudioBytes.slice(0))
+          .then(async (buf) => {
+            if (decodedBytesRef.current !== questionAudioBytes) return;
+            decodedBufferRef.current = buf;
+            const started = await playDecodedAudioBuffer(pending, buf);
+            if (!started) playSpeechSynthesisFallback(pending);
+          })
+          .catch((err) => {
+            console.debug('[tts-audio] decode_failed', err instanceof Error ? err.message : String(err));
+            setWaitingAudioMode(null);
+            playSpeechSynthesisFallback(pending);
+          });
+      } else {
+        setWaitingAudioMode(null);
+        playSpeechSynthesisFallback(pending);
+      }
+    }
+  }, [questionAudioBytes, getOrCreateAudioContext, playDecodedAudioBuffer, playSpeechSynthesisFallback]);
+
+  // If fetch failed while user was waiting on Loading..., smoothly play fallback voice
+  useEffect(() => {
+    if (questionAudioStatus === 'fallback' && pendingPlayModeRef.current) {
+      const pending = pendingPlayModeRef.current;
+      pendingPlayModeRef.current = null;
+      setWaitingAudioMode(null);
+      playSpeechSynthesisFallback(pending);
+    }
+  }, [questionAudioStatus, playSpeechSynthesisFallback]);
+
+  useEffect(() => {
+    return () => {
+      stopQuestionAudio();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, [stopQuestionAudio]);
+
+  // Auto-stop playback on phase change or question change
   useEffect(() => {
     if (phase !== 'ANSWERER_WRITE' && phase !== 'ANSWERER_SPEAK') {
       stopQuestionAudio();
@@ -247,10 +387,7 @@ export function AnswererStageView({
 
   useEffect(() => {
     stopQuestionAudio();
-    return () => {
-      stopQuestionAudio();
-    };
-  }, [questionToAnswer, questionAudioUrl, stopQuestionAudio]);
+  }, [questionToAnswer, stopQuestionAudio]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.visualViewport) return;
@@ -349,51 +486,96 @@ export function AnswererStageView({
     : { type: 'spring' as const, stiffness: 400, damping: 32 };
 
   const handlePlayQuestion = useCallback(
-    (mode: 'normal' | 'slow') => {
-      if (playingMode === mode) {
+    async (mode: 'normal' | 'slow') => {
+      if (playingMode === mode || waitingAudioMode === mode) {
         stopQuestionAudio();
         return;
       }
       stopQuestionAudio();
-      const rate = mode === 'slow' ? 0.8 : 0.98;
 
-      if (questionAudioUrl && typeof Audio !== 'undefined') {
-        try {
-          const el = preloadedAudioRef.current || new Audio(questionAudioUrl);
-          el.currentTime = 0;
-          el.preservesPitch = true;
-          (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
-          el.playbackRate = mode === 'slow' ? 0.8 : 1.0;
-          el.onended = () => setPlayingMode(null);
-          el.onerror = () => setPlayingMode(null);
-          audioElRef.current = el;
-          setPlayingMode(mode);
-          const playPromise = el.play();
-          if (playPromise && typeof playPromise.catch === 'function') {
-            playPromise.catch(() => setPlayingMode(null));
+      // If Clear Voice MP3 is still downloading, show brief Loading... and auto-play when ready
+      if (questionAudioStatus === 'loading' && !questionAudioBytes && !decodedBufferRef.current) {
+        // Warm up AudioContext synchronously inside user tap gesture (iOS WKWebView requirement!)
+        const ctx = getOrCreateAudioContext();
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        pendingPlayModeRef.current = mode;
+        setWaitingAudioMode(mode);
+        return;
+      }
+
+      // Preferred path: Web Audio API (AudioBufferSourceNode) avoids iOS HTMLAudioElement earpiece routing bugs
+      if (decodedBufferRef.current) {
+        const started = await playDecodedAudioBuffer(mode, decodedBufferRef.current);
+        if (started) return;
+      }
+      if (questionAudioBytes) {
+        const ctx = getOrCreateAudioContext();
+        if (ctx) {
+          try {
+            if (ctx.state === 'suspended') {
+              await ctx.resume();
+            }
+            const buf = await ctx.decodeAudioData(questionAudioBytes.slice(0));
+            decodedBufferRef.current = buf;
+            decodedBytesRef.current = questionAudioBytes;
+            const started = await playDecodedAudioBuffer(mode, buf);
+            if (started) return;
+          } catch (err) {
+            console.debug('[tts-audio] decode_on_tap_failed', err instanceof Error ? err.message : String(err));
           }
-          return;
-        } catch {
-          setPlayingMode(null);
         }
       }
 
-      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !questionToAnswer) {
-        return;
+      // Legacy ObjectURL fallback if provided without ArrayBuffer
+      if (questionAudioUrl && typeof Audio !== 'undefined') {
+        try {
+          const el = new Audio(questionAudioUrl);
+          el.preservesPitch = true;
+          (el as unknown as { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+          el.playbackRate = mode === 'slow' ? 0.8 : 1.0;
+          el.onended = () => {
+            setPlayingMode(null);
+            onAudioPlaybackChange?.(false);
+          };
+          el.onerror = () => {
+            console.debug('[tts-audio] fallback_url_error');
+            fallbackAudioElRef.current = null;
+            playSpeechSynthesisFallback(mode);
+          };
+          fallbackAudioElRef.current = el;
+          setPlayingMode(mode);
+          onAudioPlaybackChange?.(true);
+          const playPromise = el.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch((err) => {
+              console.debug('[tts-audio] fallback_url_play_rejected', err instanceof Error ? err.message : String(err));
+              fallbackAudioElRef.current = null;
+              playSpeechSynthesisFallback(mode);
+            });
+          }
+          return;
+        } catch {
+          fallbackAudioElRef.current = null;
+        }
       }
-      try {
-        const utter = new SpeechSynthesisUtterance(questionToAnswer);
-        utter.lang = 'en-US';
-        utter.rate = rate;
-        utter.onend = () => setPlayingMode(null);
-        utter.onerror = () => setPlayingMode(null);
-        setPlayingMode(mode);
-        window.speechSynthesis.speak(utter);
-      } catch {
-        setPlayingMode(null);
-      }
+
+      // Only fall back to speechSynthesis on genuine network/decode/AudioContext failure
+      playSpeechSynthesisFallback(mode);
     },
-    [playingMode, questionAudioUrl, questionToAnswer, stopQuestionAudio]
+    [
+      playingMode,
+      waitingAudioMode,
+      stopQuestionAudio,
+      questionAudioStatus,
+      questionAudioBytes,
+      questionAudioUrl,
+      getOrCreateAudioContext,
+      playDecodedAudioBuffer,
+      playSpeechSynthesisFallback,
+      onAudioPlaybackChange,
+    ]
   );
 
   const activeStepIndex =
@@ -724,14 +906,20 @@ export function AnswererStageView({
               ) : (
                 <Volume2 className="w-3.5 h-3.5" strokeWidth={2} />
               )}
-              <span>{playingMode === 'normal' ? 'Stop' : 'Listen'}</span>
+              <span>
+                {waitingAudioMode === 'normal'
+                  ? 'Loading...'
+                  : playingMode === 'normal'
+                  ? 'Stop'
+                  : 'Listen'}
+              </span>
             </button>
 
             <button
               type="button"
               onClick={() => handlePlayQuestion('slow')}
               className={`h-8 px-3 rounded-full border text-[11.5px] font-bold inline-flex items-center gap-1 transition-colors active:scale-95 num-tabular ${
-                playingMode === 'slow'
+                playingMode === 'slow' || waitingAudioMode === 'slow'
                   ? 'bg-[#059669] border-[#047857] text-white'
                   : 'bg-white border-[#BBF7D0] text-[#047857] hover:border-[#6EE7B7]'
               }`}
@@ -740,12 +928,33 @@ export function AnswererStageView({
               {playingMode === 'slow' && (
                 <Square className="w-2.5 h-2.5 fill-current" strokeWidth={1.9} />
               )}
-              <span>{playingMode === 'slow' ? 'Stop' : '0.8x Slow'}</span>
+              <span>
+                {waitingAudioMode === 'slow'
+                  ? 'Loading...'
+                  : playingMode === 'slow'
+                  ? 'Stop'
+                  : '0.8x Slow'}
+              </span>
             </button>
 
-            {questionAudioUrl && (
-              <span className="ml-auto px-2 py-0.5 rounded-full bg-white/90 border border-[#BBF7D0] text-[10px] font-bold text-[#047857] shrink-0">
-                Clear Voice
+            {(questionAudioStatus === 'ready' ||
+              questionAudioStatus === 'loading' ||
+              questionAudioStatus === 'fallback' ||
+              Boolean(questionAudioUrl)) && (
+              <span
+                className={`ml-auto px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 w-[86px] text-center whitespace-nowrap ${
+                  questionAudioStatus === 'ready' || (questionAudioStatus === 'idle' && questionAudioUrl)
+                    ? 'bg-white/90 border-[#BBF7D0] text-[#047857]'
+                    : questionAudioStatus === 'loading'
+                    ? 'bg-white/90 border-[#E2E8F0] text-[#64748B]'
+                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                }`}
+              >
+                {questionAudioStatus === 'loading'
+                  ? 'Loading...'
+                  : questionAudioStatus === 'fallback'
+                  ? 'Fallback Voice'
+                  : 'Clear Voice'}
               </span>
             )}
           </div>

@@ -62,6 +62,7 @@ import { SectionOpener } from './components/SectionOpener';
 import { ConfettiBurst } from './components/TactileIcons';
 
 import {
+  declineRematchOffer,
   getUserCustomization,
   readGamesHubSwrCache,
   readUserCustomizationCache,
@@ -933,6 +934,13 @@ export default function App() {
             onDecline={async (inv) => {
               setIncomingInvite(null);
               await respondToInvite({ inviteId: inv.inviteId, action: 'decline' });
+              if (inv.isRematch) {
+                await declineRematchOffer({
+                  oldRoomCode: inv.oldRoomCode,
+                  roomCode: inv.roomCode,
+                  inviteId: inv.inviteId,
+                });
+              }
             }}
             onAccept={async (inv) => {
               setInviteBusy(true);

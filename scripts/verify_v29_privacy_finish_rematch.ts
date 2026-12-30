@@ -195,15 +195,15 @@ function main() {
   assert.ok(shellSrc.includes('ladderMode: room.config?.ladderMode'), 'GameStageShell must preserve ladderMode on rematch');
   assert.ok(!shellSrc.includes('Arena XP'), 'GameStageShell summary must use Season Pts instead of Arena XP');
 
-  // ── 4. Rewarded Ad 2x Coins & Season Points (PvP P1 + P2 + Echo Backward Compat) ──
+  // ── 4. Rewarded Ad 2x Coins ONLY (Rank Fairness v2.9.2 — PvP P1 + P2 + Echo Backward Compat) ──
   const walletSrc = stripComments(fs.readFileSync(path.join(ROOT, 'tgcloud/lib/ticketWallet.js'), 'utf8'));
   assert.ok(walletSrc.includes('scopedEchoId = `echo:${cleanMatchId}:${uid}`'), 'Must preserve EchoArena scoped lookup');
   assert.ok(walletSrc.includes('p2TokensAwarded'), 'Must support Player 2 own coin doubling in PvP');
-  assert.ok(walletSrc.includes('p2XpAwarded'), 'Must support Player 2 own Season Points doubling in PvP');
-  assert.ok(walletSrc.includes('doubleTargetSp = Math.min(150'), 'Must cap doubled Season Points safely at 150');
-  assert.ok(walletSrc.includes('rankTier: computeRankTier(nextSpTotal)'), 'Must recalculate rankTier atomically after SP doubling');
+  assert.ok(!walletSrc.includes('doubleTargetSp'), 'v2.9.2 must NOT double Season Points (SP) via rewarded ads');
+  assert.ok(!walletSrc.includes('seasonPtsAdded'), 'v2.9.2 must NOT return seasonPtsAdded from double_coins');
+  assert.ok(walletSrc.includes('ownCoins <= 0'), 'v2.9.2 must reject matches with 0 earned coins');
 
-  console.log('verify_v29_privacy_finish_rematch: PASS (privacy=server-enforced, zeroXP=ok, customTitle=ok, rematch=locked, ad2x=coins+sp)');
+  console.log('verify_v29_privacy_finish_rematch: PASS (privacy=server-enforced, zeroXP=ok, customTitle=ok, rematch=locked, ad2x=coins-only)');
 }
 
 main();

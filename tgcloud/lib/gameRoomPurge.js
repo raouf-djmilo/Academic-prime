@@ -1,6 +1,6 @@
 // Atomic Hard-Delete Room Purge Helper (Revision 25A.2)
 // Leaf module imported by gameHandlers.js and gamePresence.js (prevents circular imports in tgcloud V8 isolate).
-import { db } from 'sdk';
+import { cache, db } from 'sdk';
 import { eq } from 'sdk/db';
 import { normalizeRoomCode } from './gameUtils.js';
 import {
@@ -17,10 +17,34 @@ export const REJOIN_GRACE_MS = 12 * 1000; // 12s grace before zero-player room d
  * Hard-deletes every record belonging to a room across all related SQLite tables
  * and clears any user_presence.in_room_code pointer back to NULL.
  */
-export async function purgeRoomAtomic(dbInstance, roomCode) {
+export async function purgeRoomAtomic(dbInstance, roomCode, options = {}) {
   const client = dbInstance || db;
   const code = normalizeRoomCode(roomCode);
   if (!code) return { purged: false, roomCode: '' };
+
+  let oldRematchCode = normalizeRoomCode(options?.oldRoomCode || '');
+  if (!oldRematchCode) {
+    const cachedOld = await cache.get(`rematch_from:${code}`).catch(() => null);
+    if (cachedOld) oldRematchCode = normalizeRoomCode(cachedOld);
+  }
+  if (!oldRematchCode) {
+    const row = await client
+      .select()
+      .from(gameRooms)
+      .where(eq(gameRooms.roomCode, code))
+      .get()
+      .catch(() => null);
+    if (row?.configJson) {
+      try {
+        const cfg = JSON.parse(row.configJson);
+        if (cfg && typeof cfg.isRematchFrom === 'string') {
+          oldRematchCode = normalizeRoomCode(cfg.isRematchFrom);
+        }
+      } catch {
+        // ignore malformed configJson
+      }
+    }
+  }
 
   await client.delete(voiceSignals).where(eq(voiceSignals.roomCode, code)).run().catch(() => {});
   await client.delete(gameInvites).where(eq(gameInvites.roomCode, code)).run().catch(() => {});
@@ -32,6 +56,11 @@ export async function purgeRoomAtomic(dbInstance, roomCode) {
     .where(eq(userPresence.inRoomCode, code))
     .run()
     .catch(() => {});
+
+  if (oldRematchCode) {
+    await cache.delete(`rematch:${oldRematchCode}`).catch(() => {});
+  }
+  await cache.delete(`rematch_from:${code}`).catch(() => {});
 
   return { purged: true, roomCode: code };
 }

@@ -125,17 +125,29 @@ export function InviteGlassModal({
                     className="text-[11px] font-black uppercase tracking-wider leading-none truncate"
                     style={{ color: hostTheme.palette.textPrimary }}
                   >
-                    {manifest?.title || 'VoxDuel'}
+                    {invite.isRematch ? 'Rematch Invite' : manifest?.title || 'VoxDuel'}
                   </span>
                   <span
                     className="px-2.5 py-0.5 rounded-full text-[9.5px] font-black tracking-widest num-tabular shrink-0 border"
                     style={{
-                      backgroundColor: darkHostCard ? 'rgba(15,23,42,0.65)' : '#E0F2FE',
-                      borderColor: darkHostCard ? 'rgba(255,255,255,0.18)' : '#BAE6FD',
-                      color: darkHostCard ? hostTheme.palette.accentPrimary : '#0369A1',
+                      backgroundColor: invite.isRematch
+                        ? '#ECFDF5'
+                        : darkHostCard
+                        ? 'rgba(15,23,42,0.65)'
+                        : '#E0F2FE',
+                      borderColor: invite.isRematch
+                        ? '#A7F3D0'
+                        : darkHostCard
+                        ? 'rgba(255,255,255,0.18)'
+                        : '#BAE6FD',
+                      color: invite.isRematch
+                        ? '#047857'
+                        : darkHostCard
+                        ? hostTheme.palette.accentPrimary
+                        : '#0369A1',
                     }}
                   >
-                    ROOM {invite.roomCode}
+                    {invite.isRematch ? 'REMATCH' : `ROOM ${invite.roomCode}`}
                   </span>
                 </div>
 
@@ -213,7 +225,9 @@ export function InviteGlassModal({
             {/* Single clean identity summary (no duplicate unskinned avatar!) */}
             <div className="space-y-1.5 w-full">
               <p className="text-[15px] font-black text-[#0F172A] tracking-tight leading-snug truncate">
-                {invite.hostDisplayName} invited you to play
+                {invite.isRematch
+                  ? `${invite.hostDisplayName} wants a rematch`
+                  : `${invite.hostDisplayName} invited you to play`}
               </p>
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] text-[11px] font-bold text-[#475569]">
                 <span>{invite.hostRankTier || 'Bronze'}</span>
@@ -264,10 +278,14 @@ export function InviteGlassModal({
                 haptics.tap('medium');
                 onAccept(invite);
               }}
-              className="tactile-25d tactile-25d-interactive h-11 rounded-2xl bg-[#0EA5E9] border-[#0284C7] text-white text-[12.5px] font-black uppercase tracking-wide"
-              style={{ ['--lip-color' as string]: '#0284C7' }}
+              className={`tactile-25d tactile-25d-interactive h-11 rounded-2xl text-white text-[12.5px] font-black uppercase tracking-wide ${
+                invite.isRematch
+                  ? 'bg-[#22C55E] border-[#16A34A]'
+                  : 'bg-[#0EA5E9] border-[#0284C7]'
+              }`}
+              style={{ ['--lip-color' as string]: invite.isRematch ? '#16A34A' : '#0284C7' }}
             >
-              {busy ? 'Joining...' : 'Join Room'}
+              {busy ? 'Joining...' : invite.isRematch ? 'Accept Rematch' : 'Join Room'}
             </button>
           </div>
         </div>

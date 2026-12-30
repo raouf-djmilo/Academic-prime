@@ -407,6 +407,9 @@ export function normalizeWalletSnapshot(row, nowMs = Date.now()) {
   const lastAdRewardAt = Math.max(0, Number(src.lastAdRewardAt || 0));
   const adCooldownMsLeft =
     lastAdRewardAt > 0 ? Math.max(0, TICKET_ECONOMY.AD_COOLDOWN_MS - (nowMs - lastAdRewardAt)) : 0;
+  const doubleRewardsToday = Math.max(0, Number(src.doubleRewardsToday || 0));
+  const doubleRewardsMax = TICKET_ECONOMY.DAILY_DOUBLE_REWARDS_CAP || 4;
+  const doubleRewardsRemaining = Math.max(0, doubleRewardsMax - doubleRewardsToday);
 
   let dailyTasks = {};
   if (String(src.dailyTasksDate || '') === today) {
@@ -475,6 +478,9 @@ export function normalizeWalletSnapshot(row, nowMs = Date.now()) {
     lastAdRewardAt,
     adCooldownSecLeft: Math.ceil(adCooldownMsLeft / 1000),
     canWatchRewardedAd: !isPro && adsRemainingToday > 0 && adCooldownMsLeft === 0,
+    doubleRewardsToday,
+    doubleRewardsMax,
+    doubleRewardsRemaining,
     dailyTasks: {
       solo_round: Boolean(dailyTasks.solo_round),
       invite_friend: Boolean(dailyTasks.invite_friend),
